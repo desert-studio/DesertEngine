@@ -118,7 +118,8 @@ namespace Desert::Net
         // RecordInput + FlushInputs: a frame of one step.
         std::optional<InputStep> SendInput( InputStep input );
         // THE OWN PAWN'S AUTHORITY (§5.1): the newest ack with the server's state after that step, once per new
-        // ack (UE ClientAdjustPosition / ClientAckGoodMove), and the server's input queue length with it.
+        // ack or per newer server step re-acking the same step (a server-side move) (UE ClientAdjustPosition /
+        // ClientAckGoodMove), and the server's input queue length with it.
         struct OwnAuthority
         {
             std::uint32_t AckStep = 0;
@@ -244,6 +245,9 @@ namespace Desert::Net
         InputRing                    m_Inputs;
         std::uint32_t                m_NextStep = 1, m_NextSequence = 1;
         std::optional<std::uint32_t> m_LastAck;
+        // The server step of the snapshot whose authority was taken last: a re-ack of m_LastAck from a newer
+        // server step is a server-side move (a teleport) and is taken too.
+        std::optional<std::uint32_t>                                 m_LastAckServerStep;
         std::optional<OwnAuthority>                                  m_OwnAuthority;
         StateAckWindow                                               m_StateAcks;
         std::map<std::pair<StableNetId, std::string>, std::uint32_t> m_StableVersions; // newest version per field
