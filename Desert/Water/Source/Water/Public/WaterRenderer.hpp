@@ -479,7 +479,8 @@ namespace Desert::Graphic::System
         // impacts and wakes, on the foam's clipmap windows, ping-ponged like the waves image. Recorded first
         // inside AddFoamPass; the foam and the surface sample it.
         [[nodiscard]] bool EnsureInteraction();
-        [[nodiscard]] RDG::TextureRef AddInteractionPass( RDG::Builder& graph, const WaterFrameRefs& water,
+        // @p bodies: the foam pass's WaterFoamBodies (the foam's list, not indexed by the frame body index).
+        [[nodiscard]] RDG::TextureRef AddInteractionPass( RDG::Builder& graph, RDG::BufferRef bodies,
                                                           const WaterFrameImports& imports, float timeSeconds );
         std::array<RDG::ExternalTexture, 2>      m_Interaction;
         uint32_t                                 m_InteractionWritten = 0;
@@ -487,6 +488,7 @@ namespace Desert::Graphic::System
         ShaderBindingLayoutCache                 m_InteractionLayout;
         bool                                     m_InteractionTried    = false;
         bool                                     m_InteractionRecorded = false;
+        bool                                     m_InteractionHeld     = false; // history = the foam's last windows
         // What this frame's graph wrote and uploaded (the field, or the graph's black with the pass off; the
         // ice rows of m_FrameIceRows), valid only while m_FrameInteractionGraph is that graph. AddFoamPass sets
         // them first thing, so a graph whose water frame is recorded (RecordedFrame) always has them.
