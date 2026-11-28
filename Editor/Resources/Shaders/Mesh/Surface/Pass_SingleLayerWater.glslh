@@ -171,9 +171,11 @@ const float kWaterFilmCm = 3.0;
 const float kWaterIceAlbedo     = 0.75;
 const float kWaterIceRoughness  = 0.35;
 const vec3  kWaterIceAbsorption = vec3( 1.2, 0.35, 0.12 ); // 1/m
-// A floe's edge: the wet, darker rim where the water laps it (Crack 1).
-const float kWaterIceCrackDark  = 0.35;
-const float kWaterIceCrackWetR  = 0.08;
+// THE LIQUID ON THE WIND'S RIPPLES (D12): the wind's first ripples sit at the capillary-gravity minimum, the shortest
+// wave both gravity and tension carry (1.7 cm), and it takes the wind about this long to raise one; a liquid whose
+// viscosity damps that wave faster than the wind builds it stays smooth (water keeps 97 %, oil about 10 %, honey none).
+const float kWaterWindRippleWavelengthCm = 1.7;
+const float kWaterWindRippleGrowthS      = 0.1;
 
 void main()
 {
@@ -193,13 +195,16 @@ void main()
     const bool  fall      = WaterTileIsFall( i.VertexColor.b );
     const float footprint = sqrt( length( dFdx( i.WorldPosition.xz ) ) * length( dFdy( i.WorldPosition.xz ) ) );
     const int   waveSet   = WaterWaveSetOf( WaterFragmentTile( i.VertexColor ).Body.z );
+    const int   body      = int( WaterFragmentTile( i.VertexColor ).Body.w + 0.5 ); // the frame body: its ice row
     const float facing    = gl_FrontFacing ? 1.0 : -1.0; // DesertSurfaceInput's two-sided turn
     WaterSurface   field  = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
     // The body's ice at this particle (a pure function of the point, the CPU's WaterIceAt), and the plate's normal the
     // vertex stage tilted the whole floe by (Vertex_WaterMesh.glslh: every vertex of a floe carries the same one).
     const WaterIce ice    = fall ? WaterIce( 0.0, 0.0, 0.0, i.UV1 )
-                                 : WaterIceSample( int( WaterFragmentTile( i.VertexColor ).Body.w + 0.5 ), i.UV1,
-                                                   field.ShoreDistance );
+                                 : WaterIceSample( body, i.UV1, field.ShoreDistance );
+    // The ice cover calms the waves under it as the vertex stage does (Vertex_WaterMesh.glslh): one factor for the
+    // whole body, so the open water between the floes moves as the floes do.
+    const float iceCalm   = 1.0 - clamp( WaterIceRowOf( body ).CoverageThicknessFloeBias.x, 0.0, 1.0 );
     const vec3     plateN = normalize( v_Surface.Normal );
     // The material's water (and, on a fall, its strands and tearing) before the sheet is shaped by it.
     const SingleLayerWaterOutput w = EvaluateSingleLayerWater( i );
@@ -213,12 +218,14 @@ void main()
     }
     else
     {
+        field.Displacement *= iceCalm;
+        field.Variance     *= iceCalm * iceCalm;
         // The beach: the sheet lies under the sand the run-up does not reach (an ocean's; a river carrying its
         // mouth's waves has its banks for a beach, WaterBankClipped).
         if ( waveSet >= 0 && i.VertexColor.b < 0.5 && field.Depth + field.Displacement.y < 0.0 )
             discard;
         // The rings and wakes the bodies left (the interaction field) tilt the same surface the waves do.
-        field.Slope += WaterInteractionSample( i.UV1, footprint ).Slope;
+        field.Slope = field.Slope * iceCalm + WaterInteractionSample( i.UV1, footprint ).Slope;
         vec3 waveN = WaterSurfaceNormal( field.Slope );
         if ( i.VertexColor.b > 0.5 )
         {
@@ -232,7 +239,9 @@ void main()
     // GGX alpha^2 is twice the per-axis slope variance the pixel does not resolve.
     const float alpha = s.Roughness * s.Roughness;
     s.Roughness       = sqrt( sqrt( alpha * alpha + 2.0 * field.Variance ) );
-    const float                  windRipple = WaterWindRippleScale( i.WorldPosition, w.WindRippleMaxGain );
+    const float rippleK    = 2.0 * kWaterPi / kWaterWindRippleWavelengthCm;
+    const float windRipple = WaterWindRippleScale( i.WorldPosition, w.WindRippleMaxGain ) *
+                             exp( -WaterViscousDecayOf( body, rippleK ) * kWaterWindRippleGrowthS );
     if ( windRipple != 1.0 )
         s.Normal = SurfaceScaleTangentNormal( s.Normal, windRipple );
 
@@ -384,18 +393,18 @@ void main()
     // bounce of its albedo: the series a + a (a/2) + a (a/2)^2 ... = a / (1 - a/2), a white reflector at most. It is
     // opaque, so the fog in front of it is the full fog. Ice carries none: the floes' gaps are water and keep theirs.
     const float lace      = clamp( amount, 0.0, 1.0 );
-    const float foam      = smoothstep( 1.0 - lace, 1.0 - lace + 0.2, w.FoamHeight ) * smoothstep( 0.0, 0.05, amount );
+    // A crack between two floes is calm water: no foam in it.
+    const float foam      = smoothstep( 1.0 - lace, 1.0 - lace + 0.2, w.FoamHeight ) * smoothstep( 0.0, 0.05, amount ) *
+                       ( 1.0 - ice.Crack );
     const vec3  foamN     = normalize( i.TBN * w.FoamNormal );
     const vec3  foamWhite = min( w.FoamAlbedo / ( vec3( 1.0 ) - 0.5 * w.FoamAlbedo ), vec3( 1.0 ) );
     const vec3  foamLit   = foamWhite * ( sun * max( dot( foamN, L ), 0.0 ) / kWaterPi + DesertAmbientIrradiance( foamN ) );
 
     // --- THE ICE (design WATER-NEXTGEN «Лёд»): an opaque slab over the water, tilted as its floe's plate. Its body
     // scatters white and absorbs red over its thickness; the frozen top is matte (a blurred reflection through the
-    // same interface model); a floe's rim is darker and wet. No refraction under it and no foam on it.
+    // same interface model). No refraction under it and no foam on it.
     const float iceThickM = ice.ThicknessCm * 0.01;
-    const vec3  iceBody   = kWaterIceAlbedo * exp( -kWaterIceAbsorption * iceThickM ) *
-                         mix( 1.0, kWaterIceCrackDark, ice.Crack );
-    const float iceRough  = mix( kWaterIceRoughness, kWaterIceCrackWetR, ice.Crack );
+    const vec3  iceBody   = kWaterIceAlbedo * exp( -kWaterIceAbsorption * iceThickM );
 
     // --- THE SURFACE SEEN FROM BELOW (WATER-UNDERWATER; UE SingleLayerWater's back face): the eye is in the water,
     // so the interface refracts the air above into Snell's window (the sky and the scene over the water, bent toward
@@ -484,7 +493,8 @@ void main()
     if ( ice.Mask > 0.0 )
     {
         const vec3          iceN = WaterFacingNormal( plateN, V );
-        const DesertSurface SI   = DesertMakeSurface( i.WorldPosition, iceN, V, vec3( 0.0 ), 0.0, iceRough, s.Specular );
+        const DesertSurface SI   = DesertMakeSurface( i.WorldPosition, iceN, V, vec3( 0.0 ), 0.0, kWaterIceRoughness,
+                                                    s.Specular );
         const DesertAmbient AI   = DesertSampleViewAmbient( SI, vec3( 0.0 ), 1.0, gl_FragCoord.xy );
         const vec3 iceSpecular   = DesertEvaluateShadingModel( DESERT_SHADING_MODEL_INDEX, sunLight, SI, P ) +
                                  DesertEvaluateShadingModelAmbient( DESERT_SHADING_MODEL_INDEX, AI, SI, P );

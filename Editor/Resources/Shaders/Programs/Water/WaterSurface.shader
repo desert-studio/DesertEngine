@@ -129,7 +129,9 @@ Shader "WaterSurface"
         }
 
         // The foam's structure at a still-water (X, Z), at two scales so it does not repeat: xy = the tangent normal's
-        // slope, z = the height (the large cells, the small bubbles broken into their walls).
+        // slope, z = the height. The height is the LOWER of the two tilings (b lifted by 0.15): the fine tiling a cuts
+        // the small holes, the coarse one b (0.37 of the frequency, turned) the large ones, so one threshold on it
+        // opens both hole sizes together; a.g breaks the walls into bubbles.
         vec3 WaterFoamSheet( vec2 stillXZ )
         {
             const vec2 uv  = vec2( stillXZ.x, -stillXZ.y ) / max( Material.FoamTileSize, 1.0 );
@@ -138,7 +140,7 @@ Shader "WaterSurface"
             const vec4 a = SurfaceSampleMaterial( Material.FoamHeight, uv );
             const vec4 b = SurfaceSampleMaterial( Material.FoamHeight, uv2 );
             const vec3 n = SurfaceSampleTangentNormal( Material.FoamNormal, uv );
-            return vec3( n.xy / max( n.z, 0.1 ), clamp( 0.5 * ( a.r + b.r ) + 0.3 * ( a.g - 0.5 ), 0.0, 1.0 ) );
+            return vec3( n.xy / max( n.z, 0.1 ), clamp( min( a.r, b.r + 0.15 ) + 0.3 * ( a.g - 0.5 ), 0.0, 1.0 ) );
         }
 
         SingleLayerWaterOutput EvaluateSingleLayerWater( SurfaceInput i )
