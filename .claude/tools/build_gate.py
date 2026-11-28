@@ -3,12 +3,15 @@
 1000 сборок на день»). LEAD_PROTOCOL «Сборка».
 
 A build is one call of .claude/tools/build_land.sh <land tree> <log> [scn]. The gate allows it when
-  - nothing builds right now (the previous log has no <log>.rc and was written in the last 5 minutes = running), and
+  - no build runs in the same tree, and fewer than limits.BUILD_MAX_PARALLEL builds run on the machine (owner 11-28:
+    two at once, each in its own tree; a log with no <log>.rc written in the last limits.BUILD_RUNNING_S = running).
+    Memory is not the gate's question: every build goes through the machine's one pool home (limits.BUILD_POOL_HOME),
+    whose daemon admits each compile against the one memory budget, and
   - the previous build of the tree failed (compile-fix loop), or there is none, or at least MIN_MERGES merge
     commits landed since its HEAD, or the command carries BUILD_WHY="<reason>" (at most WHY_PER_DAY a day).
 A command is judged by what each shell segment RUNS (its first word), not by the names it mentions: `tail build.log`,
 `ls .claude/tools/build_land.sh` and `python x.py --log build_low.sh` are not builds, wherever they stand in a chain.
-Agents never build. Any other build entry (BuildWindows.bat, cmake --build, MSBuild, ninja, build_low*.sh) is
+Agents never build. Any other build entry (build_win.sh, BuildWindows.bat, cmake --build, MSBuild, ninja, build_low*.sh) is
 refused with the one allowed form. Every allowed build is written to LEDGER with its HEAD, log and reason.
 """
 import json
@@ -30,7 +33,7 @@ MAX_PARALLEL = limits.BUILD_MAX_PARALLEL
 LAND_PREFIX = limits.WORKTREE_ROOT.replace("\\", "/").rstrip("/") + "/LAND-"
 
 ENTRY = re.compile(r"(?:^|[;&|(]\s*|\bbash\s+|\bsh\s+)(?:\S*/)?build_land\.sh\s+(\S+)\s+(\S+)")
-FIRST = re.compile(r"(^|[/\\])(build_land\.sh|build_low(_run)?\.sh|BuildWindows\.bat|MSBuild(\.exe)?|ninja(\.exe)?)$", re.I)
+FIRST = re.compile(r"(^|[/\\])(build_land\.sh|build_win\.sh|build_low(_run)?\.sh|BuildWindows\.bat|MSBuild(\.exe)?|ninja(\.exe)?)$", re.I)
 RUNNERS = re.compile(r"^(bash|sh|cmd|cmd\.exe|powershell|pwsh|start|call|nice|exec|time|env|nohup)$", re.I)
 HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1\b", re.S)
 WHY = re.compile(r"BUILD_WHY=(\"[^\"]+\"|'[^']+'|\S+)")
@@ -148,11 +151,13 @@ def main():
     today = time.strftime("%Y-%m-%d")
     today_rows = [r for r in rows if r.get("day") == today]
     running = [r for r in rows[-6:] if state_of(r) == "running"]
-    if any(norm(r.get("tree", "")) == tree for r in running):
-        emit("deny", f"[build_gate] в дереве {tree} сборка уже идёт; одна сборка на дерево.")
+    same = next((r for r in running if norm(r.get("tree", "")) == tree), None)
+    if same:
+        emit("deny", f"[build_gate] в дереве {tree} сборка уже идёт (лог {same.get('log', '')}); одна сборка на дерево.")
     if len(running) >= MAX_PARALLEL:
-        emit("deny", f"[build_gate] идут {len(running)} сборки ({', '.join(r.get('log', '') for r in running)}); "
-                     f"предел limits.BUILD_MAX_PARALLEL.")
+        emit("deny", f"[build_gate] идут {len(running)} сборки ("
+                     f"{', '.join(r.get('tree', '') + ' -> ' + r.get('log', '') for r in running)}); "
+                     f"предел limits.BUILD_MAX_PARALLEL = {MAX_PARALLEL}.")
     rc, head = git(tree, "rev-parse", "HEAD")
     if rc != 0:
         emit("deny", f"[build_gate] не прочитан HEAD {tree}.")
