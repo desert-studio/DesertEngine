@@ -16,7 +16,7 @@ namespace Desert::Audio
     {
         std::string                        DefaultClass;
         std::string                        MediaClass;
-        std::map<std::string, std::string> LegacyClassNames;
+        std::map<std::string, std::string> V1ClassNames;
 
         /// Reads @p path; refuses a missing file and a document of another shape, naming the file.
         [[nodiscard]] static Common::ResultStr<ProjectAudioSettings> Read( const std::filesystem::path& path );

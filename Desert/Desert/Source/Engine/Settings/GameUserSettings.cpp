@@ -140,7 +140,7 @@ namespace Desert::Settings
 
         // THE SHAPE OF VERSIONS 0 AND 1 (Audio named the three engine classes). Read only to be converted: the
         // volumes land in Audio.Classes under their v1 names and UpgradeGameUserSettings rekeys them by
-        // AudioSettings.json's LegacyClassNames.
+        // AudioSettings.json's V1ClassNames.
         struct AudioVolumesV1
         {
             float Master  = 1.0f;
@@ -337,20 +337,20 @@ namespace Desert::Settings
                 if ( g.Since > from )
                     upgraded.Scalability.*g.Member = MachineLevel( selection, g.EngineGroup );
         }
-        // 1 -> 2: the v1 class names become the class assets AudioSettings.json's LegacyClassNames states.
+        // 1 -> 2: the v1 class names become the class assets AudioSettings.json's V1ClassNames states.
         if ( from < 2 )
         {
             const auto audio = Audio::ReadProjectAudioSettings();
             if ( !audio )
                 return Refuse( std::format( "the game user settings were not upgraded: {}", audio.GetError() ) );
-            const std::map<std::string, std::string>& legacy = audio.GetValue().LegacyClassNames;
+            const std::map<std::string, std::string>& legacy = audio.GetValue().V1ClassNames;
             std::map<std::string, float>              classes;
             for ( const auto& [name, volume] : upgraded.Audio.Classes )
             {
                 const auto found = legacy.find( name );
                 if ( found == legacy.end() )
                     return Refuse( std::format( "the game user settings were not upgraded: Audio.{} has no entry in "
-                                                "{} LegacyClassNames",
+                                                "{} V1ClassNames",
                                                 name, Audio::kAudioSettingsFileName ) );
                 classes[found->second] = volume;
             }

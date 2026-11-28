@@ -151,7 +151,7 @@ namespace Desert::Assets
     }
 
     Common::ResultStr<std::optional<std::string>> SoundAsset::Upgrade( std::string_view     text,
-                                                                       const LegacyClasses& classes )
+                                                                       const V1Classes& classes )
     {
         using Result      = std::optional<std::string>;
         const auto header = ReadSoundHeader( text );
@@ -196,11 +196,11 @@ namespace Desert::Assets
         // v1 -> v2: the enumerator name becomes the class asset the project states for it.
         if ( classes.ForName == nullptr )
             return Common::MakeError<Result>(
-                 "SNDW v1 -> v2: the migration states no LegacyClasses::ForName to name the class assets" );
+                 "SNDW v1 -> v2: the migration states no V1Classes::ForName to name the class assets" );
         const Audio::SoundClassId soundClass = classes.ForName( v1.Class, classes.User );
         if ( soundClass.IsNull() )
             return Common::MakeFormattedError<Result>(
-                 "SNDW v1 -> v2: Class '{}' names no sound class asset of the project (its LegacyClassNames)",
+                 "SNDW v1 -> v2: Class '{}' names no sound class asset of the project (its V1ClassNames)",
                  v1.Class );
         const auto loading = Audio::SoundLoadingNamed( v1.Loading );
         if ( !loading )

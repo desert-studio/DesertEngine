@@ -81,7 +81,7 @@ namespace Desert::Assets
 
         /// What SNDW v1's Class names and v0's silence become: the class asset of each. The migrator fills it
         /// from the project (the class asset whose file stem is the v1 name); the format names no content.
-        struct LegacyClasses
+        struct V1Classes
         {
             /// The GUID for a v1 `Class` name, or the null GUID when the project has no such class asset.
             Audio::SoundClassId ( *ForName )( std::string_view v1Name, const void* user ) = nullptr;
@@ -95,7 +95,7 @@ namespace Desert::Assets
         /// that is not a `.desound`, a version this build does not know, and a v1 Class name for which
         /// @p classes answers the null GUID (naming the Class).
         [[nodiscard]] static Common::ResultStr<std::optional<std::string>> Upgrade( std::string_view     text,
-                                                                                   const LegacyClasses& classes );
+                                                                                   const V1Classes& classes );
 
         /// Reads and parses the `.desound` at @p desound.
         [[nodiscard]] static Common::ResultStr<Parsed> ReadFile( const std::filesystem::path& desound );

@@ -1,21 +1,22 @@
 # DETAILS-ROWBTN: a Details row's buttons sit in fixed slots at the right of the label column, like UE's Details row:
-# [reset][star]. The star is drawn on every reflected row (dim outline, filled accent once pinned); the reset arrow is
-# drawn only while the value differs from its default, but its slot is always reserved, so neither the star nor the
-# label moves. Before: the star showed only under the pointer and the reset arrow stepped left or right with it.
+# [reset][star]. Every row has them, Transform's Location/Rotation/Scale included (PropertyEditorBuilder::DrawRowSlots,
+# the one place they are drawn). The star is a dim outline, filled accent once pinned; the reset arrow is drawn only
+# while the value differs from its default, but its slot is always reserved, so neither the star nor the label moves.
+# No pixel clicks: both buttons are the palette's Details commands ("Pin: Transform / Rotation"), so the same lines
+# work at any window size; the scroll is panel-relative.
 Дано run Entity "Sun"
 Дано run View "View mode: Lit"
-Тогда rows_default every field row of the Sun's Details shows a dim outline star at one and the same x at the right of the label column; no row shows a reset arrow
+Тогда rows_default every row of the Sun's Details, Transform's Location, Rotation and Scale included, shows a dim outline star at one and the same x at the right of the label column, the Transform stars aligned with those of Color and Intensity; only rows whose value differs from its default show a reset arrow
+# The Sun Elevation number is the Sun's Rotation (Rules::SunAngles): it changes the Transform's Rotation row.
 Когда --subject selection set SunElevation 33.3
-Тогда rows_changed the Sun Elevation row shows the reset arrow just left of its star; that star is at the same x as the star of every other row, and the label did not move
-# Pin Sun Elevation: click its star. x = Details left edge (window x=1727, see DETAILS-NEG-CLIP) + window padding 8 +
-# label column 110 (PropertyLabelWidth's floor at this panel width) - one button (~19): the Pin slot ends at the column's
-# right edge. y = the Sun Elevation row as rows_changed draws it; this point is laid out, not read from a frame.
-Когда input move - 1826,236
-Когда input click - 1826,236
-Тогда rows_pinned the Sun Elevation star is filled in the accent colour and the field is repeated in the pinned section at the top of Details; the reset arrow and the star of that row are at the same x as on rows_changed
+Тогда rows_changed the Transform Rotation row shows the reset arrow just left of its star; that star is at the same x as the star of every other row, and the label did not move
+# Details scrolled down to the Sun Direction widget (below Transform/Light), as PORT-SUN-ROTATION does.
+Когда input scroll Details 150,300 -10
+Тогда rows_elevation the Sun Direction widget in view with Elevation 33.3; the rows above it keep their stars at one x
+Когда input scroll Details 150,300 10
+Когда run Details "Pin: Transform / Rotation"
+Тогда rows_pinned the Sun is still selected; a "Pinned (1)" section at the top of Details repeats the Rotation row with a filled accent star and its reset arrow; the Transform Rotation row's star is filled too, at the same x as on rows_changed
 # Unpin, so a rerun (and every other Details scenario) starts with no favourite field: the pin is an editor preference
-# that ToggleFavouriteField saves at once. The "Pinned (1)" header and its one row now sit above the components, so the
-# original Sun Elevation row moved down by two rows (2 x (frame height 30 + item spacing 4) = 68): y = 236 + 68.
-Когда input move - 1826,304
-Когда input click - 1826,304
-Тогда rows_unpinned no "Pinned" section at the top of Details; every star is a dim outline again, the Sun Elevation row keeps its reset arrow
+# that ToggleFavouriteField saves at once.
+Когда run Details "Unpin: Transform / Rotation"
+Тогда rows_unpinned the Sun is still selected; no "Pinned" section at the top of Details; every star is a dim outline again, the Rotation row keeps its reset arrow

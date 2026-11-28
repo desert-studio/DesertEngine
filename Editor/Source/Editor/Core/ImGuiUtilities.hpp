@@ -138,6 +138,13 @@ namespace Desert::Editor::Utils
         static float PropertyLabelWidth();
         // Opens a two-column row and writes the label; the caller then submits ONE value widget.
         static void BeginPropertyRow( const char* label, const char* tooltip = nullptr, float height = 0.0f );
+        // The same row in two steps, for a hand-written row that has label-cell buttons (the [Reset][Pin]
+        // slots): BeginPropertyRowLabel paints the row (`modified` = the accent tick, as PropertyRowBackground)
+        // and writes the label clipped short of the slots, leaving the label cell open for the buttons;
+        // BeginPropertyRowValue moves to the value cell. BeginPropertyRow is exactly these two in a row.
+        static void BeginPropertyRowLabel( const char* label, const char* tooltip = nullptr, float height = 0.0f,
+                                           bool modified = false );
+        static void BeginPropertyRowValue();
         static void EndPropertyRow();
 
         // --- Fact tables ---------------------------------------------------------------------------
