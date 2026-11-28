@@ -5,7 +5,6 @@
 
 #include <Audio/AudioMix.hpp>
 #include <Common/Core/ResultStr.hpp>
-#include <Common/Core/Subsystems/SubsystemCollection.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -13,13 +12,12 @@
 namespace Desert::Audio
 {
     // THE PROJECT'S SOUND CLASS SET: every `.dasset` of Type SoundClassDef, handed to AudioMix as one class
-    // set. Engine tier: one per process, constructed with the engine (it registers the payload type then, so
-    // the first parse of a class asset finds it). Load runs once per host right after the content registry
-    // is read (Assets::LoadSoundClasses); Refresh reruns it only when a class asset reloaded.
+    // set. One per process, a member of its host (RuntimeApp in the game, EditorLayer in the editor), handed by
+    // reference to whoever loads or refreshes it; constructed before any content is read (it registers the
+    // payload type then, so the first parse of a class asset finds it). Load runs once per host right after the
+    // content registry is read (Assets::LoadSoundClasses); Refresh reruns it only when a class asset reloaded.
     class SoundClassRegistry
     {
-        DESERT_SUBSYSTEM( Engine )
-
     public:
         SoundClassRegistry();
         SoundClassRegistry( const SoundClassRegistry& )            = delete;

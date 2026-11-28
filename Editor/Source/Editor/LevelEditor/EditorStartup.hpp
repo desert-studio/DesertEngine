@@ -39,6 +39,11 @@ namespace Desert::Animation
     class AnimationLibrary;
 }
 
+namespace Desert::Audio
+{
+    class SoundClassRegistry;
+}
+
 namespace Desert::Engine
 {
     class Application;
@@ -69,7 +74,8 @@ namespace Desert::Editor
         EditorStartup( Engine::Application* application, std::shared_ptr<Assets::AssetManager>& assetManager,
                        std::unique_ptr<ImportManager>&               importManager,
                        std::unique_ptr<Animation::AnimationLibrary>& animationLibrary, SceneWorkspace& workspace,
-                       SceneFiles& sceneFiles, AssetCompiling& assetCompiling, const bool& realFrameDrawn,
+                       SceneFiles& sceneFiles, AssetCompiling& assetCompiling,
+                       ::Desert::Audio::SoundClassRegistry& soundClasses, const bool& realFrameDrawn,
                        std::unique_ptr<Splash::SplashScreen>            splash,
                        std::shared_ptr<::Desert::Core::StartupProgress> startup );
 
@@ -185,6 +191,7 @@ namespace Desert::Editor
         SceneWorkspace&                               m_Workspace;
         SceneFiles&                                   m_SceneFiles;
         AssetCompiling&                               m_AssetCompiling;
+        ::Desert::Audio::SoundClassRegistry&          m_SoundClasses; // the layer's; the "sound.classes" stage loads it
         const bool&                                   m_RealFrameDrawn;
         AssetThumbnailPool* m_ThumbnailPool = nullptr; // non-owning (EditorLayer owns it)
 

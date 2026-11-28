@@ -223,12 +223,13 @@ namespace Desert::Editor
                                   std::unique_ptr<ImportManager>&               importManager,
                                   std::unique_ptr<Animation::AnimationLibrary>& animationLibrary,
                                   SceneWorkspace& workspace, SceneFiles& sceneFiles,
-                                  AssetCompiling& assetCompiling, const bool& realFrameDrawn,
+                                  AssetCompiling& assetCompiling, ::Desert::Audio::SoundClassRegistry& soundClasses,
+                                  const bool& realFrameDrawn,
                                   std::unique_ptr<Splash::SplashScreen>            splash,
                                   std::shared_ptr<::Desert::Core::StartupProgress> startup )
          : m_Application( application ), m_AssetManager( assetManager ), m_ImportManager( importManager ),
            m_AnimationLibrary( animationLibrary ), m_Workspace( workspace ), m_SceneFiles( sceneFiles ),
-           m_AssetCompiling( assetCompiling ), m_RealFrameDrawn( realFrameDrawn ),
+           m_AssetCompiling( assetCompiling ), m_SoundClasses( soundClasses ), m_RealFrameDrawn( realFrameDrawn ),
            m_Startup( std::move( startup ) ), m_SceneWatch( *m_Startup ), m_Splash( std::move( splash ) )
     {
         // THE AMBIENT SOURCE: a pipeline compiled inside any phase (a renderer's Register, an Initialize) is
@@ -309,13 +310,8 @@ namespace Desert::Editor
         // refusal so the class assets or Config/AudioSettings.json can be fixed; the reason names the file.
         m_StartupStages.push_back( { "sound.classes", [this]( ::Desert::Core::WorkSink* )
                                      {
-                                         auto* registry = m_Application->GetSubsystem<::Desert::Audio::SoundClassRegistry>();
-                                         if ( registry == nullptr )
-                                         {
-                                             LOG_ERROR( "[Audio] the engine holds no SoundClassRegistry subsystem" );
-                                             return;
-                                         }
-                                         if ( const auto loaded = Assets::LoadSoundClasses( *registry, *m_AssetManager );
+                                         if ( const auto loaded =
+                                                   Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager );
                                               !loaded )
                                              LOG_ERROR( "[Audio] {}", loaded.GetError() );
                                      } } );

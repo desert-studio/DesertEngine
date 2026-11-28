@@ -190,14 +190,16 @@ namespace Desert::Player
 {
 #if DESERT_DEV_INSTRUMENTS
     RuntimeLayer::RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                                std::optional<MovieRenderRequest> movie, Engine::Application* application )
+                                std::optional<MovieRenderRequest> movie,
+                                ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application )
          : Common::Layer( "RuntimeLayer" ), m_ScenePathOverride( std::move( scenePathOverride ) ),
-           m_PlayRequest( std::move( play ) ), m_Application( application ), m_Movie( std::move( movie ) )
+           m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses ),
+           m_Movie( std::move( movie ) )
 #else
     RuntimeLayer::RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                                Engine::Application* application )
+                                ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application )
          : Common::Layer( "RuntimeLayer" ), m_ScenePathOverride( std::move( scenePathOverride ) ),
-           m_PlayRequest( std::move( play ) ), m_Application( application )
+           m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses )
 #endif
     {
         m_AssetManager = std::make_shared<Assets::AssetManager>();
@@ -270,12 +272,9 @@ namespace Desert::Player
                   Assets::ContentRegistry::Get().Count(), registry.GetValue() );
 
         // The class set before anything can play: a sound names its class asset, the mix must hold it.
-        auto* soundClasses = m_Application->GetSubsystem<::Desert::Audio::SoundClassRegistry>();
-        if ( soundClasses == nullptr )
-            return Common::MakeError( "the engine holds no SoundClassRegistry subsystem" );
         if ( const auto classes =
-                  m_Boot.Run( "Loading sound classes", [this, soundClasses]
-                              { return Assets::LoadSoundClasses( *soundClasses, *m_AssetManager ); } );
+                  m_Boot.Run( "Loading sound classes",
+                              [this] { return Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager ); } );
              !classes )
             return classes;
 
