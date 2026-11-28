@@ -12,6 +12,8 @@
 // own location. Ocean only: lakes and rivers take their shape and depth from a spline (W-9, W-10).
 
 #include <Water/Public/FFTSurfaceMirror.hpp>
+#include <Water/Public/WaterIce.hpp>
+#include <Water/Public/WaterLiquid.hpp>
 #include <Water/Public/WaterRiver.hpp>
 #include <Water/Public/WaterShoreField.hpp>
 #include <Water/Public/WaterWaveTable.hpp>
@@ -57,10 +59,11 @@ namespace Desert::Water
         bool FFT = false;
         /// The newest read of that ocean; null until one landed, and the answer is then the still plane, not ready.
         std::shared_ptr<const FFTSurfaceSnapshot> FFTSurface;
-        /// The fluid's density, kg/m^3, and drag, 1/s (ECS::WaterBodyData::Density / Drag): what a buoyant body's
-        /// pontoons in this body are pushed up and held back by (BuoyancySimulation.hpp).
-        float Density = 1000.0f;
-        float Drag    = 1.5f;
+        /// The body's liquid (ECS::LiquidOfBody of WaterBodyData::Liquid): what a buoyant body's pontoons in this
+        /// body are pushed up and held back by (BuoyancySimulation.hpp), and what damps its ripples.
+        WaterLiquid Liquid;
+        /// The body's ice (WaterBodyData::Ice): WaterIceAt answers the mask at a point.
+        WaterIceData Ice;
         /// The plunges that land in this body (WaterBodyGather: the highest-priority body covering each foot): their
         /// boil adds to the body's current (PlungeVelocityAt).
         std::vector<FallPlunge> Plunges;
@@ -93,6 +96,8 @@ namespace Desert::Water
         /// The water's current at the point, cm/s (UE FWaterQueryResult::Velocity): a river's baked flow on the
         /// (X, Z) plane, plus the outward push of every fall's plunge landing in the body (WaterBodyState::Plunges).
         glm::vec3 Velocity{ 0.0f };
+        /// The ice over the point (WaterIceAt of the body's Ice at the point's shore distance); 0 = open water.
+        float IceThicknessCm = 0.0f;
 
         [[nodiscard]] bool IsInWater() const
         {
