@@ -12,14 +12,17 @@ Shader "WaterInteractionUpdate"
         Out(0) vec4 o_Field;
 
         // The frame's windows: WaterWavesBlock's WaterFoamOrigin / WaterFoamShape, the foam's own (the buffer is the
-        // block Mesh/Surface/WaterMeshTiles.glslh declares; that header is not included: it brings the shore and wave
-        // textures, which this pass does not bind).
+        // block Mesh/Surface/WaterMeshTiles.glslh declares; that header is not included: it brings the wave textures,
+        // which this pass does not bind).
         #include <Generated/Water/WaterMeshTiles.glslh>
         layout( std430, binding = 24 ) readonly buffer WaterTiles
         {
             DESERT_WaterWavesBlock_MEMBERS
             WaterTileRow WaterTileRows[];
         };
+        // The one shore field (WaterShoreTexture, placed by the block's WaterShoreFrame / WaterShoreShape), read as
+        // "Water: Foam" reads it: its shore distance drives the shore's extra ice (ShoreBiasCm).
+        #include <Water/WaterDepthField.glslh>
 
         // The block and the rows: Water/Private/WaterLayout.hpp WaterInteractionUBData, Water/Public/WaterLayout.hpp
         // WaterFoamBody / WaterFoamImpact.
@@ -144,9 +147,8 @@ Shader "WaterInteractionUpdate"
             // The liquid's viscosity takes the shortest wave the window holds (k = pi / texel) at its rate; honey
             // stills a ring in a second, water hardly at all.
             field *= exp( -WaterViscousDecayOf( body, 3.14159265 / texel ) * dt );
-            // Ice holds the surface: nothing moves under it (the shore's extra ice, ShoreBiasCm, needs the shore
-            // texture this pass does not bind: the shore distance is taken as past the bias).
-            if ( WaterIceSample( body, world, 1.0e9 ).Mask > 0.5 )
+            // Ice holds the surface: nothing moves under it, the shore's extra ice (ShoreBiasCm) included.
+            if ( WaterIceSample( body, world, WaterShoreAt( world ).ShoreDistanceCm ).Mask > 0.5 )
                 field = vec2( 0.0 );
             o_Field = vec4( clamp( field.r, -kMaxHeightCm, kMaxHeightCm ), clamp( field.g, -kMaxRateCmS, kMaxRateCmS ), 0.0, 0.0 );
         }

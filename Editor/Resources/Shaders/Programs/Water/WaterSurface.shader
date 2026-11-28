@@ -51,7 +51,6 @@ Shader "WaterSurface"
         Float       FallTearEndSpeed ("Fall Torn At (cm/s)", Range(0,5000), Category("Fall")) = 900
         Float       FallLipThickness ("Fall Lip Thickness (cm)", Range(1,200), Category("Fall")) = 25
         Float       FallEdgeFray ("Fall Edge Fray (cm)", Range(0,500), Category("Fall")) = 60
-        Float       DebugFoamMask ("Debug: Foam Mask Only", Range(0,1), Category("Debug")) = 0
     }
 
     ShadingModel SingleLayerWater
@@ -166,7 +165,6 @@ Shader "WaterSurface"
             w.FoamNormal             = normalize( vec3( sheet.xy, 1.0 ) );
             w.FoamHeight             = sheet.z;
             w.FoamAlbedo             = Material.FoamAlbedo;
-            w.DebugFoamMask          = Material.DebugFoamMask;
             w.WindRippleMaxGain      = Material.WindRippleMaxGain;
             // A fall's strands (T_WaterFallStrands): the mask carried down the sheet by the falling water, two-phase
             // as the foam, read at the pixel and a 32nd of a tile across (its slope bends the sheet's normal).

@@ -54,10 +54,11 @@ namespace
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterFoamBodies );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterFoamImpacts );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer );
+        DESERT_SHADER_PARAMETER( Texture, WaterShoreTexture ); // the shore's extra ice (Water/WaterDepthField.glslh)
         DESERT_SHADER_PARAMETER( Texture, WaterInteractionHistory );
         DESERT_SHADER_PARAMETER( UniformBuffer, WaterInteractionUB );
         static constexpr std::array kAll{
-             ::Desert::Graphic::RDG::Erase( WaterTiles ),
+             ::Desert::Graphic::RDG::Erase( WaterTiles ),         ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
              ::Desert::Graphic::RDG::Erase( WaterFoamBodies ),    ::Desert::Graphic::RDG::Erase( WaterFoamImpacts ),
              ::Desert::Graphic::RDG::Erase( WaterIceRowsBuffer ), ::Desert::Graphic::RDG::Erase( WaterInteractionHistory ),
              ::Desert::Graphic::RDG::Erase( WaterInteractionUB ) };
@@ -190,8 +191,8 @@ namespace Desert::Graphic::System
     }
 
     RDG::TextureRef WaterRenderer::AddInteractionPass( RDG::Builder& graph, const RDG::BufferRef tiles,
-                                                       const RDG::BufferRef bodies, const WaterFrameImports& imports,
-                                                       const float timeSeconds )
+                                                       const RDG::BufferRef bodies, const RDG::TextureRef shore,
+                                                       const WaterFrameImports& imports, const float timeSeconds )
     {
         const bool enabled = Common::Scalability::QualityState::Resolved().As<uint32_t>(
                                   Common::Scalability::Parameter::EffectsWaterInteraction ) != 0;
@@ -248,6 +249,8 @@ namespace Desert::Graphic::System
                       .Storage( P::WaterFoamBodies, bodies, RDG::Access::StorageRead )
                       .Storage( P::WaterFoamImpacts, impacts, RDG::Access::StorageRead )
                       .Storage( P::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead )
+                      .Texture( P::WaterShoreTexture, shore, RDG::Access::SampledGraphics,
+                                RDG::SubresourceRange::All() )
                       .Texture( P::WaterInteractionHistory, previous, RDG::Access::SampledGraphics,
                                 RDG::SubresourceRange::All() )
                       .Uniform( P::WaterInteractionUB, uniforms );
@@ -465,7 +468,7 @@ namespace Desert::Graphic::System
              graph.CreateBuffer( RDG::BufferDesc{ plungeBytes.size_bytes() }, "Water.FoamPlunges" );
         graph.QueueBufferUpload( plunges, plungeBytes );
         // The field first: the foam reads its energy, the surface its rings (BindInteraction).
-        const RDG::TextureRef interaction = AddInteractionPass( graph, tiles, bodies, imports, timeSeconds );
+        const RDG::TextureRef interaction = AddInteractionPass( graph, tiles, bodies, water.Shore, imports, timeSeconds );
 
         using P = WaterFoamShaderParameters;
         graph.AddPass(

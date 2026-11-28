@@ -108,7 +108,7 @@ namespace Desert::Graphic::System
     X( glm::vec4, River, "WaterRiverFrame", glm::vec4( 0.0f ) )                                                   \
     /* the foam's levels: xy = the window's lower texel on the level's grid, z = 1 / texel (1/cm) */              \
     X( WaterVec4x3, FoamOrigin, "WaterFoamOrigin", {} )                                                           \
-    /* x = a level's side in texels, y = 1 when the map holds foam */                                             \
+    /* x = a level's side in texels, y = 1 when the map holds foam, z = 1 under the Water Foam Mask view */       \
     X( glm::vec4, FoamShape, "WaterFoamShape", glm::vec4( 0.0f ) )                                                \
     X( WaterWaveSetArray, Sets, "WaterWaveSets", {} )
     DESERT_SHADER_STRUCT( WaterWavesBlock, "WaterWavesBlock", Std430, DESERT_WATER_WAVES_BLOCK_FIELDS );
