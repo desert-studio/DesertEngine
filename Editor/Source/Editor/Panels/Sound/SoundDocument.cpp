@@ -1,9 +1,10 @@
 #include "SoundDocument.hpp"
 
+#include <Editor/Core/AssetOpen.hpp>
 #include <Editor/Core/CommandHistory.hpp>
 #include <Editor/Core/EditorSubject.hpp>
-#include <Editor/Core/SubjectOpenRequest.hpp>
 
+#include <Engine/Assets/AssetManager.hpp>
 #include <Engine/Assets/Common.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/SoundAsset.hpp>
@@ -185,36 +186,40 @@ namespace Desert::Editor
         DrawClassPicker();
     }
 
-    SubjectEditorRegistry::PathOpenOutcome RequestSoundDocument( const std::string&           path,
+    SubjectEditorRegistry::PathOpenOutcome RequestSoundDocument( Assets::AssetManager*        assets,
+                                                                 const std::string&           path,
                                                                  const SubjectEditorRegistry& editors )
     {
         using Outcome = SubjectEditorRegistry::PathOpenOutcome;
         std::error_code ec;
-        if ( std::filesystem::path( path ).extension() != Assets::kSoundExtension ||
+        if ( assets == nullptr || std::filesystem::path( path ).extension() != Assets::kSoundExtension ||
              !std::filesystem::exists( path, ec ) )
             return Outcome::NotMine;
 
-        const auto parsed = Assets::SoundAsset::ReadFile( path );
-        if ( !parsed )
+        auto asset = assets->FindByPath<Assets::SoundAsset>( path );
+        if ( !asset )
+            asset = assets->CreateAsset<Assets::SoundAsset>( path );
+        if ( !asset )
         {
-            LOG_ERROR( "[Audio] '{}' would not load - no editor was opened: {}", path, parsed.GetError() );
+            LOG_ERROR( "[Audio] '{}' could not be registered as a sound - no editor was opened.", path );
             return Outcome::Failed;
         }
-        const Assets::AssetHandle handle(
-             static_cast<uint64_t>( Common::Content::HandleForGuid( parsed.GetValue().Guid ) ) );
-        if ( !SoundFileOf( handle ) )
+        if ( !asset->IsReadyForUse() )
         {
-            LOG_ERROR( "[Audio] '{}' (GUID {}) is not listed by the content registry - no editor was opened.",
-                       path, Common::Content::AssetGuidToText( parsed.GetValue().Guid ) );
+            if ( const auto loaded = asset->LoadFromFile(); !loaded )
+            {
+                LOG_ERROR( "[Audio] '{}' would not load - no editor was opened: {}", path, loaded.GetError() );
+                return Outcome::Failed;
+            }
+        }
+
+        const auto handle = asset->GetMetadata().Handle;
+        if ( const auto opened = Core::RequestOpenAsset( assets->FindMetadataByHandle( handle ), handle, editors );
+             !opened.IsSuccess() )
+        {
+            LOG_ERROR( "[Audio] '{}': {}", path, opened.GetError() );
             return Outcome::Failed;
         }
-        if ( !editors.HasEditorFor( AssetSubjectType( kSoundType ) ) )
-        {
-            LOG_ERROR( "[Audio] '{}': the open register says a sound has an editor, and none is registered",
-                       path );
-            return Outcome::Failed;
-        }
-        Core::SubjectOpenRequests::Request( AssetSubject( handle, kSoundType ) );
         return Outcome::Requested;
     }
 } // namespace Desert::Editor

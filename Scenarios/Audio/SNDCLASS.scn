@@ -7,6 +7,11 @@
 # Тогда [classes_tree]: the data asset panel shows Parent = Master, Volume 1.0, Pitch 1.0 (UE SoundClass Details).
 Тогда classes_tree Music.dasset open: Parent = Master, Volume 1.0, Pitch 1.0
 Когда run Open "Audio/Water/S_WaterfallLoop.desound"
+# The sound document is not a panel (input addresses m_Panels only): the click is in editor-window points, the Class
+# combo's field at 2048x825 (sound_class_pick frame 896,255 px / 1.25 px per point). The opened list is a new
+# auto-sized ImGui popup, hidden its first frame: two frames are presented before the shot.
+Когда input click - 717,204
+Когда frames 2
 # Тогда [sound_class_pick]: the sound document's Class field shows Effects; its list holds the four classes.
 Тогда sound_class_pick S_WaterfallLoop.desound open: Class shows «Effects», the list holds Master, Music, Effects, Voice
 Когда run Action "Play from Here"
