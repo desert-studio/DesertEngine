@@ -61,6 +61,9 @@
 #include <Engine/ECS/SkinnedMeshComponent.hpp>
 #include <Engine/UI/Ecs/UIAnimComponent.hpp>
 #include <Engine/UI/Ecs/UICanvasComponent.hpp>
+#include <Engine/Assets/ContentRegistry.hpp>
+#include <Engine/Assets/SoundAsset.hpp>
+#include "Editor/Panels/Sound/SoundDocument.hpp"
 
 namespace Desert::Editor
 {
@@ -188,6 +191,19 @@ namespace Desert::Editor
                   [&assetManager]( const SubjectId& subject ) {
                       return assetManager &&
                              assetManager->FindMetadataByHandle( Assets::AssetHandle( subject.Owner ) ) != nullptr;
+                  } } );
+
+        // THE SOUND EDITOR. A `.desound`'s Source, Loading and Class; no renderer slot. Sounds are content
+        // registry rows, not AssetManager records, so the registry answers whether the subject is alive.
+        documents.SubjectEditors().Register(
+             AssetSubjectType( static_cast<uint32_t>( Assets::AssetTypeID::Sound ) ),
+             Registration{
+                  "Sound", ICON_MDI_VOLUME_HIGH,
+                  []( const SubjectId& subject ) -> std::unique_ptr<ISubjectDocument>
+                  { return std::make_unique<Editor::SoundDocument>( Assets::AssetHandle( subject.Owner ) ); },
+                  []( const SubjectId& subject ) {
+                      return Assets::ContentRegistry::RowOf( Common::Content::ContentKind::Sound, subject.Owner )
+                           .has_value();
                   } } );
 
         // THE VFX DATA CHANNEL EDITOR. The `.dfxch` field list; no renderer slot (an ImGui table).
@@ -636,6 +652,10 @@ namespace Desert::Editor
              { std::string( Assets::Serialization::kDataAssetExtension ) },
              [&documents, &assetManager]( const std::string& path )
              { return RequestDataAssetDocument( assetManager.get(), path, documents.SubjectEditors() ); } );
+        documents.SubjectEditors().RegisterPathOpener(
+             { std::string( Assets::kSoundExtension ) },
+             [&documents]( const std::string& path )
+             { return RequestSoundDocument( path, documents.SubjectEditors() ); } );
         documents.SubjectEditors().RegisterPathOpener(
              { std::string( Assets::Serialization::kVFXDataChannelExtension ) },
              [&documents, &assetManager]( const std::string& path )
