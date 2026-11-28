@@ -124,6 +124,11 @@ namespace Desert::Editor::Utils
         // Places the cursor, on the current line of the open label cell (legacy columns or a table), at the
         // left of `slot`; the caller then submits one SmallButton.
         static void PropertyRowSlotCursor( PropertyRowSlot slot );
+        // Clips what the open label cell draws next (the label, a "(mixed)" note) to the left of the reserved
+        // slots, so a long label is cut short of its buttons instead of running under them. The item rects
+        // are untouched, so the label's tooltip still works. Pair with PopPropertyLabelClip.
+        static void PushPropertyLabelClip();
+        static void PopPropertyLabelClip();
         // A ranged integer as a Details slider: the grab is the thin one a float slider draws (UE5 draws every
         // numeric slider alike), not ImGui's integer grab, which widens to one step of the range (a 0..20 field
         // got a block a twentieth of the row wide). `format` spells the value with "%d" (units may follow).

@@ -647,6 +647,7 @@ namespace Desert::Editor
         ImGui::Columns( 2 );
         ImGui::SetColumnWidth( 0, Utils::ImGuiUtilities::PropertyLabelWidth() );
         ImGui::AlignTextToFramePadding();
+        Utils::ImGuiUtilities::PushPropertyLabelClip();
         if ( conditionMet )
             ImGui::TextUnformatted( label.c_str() );
         else
@@ -657,6 +658,7 @@ namespace Desert::Editor
             ImGui::SameLine();
             ImGui::TextDisabled( "(mixed)" );
         }
+        Utils::ImGuiUtilities::PopPropertyLabelClip();
         // Hover the label for help: PROPERTY(Tooltip("...")) when authored, otherwise fall back to
         // revealing the underlying C++ field name (useful when DisplayName is a friendlier alias).
         if ( ImGui::IsItemHovered() )

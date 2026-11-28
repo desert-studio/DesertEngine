@@ -1420,10 +1420,12 @@ namespace Desert::Editor
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
+            Utils::ImGuiUtilities::PushPropertyLabelClip();
             if ( overridden )
                 ImGui::TextColored( ImVec4( 1.0f, 0.85f, 0.4f, 1.0f ), "%s *", label );
             else
                 ImGui::TextUnformatted( label );
+            Utils::ImGuiUtilities::PopPropertyLabelClip();
             // The schema's own Tooltip attribute, on the LABEL: the cloud material carries the calibrated
             // tooltips its component fields used to, and a parameter whose meaning the panel cannot show
             // is a parameter the artist reads the shader file to use.

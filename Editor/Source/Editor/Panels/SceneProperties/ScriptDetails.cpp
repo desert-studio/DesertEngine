@@ -214,10 +214,12 @@ namespace Desert::Editor
             ImGui::Columns( 2, nullptr, false );
             ImGui::SetColumnWidth( 0, ImGuiUtilities::PropertyLabelWidth() );
             ImGui::AlignTextToFramePadding();
+            ImGuiUtilities::PushPropertyLabelClip();
             if ( enabled )
                 ImGui::TextUnformatted( label );
             else
                 ImGui::TextDisabled( "%s", label );
+            ImGuiUtilities::PopPropertyLabelClip();
             if ( !tooltip.empty() && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
                 ImGui::SetTooltip( "%s", tooltip.c_str() );
 

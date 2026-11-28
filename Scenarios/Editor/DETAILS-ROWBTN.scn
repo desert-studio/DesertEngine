@@ -13,5 +13,9 @@
 Когда input move - 1826,236
 Когда input click - 1826,236
 Тогда rows_pinned the Sun Elevation star is filled in the accent colour and the field is repeated in the pinned section at the top of Details; the reset arrow and the star of that row are at the same x as on rows_changed
-# No unpin click here: the pinned section now sits above the components and moved this row down, so the same point is
-# another row's star. The pin is an editor preference (EditorPreferences::FavouriteFields) and outlives the run.
+# Unpin, so a rerun (and every other Details scenario) starts with no favourite field: the pin is an editor preference
+# that ToggleFavouriteField saves at once. The "Pinned (1)" header and its one row now sit above the components, so the
+# original Sun Elevation row moved down by two rows (2 x (frame height 30 + item spacing 4) = 68): y = 236 + 68.
+Когда input move - 1826,304
+Когда input click - 1826,304
+Тогда rows_unpinned no "Pinned" section at the top of Details; every star is a dim outline again, the Sun Elevation row keeps its reset arrow
