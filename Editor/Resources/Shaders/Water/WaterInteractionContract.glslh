@@ -1,0 +1,34 @@
+// CONTRACT (WATER-NEXTGEN): what package B's field gives the surface shader (package C). B implements these in
+// Water/WaterInteractionField.glslh (its file); C includes that file and calls only what is declared here.
+#ifndef WATER_INTERACTION_CONTRACT_GLSLH
+#define WATER_INTERACTION_CONTRACT_GLSLH
+
+// set 1, the slots after WaterFoamTexture (binding 10, Mesh/Surface/Pass_SingleLayerWater.glslh:153)
+#define WATER_INTERACTION_TEXTURE_BINDING 11 // RG16F: R height cm, G its rate cm/s; the foam map's three windows
+#define WATER_ICE_ROWS_BINDING            12 // std430 WaterIceRow[], one per drawn body, indexed by the tile's body
+
+struct WaterIceRow
+{
+    vec4 CoverageThicknessFloeBias; // WaterIceData: Coverage, ThicknessCm, FloeSizeCm, ShoreBiasCm
+    vec4 SeedDraftViscousPad;       // Seed, draft share (IceDensity / Density), ViscousDecayPerSecond at k = 1/cm, 0
+};
+
+struct WaterInteraction
+{
+    vec2  Slope;    // d(height)/dxz of the rings and wakes, added to the wave slope before the normal
+    float HeightCm; // added to the displacement in the vertex stage
+    float Energy;   // 0..1 |rate| normalised: feeds foam cover in the update, sparkle in the surface
+};
+
+struct WaterIce
+{
+    float Mask;        // 0 water .. 1 ice (the CPU twin: Water/Public/WaterIce.hpp WaterIceAt)
+    float Crack;       // 0..1 at a floe's edge
+    float ThicknessCm;
+    vec2  FloeCentre;  // world XZ: waves are evaluated here for the whole floe
+};
+
+WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm );
+WaterIce         WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm );
+
+#endif
