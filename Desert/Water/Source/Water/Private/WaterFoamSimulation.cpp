@@ -378,7 +378,8 @@ namespace Desert::Graphic::System
                  .Footprint = glm::vec4( body.FootprintMin, body.FootprintMax ),
                  .Level     = glm::vec4( body.SurfaceY, static_cast<float>( set ), static_cast<float>( look.River + 1 ),
                                          look.River >= 0 ? 0.0f : slope ),
-                 .Source    = glm::vec4( params.JacobianThreshold, params.JacobianSoftness, params.WhitecapGain, 0.0f ),
+                 .Source    = glm::vec4( params.JacobianThreshold, params.JacobianSoftness, params.WhitecapGain,
+                                         static_cast<float>( b ) ), // w = the frame body index (its WaterIceRows row)
                  .Decay = glm::vec4( params.FoamDecaySeconds, params.BubbleDecaySeconds, params.WetDrySeconds, 0.0f ),
                  .Drift = set >= 0 && set == fftSet ? glm::vec4( drift, 0.0f, 0.0f ) : glm::vec4( 0.0f ) } );
         }
