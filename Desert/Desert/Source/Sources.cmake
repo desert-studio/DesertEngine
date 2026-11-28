@@ -326,6 +326,8 @@ set(DESERT_SOURCES
     "Engine/Assets/WeatherPresetAsset.hpp"
     "Engine/Assets/WorldParametersAsset.cpp"
     "Engine/Assets/WorldParametersAsset.hpp"
+    "Engine/Audio/ProjectAudioSettings.cpp"
+    "Engine/Audio/ProjectAudioSettings.hpp"
     "Engine/Core/Application.cpp"
     "Engine/Core/Application.hpp"
     "Engine/Core/BootTimeline.cpp"
