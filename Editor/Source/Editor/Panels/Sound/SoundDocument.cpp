@@ -180,10 +180,7 @@ namespace Desert::Editor
             ImGui::TextColored( kRefusalColour, "%s", m_Refusal.c_str() );
         ImGui::Separator();
 
-        ImGui::BeginDisabled();
-        std::string source = m_Source;
-        ImGui::InputText( "Source", source.data(), source.size() + 1, ImGuiInputTextFlags_ReadOnly );
-        ImGui::EndDisabled();
+        ImGui::LabelText( "Source", "%s", m_Source.c_str() );
 
         DrawLoadingPicker();
         DrawClassPicker();
