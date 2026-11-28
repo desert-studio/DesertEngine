@@ -322,7 +322,7 @@ def owned_chars(tree, files, reads=None):
 
 def remainder_commits(tree):
     try:
-        r = subprocess.run(["git", "-C", tree, "log", "--format=%h", "--", "REMAINDER.md"],
+        r = subprocess.run(["git", "-C", tree, "log", "--format=%h", "origin/dev..HEAD", "--", "REMAINDER.md"],
                            capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return 0
