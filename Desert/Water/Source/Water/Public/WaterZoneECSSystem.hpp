@@ -2,13 +2,18 @@
 
 #include <Engine/ECS/System/System.hpp>
 #include <Engine/ECS/EntityVisibility.hpp>
+#include <Water/Public/WaterImpact.hpp>
+#include <Water/Public/WaterLiquidResolve.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
 #include <Water/Public/WaterWaveSources.hpp>
 #include <Water/Public/WaterShoreFieldSource.hpp>
 #include <Water/Public/WaterZoneCommand.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 #include <Engine/ECS/TransformComponent.hpp>
 #include <Water/Public/WaterBodyComponent.hpp>
@@ -27,8 +32,16 @@ namespace Desert::ECS
      * Each zone also carries the world's SHORE FIELD (Water::WaterShoreField), the one WaterShoreFieldSource
      * bakes for the registry; until the first bake is done no water is drawn.
      *
-     * Safe to run in parallel with the other collectors: it reads component state, and the shore field's source
-     * serialises its own two readers.
+     * A zone draws only the bodies whose footprint overlaps it, and a body overlapped by several zones is drawn
+     * by the zone of the lowest entity (WATER-NEXTGEN D14): two zones over one sea draw it once.
+     *
+     * The world's surface impacts (Water::WaterImpactQueue, registry context) are drained here once a frame into
+     * the first emitted zone.
+     *
+     * Safe to run in parallel with the other collectors: it reads component state, the shore field's source
+     * serialises its own two readers, ECS::LiquidOfBody reads a cache refreshed serially in the Prepares step, and
+     * the impact queue is written only on the physics pre-step (never by a same-frame collector), so draining it
+     * here races with nobody.
      */
     class WaterZoneECSSystem final : public System
     {
@@ -56,14 +69,26 @@ namespace Desert::ECS
             if ( bakesLink == nullptr )
                 return;
             const WaterRiverBakes& bakes = **bakesLink;
-            // A hidden body, a second ocean (WaterWaveSources) and a river with no bake (WaterRiverBakes refused
-            // the world) are no water.
-            const auto view   = registry.view<WaterBodyComponent, TransformComponent>();
-            const auto absent = [&waves, &registry, &bakes, &view]( const entt::entity entity )
+            // The impacts since the last drain: taken whatever this frame draws, so an old splash is never replayed.
+            std::vector<Water::WaterImpact> impacts;
+            if ( auto* const queue = registry.try_ctx<Water::WaterImpactQueue>() )
+            {
+                impacts.assign( queue->Pending().begin(), queue->Pending().end() );
+                queue->Clear();
+            }
+            // A hidden body, a second ocean (WaterWaveSources), a river with no bake (WaterRiverBakes refused
+            // the world) and a body whose liquid asset was refused (ECS::LiquidOfBody logged it) are no water.
+            const auto view     = registry.view<WaterBodyComponent, TransformComponent>();
+            const auto liquidOf = [&registry, &view]( const entt::entity entity )
+            {
+                return LiquidOfBody( registry, view.get<WaterBodyComponent>( entity ).Data.Liquid );
+            };
+            const auto absent = [&waves, &registry, &bakes, &view, &liquidOf]( const entt::entity entity )
             {
                 return ECS::IsHidden( registry, entity ) || waves.IsRefused( entity ) ||
                        ( view.get<WaterBodyComponent>( entity ).Data.Type == Water::WaterBodyType::River &&
-                         bakes.Find( entity ) == nullptr );
+                         bakes.Find( entity ) == nullptr ) ||
+                       !liquidOf( entity ).has_value();
             };
 
             // A hidden body is no water, as a hidden mesh is no geometry. The visible bodies are compared with the
@@ -110,7 +135,8 @@ namespace Desert::ECS
                 same = static_cast<uint32_t>( entity ) == rows.Ids[i] && data.Type == rows.Types[i] &&
                        data.WaterMaterial == rows.Materials[i] &&
                        waveLaneOf( entity ) == rows.WaveLanes[i] &&
-                       glm::vec2( location.x, location.z ) == rows.WaveOrigins[i];
+                       glm::vec2( location.x, location.z ) == rows.WaveOrigins[i] &&
+                       SameIce( data.Ice, rows.Ice[i] ) && SameLiquid( *liquidOf( entity ), rows.Liquids[i] );
                 if ( same && data.Type != Water::WaterBodyType::River ) // a river's footprint follows from its bake
                 {
                     const Water::WaterQuadTreeBody body = footprint( entity );
@@ -149,6 +175,8 @@ namespace Desert::ECS
                     rows->Materials.push_back( data.WaterMaterial );
                     rows->WaveLanes.push_back( waveLaneOf( entity ) );
                     rows->WaveOrigins.emplace_back( location.x, location.z );
+                    rows->Ice.push_back( data.Ice );
+                    rows->Liquids.push_back( *liquidOf( entity ) ); // present: absent() skipped a refused one
                 }
                 m_Bodies = std::move( rows );
             }
@@ -160,12 +188,32 @@ namespace Desert::ECS
             if ( shore == nullptr )
                 return; // the first bake is running: a later frame draws the water
 
+            // The visible zones in entity order: a body goes to the lowest zone that overlaps it.
+            m_ZoneScratch.clear();
             for ( const entt::entity entity : zones )
             {
                 if ( ECS::IsHidden( registry, entity ) )
                     continue;
-                const WaterZoneData& data     = zones.get<WaterZoneComponent>( entity ).Data;
-                const glm::vec3&     location = zones.get<TransformComponent>( entity ).GetTranslation();
+                const glm::vec3& location = zones.get<TransformComponent>( entity ).GetTranslation();
+                const glm::vec2  centre( location.x, location.z );
+                const glm::vec2  half = 0.5f * zones.get<WaterZoneComponent>( entity ).Data.ZoneExtent;
+                m_ZoneScratch.push_back( ZoneRows{ .Zone = entity, .Min = centre - half, .Max = centre + half } );
+            }
+            std::sort( m_ZoneScratch.begin(), m_ZoneScratch.end(),
+                       []( const ZoneRows& a, const ZoneRows& b ) { return a.Zone < b.Zone; } );
+            const bool zonesSame = m_ZoneSource == m_Bodies && m_ZoneScratch.size() == m_Zones.size() &&
+                                   std::equal( m_ZoneScratch.begin(), m_ZoneScratch.end(), m_Zones.begin(),
+                                               []( const ZoneRows& a, const ZoneRows& b )
+                                               { return a.Zone == b.Zone && a.Min == b.Min && a.Max == b.Max; } );
+            if ( !zonesSame )
+                BuildZoneRows();
+
+            for ( const ZoneRows& zone : m_Zones )
+            {
+                if ( zone.Rows == nullptr )
+                    continue; // no visible body overlaps it, or a lower zone took them all
+                const glm::vec3&     location = zones.get<TransformComponent>( zone.Zone ).GetTranslation();
+                const WaterZoneData& data     = zones.get<WaterZoneComponent>( zone.Zone ).Data;
 
                 Graphic::System::WaterZoneDraw draw;
                 draw.Zone.ZoneCenter         = glm::vec2( location.x, location.z );
@@ -173,15 +221,85 @@ namespace Desert::ECS
                 draw.Zone.TileSize           = data.TileSize;
                 draw.Zone.TessellationFactor = data.TessellationFactor;
                 draw.Zone.LODScale           = data.LODScale;
-                draw.Bodies                  = m_Bodies;
+                draw.Bodies                  = zone.Rows;
                 draw.Waves                   = waves.Table();
                 draw.Shore                   = shore;
+                draw.Impacts                 = std::exchange( impacts, {} ); // the first emitted zone only
                 renderCommandBuffer.Emplace<Graphic::Render::WaterZoneCommand>( std::move( draw ) );
             }
         }
 
     private:
-        // The visible bodies the zones drew last frame (rebuilt only on a change).
+        // One visible zone of the frame: its rectangle and the rows of the bodies it draws (null = none).
+        struct ZoneRows
+        {
+            entt::entity                                            Zone = entt::null;
+            glm::vec2                                               Min{ 0.0f };
+            glm::vec2                                               Max{ 0.0f };
+            std::shared_ptr<const Graphic::System::WaterZoneBodies> Rows;
+        };
+
+        [[nodiscard]] static bool SameIce( const Water::WaterIceData& a, const Water::WaterIceData& b ) noexcept
+        {
+            return a.Coverage == b.Coverage && a.ThicknessCm == b.ThicknessCm && a.FloeSizeCm == b.FloeSizeCm &&
+                   a.ShoreBiasCm == b.ShoreBiasCm && a.Seed == b.Seed;
+        }
+
+        [[nodiscard]] static bool SameLiquid( const Water::WaterLiquid& a, const Water::WaterLiquid& b ) noexcept
+        {
+            return a.DensityKgM3 == b.DensityKgM3 && a.ViscosityMPaS == b.ViscosityMPaS &&
+                   a.DragPerSecond == b.DragPerSecond && a.FreezeCelsius == b.FreezeCelsius &&
+                   a.IceDensityKgM3 == b.IceDensityKgM3;
+        }
+
+        static void AppendRow( Graphic::System::WaterZoneBodies& to, const Graphic::System::WaterZoneBodies& from,
+                               const size_t i )
+        {
+            to.Footprints.push_back( from.Footprints[i] );
+            to.Ids.push_back( from.Ids[i] );
+            to.Materials.push_back( from.Materials[i] );
+            to.WaveLanes.push_back( from.WaveLanes[i] );
+            to.WaveOrigins.push_back( from.WaveOrigins[i] );
+            to.Types.push_back( from.Types[i] );
+            to.Flows.push_back( from.Flows[i] );
+            to.Ice.push_back( from.Ice[i] );
+            to.Liquids.push_back( from.Liquids[i] );
+        }
+
+        // Splits m_Bodies over the zones of m_ZoneScratch (sorted by entity) into m_Zones: each body to the first
+        // zone whose rectangle overlaps its footprint. Runs only when the bodies or a zone changed.
+        void BuildZoneRows()
+        {
+            const Graphic::System::WaterZoneBodies& all = *m_Bodies;
+            std::vector<bool>                       taken( all.Footprints.size(), false );
+            m_Zones = m_ZoneScratch;
+            for ( ZoneRows& zone : m_Zones )
+            {
+                std::shared_ptr<Graphic::System::WaterZoneBodies> rows;
+                for ( size_t i = 0; i < all.Footprints.size(); ++i )
+                {
+                    const Water::WaterQuadTreeBody& body = all.Footprints[i];
+                    if ( taken[i] || body.FootprintMin.x > zone.Max.x || body.FootprintMax.x < zone.Min.x ||
+                         body.FootprintMin.y > zone.Max.y || body.FootprintMax.y < zone.Min.y )
+                        continue;
+                    if ( rows == nullptr )
+                    {
+                        rows                = std::make_shared<Graphic::System::WaterZoneBodies>();
+                        rows->RiverRevision = all.RiverRevision;
+                    }
+                    AppendRow( *rows, all, i );
+                    taken[i] = true;
+                }
+                zone.Rows = std::move( rows );
+            }
+            m_ZoneSource = m_Bodies;
+        }
+
+        // The visible bodies of the frame (rebuilt only on a change); every zone draws a share of them.
         std::shared_ptr<const Graphic::System::WaterZoneBodies> m_Bodies;
+        // Each visible zone's share of m_Bodies, built from m_ZoneSource (rebuilt when it or a zone changed).
+        std::vector<ZoneRows>                                   m_Zones;
+        std::shared_ptr<const Graphic::System::WaterZoneBodies> m_ZoneSource;
+        std::vector<ZoneRows>                                   m_ZoneScratch; // this frame's zones, reused
     };
 } // namespace Desert::ECS
