@@ -80,6 +80,10 @@ namespace Desert::Graphic
         // surface pixel's world X, Z looked up in the clipmap - blue = sink, red = rim over a grey metre checker
         // (lighter where level 0 answers). Drawn after the temporal resolve, every path.
         DeformationField = 20,
+        // The water's foam mask (UE's buffer view of one quantity): the single-layer water draws the foam its
+        // physics holds - white foam on black water - in place of its lit colour; every other surface is lit.
+        // Read by the water surface through the waves block (WaterFoamShape.z, System::WaterRenderer).
+        WaterFoamMask = 21,
     };
 
     // A G-buffer view (UE Buffer Visualization: BaseColor, WorldNormal, Metallic, Roughness, AO, ShadingModel, and
@@ -98,7 +102,7 @@ namespace Desert::Graphic
     [[nodiscard]] constexpr bool DrawsLitComposite( const DeferredDebugMode mode )
     {
         return mode == DeferredDebugMode::Off || mode == DeferredDebugMode::LocalExposure ||
-               mode == DeferredDebugMode::GI;
+               mode == DeferredDebugMode::GI || mode == DeferredDebugMode::WaterFoamMask;
     }
 
     // A DISPLAY-REFERRED BUFFER VIEW (UE VMI_VisualizeBuffer): the composite writes a stored value or a heat-map

@@ -481,9 +481,10 @@ namespace Desert::Graphic::System
         [[nodiscard]] bool EnsureInteraction();
         // @p tiles: the foam pass's wave block (WaterTiles; its WaterFoamOrigin / WaterFoamShape place the windows).
         // @p bodies: the foam pass's WaterFoamBodies (the foam's list, not indexed by the frame body index).
+        // @p shore: the frame's shore field (WaterFrameRefs::Shore), the shore distance of the shore's extra ice.
         [[nodiscard]] RDG::TextureRef AddInteractionPass( RDG::Builder& graph, RDG::BufferRef tiles,
-                                                          RDG::BufferRef bodies, const WaterFrameImports& imports,
-                                                          float timeSeconds );
+                                                          RDG::BufferRef bodies, RDG::TextureRef shore,
+                                                          const WaterFrameImports& imports, float timeSeconds );
         std::array<RDG::ExternalTexture, 2>      m_Interaction;
         uint32_t                                 m_InteractionWritten = 0;
         std::shared_ptr<GraphicsPipeline>        m_InteractionPipeline;

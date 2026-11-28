@@ -204,8 +204,9 @@ namespace Desert::Editor
             { "View mode: Lumen Scene (Lit)", Graphic::DeferredDebugMode::SurfaceCacheSceneLit },
             { "View mode: Reflections", Graphic::DeferredDebugMode::Reflections },
             { "View mode: Local Exposure", Graphic::DeferredDebugMode::LocalExposure },
+            { "View mode: Water Foam Mask", Graphic::DeferredDebugMode::WaterFoamMask },
         };
-        static_assert( std::size( kBufferViews ) == static_cast<size_t>( Graphic::DeferredDebugMode::DeformationField ),
+        static_assert( std::size( kBufferViews ) == static_cast<size_t>( Graphic::DeferredDebugMode::WaterFoamMask ),
                        "a DeferredDebugMode without a View mode command cannot be photographed over the channel" );
         for ( const auto& row : kBufferViews )
         {

@@ -418,7 +418,7 @@ void main()
                                              max( i.WorldPosition.y - i.CameraPosition.y, 0.0 ),
                                              distance( i.CameraPosition, i.WorldPosition ), L, sun, skyIrrW, fogIn );
         oColor = vec4( under * fogT + fogIn * exposure, 1.0 );
-        if ( w.DebugFoamMask > 0.5 )
+        if ( WaterFoamShape.z > 0.5 ) // the view's Water Foam Mask (DeferredDebugMode::WaterFoamMask)
             oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 );
         oVelocity             = DesertVelocity( v_Surface.Clip, v_Surface.PrevClip, v_Surface.ObjectMoved );
         oThinGeometryCoverage = kThinGeometryCoverageSurface;
@@ -438,8 +438,9 @@ void main()
     const vec3  plain = texture( SceneColorTexture, uv ).rgb;
 
     oColor = vec4( mix( plain, mix( water, foamLit * exposure * fog.a + fog.rgb, foam ), shore ), 1.0 );
-    if ( w.DebugFoamMask > 0.5 )
-        oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 ); // the physics mask alone: white = foam, black = water
+    // The view's Water Foam Mask (DeferredDebugMode::WaterFoamMask): the physics mask alone, white = foam, black = water.
+    if ( WaterFoamShape.z > 0.5 )
+        oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 );
     oVelocity             = DesertVelocity( v_Surface.Clip, v_Surface.PrevClip, v_Surface.ObjectMoved );
     oThinGeometryCoverage = kThinGeometryCoverageSurface;
 }
