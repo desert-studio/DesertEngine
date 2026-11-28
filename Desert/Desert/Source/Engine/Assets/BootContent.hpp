@@ -9,6 +9,11 @@ namespace Desert::Animation
     class AnimationLibrary;
 }
 
+namespace Desert::Audio
+{
+    class SoundClassRegistry;
+}
+
 namespace Desert::Core
 {
     class StartupProgress;
@@ -53,4 +58,8 @@ namespace Desert::Assets
     /// The current language's string tables requested through AsyncAssetLoader (AL1-7b); the loading screen
     /// waits on them through ContentGate. A project with no `Localization/` folder requests nothing.
     void RequestStringTables( const std::weak_ptr<AssetManager>& manager );
+
+    /// The project's sound class assets handed to the mix (SoundClassRegistry::Load), right after the content
+    /// registry is read and before any sound plays. Both hosts call it; the refusal names the file or GUID.
+    [[nodiscard]] Common::BoolResultStr LoadSoundClasses( Audio::SoundClassRegistry& registry, AssetManager& manager );
 } // namespace Desert::Assets

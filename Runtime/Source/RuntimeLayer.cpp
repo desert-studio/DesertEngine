@@ -35,6 +35,7 @@
 #include <Engine/Graphic/Image.hpp>
 #include <Engine/Assets/AssetManager.hpp>
 #include <Engine/Assets/BootContent.hpp>
+#include <Engine/Audio/SoundClassRegistry.hpp>
 #include <Engine/Assets/AsyncAssetLoader.hpp>
 #include <Engine/Assets/ContentWork.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
@@ -267,6 +268,16 @@ namespace Desert::Player
             return Common::MakeError( registry.GetError() );
         LOG_INFO( "[ContentRegistry] {} row(s), {} handle(s) bound before anything was loaded",
                   Assets::ContentRegistry::Get().Count(), registry.GetValue() );
+
+        // The class set before anything can play: a sound names its class asset, the mix must hold it.
+        auto* soundClasses = m_Application->GetSubsystem<::Desert::Audio::SoundClassRegistry>();
+        if ( soundClasses == nullptr )
+            return Common::MakeError( "the engine holds no SoundClassRegistry subsystem" );
+        if ( const auto classes =
+                  m_Boot.Run( "Loading sound classes", [this, soundClasses]
+                              { return Assets::LoadSoundClasses( *soundClasses, *m_AssetManager ); } );
+             !classes )
+            return classes;
 
         // The whole content boot (AL1-9): every other kind is created from its registry row when named.
         if ( const auto shaders =
