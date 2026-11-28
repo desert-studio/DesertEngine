@@ -10,6 +10,8 @@ Shader "WaterInteractionUpdate"
         // sources, loses its energy to the liquid's viscosity and holds nothing under ice.
         In(0) vec2 v_TexCoord;
         Out(0) vec4 o_Field;
+        // The history and the shore field are texture2Ds with no sampler, read with textureSize/texelFetch.
+        #extension GL_EXT_samplerless_texture_functions : require
 
         // The frame's windows: WaterWavesBlock's WaterFoamOrigin / WaterFoamShape, the foam's own (the buffer is the
         // block Mesh/Surface/WaterMeshTiles.glslh declares; that header is not included: it brings the wave textures,

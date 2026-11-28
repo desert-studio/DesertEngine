@@ -21,7 +21,9 @@
 #include <Water/WaterFoamField.glslh> // the windows (WaterFoamWindowWeight)
 
 #ifndef WATER_INTERACTION_FIELD_NO_BINDINGS
-layout( set = 1, binding = WATER_INTERACTION_TEXTURE_BINDING ) uniform sampler2D WaterInteractionTexture;
+// A texture2D with no sampler (the shader service refuses combined samplers), read with texelFetch.
+#extension GL_EXT_samplerless_texture_functions : require
+layout( set = 1, binding = WATER_INTERACTION_TEXTURE_BINDING ) uniform texture2D WaterInteractionTexture;
 layout( set = 1, binding = WATER_ICE_ROWS_BINDING, std430 ) readonly buffer WaterIceRowsBuffer
 {
     WaterIceRow WaterIceRows[];
