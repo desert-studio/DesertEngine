@@ -54,6 +54,14 @@ namespace Desert::ECS
         void Update( entt::registry& registry, Graphic::Render::RenderCommandBuffer& renderCommandBuffer,
                      const Common::Timestep& /*ts*/ ) override
         {
+            // The impacts since the last drain: taken first, whatever this frame draws (no zone, no wave record,
+            // no bakes included), so an old splash is never replayed.
+            std::vector<Water::WaterImpact> impacts;
+            if ( auto* const queue = registry.try_ctx<Water::WaterImpactQueue>() )
+            {
+                impacts.assign( queue->Pending().begin(), queue->Pending().end() );
+                queue->Clear();
+            }
             const auto zones = registry.view<WaterZoneComponent, TransformComponent>();
             if ( zones.begin() == zones.end() )
                 return;
@@ -69,13 +77,6 @@ namespace Desert::ECS
             if ( bakesLink == nullptr )
                 return;
             const WaterRiverBakes& bakes = **bakesLink;
-            // The impacts since the last drain: taken whatever this frame draws, so an old splash is never replayed.
-            std::vector<Water::WaterImpact> impacts;
-            if ( auto* const queue = registry.try_ctx<Water::WaterImpactQueue>() )
-            {
-                impacts.assign( queue->Pending().begin(), queue->Pending().end() );
-                queue->Clear();
-            }
             // A hidden body, a second ocean (WaterWaveSources), a river with no bake (WaterRiverBakes refused
             // the world) and a body whose liquid asset was refused (ECS::LiquidOfBody logged it) are no water.
             const auto view     = registry.view<WaterBodyComponent, TransformComponent>();
