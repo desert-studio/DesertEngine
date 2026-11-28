@@ -188,6 +188,41 @@ namespace Desert::Editor::Utils
                                              ImGui::GetColorU32( ImGuiCol_Border ) );
     }
 
+    namespace
+    {
+        // Gap between two adjacent row slots; the Pin slot sits flush with the cell's right edge.
+        constexpr float kRowSlotGap = 2.0f;
+
+        // Absolute x of a slot's left edge in the open label cell. The cell's right edge is WorkRect.Max of
+        // the open legacy column or table cell (GetContentRegionMax reads exactly that while either is open),
+        // taken absolute so scroll and indent cancel out.
+        float RowSlotLeft( ImGuiUtilities::PropertyRowSlot slot )
+        {
+            const float button    = ImGui::GetFrameHeight();
+            const float index     = static_cast<float>( static_cast<int>( slot ) );
+            const float cellRight = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x;
+            return cellRight - ( index + 1.0f ) * button - index * kRowSlotGap;
+        }
+    } // namespace
+
+    void ImGuiUtilities::PropertyRowSlotCursor( PropertyRowSlot slot )
+    {
+        ImGui::SameLine();
+        ImGui::SetCursorScreenPos( ImVec2( RowSlotLeft( slot ), ImGui::GetCursorScreenPos().y ) );
+    }
+
+    void ImGuiUtilities::PushPropertyLabelClip()
+    {
+        // The leftmost reserved slot is Reset: both slots are reserved on every row, drawn or not.
+        const float right = RowSlotLeft( PropertyRowSlot::Reset ) - kRowSlotGap;
+        ImGui::PushClipRect( ImVec2( -FLT_MAX, -FLT_MAX ), ImVec2( right, FLT_MAX ), /*intersect*/ true );
+    }
+
+    void ImGuiUtilities::PopPropertyLabelClip()
+    {
+        ImGui::PopClipRect();
+    }
+
     void ImGuiUtilities::BeginPropertyRow( const char* label, const char* tooltip, float height )
     {
         PropertyRowBackground( height );
