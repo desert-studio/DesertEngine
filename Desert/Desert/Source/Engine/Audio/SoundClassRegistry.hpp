@@ -35,16 +35,6 @@ namespace Desert::Audio
         // Load again when any class asset of the last set reloaded (its Revision moved); otherwise nothing.
         [[nodiscard]] Common::BoolResultStr Refresh( Assets::AssetManager& manager );
 
-        // The table's classes as of the last accepted Load; null GUIDs before it.
-        [[nodiscard]] const SoundClassId& DefaultClass() const
-        {
-            return m_DefaultClass;
-        }
-        [[nodiscard]] const SoundClassId& MediaClass() const
-        {
-            return m_MediaClass;
-        }
-
     private:
         struct LoadedClass
         {
@@ -52,8 +42,6 @@ namespace Desert::Audio
             uint64_t                         Revision = 0;
         };
 
-        std::vector<LoadedClass> m_Loaded;
-        SoundClassId             m_DefaultClass;
-        SoundClassId             m_MediaClass;
+        std::vector<LoadedClass> m_Loaded; // every class asset the last Load read, refused or not
     };
 } // namespace Desert::Audio

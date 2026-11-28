@@ -41,6 +41,9 @@ namespace Desert::Audio
         };
         std::vector<Row>      rows;
         const std::type_index classType( typeid( SoundClassDef ) );
+        // Every class asset read is remembered at its revision before anything can refuse: Refresh then reruns
+        // a refused Load only after the next edit of a class asset, never on every tick.
+        m_Loaded.clear();
         for ( const std::filesystem::path& path :
               Assets::ContentRegistry::FilesOfKind( Common::Content::ContentKind::DataAsset ) )
         {
@@ -53,6 +56,7 @@ namespace Desert::Audio
             }
             if ( asset->PayloadType() == nullptr || asset->PayloadType()->Type != classType )
                 continue;
+            m_Loaded.push_back( LoadedClass{ asset, asset->Revision() } );
             auto def = asset->Get<SoundClassDef>();
             if ( !def.IsSuccess() )
                 return Common::MakeFormattedError<bool>( "sound class '{}': {}", path.string(), def.GetError() );
@@ -85,28 +89,28 @@ namespace Desert::Audio
             descs.push_back( desc );
         }
 
+        // The table's two classes are checked against the new set before the mix takes it: a refusal leaves the
+        // mix as it was.
+        const std::pair<const SoundClassId*, const char*> roles[] = { { &defaultClass.GetValue(), "DefaultClass" },
+                                                                      { &mediaClass.GetValue(), "MediaClass" } };
+        for ( const auto& role : roles )
+        {
+            const SoundClassId& id = *role.first;
+            if ( std::none_of( descs.begin(), descs.end(),
+                               [&id]( const SoundClassDesc& desc ) { return desc.Id == id; } ) )
+                return Common::MakeFormattedError<bool>(
+                     "{} field {} names sound class {}, which is no sound class asset of the project",
+                     kAudioSettingsFileName, role.second, Common::Content::AssetGuidToText( id ) );
+        }
+
         if ( auto set = AudioMix::Get().SetClasses( descs ); !set )
             return Common::MakeError<bool>( set.GetError() );
 
-        const AudioMix&                                   mix     = AudioMix::Get();
-        const std::pair<const SoundClassId*, const char*> roles[] = { { &defaultClass.GetValue(), "DefaultClass" },
-                                                                      { &mediaClass.GetValue(), "MediaClass" } };
-        for ( const auto& [id, field] : roles )
-            if ( !mix.Has( *id ) )
-                return Common::MakeFormattedError<bool>(
-                     "{} field {} names sound class {}, which is no sound class asset of the project",
-                     kAudioSettingsFileName, field, Common::Content::AssetGuidToText( *id ) );
+        const AudioMix& mix = AudioMix::Get();
 
         for ( const SoundClassId& unmatched : mix.UnmatchedUserVolumes() )
             LOG_WARN( "[Audio] the player's volume for sound class {} is not in the mix",
                       Common::Content::AssetGuidToText( unmatched ) );
-
-        m_Loaded.clear();
-        m_Loaded.reserve( rows.size() );
-        for ( const Row& row : rows )
-            m_Loaded.push_back( LoadedClass{ row.Asset, row.Asset->Revision() } );
-        m_DefaultClass = defaultClass.GetValue();
-        m_MediaClass   = mediaClass.GetValue();
 
         LOG_INFO( "[Audio] sound class set rebuilt: {} classes", descs.size() );
         return Common::MakeSuccess( true );
@@ -118,6 +122,10 @@ namespace Desert::Audio
                                         { return loaded.Asset->Revision() != loaded.Revision; } );
         if ( !moved )
             return Common::MakeSuccess( true );
+        // The edit is taken as seen whatever Load answers (an unreadable AudioSettings.json refuses before any
+        // class asset is read): the next attempt waits for the next edit.
+        for ( LoadedClass& loaded : m_Loaded )
+            loaded.Revision = loaded.Asset->Revision();
         return Load( manager );
     }
 } // namespace Desert::Audio
