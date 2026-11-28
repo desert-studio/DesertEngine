@@ -137,13 +137,13 @@ namespace Desert::Editor
         std::unique_ptr<Animation::AnimationLibrary> m_AnimationLibrary;
         std::unique_ptr<ImportManager>               m_ImportManager;
         // THE PROJECT'S SOUND CLASS SET, owned here and handed by reference: the startup's "sound.classes" stage
-        // loads it. Constructed with the layer, before any
+        // loads it, AssetCompiling refreshes it beside the hot reload. Constructed with the layer, before any
         // content is read, so the SoundClassDef payload type is registered ahead of the first class asset's parse;
         // declared after the asset manager, so its class assets are released first.
         ::Desert::Audio::SoundClassRegistry m_SoundClasses;
         // The mesh cook after the reveal and the .demat/.shader live reload (UE: FAssetCompilingManager). See
         // Editor/LevelEditor/AssetCompiling.hpp.
-        AssetCompiling m_AssetCompiling{ m_AssetManager, m_AnimationLibrary, m_ImportManager };
+        AssetCompiling m_AssetCompiling{ m_AssetManager, m_AnimationLibrary, m_ImportManager, m_SoundClasses };
         // THE EDITOR'S THUMBNAIL POOL (UE: FAssetThumbnailPool belongs to the editor; the Content Browser only
         // draws from it — AssetThumbnail.cpp). Built in OnAttach before the panels and released in OnDetach
         // right after m_Panels.Clear(); declared BEFORE m_Panels, so even ~EditorLayer destroys the panel that
