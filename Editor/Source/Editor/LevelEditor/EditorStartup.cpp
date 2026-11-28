@@ -30,6 +30,7 @@
 #include <Common/Utilities/ContentScanLedger.hpp>
 #include <Engine/Animation/AnimationLibrary.hpp>
 #include <Engine/Assets/BootContent.hpp>
+#include <Engine/Audio/SoundClassRegistry.hpp>
 #include <Engine/Assets/ContentGatherWatch.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/ContentWork.hpp>
@@ -194,6 +195,7 @@ namespace Desert::Editor
              { "textures.import", "Importing textures", 1.1, ::Desert::Core::PhaseCountKind::Planned },
              { "clips.index", "Indexing animation clips", 0.01, ::Desert::Core::PhaseCountKind::Timed },
              { "strings.request", "Requesting string tables", 0.7, ::Desert::Core::PhaseCountKind::Timed },
+             { "sound.classes", "Loading sound classes", 0.01, ::Desert::Core::PhaseCountKind::Timed },
              { "content.refresh", "Refreshing the content registry", 69.5, ::Desert::Core::PhaseCountKind::Planned },
              { "scene.read", "Reading the scene's content", 43.7, ::Desert::Core::PhaseCountKind::Discovered },
              { "scene.init", "Initialising the scene", 18.8, ::Desert::Core::PhaseCountKind::Timed },
@@ -221,12 +223,13 @@ namespace Desert::Editor
                                   std::unique_ptr<ImportManager>&               importManager,
                                   std::unique_ptr<Animation::AnimationLibrary>& animationLibrary,
                                   SceneWorkspace& workspace, SceneFiles& sceneFiles,
-                                  AssetCompiling& assetCompiling, const bool& realFrameDrawn,
+                                  AssetCompiling& assetCompiling, ::Desert::Audio::SoundClassRegistry& soundClasses,
+                                  const bool& realFrameDrawn,
                                   std::unique_ptr<Splash::SplashScreen>            splash,
                                   std::shared_ptr<::Desert::Core::StartupProgress> startup )
          : m_Application( application ), m_AssetManager( assetManager ), m_ImportManager( importManager ),
            m_AnimationLibrary( animationLibrary ), m_Workspace( workspace ), m_SceneFiles( sceneFiles ),
-           m_AssetCompiling( assetCompiling ), m_RealFrameDrawn( realFrameDrawn ),
+           m_AssetCompiling( assetCompiling ), m_SoundClasses( soundClasses ), m_RealFrameDrawn( realFrameDrawn ),
            m_Startup( std::move( startup ) ), m_SceneWatch( *m_Startup ), m_Splash( std::move( splash ) )
     {
         // THE AMBIENT SOURCE: a pipeline compiled inside any phase (a renderer's Register, an Initialize) is
@@ -303,6 +306,15 @@ namespace Desert::Editor
         // content's lines arrive.
         m_StartupStages.push_back( { "strings.request", [this]( ::Desert::Core::WorkSink* )
                                      { Assets::RequestStringTables( m_AssetManager ); } } );
+        // The class set before a sound can play (a sound names its class asset). The editor stays up on a
+        // refusal so the class assets or Config/AudioSettings.json can be fixed; the reason names the file.
+        m_StartupStages.push_back( { "sound.classes", [this]( ::Desert::Core::WorkSink* )
+                                     {
+                                         if ( const auto loaded =
+                                                   Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager );
+                                              !loaded )
+                                             LOG_ERROR( "[Audio] {}", loaded.GetError() );
+                                     } } );
     }
 
     void EditorStartup::BeginPhase( const std::string_view key, ::Desert::Core::LiveSource source )
