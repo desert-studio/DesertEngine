@@ -653,9 +653,8 @@ namespace Desert::Editor
              [&documents, &assetManager]( const std::string& path )
              { return RequestDataAssetDocument( assetManager.get(), path, documents.SubjectEditors() ); } );
         documents.SubjectEditors().RegisterPathOpener(
-             { std::string( Assets::kSoundExtension ) },
-             [&documents]( const std::string& path )
-             { return RequestSoundDocument( path, documents.SubjectEditors() ); } );
+             { std::string( Assets::kSoundExtension ) }, [&documents, &assetManager]( const std::string& path )
+             { return RequestSoundDocument( assetManager.get(), path, documents.SubjectEditors() ); } );
         documents.SubjectEditors().RegisterPathOpener(
              { std::string( Assets::Serialization::kVFXDataChannelExtension ) },
              [&documents, &assetManager]( const std::string& path )
