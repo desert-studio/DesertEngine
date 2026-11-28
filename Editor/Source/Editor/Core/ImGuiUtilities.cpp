@@ -225,15 +225,29 @@ namespace Desert::Editor::Utils
 
     void ImGuiUtilities::BeginPropertyRow( const char* label, const char* tooltip, float height )
     {
-        PropertyRowBackground( height );
+        BeginPropertyRowLabel( label, tooltip, height );
+        BeginPropertyRowValue();
+    }
+
+    void ImGuiUtilities::BeginPropertyRowLabel( const char* label, const char* tooltip, float height,
+                                                bool modified )
+    {
+        PropertyRowBackground( height, modified );
 
         ImGui::Columns( 2 );
         ImGui::SetColumnWidth( 0, PropertyLabelWidth() );
         ImGui::AlignTextToFramePadding();
+        // Clipped short of the reserved slots on every row, buttons or not, so a hand-written label breaks
+        // at the same x as a reflected one.
+        PushPropertyLabelClip();
         ImGui::TextUnformatted( label );
+        PopPropertyLabelClip();
         if ( tooltip )
             Tooltip( tooltip );
+    }
 
+    void ImGuiUtilities::BeginPropertyRowValue()
+    {
         ImGui::NextColumn();
         ImGui::PushItemWidth( -1.0f );
     }

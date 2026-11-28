@@ -84,6 +84,16 @@ namespace Desert::Editor
         // and then postEdit(before, after), as the Details draw does — the control channel's `set` comes here so
         // a written field re-states its dependants. Empty = none; DataPtr is then the whole route.
         std::function<void( ECS::Entity&, const std::function<void( void* )>& )> EditData;
+
+        // HAND-WRITTEN widgets whose rows can be pinned (UE: every Details row has its star, Transform's
+        // included): one per row, keyed like a reflected field (PropertyEditorBuilder::FieldKey), drawn by the
+        // same function the widget draws that row with — so the pinned copy is the row, not a second editor.
+        struct PinnableRow
+        {
+            std::string                         Key;
+            std::function<void( ECS::Entity& )> Draw;
+        };
+        std::vector<PinnableRow> PinnableRows;
     };
 
     // The registered name of the cloud layer's component editor. Stated ONCE because it now has two
