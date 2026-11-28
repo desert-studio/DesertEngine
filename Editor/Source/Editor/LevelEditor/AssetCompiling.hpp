@@ -15,6 +15,11 @@
 #include <memory>
 #include <vector>
 
+namespace Desert::Audio
+{
+    class SoundClassRegistry;
+}
+
 namespace Desert::Assets
 {
     class AssetManager;
@@ -44,14 +49,16 @@ namespace Desert::Editor
     public:
         AssetCompiling( std::shared_ptr<Assets::AssetManager>&        assetManager,
                         std::unique_ptr<Animation::AnimationLibrary>& animationLibrary,
-                        std::unique_ptr<ImportManager>&               importManager )
+                        std::unique_ptr<ImportManager>&               importManager,
+                        ::Desert::Audio::SoundClassRegistry&          soundClasses )
              : m_AssetManager( assetManager ), m_AnimationLibrary( animationLibrary ),
-               m_ImportManager( importManager )
+               m_ImportManager( importManager ), m_SoundClasses( soundClasses )
         {
         }
 
         // Picks up edited .demat/.shader files; runs BEFORE scene rendering so a shader-triggered pipeline
-        // invalidation never touches an in-recording frame.
+        // invalidation never touches an in-recording frame. Then the sound class set follows a reloaded class
+        // asset (SoundClassRegistry::Refresh).
         void TickHotReload( const Common::Timestep& ts, Desert::Core::Scene* activeScene );
 
         // "Release unused assets", "Rebuild Content Registry".
@@ -69,6 +76,7 @@ namespace Desert::Editor
         std::shared_ptr<Assets::AssetManager>&        m_AssetManager;
         std::unique_ptr<Animation::AnimationLibrary>& m_AnimationLibrary;
         std::unique_ptr<ImportManager>&               m_ImportManager;
+        ::Desert::Audio::SoundClassRegistry&          m_SoundClasses; // the layer's
 
         Runtime::AssetHotReload m_AssetHotReload; // .demat/.shader live reload
     };

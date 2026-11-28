@@ -50,6 +50,7 @@
 #include "MovieRender.hpp"
 #include "RuntimeLayer.hpp"
 #include "RuntimeShot.hpp"
+#include <Engine/Audio/SoundClassRegistry.hpp>
 
 #include <cstdlib>
 #include <cstring>
@@ -83,9 +84,9 @@ namespace Desert::Player
             // A movie is rendered on fixed time: frame N is at N / fps of world time on every run.
             if ( s_Movie.has_value() )
                 SetFixedDeltaTime( s_Movie->FrameStep() );
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, this );
+            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, m_SoundClasses, this );
 #else
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, this );
+            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, m_SoundClasses, this );
 #endif
             // A FIRST LAUNCH (UE RunHardwareBenchmark + ApplyHardwareBenchmarkResults): no player file, so the
             // levels loaded are the project's defaults (Epic). The layer's constructor started the machine's
@@ -138,6 +139,12 @@ namespace Desert::Player
         void OnDestroy() override
         {
         }
+
+    private:
+        // THE PROJECT'S SOUND CLASS SET, owned by the process's application and handed to the layer by
+        // reference. Constructed with the application, before any content is read, so the SoundClassDef payload
+        // type is registered ahead of the first class asset's parse.
+        ::Desert::Audio::SoundClassRegistry m_SoundClasses;
     };
 } // namespace Desert::Player
 

@@ -4,6 +4,7 @@
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/Shader/ShaderAsset.hpp>
 #include <Engine/Assets/StringTableSource.hpp>
+#include <Engine/Audio/SoundClassRegistry.hpp>
 #include <Engine/Core/ShaderCompiler/DShader/DShaderParser.hpp>
 #include <Engine/Core/ShaderCompiler/ShaderMapBuild.hpp>
 #include <Engine/Core/ShaderCompiler/ShaderSpirvCache.hpp>
@@ -236,5 +237,10 @@ namespace Desert::Assets
     {
         if ( const auto begun = BeginStringTables( manager ); !begun )
             LOG_ERROR( "[Localization] {}", begun.GetError() );
+    }
+
+    Common::BoolResultStr LoadSoundClasses( Audio::SoundClassRegistry& registry, AssetManager& manager )
+    {
+        return registry.Load( manager );
     }
 } // namespace Desert::Assets

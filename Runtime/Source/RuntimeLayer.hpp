@@ -40,6 +40,10 @@ namespace Desert::Graphic
     class GraphicsPipeline;
     class MaterialExecutor;
 } // namespace Desert::Graphic
+namespace Desert::Audio
+{
+    class SoundClassRegistry;
+} // namespace Desert::Audio
 namespace Desert::Media
 {
     class MediaAudioOutput;
@@ -70,11 +74,14 @@ namespace Desert::Player
         // @p play: how the FIRST level begins Play (`--player-start`); a level switch begins with the default
         // start, since a tag names a start in the level it was given for.
         // @p movie: the --render-movie request; a development build's only (MovieRender.hpp).
+        // @p soundClasses: the project's sound class set, owned by the application; the boot loads it.
 #if DESERT_DEV_INSTRUMENTS
         RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                      std::optional<MovieRenderRequest> movie, Engine::Application* application );
+                      std::optional<MovieRenderRequest> movie, ::Desert::Audio::SoundClassRegistry& soundClasses,
+                      Engine::Application* application );
 #else
-        RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play, Engine::Application* application );
+        RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
+                      ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application );
 #endif
         ~RuntimeLayer();
 
@@ -104,6 +111,7 @@ namespace Desert::Player
         std::string          m_ScenePathOverride;
         Core::PlayRequest    m_PlayRequest;
         Engine::Application* m_Application = nullptr;
+        ::Desert::Audio::SoundClassRegistry& m_SoundClasses; // the application's (RuntimeApp)
 
         std::shared_ptr<Assets::AssetManager> m_AssetManager;
         // The boot's own record: one named, timed stage per boot function, plus the systems and the scene load.

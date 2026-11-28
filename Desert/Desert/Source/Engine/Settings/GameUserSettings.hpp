@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 
 namespace Desert
@@ -47,13 +48,12 @@ namespace Desert::Settings
         bool operator==( const ScalabilityLevels& ) const = default;
     };
 
-    // 0 = silent, 1 = as authored. Audio::AudioMix is where they land.
+    // 0 = silent, 1 = as authored. Audio::AudioMix is where they land. Classes is keyed by the sound class asset's
+    // GUID text (Common::Content::AssetGuidToText): the class set is the project's content, not a list here.
     struct AudioVolumes
     {
-        float Master  = 1.0f;
-        float Music   = 1.0f;
-        float Effects = 1.0f;
-        float Voice   = 1.0f;
+        float                        Master = 1.0f;
+        std::map<std::string, float> Classes;
 
         bool operator==( const AudioVolumes& ) const = default;
     };
@@ -69,10 +69,11 @@ namespace Desert::Settings
     // THE FORMAT'S VERSION (UE: UE_GAMEUSERSETTINGS_VERSION / UGameUserSettings::Version). A missing field reads as
     // its default, so a version is what tells a file written before a field existed from one that chose it:
     //   0 — no "Version" key: the six groups ViewDistance, Shadows, PostProcess, Textures, Effects, Foliage;
-    //   1 — "Version": 1 and every engine quality group (ScalabilityLevels).
+    //   1 — "Version": 1 and every engine quality group (ScalabilityLevels);
+    //   2 — Audio.Classes keyed by class asset GUID text (was Audio.Music / Effects / Voice).
     // A file older than this build's is read, then UpgradeGameUserSettings brings it here and the game saves it; a
     // newer one (a later build's) is refused, never guessed at.
-    inline constexpr uint32_t kGameUserSettingsVersion = 1;
+    inline constexpr uint32_t kGameUserSettingsVersion = 2;
 
     struct GameUserSettings
     {

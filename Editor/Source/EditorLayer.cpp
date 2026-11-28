@@ -222,7 +222,7 @@ namespace Desert::Editor
                               std::shared_ptr<::Desert::Core::StartupProgress> startup )
          : Common::Layer( layerName ), m_Application( application ),
            m_Startup( application, m_AssetManager, m_ImportManager, m_AnimationLibrary, m_Workspace, m_SceneFiles,
-                      m_AssetCompiling, m_RealFrameDrawn, std::move( splash ), std::move( startup ) )
+                      m_AssetCompiling, m_SoundClasses, m_RealFrameDrawn, std::move( splash ), std::move( startup ) )
 
     {
         m_AssetManager = std::make_shared<Assets::AssetManager>();
