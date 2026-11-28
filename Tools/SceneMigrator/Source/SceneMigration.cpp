@@ -38,6 +38,8 @@
 #include <Engine/Animation/Timeline/Hosts.hpp>
 #include <Engine/Animation/Timeline/Sequence.hpp>
 #include <Engine/Assets/SoundAsset.hpp>
+#include <Engine/Assets/TextAssetHeaderStamp.hpp>
+#include <Engine/Audio/ProjectAudioSettings.hpp>
 #include <functional>
 #include "UILift.hpp"
 #include "ClipInterpShift.hpp"
@@ -812,6 +814,116 @@ namespace Desert::Migration
         return report;
     }
 
+    Common::ResultStr<std::optional<SoundUpgrade>> UpgradeSoundText( const std::filesystem::path& desoundPath,
+                                                                     std::string_view             text )
+    {
+        using Result    = std::optional<SoundUpgrade>;
+        using V1ClassMap = std::map<std::string, Common::Content::AssetGuid, std::less<>>;
+        const auto raisedFrom = []( Common::ResultStr<std::optional<std::string>> raised, uint32_t from,
+                                     const std::string& settingsRefusal ) -> Common::ResultStr<Result>
+        {
+            if ( !raised )
+                return settingsRefusal.empty()
+                            ? Common::MakeError<Result>( raised.GetError() )
+                            : Common::MakeFormattedError<Result>( "{} ({})", raised.GetError(), settingsRefusal );
+            if ( !raised.GetValue() )
+                return Common::MakeSuccess( Result{} );
+            SoundUpgrade upgrade;
+            upgrade.From = from;
+            // v0 -> v1 stated Class and Loading; v1 -> v2 made Class a class asset GUID and its one Dependency.
+            upgrade.Fields     = from == 0 ? std::string_view( "Class, Loading, Dependencies" )
+                                           : std::string_view( "Class, Dependencies" );
+            upgrade.FieldCount = from == 0 ? 3 : 2;
+            upgrade.Text       = std::move( *raised.ExtractValue() );
+            return Common::MakeSuccess( Result{ std::move( upgrade ) } );
+        };
+
+        // The version the file states (v0 states none). A header that cannot be read, a current or a newer file
+        // is Upgrade's to answer, without the project's settings.
+        std::istringstream headerIn{ std::string( text ) };
+        const auto         headerText = Common::Content::ReadTextHeaderObject( headerIn );
+        const auto         header     = headerText ? Common::Content::ParseTextHeaderObject( headerText.GetValue() )
+                                                   : Common::MakeError<Common::Content::TextAssetHeaderSerialized>(
+                                                          headerText.GetError() );
+        if ( !header )
+            return raisedFrom( Assets::SoundAsset::Upgrade( text, {} ), 0, {} );
+        const uint32_t from =
+             Common::Content::TextHeaderVersion( header.GetValue(), Assets::kSoundSchemaTag ).value_or( 0 );
+        if ( from >= Assets::kSoundSchemaVersion )
+            return raisedFrom( Assets::SoundAsset::Upgrade( text, {} ), from, {} );
+
+        // The project that owns the file states what its v1 Class names became: Config/AudioSettings.json of
+        // the nearest folder above it. The search stops at the project - a folder with a `.deproj` or a
+        // `Config/` (a test data tree is its own root) - so another project's settings never answer.
+        V1ClassMap                   legacy;
+        std::string                 settingsRefusal;
+        std::error_code             ec;
+        const std::filesystem::path absolute = std::filesystem::absolute( desoundPath, ec ).lexically_normal();
+        std::filesystem::path       settingsFile;
+        std::filesystem::path       project;
+        for ( auto dir = absolute.parent_path(); !ec && !dir.empty(); dir = dir.parent_path() )
+        {
+            const auto candidate = dir / "Config" / "AudioSettings.json";
+            if ( std::filesystem::is_regular_file( candidate, ec ) )
+            {
+                settingsFile = candidate;
+                break;
+            }
+            bool isProject = !ec && std::filesystem::is_directory( dir / "Config", ec );
+            for ( const auto& entry : std::filesystem::directory_iterator( dir, ec ) )
+                isProject = isProject || entry.path().extension() == ".deproj";
+            if ( isProject && !ec )
+            {
+                project = dir;
+                break;
+            }
+            if ( dir == dir.parent_path() )
+                break;
+        }
+        if ( ec )
+            settingsRefusal = std::format( "'{}' cannot be searched for Config/AudioSettings.json: {}",
+                                           desoundPath.string(), ec.message() );
+        else if ( settingsFile.empty() )
+            settingsRefusal = project.empty()
+                                   ? std::format( "no folder above '{}' holds Config/AudioSettings.json",
+                                                  desoundPath.string() )
+                                   : std::format( "its project '{}' holds no Config/AudioSettings.json",
+                                                  project.string() );
+        else if ( const auto settings = Audio::ProjectAudioSettings::Read( settingsFile ); !settings )
+            settingsRefusal = std::format( "'{}': {}", settingsFile.string(), settings.GetError() );
+        else
+        {
+            for ( const auto& [name, guidText] : settings.GetValue().V1ClassNames )
+            {
+                const auto guid = Common::Content::AssetGuidFromText( guidText );
+                if ( !guid || guid.GetValue().IsNull() )
+                {
+                    settingsRefusal = std::format( "'{}': V1ClassNames '{}' = '{}' is not a sound class GUID",
+                                                   settingsFile.string(), name, guidText );
+                    legacy.clear();
+                    break;
+                }
+                legacy.emplace( name, guid.GetValue() );
+            }
+        }
+
+        Assets::SoundAsset::V1Classes classes;
+        // What SNDW v0 -> v1 stated for a file with no Class: every v0 voice played in Effects. A fact of the
+        // format's history, resolved to an asset through the project's V1ClassNames like any v1 name.
+        classes.V0Name = "Effects";
+        if ( settingsRefusal.empty() )
+        {
+            classes.User    = &legacy;
+            classes.ForName = []( std::string_view v1Name, const void* user ) -> Audio::SoundClassId
+            {
+                const auto& names = *static_cast<const V1ClassMap*>( user );
+                const auto  found = names.find( v1Name );
+                return found == names.end() ? Audio::SoundClassId{} : found->second;
+            };
+        }
+        return raisedFrom( Assets::SoundAsset::Upgrade( text, classes ), from, settingsRefusal );
+    }
+
     Common::ResultStr<std::pair<Common::Content::AssetGuid, std::filesystem::path>>
     SoundForAudioFile( const std::filesystem::path& audioFile )
     {
@@ -826,12 +938,12 @@ namespace Desert::Migration
             std::ifstream      in( entry.path(), std::ios::binary );
             std::ostringstream text;
             text << in.rdbuf();
-            // Any generation names its file: a SNDW v0 `.desound` is read through its upgrade (the sound pass
+            // Any generation names its file: an older `.desound` is read through its upgrade (the sound pass
             // raises the file itself).
-            const auto raised = Assets::SoundAsset::Upgrade( text.str() );
+            const auto raised = UpgradeSoundText( entry.path(), text.str() );
             if ( !raised )
                 return Common::MakeFormattedError<Found>( "'{}': {}", entry.path().string(), raised.GetError() );
-            const auto parsed = Assets::SoundAsset::Parse( raised.GetValue() ? *raised.GetValue() : text.str() );
+            const auto parsed = Assets::SoundAsset::Parse( raised.GetValue() ? raised.GetValue()->Text : text.str() );
             if ( !parsed )
                 return Common::MakeFormattedError<Found>( "'{}': {}", entry.path().string(), parsed.GetError() );
             if ( ( dir / parsed.GetValue().Source ).lexically_normal() == audioFile.lexically_normal() )
