@@ -2,6 +2,7 @@
 
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/DataAssetTypeRegistry.hpp>
+#include <Engine/Assets/RegistryDiscovery.hpp>
 #include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 #include <Engine/Audio/SoundClassDef.hpp>
 
@@ -52,6 +53,16 @@ namespace Desert::Audio
             {
                 // The parse logged its reason; the file states no class the mix could take.
                 LOG_WARN( "[Audio] data asset '{}' did not load; it is not read as a sound class", path.string() );
+                continue;
+            }
+            // A data asset is scene-scoped for the eviction sweep (a weapon's WeaponDef is named by a
+            // component); a class asset is named by none, so the sweep after a scene opens releases its
+            // payload. The record stays: it is read again here, or its type would read as "no class" and the
+            // classes parented to it would refuse.
+            if ( auto read = Assets::LoadThroughLoader( manager, asset ); !read )
+            {
+                // As a failed first read above: the file states no class the mix could take.
+                LOG_WARN( "[Audio] data asset {}; it is not read as a sound class", read.GetError() );
                 continue;
             }
             if ( asset->PayloadType() == nullptr || asset->PayloadType()->Type != classType )
