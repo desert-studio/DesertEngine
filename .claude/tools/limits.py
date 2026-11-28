@@ -81,6 +81,11 @@ WORKTREE_ROOT = os.environ.get("DESERT_WORKTREE_ROOT", "S:/wt" if os.name == "nt
 STUDIO_HOME = os.environ.get("DESERT_STUDIO_HOME", os.path.expanduser("~/.claude/studio")).replace("\\", "/")
 FLOOR_FILE = os.path.expanduser("~/.claude/min_agents")
 BUILD_LEDGER = os.environ.get("BUILD_GATE_LEDGER", "C:/aftmp/build_ledger.jsonl")
+# BUILDPOOL-WIN 11-28: the ONE build pool home of the machine (Tools/BuildPool/README.md «The home»): one daemon, one
+# memory budget, one ccache for every tree. build_land.sh exports it as BUILDPOOL_HOME; the CMake module and pool.sh
+# read only that variable, so no machine path is written anywhere else in the repository.
+BUILD_POOL_HOME = os.environ.get("BUILDPOOL_HOME", "S:/BuildPool" if os.name == "nt"
+                                 else os.path.expanduser("~/BuildPool")).replace("\\", "/")
 SCRATCH = os.environ.get("DESERT_SCRATCH", "S:/DesertEngine-scratch")
 TRUNK = "origin/dev"
 
