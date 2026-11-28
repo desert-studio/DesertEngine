@@ -10,7 +10,7 @@
             "UNIT": 1,
             "WPAR": 14
         },
-        "Dependencies": ["5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91", "df51ca6ed9cb71779a9b5634db0863bc"]
+        "Dependencies": ["431bf91b5caf4ac2898aaa39437a357e", "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91", "d7fd66634cae4d88a1528bcf9d9b4d67", "df51ca6ed9cb71779a9b5634db0863bc"]
     },
     "SceneName": "Water_Density",
     "Entities": [
@@ -157,11 +157,20 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 1000.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "431bf91b5caf4ac2898aaa39437a357e",
+                    "Path": "assets:Liquids/Water.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {
@@ -187,11 +196,20 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 900.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "d7fd66634cae4d88a1528bcf9d9b4d67",
+                    "Path": "assets:Liquids/Oil.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {
