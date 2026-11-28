@@ -71,6 +71,10 @@ namespace
         DESERT_SHADER_PARAMETER( Sampler, LinearRepeatSampler );
         // Water/WaterFoamField.glslh (the water's own cell): this frame's foam.
         DESERT_SHADER_PARAMETER( Texture, WaterFoamTexture );
+        // Water/WaterInteractionField.glslh (both cells, the vertex stage too): this frame's interaction field
+        // (WATER_INTERACTION_TEXTURE_BINDING) and the drawn bodies' ice rows (WATER_ICE_ROWS_BINDING).
+        DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer ); // its array: WaterIceRows[]
     };
     static_assert( WaterShaderParameters::FrontLayerReflectionTexture.Name ==
                    ::Desert::Graphic::kPassFrontLayerReflectionTextureName );
@@ -546,6 +550,9 @@ namespace Desert::Graphic::System
         m_FoamFrame.reset();
         m_FrameBodies.clear();
         m_FrameBodyWaveLanes.clear();
+        m_FrameIceRows.clear();
+        m_FrameBodyIds.clear();
+        m_FrameImpacts.clear();
         m_FrameBodyLooks.clear();
         m_FrameBodyCaustics.clear();
         m_Underwater = UnderwaterFrame{};
@@ -644,12 +651,22 @@ namespace Desert::Graphic::System
                      river && flow != nullptr ? flow->Mouth : std::optional<Water::RiverMouth>{};
                 bodyLanes[z][b] = WaterBodyLane{
                      .Body   = glm::vec4( static_cast<float>( slot - frame->Materials.begin() ), river ? 1.0f : 0.0f,
-                                          waveLane, static_cast<float>( b ) ),
+                                          waveLane, static_cast<float>( m_FrameBodies.size() ) ),
                      .Medium = mouth ? glm::vec4( mouth->Radius, flowPeriod, mouth->Point.x, mouth->Point.y )
                                      : glm::vec4( 0.0f, flowPeriod, 0.0f, 0.0f ) };
                 // Every body that draws this frame (WATER-CAUSTICS: its footprint, still level and wave set).
                 m_FrameBodies.push_back( bodies.Footprints[b] );
                 m_FrameBodyWaveLanes.push_back( waveLane );
+                // Its ice and liquid (WATER-NEXTGEN): the row WaterIceRowOf( int( tile.Body.w + 0.5 ) ) reads.
+                m_FrameBodyIds.push_back( bodies.Ids[b] );
+                const Water::WaterIceData& ice    = bodies.Ice[b];
+                const Water::WaterLiquid&  liquid = bodies.Liquids[b];
+                m_FrameIceRows.push_back( WaterIceRow{
+                     .CoverageThicknessFloeBias =
+                          glm::vec4( ice.Coverage, ice.ThicknessCm, ice.FloeSizeCm, ice.ShoreBiasCm ),
+                     .SeedDraftViscousPad = glm::vec4( static_cast<float>( ice.Seed ),
+                                                       liquid.IceDensityKgM3 / liquid.DensityKgM3,
+                                                       Water::ViscousDecayPerSecond( liquid, 1.0f ), 0.0f ) } );
                 const auto riverAt = std::find( rivers.begin(), rivers.end(), flow );
                 m_FrameBodyLooks.push_back( FrameBodyLook{
                      .Material = body,
@@ -659,6 +676,22 @@ namespace Desert::Graphic::System
                 m_FrameBodyCaustics.push_back( MaterialValuesOf( body, stamp ).Caustics );
             }
         }
+        // The bodies' impacts of this frame (the first zone carries them all), their WaterBodyState::Id resolved
+        // to the frame body index; an impact on a body not drawn this frame stamps nothing.
+        for ( const std::reference_wrapper<const WaterZoneDraw>& zone : m_Queue )
+            for ( const Water::WaterImpact& impact : zone.get().Impacts )
+            {
+                if ( m_FrameImpacts.size() >= Water::WaterImpactQueue::kMaxPerFrame )
+                    break;
+                const auto id = std::find( m_FrameBodyIds.begin(), m_FrameBodyIds.end(), impact.Body );
+                if ( id == m_FrameBodyIds.end() )
+                    continue;
+                m_FrameImpacts.push_back( WaterFoamImpact{
+                     .PositionRadius = glm::vec4( impact.PositionXZ, impact.RadiusCm,
+                                                  static_cast<float>( id - m_FrameBodyIds.begin() ) ),
+                     .SpeedSlide     = glm::vec4( impact.SpeedCmS, impact.SlideCmS,
+                                                  impact.SubmergedNow - impact.SubmergedWas, 0.0f ) } );
+            }
         if ( programs.empty() )
             return; // no body's template builds: no water (each refusal said once)
 
@@ -1225,6 +1258,7 @@ namespace Desert::Graphic::System
                        RDG::SubresourceRange::All() )
              .Sampler( WaterShaderParameters::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() )
              .Sampler( WaterShaderParameters::LinearClampSampler, RDG::SamplerDesc::LinearClamp() );
+        BindInteraction( block );
         // The front layer's traced reflection where this fragment is the front layer (FrontLayerReflection.glslh),
         // fetched by texel through the clamp state above; the caller hands the graph's black for both without one,
         // which the water reads as "no trace" (its captures and sky alone).
@@ -1274,6 +1308,17 @@ namespace Desert::Graphic::System
              .Texture( WaterShaderParameters::WaterWavesTexture, water.Waves, RDG::Access::SampledGraphics,
                        RDG::SubresourceRange::All() )
              .Sampler( WaterShaderParameters::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() );
+        // Vertex_WaterMesh.glslh reads the field and the ice in this cell too (WaterInteractionField.glslh).
+        BindInteraction( block );
+    }
+
+    void WaterRenderer::BindInteraction( RDG::BindingBlockBuilder& block ) const
+    {
+        // Both callers run only for a graph whose water frame is recorded (water.IsValid()), and AddFoamPass set
+        // these in that graph before AddFramePasses returned.
+        block.Texture( WaterShaderParameters::WaterInteractionTexture, m_FrameInteraction,
+                       RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
+             .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead );
     }
 
     Common::BoolResultStr WaterRenderer::RenderManual( const RDG::PassContext& context )

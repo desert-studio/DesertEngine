@@ -329,6 +329,8 @@ namespace Desert::Graphic::System
         void DeclareFrontLayerProgramDraws( RDG::PassBuilder& pass, WaterProgram& front, const WaterFrameRefs& water,
                                             const SceneViewInputs& view,
                                             const SceneFrameBinding& frame );
+        // The interaction field and the ice rows of this frame, into either cell's block.
+        void BindInteraction( RDG::BindingBlockBuilder& block ) const;
         // The draws of m_FrameDraws of template @p programSlot with @p program, through the pass's binding block
         // @p blockIndex (DeclareDraws declares one block per template), inside the node's open render pass.
         [[nodiscard]] Common::BoolResultStr RecordDraws( const RDG::PassContext& context,
@@ -473,6 +475,27 @@ namespace Desert::Graphic::System
         // The rectangle of the world (min X, min Z, max X, max Z) whose floor moved under the history.
         std::optional<glm::vec4>                 m_FoamChanged;
         bool                                     m_FoamTried = false;
+        // THE INTERACTION FIELD (WATER-NEXTGEN D8): the wave-equation height and velocity (RG16F) of the bodies'
+        // impacts and wakes, on the foam's clipmap windows, ping-ponged like the waves image. Recorded first
+        // inside AddFoamPass; the foam and the surface sample it.
+        [[nodiscard]] bool EnsureInteraction();
+        // @p tiles: the foam pass's wave block (WaterTiles; its WaterFoamOrigin / WaterFoamShape place the windows).
+        // @p bodies: the foam pass's WaterFoamBodies (the foam's list, not indexed by the frame body index).
+        [[nodiscard]] RDG::TextureRef AddInteractionPass( RDG::Builder& graph, RDG::BufferRef tiles,
+                                                          RDG::BufferRef bodies, const WaterFrameImports& imports,
+                                                          float timeSeconds );
+        std::array<RDG::ExternalTexture, 2>      m_Interaction;
+        uint32_t                                 m_InteractionWritten = 0;
+        std::shared_ptr<GraphicsPipeline>        m_InteractionPipeline;
+        ShaderBindingLayoutCache                 m_InteractionLayout;
+        bool                                     m_InteractionTried    = false;
+        bool                                     m_InteractionRecorded = false;
+        bool                                     m_InteractionHeld     = false; // history = the foam's last windows
+        // What this frame's graph wrote and uploaded (the field, or the graph's black with the pass off; the
+        // ice rows of m_FrameIceRows), valid only while m_FrameWaterGraph is that graph. AddFoamPass sets
+        // them first thing, so a graph whose water frame is recorded (RecordedFrame) always has them.
+        RDG::TextureRef                          m_FrameInteraction;
+        RDG::BufferRef                           m_FrameIceRowsBuffer;
         // The materials read since the stamp moved.
         MaterialStamp                                    m_BodyMaterialStamp;
         std::unordered_map<uint64_t, BodyMaterialValues> m_BodyMaterials;
@@ -581,7 +604,8 @@ namespace Desert::Graphic::System
         // a value.
         struct WaterBodyLane
         {
-            // x = its material's row (-1 = not drawn), y = 1 for a river, z = 1 + its wave set, w = its index
+            // x = its material's row (-1 = not drawn), y = 1 for a river, z = 1 + its wave set, w = its frame body
+            // index (its m_FrameBodies entry = its m_FrameIceRows row, WaterInteractionField.glslh)
             glm::vec4 Body{ -1.0f, 0.0f, 0.0f, 0.0f };
             // y = its river's two-phase flow period (s; 0 off a river); a river's x = its mouth's radius (cm, 0 = no
             // receiver's waves) and zw = the mouth's world (X, Z) (Water::RiverMouth); a fall's row's zw = its speeds
@@ -612,6 +636,10 @@ namespace Desert::Graphic::System
         std::vector<glm::vec4>                m_Rows;        // material rows of every body material, one upload
         std::vector<Water::WaterQuadTreeBody> m_FrameBodies; // every body drawn this frame (GetFrameBodies)
         std::vector<float>                    m_FrameBodyWaveLanes; // its wave lane (GetFrameBodyWaveLanes)
+        std::vector<WaterIceRow>              m_FrameIceRows;  // parallel to m_FrameBodies: its ice and liquid
+        std::vector<uint32_t>                 m_FrameBodyIds;  // parallel to m_FrameBodies: its WaterZoneBodies::Ids
+        // The frame's body impacts (WaterZoneDraw::Impacts), their Body resolved to the frame body index.
+        std::vector<WaterFoamImpact>          m_FrameImpacts;
         struct FrameBodyLook
         {
             Assets::AssetHandle Material;
