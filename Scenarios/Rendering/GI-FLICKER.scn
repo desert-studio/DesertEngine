@@ -1,0 +1,47 @@
+# GI-FLICKER: indirect lighting holds still on a still camera - behind glass and on open walls.
+Проект ../BistroFoliageProj/Desert.deproj --scene Content/Scenes/B16_Bistro_Street.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering High"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing High"
+Дано run Quality "Quality: Foliage High"
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано run Quality "Quality: Resolution.Percent 100"
+Дано --subject viewport set Camera.Position -370,300,-861
+Дано --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Дано set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure false
+Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Когда frames 512
+Тогда-вид glass_0 Lit, кирпич за стеклом: зерно short-range AO не видно между соседними кадрами, подряд 0
+Когда frames 1
+Тогда-вид glass_1 Lit, кирпич за стеклом: зерно short-range AO не видно между соседними кадрами, подряд 1
+Когда frames 1
+Тогда-вид glass_2 Lit, кирпич за стеклом: зерно short-range AO не видно между соседними кадрами, подряд 2
+Когда frames 1
+Тогда-вид glass_3 Lit, кирпич за стеклом: зерно short-range AO не видно между соседними кадрами, подряд 3
+Когда --subject viewport set Camera.Direction -0.8806,0.07,-0.4738
+Когда frames 256
+Тогда-вид street_0 Lit, улица без стекла: стены не переливаются между соседними кадрами, подряд 0
+Когда frames 1
+Тогда-вид street_1 Lit, улица без стекла: стены не переливаются между соседними кадрами, подряд 1
+Когда frames 1
+Тогда-вид street_2 Lit, улица без стекла: стены не переливаются между соседними кадрами, подряд 2
+Когда frames 1
+Тогда-вид street_3 Lit, улица без стекла: стены не переливаются между соседними кадрами, подряд 3
+Когда run Quality "Quality: Shadows.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Translucency.Refraction Level"
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure true
