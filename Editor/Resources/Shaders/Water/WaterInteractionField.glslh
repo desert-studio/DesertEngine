@@ -1,0 +1,144 @@
+#ifndef DESERT_WATER_INTERACTION_FIELD_GLSLH
+#define DESERT_WATER_INTERACTION_FIELD_GLSLH
+
+// THE INTERACTION FIELD AND THE ICE (design WATER-NEXTGEN): what Water/WaterInteractionContract.glslh declares, for
+// the surface's vertex and fragment stages and the update programs alike.
+// - The field: the rings and wakes the bodies leave, RG16F (R height cm, G its rate cm/s) in the foam's three windows
+//   (Water/WaterFoamField.glslh: level l in columns [l Size, (l + 1) Size), grid texel ij at ij mod Size), in the plane
+//   of the STILL water. The includer states the windows as for the foam: WATER_FOAM_ORIGIN( l ) and WATER_FOAM_SIDE.
+// - The ice: one WaterIceRow per drawn body, and the mask as a pure function of the point - the rule written above
+//   Water::WaterIceAt (Water/Public/WaterIce.hpp), line for line, through the one cell draw WaterIceCellUnit.
+// The bindings (set 1, 11 and 12) are declared here unless WATER_INTERACTION_FIELD_NO_BINDINGS is defined first (the
+// update programs declare WaterIceRows themselves). The field is read through WATER_INTERACTION_FETCH( ivec2 texel )
+// (its .rg is R height, G rate), as the foam through WATER_FOAM_FETCH: with the bindings it is the texture here; an
+// update program defines it over its own input first, or leaves it out and has the ice alone (WaterIceRowOf,
+// WaterIceSample), never a second copy of the rule.
+#include <Water/WaterInteractionContract.glslh>
+
+#if !defined( WATER_FOAM_ORIGIN ) || !defined( WATER_FOAM_SIDE )
+#error "Water/WaterInteractionField.glslh: define WATER_FOAM_ORIGIN( l ) and WATER_FOAM_SIDE (the foam's windows) first"
+#endif
+#include <Water/WaterFoamField.glslh> // the windows (WaterFoamWindowWeight)
+
+#ifndef WATER_INTERACTION_FIELD_NO_BINDINGS
+layout( set = 1, binding = WATER_INTERACTION_TEXTURE_BINDING ) uniform sampler2D WaterInteractionTexture;
+layout( set = 1, binding = WATER_ICE_ROWS_BINDING, std430 ) readonly buffer WaterIceRowsBuffer
+{
+    WaterIceRow WaterIceRows[];
+};
+#ifndef WATER_INTERACTION_FETCH
+#define WATER_INTERACTION_FETCH( texel ) texelFetch( WaterInteractionTexture, texel, 0 )
+#endif
+#endif
+
+// The rate (cm/s) a ring reads as full energy: the crown's threshold (WaterInteractionUB.Wave.y).
+const float kWaterInteractionFullRateCmS = 150.0;
+
+WaterIceRow WaterIceRowOf( int body )
+{
+    return WaterIceRows[body];
+}
+
+#ifdef WATER_INTERACTION_FETCH
+// One grid texel of a window (R height, G rate); texels off the window are its edge's.
+vec2 WaterInteractionTexel( int level, ivec2 ij, ivec2 lower, int side )
+{
+    const ivec2 c = clamp( ij, lower, lower + side - 1 );
+    return WATER_INTERACTION_FETCH( ( c & ( side - 1 ) ) + ivec2( level * side, 0 ) ).rg;
+}
+
+// One window's field (R height, G rate), bilinear over its grid, and the central difference of the height across one
+// texel of it (@p slope, cm per cm). One fetch per texel: the 2x2 core and one texel past it on each side (12).
+vec2 WaterInteractionLevel( int level, vec2 planeXZ, out vec2 slope )
+{
+    const vec3  window = WATER_FOAM_ORIGIN( level );
+    const int   side   = int( WATER_FOAM_SIDE + 0.5 );
+    const vec2  p      = planeXZ * window.z - 0.5;
+    const ivec2 i0     = ivec2( floor( p ) );
+    const vec2  f      = p - floor( p );
+    const ivec2 lower  = ivec2( window.xy );
+    const vec2  c00    = WaterInteractionTexel( level, i0 + ivec2( 0, 0 ), lower, side );
+    const vec2  c10    = WaterInteractionTexel( level, i0 + ivec2( 1, 0 ), lower, side );
+    const vec2  c01    = WaterInteractionTexel( level, i0 + ivec2( 0, 1 ), lower, side );
+    const vec2  c11    = WaterInteractionTexel( level, i0 + ivec2( 1, 1 ), lower, side );
+    const float xm0    = WaterInteractionTexel( level, i0 + ivec2( -1, 0 ), lower, side ).r;
+    const float xm1    = WaterInteractionTexel( level, i0 + ivec2( -1, 1 ), lower, side ).r;
+    const float xp0    = WaterInteractionTexel( level, i0 + ivec2( 2, 0 ), lower, side ).r;
+    const float xp1    = WaterInteractionTexel( level, i0 + ivec2( 2, 1 ), lower, side ).r;
+    const float ym0    = WaterInteractionTexel( level, i0 + ivec2( 0, -1 ), lower, side ).r;
+    const float ym1    = WaterInteractionTexel( level, i0 + ivec2( 1, -1 ), lower, side ).r;
+    const float yp0    = WaterInteractionTexel( level, i0 + ivec2( 0, 2 ), lower, side ).r;
+    const float yp1    = WaterInteractionTexel( level, i0 + ivec2( 1, 2 ), lower, side ).r;
+    // The bilinear height one texel to each side: the same weights over the core shifted by one.
+    const float east  = mix( mix( c10.r, xp0, f.x ), mix( c11.r, xp1, f.x ), f.y );
+    const float west  = mix( mix( xm0, c00.r, f.x ), mix( xm1, c01.r, f.x ), f.y );
+    const float north = mix( mix( c01.r, yp0, f.y ), mix( c11.r, yp1, f.y ), f.x );
+    const float south = mix( mix( ym0, c00.r, f.y ), mix( ym1, c10.r, f.y ), f.x );
+    slope             = vec2( east - west, north - south ) * ( 0.5 * window.z );
+    return mix( mix( c00, c10, f.x ), mix( c01, c11, f.x ), f.y );
+}
+
+// The field at a point of the still plane for a sample that stands for @p footprintCm of it: the finest window that
+// holds the point and whose texel is not smaller than the footprint (a footprint over one texel takes the next
+// window, faded over the second texel), its neighbour across the fade; nothing past the last window.
+WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
+{
+    WaterInteraction stir = WaterInteraction( vec2( 0.0 ), 0.0, 0.0 );
+    float            rate = 0.0;
+    float            left = 1.0;
+    for ( int level = 0; level < 3 && left > 0.0; ++level )
+    {
+        const vec3 window = WATER_FOAM_ORIGIN( level );
+        float      w      = WaterFoamWindowWeight( level, worldXZ );
+        if ( level < 2 )
+            w *= 1.0 - smoothstep( 1.0, 2.0, footprintCm * window.z );
+        if ( w <= 0.0 )
+            continue;
+        vec2        slope;
+        const vec2  c     = WaterInteractionLevel( level, worldXZ, slope );
+        const float share = left * w;
+        stir.HeightCm += share * c.r;
+        stir.Slope += share * slope;
+        rate += share * c.g;
+        left *= 1.0 - w;
+    }
+    stir.Energy = clamp( abs( rate ) / kWaterInteractionFullRateCmS, 0.0, 1.0 );
+    return stir;
+}
+#endif // WATER_INTERACTION_FETCH
+
+// The body's ice at a world point (Water::WaterIceAt, the same lines in the same order).
+WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
+{
+    const WaterIceRow row       = WaterIceRowOf( body );
+    const float       coverage  = row.CoverageThicknessFloeBias.x;
+    const float       thickness = row.CoverageThicknessFloeBias.y;
+    const float       size      = max( row.CoverageThicknessFloeBias.z, 1.0 );
+    const ivec2       cell      = ivec2( floor( worldXZ / size ) );
+    WaterIce          ice       = WaterIce( 0.0, 0.0, 0.0, ( vec2( cell ) + 0.5 ) * size );
+    if ( coverage <= 0.0 )
+        return ice;
+    if ( coverage >= 1.0 )
+    {
+        ice.Mask        = 1.0;
+        ice.ThicknessCm = thickness;
+        return ice;
+    }
+    const float bias  = ( 1.0 - coverage ) * clamp( 1.0 - shoreDistanceCm / max( row.CoverageThicknessFloeBias.w, 1.0 ), 0.0, 1.0 );
+    const float limit = coverage + bias;
+    const uint  seed  = uint( row.SeedDraftViscousPad.x + 0.5 );
+    if ( WaterIceCellUnit( cell, seed ) >= limit )
+        return ice;
+    // An ice cell: a 4 % crack (2 % on each side) along every side whose neighbour is ice too.
+    const vec2 f     = worldXZ / size - vec2( cell );
+    const bool crack = ( f.x < 0.02 && WaterIceCellUnit( cell + ivec2( -1, 0 ), seed ) < limit ) ||
+                       ( f.x > 0.98 && WaterIceCellUnit( cell + ivec2( 1, 0 ), seed ) < limit ) ||
+                       ( f.y < 0.02 && WaterIceCellUnit( cell + ivec2( 0, -1 ), seed ) < limit ) ||
+                       ( f.y > 0.98 && WaterIceCellUnit( cell + ivec2( 0, 1 ), seed ) < limit );
+    ice.Mask        = crack ? 0.0 : 1.0;
+    ice.Crack       = crack ? 1.0 : 0.0;
+    ice.ThicknessCm = thickness * ice.Mask;
+    return ice;
+}
+
+#endif
