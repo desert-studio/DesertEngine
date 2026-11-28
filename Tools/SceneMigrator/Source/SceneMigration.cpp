@@ -893,12 +893,12 @@ namespace Desert::Migration
             settingsRefusal = std::format( "'{}': {}", settingsFile.string(), settings.GetError() );
         else
         {
-            for ( const auto& [name, guidText] : settings.GetValue().LegacyClassNames )
+            for ( const auto& [name, guidText] : settings.GetValue().V1ClassNames )
             {
                 const auto guid = Common::Content::AssetGuidFromText( guidText );
                 if ( !guid || guid.GetValue().IsNull() )
                 {
-                    settingsRefusal = std::format( "'{}': LegacyClassNames '{}' = '{}' is not a sound class GUID",
+                    settingsRefusal = std::format( "'{}': V1ClassNames '{}' = '{}' is not a sound class GUID",
                                                    settingsFile.string(), name, guidText );
                     legacy.clear();
                     break;
@@ -907,9 +907,9 @@ namespace Desert::Migration
             }
         }
 
-        Assets::SoundAsset::LegacyClasses classes;
+        Assets::SoundAsset::V1Classes classes;
         // What SNDW v0 -> v1 stated for a file with no Class: every v0 voice played in Effects. A fact of the
-        // format's history, resolved to an asset through the project's LegacyClassNames like any v1 name.
+        // format's history, resolved to an asset through the project's V1ClassNames like any v1 name.
         classes.V0Name = "Effects";
         if ( settingsRefusal.empty() )
         {

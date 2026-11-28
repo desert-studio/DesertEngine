@@ -2157,7 +2157,7 @@ namespace Desert::Migration
 
         // THE SOUNDS (AUD-CORE, AUDIO-SOUNDCLASS): SNDW v0 -> v1 -> v2 states the class asset every voice plays
         // in and the Loading. The step is the engine's own SoundAsset::Upgrade under the project's
-        // LegacyClassNames (UpgradeSoundText): nullopt = already current, a file it cannot raise FAILS by name and
+        // V1ClassNames (UpgradeSoundText): nullopt = already current, a file it cannot raise FAILS by name and
         // is left untouched.
         int soundsRaised = 0;
         for ( const auto& path : sounds )

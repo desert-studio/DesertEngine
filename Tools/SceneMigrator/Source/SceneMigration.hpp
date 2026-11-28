@@ -773,7 +773,7 @@ namespace Desert::Migration
     };
 
     // THE SNDW MIGRATION of one `.desound` (@p text, read from @p desoundPath): SoundAsset::Upgrade under the
-    // project's LegacyClassNames - Config/AudioSettings.json of the nearest folder above the file that holds
+    // project's V1ClassNames - Config/AudioSettings.json of the nearest folder above the file that holds
     // one; the search stops at the project (a folder with a `.deproj` or a `Config/`). nullopt = current
     // already. Only an older file reads the settings; settings that are missing or unreadable are named in its
     // refusal.
