@@ -5,6 +5,8 @@
 #include <Common/Settings/Scalability.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 #include <Audio/AudioMix.hpp>
+#include <Engine/Audio/ProjectAudioSettingsFile.hpp>
+#include <Common/Content/AssetGuid.hpp>
 #include <Engine/Core/FramePacer.hpp>
 #include <Engine/Core/Window.hpp>
 #include <Engine/Graphic/SwapChain.hpp>
@@ -13,6 +15,9 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <map>
+#include <vector>
 #include <format>
 #include <string_view>
 #include <system_error>
@@ -126,11 +131,51 @@ namespace Desert::Settings
             return text;
         }
 
-        Common::BoolResultStr CheckVolume( const char* name, float volume )
+        Common::BoolResultStr CheckVolume( std::string_view name, float volume )
         {
             if ( !( volume >= 0.0f && volume <= 1.0f ) )
                 return Refuse( std::format( "Audio.{} is {}, a volume is 0..1", name, volume ) );
             return Common::MakeSuccess( true );
+        }
+
+        // THE SHAPE OF VERSIONS 0 AND 1 (Audio named the three engine classes). Read only to be converted: the
+        // volumes land in Audio.Classes under their v1 names and UpgradeGameUserSettings rekeys them by
+        // AudioSettings.json's V1ClassNames.
+        struct AudioVolumesV1
+        {
+            float Master  = 1.0f;
+            float Music   = 1.0f;
+            float Effects = 1.0f;
+            float Voice   = 1.0f;
+        };
+        struct GameUserSettingsV1
+        {
+            uint32_t          Version = 1;
+            DisplaySettings   Display;
+            ScalabilityLevels Scalability;
+            AudioVolumesV1    Audio;
+            float             MouseSensitivity = 1.0f;
+            std::string       Language;
+        };
+
+        Common::ResultStr<GameUserSettings> ReadShape( const std::string& text, const uint32_t version )
+        {
+            if ( version >= 2 )
+                return Common::Json::Read<GameUserSettings>( text );
+            auto old = Common::Json::Read<GameUserSettingsV1>( text );
+            if ( !old )
+                return Common::MakeError<GameUserSettings>( old.GetError() );
+            const GameUserSettingsV1& v1 = old.GetValue();
+            GameUserSettings          settings;
+            settings.Display          = v1.Display;
+            settings.Scalability      = v1.Scalability;
+            settings.Audio.Master     = v1.Audio.Master;
+            settings.Audio.Classes    = { { "Music", v1.Audio.Music },
+                                          { "Effects", v1.Audio.Effects },
+                                          { "Voice", v1.Audio.Voice } };
+            settings.MouseSensitivity = v1.MouseSensitivity;
+            settings.Language         = v1.Language;
+            return Common::MakeSuccess( std::move( settings ) );
         }
 
         // A file with no "Version" key is version 0, written before versions: Common::Json reads a missing key as
@@ -142,19 +187,28 @@ namespace Desert::Settings
             if ( !text )
                 return Common::MakeError<LoadedGameUserSettings>(
                      std::format( "{}: could not be read: {}", file.string(), text.GetError() ) );
-            auto parsed = Common::Json::Read<GameUserSettings>( text.GetValue() );
-            if ( !parsed )
-                return Common::MakeError<LoadedGameUserSettings>(
-                     std::format( "{}: {}", file.string(), parsed.GetError() ) );
+            // The version first: the shape to read depends on it (a v1 file's Audio.Music is an unknown key to v2).
             const auto members = Common::Json::ObjectMembers( text.GetValue() );
             if ( !members )
                 return Common::MakeError<LoadedGameUserSettings>(
                      std::format( "{}: {}", file.string(), members.GetError() ) );
+            uint32_t   version = 0;
+            const auto stated  = std::ranges::find_if( members.GetValue(), []( const auto& member )
+                                                       { return member.first == "Version"; } );
+            if ( stated != members.GetValue().end() )
+            {
+                const std::string& digits = stated->second;
+                const auto [end, error]   = std::from_chars( digits.data(), digits.data() + digits.size(), version );
+                if ( error != std::errc() || end != digits.data() + digits.size() )
+                    return Common::MakeError<LoadedGameUserSettings>(
+                         std::format( "{}: Version is '{}', not a whole number", file.string(), digits ) );
+            }
+            auto parsed = ReadShape( text.GetValue(), version );
+            if ( !parsed )
+                return Common::MakeError<LoadedGameUserSettings>(
+                     std::format( "{}: {}", file.string(), parsed.GetError() ) );
             GameUserSettings settings = parsed.GetValue();
-            const bool       stated   = std::ranges::any_of( members.GetValue(), []( const auto& member )
-                                                             { return member.first == "Version"; } );
-            if ( !stated )
-                settings.Version = 0;
+            settings.Version          = version;
             if ( const auto valid = ValidateGameUserSettings( settings ); !valid )
                 return Common::MakeError<LoadedGameUserSettings>(
                      std::format( "{}: {}", file.string(), valid.GetError() ) );
@@ -194,10 +248,10 @@ namespace Desert::Settings
         for ( const PlayerGroup& g : kPlayerGroups )
             if ( const auto checked = CheckLevel( g.Name, settings.Scalability.*g.Member ); !checked )
                 return checked;
-        for ( const auto& checked :
-              { CheckVolume( "Master", settings.Audio.Master ), CheckVolume( "Music", settings.Audio.Music ),
-                CheckVolume( "Effects", settings.Audio.Effects ), CheckVolume( "Voice", settings.Audio.Voice ) } )
-            if ( !checked )
+        if ( const auto checked = CheckVolume( "Master", settings.Audio.Master ); !checked )
+            return checked;
+        for ( const auto& [key, volume] : settings.Audio.Classes )
+            if ( const auto checked = CheckVolume( std::format( "Classes.{}", key ), volume ); !checked )
                 return checked;
 
         if ( !( settings.MouseSensitivity > 0.0f ) )
@@ -270,16 +324,38 @@ namespace Desert::Settings
                                         settings.Version, kGameUserSettingsVersion ) );
         if ( settings.Version == kGameUserSettingsVersion )
             return Common::MakeSuccess( true );
-        if ( !Common::Scalability::QualityState::Initialized() )
-            return Refuse( "the game user settings were not upgraded: QualityState is not initialized "
-                           "(Graphic::QualityBoot::Start did not run or refused)" );
-        const uint32_t                               from      = settings.Version;
-        const Common::Scalability::QualitySelection& selection = Common::Scalability::QualityState::Selection();
-        GameUserSettings                             upgraded  = settings;
+        const uint32_t   from     = settings.Version;
+        GameUserSettings upgraded = settings;
         // Every step from `from` on. 0 -> 1: a group the old file had no field for runs at the machine's level.
-        for ( const PlayerGroup& g : kPlayerGroups )
-            if ( g.Since > from )
-                upgraded.Scalability.*g.Member = MachineLevel( selection, g.EngineGroup );
+        if ( from < 1 )
+        {
+            if ( !Common::Scalability::QualityState::Initialized() )
+                return Refuse( "the game user settings were not upgraded: QualityState is not initialized "
+                               "(Graphic::QualityBoot::Start did not run or refused)" );
+            const Common::Scalability::QualitySelection& selection = Common::Scalability::QualityState::Selection();
+            for ( const PlayerGroup& g : kPlayerGroups )
+                if ( g.Since > from )
+                    upgraded.Scalability.*g.Member = MachineLevel( selection, g.EngineGroup );
+        }
+        // 1 -> 2: the v1 class names become the class assets AudioSettings.json's V1ClassNames states.
+        if ( from < 2 )
+        {
+            const auto audio = Audio::ReadProjectAudioSettings();
+            if ( !audio )
+                return Refuse( std::format( "the game user settings were not upgraded: {}", audio.GetError() ) );
+            const std::map<std::string, std::string>& legacy = audio.GetValue().V1ClassNames;
+            std::map<std::string, float>              classes;
+            for ( const auto& [name, volume] : upgraded.Audio.Classes )
+            {
+                const auto found = legacy.find( name );
+                if ( found == legacy.end() )
+                    return Refuse( std::format( "the game user settings were not upgraded: Audio.{} has no entry in "
+                                                "{} V1ClassNames",
+                                                name, Audio::kAudioSettingsFileName ) );
+                classes[found->second] = volume;
+            }
+            upgraded.Audio.Classes = std::move( classes );
+        }
         upgraded.Version = kGameUserSettingsVersion;
         if ( const auto valid = ValidateGameUserSettings( upgraded ); !valid )
             return Refuse( std::format( "the game user settings were not upgraded: {}", valid.GetError() ) );
@@ -297,6 +373,19 @@ namespace Desert::Settings
             return NotApplied( valid.GetError() );
         if ( const auto current = CheckCurrentVersion( settings ); !current )
             return NotApplied( current.GetError() );
+
+        // The class keys before anything changes: a key that is no class asset GUID refuses the whole Apply.
+        std::vector<std::pair<Audio::SoundClassId, float>> classVolumes;
+        classVolumes.reserve( settings.Audio.Classes.size() );
+        for ( const auto& [key, volume] : settings.Audio.Classes )
+        {
+            const auto id = Common::Content::AssetGuidFromText( key );
+            if ( !id )
+                return NotApplied( std::format( "Audio.Classes key '{}': {}", key, id.GetError() ) );
+            if ( id.GetValue().IsNull() )
+                return NotApplied( std::format( "Audio.Classes key '{}' names no sound class (null GUID)", key ) );
+            classVolumes.emplace_back( id.GetValue(), volume );
+        }
 
         // The quality first: it is the one step that can refuse on state (QualityState not initialized), and a
         // refusal must leave the window, the mix and the language as they were.
@@ -325,9 +414,9 @@ namespace Desert::Settings
 
         Audio::AudioMix& mix = Audio::AudioMix::Get();
         mix.SetMasterVolume( settings.Audio.Master );
-        mix.SetClassVolume( Audio::SoundClass::Music, settings.Audio.Music );
-        mix.SetClassVolume( Audio::SoundClass::Effects, settings.Audio.Effects );
-        mix.SetClassVolume( Audio::SoundClass::Voice, settings.Audio.Voice );
+        for ( const auto& [id, volume] : classVolumes )
+            if ( const auto set = mix.SetUserVolume( id, volume ); !set )
+                return NotApplied( set.GetError() );
 
         if ( const auto language = Localization::Localization::Get().SetLanguage( settings.Language ); !language )
             return NotApplied( language.GetError() );
