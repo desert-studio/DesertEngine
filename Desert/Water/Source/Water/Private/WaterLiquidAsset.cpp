@@ -213,9 +213,13 @@ namespace Desert::ECS
         if ( const std::uint64_t bodies = WaterBodyRevisionOf( world ); bodies != m_BodiesRevision )
         {
             m_BodiesRevision = bodies;
-            for ( const auto [entity, body] : world.view<const WaterBodyComponent>().each() )
+            const auto view  = world.view<const WaterBodyComponent>();
+            for ( const entt::entity entity : view )
+            {
+                const WaterBodyComponent& body = view.get<const WaterBodyComponent>( entity );
                 if ( !body.Data.Liquid.IsNull() && !m_Liquids.contains( body.Data.Liquid ) )
                     Resolve( body.Data.Liquid );
+            }
         }
 
         // A held asset's value only when it was read again (the module's hot reload): one compare per liquid.
