@@ -4,6 +4,8 @@
 #include <Water/Public/WaterBodyGather.hpp>
 #include <Water/Public/WaterBodyQuery.hpp>
 #include <Water/Public/WaterFallEffects.hpp>
+#include <Water/Public/WaterImpact.hpp>
+#include <Water/Public/WaterLiquidAsset.hpp>
 #include <Water/Public/WaterRenderer.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
 #include <Water/Public/WaterShoreFieldSource.hpp>
@@ -17,6 +19,7 @@
 #include <Engine/Assets/AssetManager.hpp>
 #include <Engine/Core/ModuleHooks.hpp>
 #include <Engine/Core/Scene.hpp>
+#include <Engine/Core/WorldSystems.hpp>
 #include <Engine/ECS/System/PhysicsSceneFeature.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
 #include <Engine/Graphic/Systems/Scene/SingleLayerWaterPass.hpp>
@@ -26,10 +29,13 @@
 
 #include <PhysicsCore/PhysicsWorld.hpp>
 
+#include <glm/geometric.hpp>
+
 #include <filesystem>
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -109,6 +115,15 @@ namespace Desert::Water
                 for ( const Buoyant& buoyant : m_Buoyant )
                     if ( auto* component = registry.try_get<ECS::BuoyancyComponent>( buoyant.Entity ) )
                         component->SubmergedShare = buoyant.SubmergedShare;
+                // The frame's disturbances of the surface, for the zone system to draw (WaterImpact.hpp): one per
+                // buoyant body that is in the water or just left it - an entry or exit (its share changed) or a
+                // slide through the liquid (a wake). Over the frame's steps: the share before them and after.
+                auto* const impacts = registry.try_ctx<WaterImpactQueue>();
+                if ( impacts == nullptr )
+                    return; // a world never prepared draws no water
+                for ( const Buoyant& buoyant : m_Buoyant )
+                    if ( const std::optional<WaterImpact> impact = ImpactOf( buoyant ) )
+                        impacts->Push( *impact );
             }
 
             void PublishEvents( entt::registry& /*registry*/ ) override
@@ -123,8 +138,45 @@ namespace Desert::Water
                 Physics::BodyHandle Body           = Physics::kInvalidBody;
                 std::size_t         FirstPontoon   = 0;
                 std::size_t         PontoonCount   = 0;
-                float               SubmergedShare = 0.0f;
+                float               SubmergedShare = 0.0f; // after this frame's steps
+                float               SubmergedWas   = 0.0f; // after the last frame's steps
+                float               RadiusCm       = 0.0f; // of the pontoons' footprint in the body's XZ
             };
+
+            // The disturbance @p buoyant made this frame, or none: out of every water and staying out, or floating
+            // at rest with the liquid. Read from the physics body after the steps and the water body it is over.
+            [[nodiscard]] std::optional<WaterImpact> ImpactOf( const Buoyant& buoyant ) const
+            {
+                if ( buoyant.SubmergedShare <= 0.0f && buoyant.SubmergedWas <= 0.0f )
+                    return std::nullopt;
+                const glm::vec3                    position = m_World.GetPosition( buoyant.Body );
+                const std::optional<WaterQueryHit> hit      = m_Water.Query( position, true );
+                if ( !hit )
+                    return std::nullopt;
+                const glm::vec3 velocity = m_World.GetLinearVelocity( buoyant.Body );
+                const glm::vec2 slide    = glm::vec2( velocity.x, velocity.z ) -
+                                        glm::vec2( hit->Result.Velocity.x, hit->Result.Velocity.z );
+                const WaterImpact impact{ .PositionXZ   = glm::vec2( position.x, position.z ),
+                                          .RadiusCm     = buoyant.RadiusCm,
+                                          .SpeedCmS     = -velocity.y,
+                                          .SlideCmS     = glm::length( slide ),
+                                          .Body         = m_Water.Bodies()[hit->Body].Id,
+                                          .SubmergedNow = buoyant.SubmergedShare,
+                                          .SubmergedWas = buoyant.SubmergedWas };
+                if ( impact.SubmergedNow == impact.SubmergedWas && impact.SlideCmS <= 0.0f )
+                    return std::nullopt;
+                return impact;
+            }
+
+            // The radius of the pontoons' footprint seen from above, in the body's frame: the waterline section of
+            // an upright body.
+            [[nodiscard]] static float FootprintRadius( const std::span<const glm::vec4> pontoons ) noexcept
+            {
+                float radius = 0.0f;
+                for ( const glm::vec4& pontoon : pontoons )
+                    radius = std::max( radius, glm::length( glm::vec2( pontoon.x, pontoon.z ) ) + pontoon.w );
+                return radius;
+            }
 
             // The field the water is drawn over, baked here when the world has none yet.
             static std::shared_ptr<const WaterShoreField> ShoreField( entt::registry& registry )
@@ -174,18 +226,24 @@ namespace Desert::Water
                     if ( m_Pontoons.size() == first )
                         continue; // a Manual list with no pontoon: nothing to float on
                     m_Holds.resize( m_Pontoons.size() );
-                    KeepHolds( entity, first, m_Pontoons.size() - first );
+                    const std::size_t count = m_Pontoons.size() - first;
+                    // A frame with no step leaves the share where the last frame's steps put it.
+                    const float was = KeepHolds( entity, first, count );
+                    const std::span<const glm::vec4> own = std::span<const glm::vec4>( m_Pontoons ).subspan( first, count );
                     m_Buoyant.push_back( Buoyant{ .Entity         = entity,
                                                   .Body           = rigidBody.RuntimeBody,
                                                   .FirstPontoon   = first,
-                                                  .PontoonCount   = m_Pontoons.size() - first,
-                                                  .SubmergedShare = 0.0f } );
+                                                  .PontoonCount   = count,
+                                                  .SubmergedShare = was,
+                                                  .SubmergedWas   = was,
+                                                  .RadiusCm       = FootprintRadius( own ) } );
                 }
             }
 
             // The pontoons' last ready answers move with them from frame to frame (the bodies' order is the view's,
-            // so the last frame's row is at this one's index unless a body came or went).
-            void KeepHolds( const entt::entity entity, const std::size_t first, const std::size_t count )
+            // so the last frame's row is at this one's index unless a body came or went). Returns the body's
+            // submerged share after the last frame's steps, 0 for a body new to the water.
+            float KeepHolds( const entt::entity entity, const std::size_t first, const std::size_t count )
             {
                 const auto row  = m_LastBuoyant.begin() + static_cast<std::ptrdiff_t>(
                                                              std::min( m_Buoyant.size(), m_LastBuoyant.size() ) );
@@ -193,9 +251,11 @@ namespace Desert::Water
                 const auto last = row != m_LastBuoyant.end() && same( *row )
                                        ? row
                                        : std::find_if( m_LastBuoyant.begin(), m_LastBuoyant.end(), same );
-                if ( last != m_LastBuoyant.end() && last->PontoonCount == count )
-                    std::copy_n( m_LastHolds.begin() + static_cast<std::ptrdiff_t>( last->FirstPontoon ), count,
-                                 m_Holds.begin() + static_cast<std::ptrdiff_t>( first ) );
+                if ( last == m_LastBuoyant.end() || last->PontoonCount != count )
+                    return 0.0f;
+                std::copy_n( m_LastHolds.begin() + static_cast<std::ptrdiff_t>( last->FirstPontoon ), count,
+                             m_Holds.begin() + static_cast<std::ptrdiff_t>( first ) );
+                return last->SubmergedShare;
             }
 
             Physics::PhysicsWorld& m_World;
@@ -299,6 +359,21 @@ namespace Desert::Water
                    return static_cast<bool>(
                         m.FindByHandle<Assets::WaterWavesAsset>( Assets::AssetHandle( handle ) ) );
                } } );
+        // A water body's liquid (WaterBodyData::Liquid), announced, not read: the world's ECS::WaterLiquids reads
+        // the `.deliquid` in the Prepares step below; the constructor adopts the handle its header GUID names.
+        hooks.AssetTypes.push_back(
+             { "WaterLiquidAsset",
+               []( Assets::AssetManager& m, const std::filesystem::path& full ) -> std::uint64_t
+               {
+                   auto a = m.FindByPath<Assets::WaterLiquidAsset>( full );
+                   if ( !a )
+                       a = m.CreateAsset<Assets::WaterLiquidAsset>( full, /*loadAfterCreate=*/false );
+                   return a ? static_cast<std::uint64_t>( a->GetMetadata().Handle ) : 0;
+               },
+               []( const Assets::AssetManager& m, std::uint64_t handle ) -> bool {
+                   return static_cast<bool>(
+                        m.FindByHandle<Assets::WaterLiquidAsset>( Assets::AssetHandle( handle ) ) );
+               } } );
         // WATER-UNDERWATER: a saved .dwaves is watched here -> ContentRegistry::Update marks it written ->
         // WaterWavesService re-reads it (WrittenSince) and rebuilds the set's waves without a restart; the poll
         // itself has nothing to reload.
@@ -306,6 +381,10 @@ namespace Desert::Water
              { []( Assets::AssetManager& assetManager, std::vector<std::shared_ptr<Assets::AssetBase>>& watched )
                {
                    for ( const auto& [handle, asset] : assetManager.FindAllByType<Assets::WaterWavesAsset>() )
+                       if ( asset )
+                           watched.push_back( asset );
+                   // A saved .deliquid: ECS::WaterLiquids re-reads its held assets' values on every Refresh.
+                   for ( const auto& [handle, asset] : assetManager.FindAllByType<Assets::WaterLiquidAsset>() )
                        if ( asset )
                            watched.push_back( asset );
                },
@@ -321,6 +400,16 @@ namespace Desert::Water
                  if ( r.try_ctx<std::shared_ptr<ECS::WaterShoreFieldSource>>() == nullptr )
                      r.set<std::shared_ptr<ECS::WaterShoreFieldSource>>(
                           std::make_shared<ECS::WaterShoreFieldSource>() );
+                 // The frame's impacts, written by the physics step and drained by the zone system (by value).
+                 if ( r.try_ctx<WaterImpactQueue>() == nullptr )
+                     r.set<WaterImpactQueue>();
+                 // The bodies' liquids: a host whose world has no WaterLiquids row (no asset manager) gets one
+                 // that refuses every non-empty Liquid slot by name, so such a body is left out, not fresh water.
+                 if ( r.try_ctx<std::shared_ptr<ECS::WaterLiquids>>() == nullptr )
+                     r.set<std::shared_ptr<ECS::WaterLiquids>>(
+                          std::make_shared<ECS::WaterLiquids>( std::weak_ptr<Assets::AssetManager>{} ) );
+                 // Before the wave record: the gathers read the liquids resolved here, serially.
+                 r.ctx<std::shared_ptr<ECS::WaterLiquids>>()->Refresh( r );
                  // Once a frame, serially and before any system: the record every reader of the frame sees - a
                  // paste, an undo and a scene without a zone are validated here like a load.
                  const auto& sources = r.ctx<std::shared_ptr<ECS::WaterWaveSources>>();
@@ -343,6 +432,20 @@ namespace Desert::Water
         hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
                                      { return std::make_unique<WaterFallEffects>(); } );
         // The water zones and the bodies inside them (WATER-W6): one command per zone.
+        // The world's liquids (ECS::WaterLiquids), before the zones that draw them; a dedicated server floats
+        // bodies too. The asset manager is optional: without one every non-empty Liquid slot is refused by name.
+        hooks.WorldSystems.push_back(
+             { "WaterLiquids", Core::WorldStage::ModuleDraw, 15,
+               static_cast<Core::WorldKindMask>( Core::kDrawnWorlds | Core::MaskOf( Core::WorldKind::DedicatedServer ) ),
+               false, false,
+               []( Core::Scene& scene, const Core::WorldServices& services )
+               {
+                   std::weak_ptr<Assets::AssetManager> assets;
+                   if ( services.Assets != nullptr )
+                       assets = services.Assets->weak_from_this();
+                   scene.GetRegistry().set<std::shared_ptr<ECS::WaterLiquids>>(
+                        std::make_shared<ECS::WaterLiquids>( std::move( assets ) ) );
+               } } );
         hooks.WorldSystems.push_back( { "WaterZone", Core::WorldStage::ModuleDraw, 20, Core::kDrawnWorlds, false, false,
                                         []( Core::Scene& scene, const Core::WorldServices& /*services*/ )
                                         { scene.AddSystem<ECS::WaterZoneECSSystem>(); } } );
