@@ -168,11 +168,17 @@ namespace Desert::Graphic::System
                      FullscreenUpdateSpec( "WaterInteractionUpdate", shader, kInteractionFormat ) );
                 const auto valid = m_InteractionLayout.Validate( shader, WaterInteractionShaderParameters::kAll );
                 if ( !pipeline )
+                {
                     LOG_ERROR( "[Water] WaterInteractionUpdate does not build: {}", pipeline.GetError() );
+                }
                 else if ( !valid )
+                {
                     LOG_ERROR( "[Water] WaterInteractionUpdate: {}", valid.GetError() );
+                }
                 else
+                {
                     m_InteractionPipeline = pipeline.GetValue();
+                }
             }
             else
                 LOG_ERROR( "[Water] the interaction shader WaterInteractionUpdate is missing: no rings or wakes" );
