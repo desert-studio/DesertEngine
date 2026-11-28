@@ -1,0 +1,79 @@
+{
+    "Header": {
+        "Kind": "Material",
+        "Guid": "7cd3e48186524f47bee97d229f9b21c7",
+        "Versions": {
+            "MATL": 7
+        },
+        "Dependencies": ["bcefeba392c545f6b95dcb1c2554b7a8", "8fc480b103b1d6b8a324ca01e7863f9c", "2086ff8d8f71cd90d6fa58c8f13334ff", "6c1f0b7de2594a38b7f0a4c35d18e602", "a94e37c1580d4f6b9e62d1f7083b5ac4"]
+    },
+    "Shader": {
+        "Guid": "bcefeba392c545f6b95dcb1c2554b7a8",
+        "Path": "engine:Shaders/Programs/Water/WaterSurface.shader"
+    },
+    "Params": [
+        {
+            "Name": "ScatteringCoefficients",
+            "Value": [0.015, 0.05, 0.045, 1.0]
+        },
+        {
+            "Name": "AbsorptionCoefficients",
+            "Value": [0.45, 0.07, 0.04, 1.0]
+        },
+        {
+            "Name": "PhaseG",
+            "Value": [0.3, 0.0, 0.0, 0.0]
+        },
+        {
+            "Name": "ColorScaleBehindWater",
+            "Value": [1.0, 1.0, 1.0, 1.0]
+        },
+        {
+            "Name": "Roughness",
+            "Value": [0.05, 0.0, 0.0, 0.0]
+        },
+        {
+            "Name": "FoamTileSize",
+            "Value": [350.0, 0, 0, 0]
+        },
+        {
+            "Name": "FoamJacobianThreshold",
+            "Value": [0.6, 0, 0, 0]
+        },
+        {
+            "Name": "FoamJacobianSoftness",
+            "Value": [0.2, 0, 0, 0]
+        },
+        {
+            "Name": "FoamDecaySeconds",
+            "Value": [3.0, 0, 0, 0]
+        },
+        {
+            "Name": "DebugFoamMask",
+            "Value": [1.0, 0, 0, 0]
+        }
+    ],
+    "Textures": [
+        {
+            "Name": "RippleNormalA",
+            "Guid": "8fc480b103b1d6b8a324ca01e7863f9c",
+            "Path": "assets:Water/Textures/T_WaterRipple_A_N.detex"
+        },
+        {
+            "Name": "RippleNormalB",
+            "Guid": "2086ff8d8f71cd90d6fa58c8f13334ff",
+            "Path": "assets:Water/Textures/T_WaterRipple_B_N.detex"
+        },
+        {
+            "Name": "FoamHeight",
+            "Guid": "6c1f0b7de2594a38b7f0a4c35d18e602",
+            "Path": "assets:Water/Textures/T_WaterFoam_H.detex"
+        },
+        {
+            "Name": "FoamNormal",
+            "Guid": "a94e37c1580d4f6b9e62d1f7083b5ac4",
+            "Path": "assets:Water/Textures/T_WaterFoam_N.detex"
+        }
+    ],
+    "CloudAssets": []
+}
