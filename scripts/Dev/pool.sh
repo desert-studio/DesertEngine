@@ -7,6 +7,7 @@
 #                                        = inherited, else default_class), BUILDPOOL_RUN, CMAKE_BUILD_PARALLEL_LEVEL = `buildpool window`
 #   attach [<tree>]                      put <tree>/build/cmake on the home's volume (junction / symlink); moved once
 #   adopt-cache <dir>                    move an existing ccache directory into <home>/ccache, once
+#   stats                                the home's compile cache, one line: hits=H cacheable=C size_gib=S
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh" || exit 1
 
@@ -145,7 +146,28 @@ adopt-cache)
     [ "$moved" -gt 0 ] || die "adopt-cache: nothing to adopt in $from"
     echo "pool.sh: $moved entries of $from moved to $to; $from/ccache.conf no longer decides anything"
     ;;
+stats)
+    # The ccache the module runs (find_program into BUILDPOOL_CACHE_PROGRAM, BuildPool.cmake) with the directory
+    # settings the module gives it, so the numbers are the ones the builds of this home see.
+    cache="$(sed -n 's/^BUILDPOOL_CACHE_PROGRAM:FILEPATH=//p' "$DEV_BUILD/CMakeCache.txt" 2>/dev/null | tr -d '\r')"
+    case "$cache" in ''|*-NOTFOUND) cache="$(command -v ccache)" ||
+        die "stats: $DEV_BUILD names no BUILDPOOL_CACHE_PROGRAM and no ccache is on PATH" ;; esac
+    [ -d "$HOME_DIR/ccache" ] || die "stats: $HOME_DIR/ccache does not exist (no build of this home ran with a cache)"
+    out="$(CCACHE_DIR="$HOME_DIR/ccache" CCACHE_TEMPDIR="$HOME_DIR/ccache/tmp" \
+        CCACHE_CONFIGPATH="$HOME_DIR/ccache/ccache.conf" "$cache" --print-stats 2>&1)" ||
+        die "stats: $cache --print-stats failed:
+$out"
+    # Hits are direct + preprocessed; cacheable = hits + misses (calls ccache could not cache are not counted).
+    printf '%s\n' "$out" | tr -d '\r' | awk -F'\t' '
+        { v[$1] = $2; seen[$1] = 1 }
+        END {
+            split("direct_cache_hit preprocessed_cache_hit cache_miss cache_size_kibibyte", need, " ")
+            for (i in need) if (!seen[need[i]]) { print "pool.sh: stats: ccache printed no " need[i] > "/dev/stderr"; exit 1 }
+            h = v["direct_cache_hit"] + v["preprocessed_cache_hit"]
+            printf "hits=%d cacheable=%d size_gib=%.2f\n", h, h + v["cache_miss"], v["cache_size_kibibyte"] / 1048576
+        }' || exit 1
+    ;;
 *)
-    die "unknown command '$cmd' (bootstrap, start, status, window, stop, run, attach, adopt-cache)"
+    die "unknown command '$cmd' (bootstrap, start, status, window, stop, run, attach, adopt-cache, stats)"
     ;;
 esac
