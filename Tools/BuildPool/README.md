@@ -44,6 +44,8 @@ One directory per machine, on the fastest volume. Builds share a pool only when 
 3. the cache variable `BUILDPOOL_HOME` of an earlier configure;
 4. a private home in `${CMAKE_BINARY_DIR}/buildpool` (a pool of one tree; the configure says so).
 
+One home per machine: export `BUILDPOOL_HOME` before the first configure of every tree, so all of them take the same daemon, memory budget and `ccache/`. A tree that configured once without it keeps its private home in the cache (step 3) until a configure runs with the variable set; two private homes mean two daemons, each planning against the whole machine, and two caches that never serve each other.
+
 The home holds:
 
 | Path | Contents |
@@ -103,5 +105,6 @@ cmake --build <dir>
 | `pool.sh run [--class C] [--label L] -- <cmd...>` | runs one build as a pool build: exports `BUILDPOOL_CLASS`, `BUILDPOOL_RUN` (the `runs.tsv` label) and `CMAKE_BUILD_PARALLEL_LEVEL` (= `buildpool window`) |
 | `pool.sh attach [<tree>]` | moves `<tree>/build/cmake` to `<home>/trees/<id>/cmake` once and leaves a junction (Windows) or symlink in its place, when the tree lives on another volume; the tree must not be building |
 | `pool.sh adopt-cache <dir>` | moves an existing ccache directory into `<home>/ccache` once, leaving its `ccache.conf` behind |
+| `pool.sh stats` | prints the home's compile cache as one line `hits=H cacheable=C size_gib=S` (`ccache --print-stats` with the module's `CCACHE_DIR`, `CCACHE_TEMPDIR`, `CCACHE_CONFIGPATH`; hits = direct + preprocessed, cacheable = hits + misses) |
 
 `dev_build` (`_common.sh`) and `compile_check.sh` build through `pool.sh run`.
