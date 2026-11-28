@@ -35,6 +35,7 @@
 #include <Engine/Graphic/Image.hpp>
 #include <Engine/Assets/AssetManager.hpp>
 #include <Engine/Assets/BootContent.hpp>
+#include <Engine/Audio/SoundClassRegistry.hpp>
 #include <Engine/Assets/AsyncAssetLoader.hpp>
 #include <Engine/Assets/ContentWork.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
@@ -189,14 +190,16 @@ namespace Desert::Player
 {
 #if DESERT_DEV_INSTRUMENTS
     RuntimeLayer::RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                                std::optional<MovieRenderRequest> movie, Engine::Application* application )
+                                std::optional<MovieRenderRequest> movie,
+                                ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application )
          : Common::Layer( "RuntimeLayer" ), m_ScenePathOverride( std::move( scenePathOverride ) ),
-           m_PlayRequest( std::move( play ) ), m_Application( application ), m_Movie( std::move( movie ) )
+           m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses ),
+           m_Movie( std::move( movie ) )
 #else
     RuntimeLayer::RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                                Engine::Application* application )
+                                ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application )
          : Common::Layer( "RuntimeLayer" ), m_ScenePathOverride( std::move( scenePathOverride ) ),
-           m_PlayRequest( std::move( play ) ), m_Application( application )
+           m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses )
 #endif
     {
         m_AssetManager = std::make_shared<Assets::AssetManager>();
@@ -267,6 +270,13 @@ namespace Desert::Player
             return Common::MakeError( registry.GetError() );
         LOG_INFO( "[ContentRegistry] {} row(s), {} handle(s) bound before anything was loaded",
                   Assets::ContentRegistry::Get().Count(), registry.GetValue() );
+
+        // The class set before anything can play: a sound names its class asset, the mix must hold it.
+        if ( const auto classes =
+                  m_Boot.Run( "Loading sound classes",
+                              [this] { return Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager ); } );
+             !classes )
+            return classes;
 
         // The whole content boot (AL1-9): every other kind is created from its registry row when named.
         if ( const auto shaders =

@@ -1,6 +1,9 @@
 #include "MediaAudioOutput.hpp"
 
 #include <Audio/AudioEngine.hpp>
+#include <Audio/AudioMix.hpp>
+#include <Common/Content/AssetGuid.hpp>
+#include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 
 #include <miniaudio/miniaudio.h>
 
@@ -24,6 +27,7 @@ namespace Desert::Media
         float               Volume     = 1.0f; // kept across Start: a volume set before the sound exists holds
         uint32_t            SampleRate = 0;
         uint32_t            Channels   = 0;
+        uint64_t            MixVersion = 0; // AudioMix::Version() the sound's class group was taken at
 
         mutable std::mutex    Lock;
         std::vector<float>    Ring;     // interleaved, capacity = Ring.size() / Channels frames
@@ -121,7 +125,9 @@ namespace Desert::Media
     {
         if ( m_Impl->SoundReady )
         {
-            if ( sampleRate == m_Impl->SampleRate && channels == m_Impl->Channels )
+            // The class group the sound plays in dies with a new class set, so a moved mix version re-creates it.
+            if ( sampleRate == m_Impl->SampleRate && channels == m_Impl->Channels &&
+                 m_Impl->MixVersion == Audio::AudioMix::Get().Version() )
                 return {};
             ma_sound_uninit( &m_Impl->Sound );
             ma_data_source_uninit( &m_Impl->Base );
@@ -131,8 +137,20 @@ namespace Desert::Media
         if ( engine == nullptr )
             return "no audio device (the miniaudio engine failed to initialize)";
 
+        // A movie's soundtrack plays in the class Config/AudioSettings.json names for media, so the player's
+        // volume of that class scales it.
+        const auto mediaClass = Audio::ProjectSoundClass( Audio::ProjectClassRole::Media );
+        if ( !mediaClass.IsSuccess() )
+            return mediaClass.GetError();
+        ma_sound* group = Audio::AudioEngine::Get().GetClassGroup( mediaClass.GetValue() );
+        if ( group == nullptr )
+            return std::format( "the media sound class {} is not in the mix (set MediaClass in {})",
+                                Common::Content::AssetGuidToText( mediaClass.GetValue() ),
+                                Audio::kAudioSettingsFileName );
+
         m_Impl->SampleRate = sampleRate;
         m_Impl->Channels   = channels;
+        m_Impl->MixVersion = Audio::AudioMix::Get().Version();
         m_Impl->Ring.assign( static_cast<size_t>( sampleRate ) * channels, 0.0f ); // one second of room
         Flush();
 
@@ -140,9 +158,7 @@ namespace Desert::Media
         config.vtable                = &g_StreamVTable;
         if ( ma_data_source_init( &config, &m_Impl->Base ) != MA_SUCCESS )
             return "ma_data_source_init failed";
-        // A movie's soundtrack plays in the Music class, so the player's music volume scales it.
-        if ( ma_sound_init_from_data_source( engine, &m_Impl->Base, MA_SOUND_FLAG_NO_SPATIALIZATION,
-                                             Audio::AudioEngine::Get().GetClassGroup( Audio::SoundClass::Music ),
+        if ( ma_sound_init_from_data_source( engine, &m_Impl->Base, MA_SOUND_FLAG_NO_SPATIALIZATION, group,
                                              &m_Impl->Sound ) != MA_SUCCESS )
         {
             ma_data_source_uninit( &m_Impl->Base );
