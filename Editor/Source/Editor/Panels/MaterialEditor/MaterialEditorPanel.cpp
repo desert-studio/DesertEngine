@@ -8,6 +8,7 @@
 
 #include <Editor/Core/DragPayloads.hpp>
 #include <Editor/Core/IconsMaterialDesignIcons.hpp>
+#include <Editor/Core/ImGuiUtilities.hpp>
 #include <Editor/Core/ThemeManager.hpp>
 #include <Editor/Import/ImportedMeshAsset.hpp>
 #include <Editor/Import/TextureDnD.hpp>
@@ -1465,13 +1466,10 @@ namespace Desert::Editor
                       MaterialEdit::ResetOfferedFor( data, parentData, p, isInstance );
                  reset != MaterialEdit::RowReset::None )
             {
-                // Right-aligned in the LABEL cell, as in Details — the value column is the widget's, and a
+                // In the LABEL cell's Reset slot, as in Details — the value column is the widget's, and a
                 // button sharing it would move every slider's right edge by a button width on the rows that
                 // happen to differ from their default.
-                const float buttonWidth = ImGui::GetFrameHeight();
-                ImGui::SameLine();
-                if ( const float avail = ImGui::GetContentRegionAvail().x; avail > buttonWidth )
-                    ImGui::SetCursorPosX( ImGui::GetCursorPosX() + avail - buttonWidth );
+                Utils::ImGuiUtilities::PropertyRowSlotCursor( Utils::ImGuiUtilities::PropertyRowSlot::Reset );
 
                 ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
                 ImGui::PushStyleColor( ImGuiCol_Text, ThemeManager::GetSelectedColor() );

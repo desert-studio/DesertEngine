@@ -642,7 +642,7 @@ namespace Desert::Editor
         const float rowHeight  = meshSlot ? std::max( kMeshSlotThumbnailSize, ImGui::GetFrameHeight() ) +
                                                 ImGui::GetStyle().ItemSpacing.y
                                           : 0.0f;
-        const bool  rowHovered = Utils::ImGuiUtilities::PropertyRowBackground( rowHeight, differsFromDefault );
+        Utils::ImGuiUtilities::PropertyRowBackground( rowHeight, differsFromDefault );
 
         ImGui::Columns( 2 );
         ImGui::SetColumnWidth( 0, Utils::ImGuiUtilities::PropertyLabelWidth() );
@@ -671,43 +671,38 @@ namespace Desert::Editor
         }
 
         // Pin (favourite): a pinned field is repeated at the TOP of Details, above every component, so the
-        // two or three values you actually tune are always in reach. Shown while the row is hovered, and
-        // permanently once pinned. Needs a stable identity, so only reflected rows get it.
-        float rightEdge = ImGui::GetColumnWidth();
-        // Skip the whole thing when there is nothing to draw and nothing to look up — otherwise every
-        // row of every component would build a key string each frame just to find an empty list.
-        if ( ownerType && ( rowHovered || !EditorPreferences::Get().FavouriteFields.empty() ) )
+        // two or three values you actually tune are always in reach. Every reflected row draws its star (dim
+        // outline, filled accent once pinned) in the fixed Pin slot — a hover-only star hid the feature and
+        // made the reset arrow beside it change place. Needs a stable identity, so only reflected rows get it.
+        using Slot = Utils::ImGuiUtilities::PropertyRowSlot;
+        if ( ownerType )
         {
-            const std::string key    = FieldKey( *ownerType, field );
-            const bool        pinned = EditorPreferences::IsFavouriteField( key );
-            if ( pinned || rowHovered )
-            {
-                const float bw = ImGui::GetFrameHeight();
-                rightEdge -= bw + 2.0f;
-                ImGui::SameLine( rightEdge );
-                ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
-                ImGui::PushStyleColor( ImGuiCol_Text, pinned ? ThemeManager::GetSelectedColor()
-                                                             : ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled ) );
-                if ( ImGui::SmallButton( pinned ? ICON_MDI_STAR : ICON_MDI_STAR_OUTLINE ) )
-                    EditorPreferences::ToggleFavouriteField( key );
-                ImGui::PopStyleColor( 2 );
-                if ( ImGui::IsItemHovered() )
-                    ImGui::SetTooltip( pinned ? "Unpin from the top of Details" : "Pin to the top of Details" );
-            }
+            // The key string is built only when there is a list to look it up in, or on the click itself —
+            // otherwise every row of every component would build one each frame to find an empty list.
+            const bool pinned = !EditorPreferences::Get().FavouriteFields.empty() &&
+                                EditorPreferences::IsFavouriteField( FieldKey( *ownerType, field ) );
+            Utils::ImGuiUtilities::PropertyRowSlotCursor( Slot::Pin );
+            ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
+            ImGui::PushStyleColor( ImGuiCol_Text, pinned ? ThemeManager::GetSelectedColor()
+                                                         : ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled ) );
+            if ( ImGui::SmallButton( pinned ? ICON_MDI_STAR : ICON_MDI_STAR_OUTLINE ) )
+                EditorPreferences::ToggleFavouriteField( FieldKey( *ownerType, field ) );
+            ImGui::PopStyleColor( 2 );
+            if ( ImGui::IsItemHovered() )
+                ImGui::SetTooltip( pinned ? "Unpin from the top of Details" : "Pin to the top of Details" );
         }
 
         // Reset-to-default: for trivially-copyable value fields (not strings/structs/containers) that DIFFER
-        // from their default, show a revert button right-aligned in the label column (UE-style). memcpy is
-        // safe here because these field types own no heap.
+        // from their default, show a revert button in the label column's Reset slot (UE-style). The slot is
+        // reserved on every row: drawn or not, it never moves the star. memcpy is safe here because these
+        // field types own no heap.
         //
         // Same `differsFromDefault` the accent tick was painted from, so the mark in the margin and the
         // control that clears it appear and disappear together. (Mixed selections are included there for
         // the reason spelled out at its definition: the broadcast below only runs off this row's report.)
         if ( differsFromDefault )
         {
-            const float bw = ImGui::GetFrameHeight();
-            // Sits left of the pin when one is showing (rightEdge already stepped past it).
-            ImGui::SameLine( rightEdge - bw - 2.0f );
+            Utils::ImGuiUtilities::PropertyRowSlotCursor( Slot::Reset );
             ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
             ImGui::PushStyleColor( ImGuiCol_Text, ThemeManager::GetSelectedColor() );
             if ( ImGui::SmallButton( ICON_MDI_BACKUP_RESTORE ) )

@@ -188,6 +188,21 @@ namespace Desert::Editor::Utils
                                              ImGui::GetColorU32( ImGuiCol_Border ) );
     }
 
+    void ImGuiUtilities::PropertyRowSlotCursor( PropertyRowSlot slot )
+    {
+        // Gap between two adjacent slots; the Pin slot sits flush with the cell's right edge.
+        constexpr float kSlotGap = 2.0f;
+        const float     button   = ImGui::GetFrameHeight();
+        const float     index    = static_cast<float>( static_cast<int>( slot ) );
+
+        ImGui::SameLine();
+        // The cell's right edge: WorkRect.Max of the open legacy column or table cell (GetContentRegionMax
+        // reads exactly that while either is open), absolute so scroll and indent cancel out.
+        const float cellRight = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x;
+        const float x         = cellRight - ( index + 1.0f ) * button - index * kSlotGap;
+        ImGui::SetCursorScreenPos( ImVec2( x, ImGui::GetCursorScreenPos().y ) );
+    }
+
     void ImGuiUtilities::BeginPropertyRow( const char* label, const char* tooltip, float height )
     {
         PropertyRowBackground( height );

@@ -1,0 +1,17 @@
+# DETAILS-ROWBTN: a Details row's buttons sit in fixed slots at the right of the label column, like UE's Details row:
+# [reset][star]. The star is drawn on every reflected row (dim outline, filled accent once pinned); the reset arrow is
+# drawn only while the value differs from its default, but its slot is always reserved, so neither the star nor the
+# label moves. Before: the star showed only under the pointer and the reset arrow stepped left or right with it.
+Дано run Entity "Sun"
+Дано run View "View mode: Lit"
+Тогда rows_default every field row of the Sun's Details shows a dim outline star at one and the same x at the right of the label column; no row shows a reset arrow
+Когда --subject selection set SunElevation 33.3
+Тогда rows_changed the Sun Elevation row shows the reset arrow just left of its star; that star is at the same x as the star of every other row, and the label did not move
+# Pin Sun Elevation: click its star. x = Details left edge (window x=1727, see DETAILS-NEG-CLIP) + window padding 8 +
+# label column 110 (PropertyLabelWidth's floor at this panel width) - one button (~19): the Pin slot ends at the column's
+# right edge. y = the Sun Elevation row as rows_changed draws it; this point is laid out, not read from a frame.
+Когда input move - 1826,236
+Когда input click - 1826,236
+Тогда rows_pinned the Sun Elevation star is filled in the accent colour and the field is repeated in the pinned section at the top of Details; the reset arrow and the star of that row are at the same x as on rows_changed
+# No unpin click here: the pinned section now sits above the components and moved this row down, so the same point is
+# another row's star. The pin is an editor preference (EditorPreferences::FavouriteFields) and outlives the run.

@@ -113,6 +113,17 @@ namespace Desert::Editor::Utils
         // The vertical rule between the label and value columns, for the row currently being submitted.
         // Call it while the columns are still open, just before closing them.
         static void PropertyColumnRule();
+        // The per-row buttons of a label cell (UE Details): fixed slots counted from the cell's right edge,
+        // [Reset][Pin]. A slot's x never depends on whether another button is drawn this frame, so the star
+        // and the label never shift when a value starts or stops differing from its default.
+        enum class PropertyRowSlot : int
+        {
+            Pin   = 0,
+            Reset = 1,
+        };
+        // Places the cursor, on the current line of the open label cell (legacy columns or a table), at the
+        // left of `slot`; the caller then submits one SmallButton.
+        static void PropertyRowSlotCursor( PropertyRowSlot slot );
         // A ranged integer as a Details slider: the grab is the thin one a float slider draws (UE5 draws every
         // numeric slider alike), not ImGui's integer grab, which widens to one step of the range (a 0..20 field
         // got a block a twentieth of the row wide). `format` spells the value with "%d" (units may follow).

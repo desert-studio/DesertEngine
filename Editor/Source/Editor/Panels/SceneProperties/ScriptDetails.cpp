@@ -224,8 +224,8 @@ namespace Desert::Editor
             bool reset = false;
             if ( modified )
             {
-                const float button = ImGui::GetFrameHeight();
-                ImGui::SameLine( ImGui::GetColumnWidth() - button - 2.0f );
+                // The same Reset slot as a reflected row, so script and component arrows line up.
+                ImGuiUtilities::PropertyRowSlotCursor( ImGuiUtilities::PropertyRowSlot::Reset );
                 ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
                 ImGui::PushStyleColor( ImGuiCol_Text, ThemeManager::GetSelectedColor() );
                 reset = ImGui::SmallButton( ICON_MDI_BACKUP_RESTORE "##reset" );
