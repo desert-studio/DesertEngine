@@ -23,17 +23,16 @@
 Когда advance 0.5
 Тогда-вид 3_wake за телом, которое тянут по воде, V-образный след с пеной
 Когда run Action "Stop"
-# Far off shore with the foam mask material (DebugFoamMask 1): black = no foam source, white = foam.
+# Far off shore, the real ocean material seen through the foam mask view: black = no foam source, white = foam.
 Когда run Scene "Open Scene Water_Ocean.desce"
-Дано run View "View mode: Lit"
+Дано run View "View mode: Water Foam Mask"
 Дано run View "Realtime: Off"
-Дано set 2646278175089776126 WaterBodyData.WaterMaterial assets:Water/Materials/M_Water_Ocean_FoamMask.demat
 Дано --subject viewport set Camera.Position 0,600,-35000
 Дано --subject viewport set Camera.Direction 0,-0.04,-1
 Когда frames 64
 Тогда-вид 0_mask маска пены вдали от берега не чёрная — на гребнях белые штрихи
 # One zone, then a second WaterZone on the Wind Source entity: a body in two zones goes to the zone of the smaller entity.
-Дано set 2646278175089776126 WaterBodyData.WaterMaterial assets:Water/Materials/M_Water_Ocean.demat
+Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Position 0,400,-2500
 Дано --subject viewport set Camera.Direction 0,-0.2,1
 Когда frames 64
