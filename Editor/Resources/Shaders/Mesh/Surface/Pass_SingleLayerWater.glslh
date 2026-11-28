@@ -273,25 +273,27 @@ void main()
     const float baseLen  = baseDev <= 0.0 ? 1e7 : distance( i.WorldPosition, baseBack );
     const float baseDown = baseDev <= 0.0 ? 1e7 : max( i.WorldPosition.y - baseBack.y, 0.0 );
     const vec3  bentDir  = refract( -V, gl_FrontFacing ? N : -N, 1.0 / kWaterIor );
-    vec2        refrUv   = uv;
-    float       refrDev  = baseDev;
     vec3        refrBack = baseBack;
     vec3        behind   = texture( SceneColorTexture, uv ).rgb; // pre-exposed
     // Where the bent ray leaves the screen (or passes behind the eye) the scene there was never drawn: the straight
-    // view stands in for it, never the edge column smeared down the frame. Under a whole slab of ice nothing is seen.
+    // view stands in for it, never the edge column smeared down the frame, and the bend fades out over the last
+    // kWaterRefractionEdgeFadePx before the edge, so no seam marks where it stops. Under a whole slab of ice nothing
+    // is seen.
     const vec4 clipOff = cameraUB.JitteredViewProjection *
                          vec4( i.WorldPosition + bentDir * min( baseDown / max( -bentDir.y, 0.2 ), baseLen ), 1.0 );
     const vec2 bentUv  = vec2( 0.5, -0.5 ) * ( clipOff.xy / max( clipOff.w, 1e-6 ) ) + 0.5;
-    const vec2 halfPx  = 0.5 / screen;
-    const bool bentIn  = clipOff.w > 0.0 && all( greaterThanEqual( bentUv, halfPx ) ) &&
-                        all( lessThanEqual( bentUv, vec2( 1.0 ) - halfPx ) );
-    if ( baseDev > 0.0 && dot( bentDir, bentDir ) > 0.5 && bentIn && ice.Mask < 1.0 )
+    const float kWaterRefractionEdgeFadePx = 8.0; // screen pixels, not a length
+    const vec2  edgePx   = min( bentUv, vec2( 1.0 ) - bentUv ) * screen - 0.5;
+    const float bentFade = clipOff.w > 0.0 ? clamp( min( edgePx.x, edgePx.y ) / kWaterRefractionEdgeFadePx, 0.0, 1.0 )
+                                           : 0.0;
+    const vec2  tapUv    = mix( uv, bentUv, bentFade );
+    if ( baseDev > 0.0 && dot( bentDir, bentDir ) > 0.5 && bentFade > 0.0 && ice.Mask < 1.0 )
     {
         // Four taps about the bent point; each that lies in front of the surface is refused (a swimmer's silhouette
         // never bleeds into the water beside it). None left: the straight view.
         const float surfaceAhead = dot( i.WorldPosition - i.CameraPosition, -V );
-        const vec2  base  = floor( bentUv * screen - 0.5 );
-        const vec2  frac2 = bentUv * screen - 0.5 - base;
+        const vec2  base  = floor( tapUv * screen - 0.5 );
+        const vec2  frac2 = tapUv * screen - 0.5 - base;
         vec3  sum   = vec3( 0.0 );
         vec3  back  = vec3( 0.0 );
         float total = 0.0;

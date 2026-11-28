@@ -9,7 +9,10 @@
 // - The ice: one WaterIceRow per drawn body, and the mask as a pure function of the point - the rule written above
 //   Water::WaterIceAt (Water/Public/WaterIce.hpp), line for line, through the one cell draw WaterIceCellUnit.
 // The bindings (set 1, 11 and 12) are declared here unless WATER_INTERACTION_FIELD_NO_BINDINGS is defined first (the
-// update programs declare the same names themselves).
+// update programs declare WaterIceRows themselves). The field is read through WATER_INTERACTION_FETCH( ivec2 texel )
+// (its .rg is R height, G rate), as the foam through WATER_FOAM_FETCH: with the bindings it is the texture here; an
+// update program defines it over its own input first, or leaves it out and has the ice alone (WaterIceRowOf,
+// WaterIceSample), never a second copy of the rule.
 #include <Water/WaterInteractionContract.glslh>
 
 #if !defined( WATER_FOAM_ORIGIN ) || !defined( WATER_FOAM_SIDE )
@@ -23,6 +26,9 @@ layout( set = 1, binding = WATER_ICE_ROWS_BINDING, std430 ) readonly buffer Wate
 {
     WaterIceRow WaterIceRows[];
 };
+#ifndef WATER_INTERACTION_FETCH
+#define WATER_INTERACTION_FETCH( texel ) texelFetch( WaterInteractionTexture, texel, 0 )
+#endif
 #endif
 
 // The rate (cm/s) a ring reads as full energy: the crown's threshold (WaterInteractionUB.Wave.y).
@@ -33,8 +39,17 @@ WaterIceRow WaterIceRowOf( int body )
     return WaterIceRows[body];
 }
 
-// One window's field (R height, G rate), bilinear over its grid; texels off the window are its edge's.
-vec2 WaterInteractionLevel( int level, vec2 planeXZ )
+#ifdef WATER_INTERACTION_FETCH
+// One grid texel of a window (R height, G rate); texels off the window are its edge's.
+vec2 WaterInteractionTexel( int level, ivec2 ij, ivec2 lower, int side )
+{
+    const ivec2 c = clamp( ij, lower, lower + side - 1 );
+    return WATER_INTERACTION_FETCH( ( c & ( side - 1 ) ) + ivec2( level * side, 0 ) ).rg;
+}
+
+// One window's field (R height, G rate), bilinear over its grid, and the central difference of the height across one
+// texel of it (@p slope, cm per cm). One fetch per texel: the 2x2 core and one texel past it on each side (12).
+vec2 WaterInteractionLevel( int level, vec2 planeXZ, out vec2 slope )
 {
     const vec3  window = WATER_FOAM_ORIGIN( level );
     const int   side   = int( WATER_FOAM_SIDE + 0.5 );
@@ -42,15 +57,25 @@ vec2 WaterInteractionLevel( int level, vec2 planeXZ )
     const ivec2 i0     = ivec2( floor( p ) );
     const vec2  f      = p - floor( p );
     const ivec2 lower  = ivec2( window.xy );
-    vec2        sum    = vec2( 0.0 );
-    for ( int k = 0; k < 4; ++k )
-    {
-        const ivec2 d  = ivec2( k & 1, k >> 1 );
-        const ivec2 ij = clamp( i0 + d, lower, lower + side - 1 );
-        const float w  = ( d.x == 1 ? f.x : 1.0 - f.x ) * ( d.y == 1 ? f.y : 1.0 - f.y );
-        sum += w * texelFetch( WaterInteractionTexture, ( ij & ( side - 1 ) ) + ivec2( level * side, 0 ), 0 ).rg;
-    }
-    return sum;
+    const vec2  c00    = WaterInteractionTexel( level, i0 + ivec2( 0, 0 ), lower, side );
+    const vec2  c10    = WaterInteractionTexel( level, i0 + ivec2( 1, 0 ), lower, side );
+    const vec2  c01    = WaterInteractionTexel( level, i0 + ivec2( 0, 1 ), lower, side );
+    const vec2  c11    = WaterInteractionTexel( level, i0 + ivec2( 1, 1 ), lower, side );
+    const float xm0    = WaterInteractionTexel( level, i0 + ivec2( -1, 0 ), lower, side ).r;
+    const float xm1    = WaterInteractionTexel( level, i0 + ivec2( -1, 1 ), lower, side ).r;
+    const float xp0    = WaterInteractionTexel( level, i0 + ivec2( 2, 0 ), lower, side ).r;
+    const float xp1    = WaterInteractionTexel( level, i0 + ivec2( 2, 1 ), lower, side ).r;
+    const float ym0    = WaterInteractionTexel( level, i0 + ivec2( 0, -1 ), lower, side ).r;
+    const float ym1    = WaterInteractionTexel( level, i0 + ivec2( 1, -1 ), lower, side ).r;
+    const float yp0    = WaterInteractionTexel( level, i0 + ivec2( 0, 2 ), lower, side ).r;
+    const float yp1    = WaterInteractionTexel( level, i0 + ivec2( 1, 2 ), lower, side ).r;
+    // The bilinear height one texel to each side: the same weights over the core shifted by one.
+    const float east  = mix( mix( c10.r, xp0, f.x ), mix( c11.r, xp1, f.x ), f.y );
+    const float west  = mix( mix( xm0, c00.r, f.x ), mix( xm1, c01.r, f.x ), f.y );
+    const float north = mix( mix( c01.r, yp0, f.y ), mix( c11.r, yp1, f.y ), f.x );
+    const float south = mix( mix( ym0, c00.r, f.y ), mix( ym1, c10.r, f.y ), f.x );
+    slope             = vec2( east - west, north - south ) * ( 0.5 * window.z );
+    return mix( mix( c00, c10, f.x ), mix( c01, c11, f.x ), f.y );
 }
 
 // The field at a point of the still plane for a sample that stands for @p footprintCm of it: the finest window that
@@ -69,22 +94,18 @@ WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
             w *= 1.0 - smoothstep( 1.0, 2.0, footprintCm * window.z );
         if ( w <= 0.0 )
             continue;
-        // The slope: the central difference of the height across one texel of this window.
-        const float texel = 1.0 / window.z;
-        const vec2  c     = WaterInteractionLevel( level, worldXZ );
-        const float hx    = WaterInteractionLevel( level, worldXZ + vec2( texel, 0.0 ) ).r -
-                         WaterInteractionLevel( level, worldXZ - vec2( texel, 0.0 ) ).r;
-        const float hz    = WaterInteractionLevel( level, worldXZ + vec2( 0.0, texel ) ).r -
-                         WaterInteractionLevel( level, worldXZ - vec2( 0.0, texel ) ).r;
+        vec2        slope;
+        const vec2  c     = WaterInteractionLevel( level, worldXZ, slope );
         const float share = left * w;
         stir.HeightCm += share * c.r;
-        stir.Slope += share * vec2( hx, hz ) * ( 0.5 * window.z );
+        stir.Slope += share * slope;
         rate += share * c.g;
         left *= 1.0 - w;
     }
     stir.Energy = clamp( abs( rate ) / kWaterInteractionFullRateCmS, 0.0, 1.0 );
     return stir;
 }
+#endif // WATER_INTERACTION_FETCH
 
 // The body's ice at a world point (Water::WaterIceAt, the same lines in the same order).
 WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )

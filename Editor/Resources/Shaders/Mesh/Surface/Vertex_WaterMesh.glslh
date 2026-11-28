@@ -142,15 +142,17 @@ void main()
     const WaterIceRow iceRow  = WaterIceRowOf( body );
     const WaterIce    ice     = WaterIceSample( body, restXZ, water.ShoreDistance );
     const float       iceCalm = 1.0 - clamp( iceRow.CoverageThicknessFloeBias.x, 0.0, 1.0 );
-    if ( ice.Mask > 0.0 && waveSet >= 0 )
+    // The plate is the whole ice cell, its crack band too (Mask is 0 there): the floe's edge never dents.
+    const float plateShare = max( ice.Mask, ice.Crack );
+    if ( plateShare > 0.0 && waveSet >= 0 )
     {
         const WaterSurface plate = WaterSurfaceAt( waveSet, ice.FloeCentre, restPos.y, cameraUB.Time, cameraUB.PrevTime,
                                                    max( quadSize, iceRow.CoverageThicknessFloeBias.z ),
                                                    riverTile ? 0.0 : WaterShoreShape.y );
         const vec3 tilt = vec3( 0.0, dot( plate.Slope, restXZ - ice.FloeCentre ), 0.0 );
-        offset = mix( offset, ( plate.Displacement + tilt ) * waveShare, ice.Mask );
-        before = mix( before, ( plate.Previous + tilt ) * waveShare, ice.Mask );
-        slope  = mix( slope, plate.Slope, ice.Mask );
+        offset = mix( offset, ( plate.Displacement + tilt ) * waveShare, plateShare );
+        before = mix( before, ( plate.Previous + tilt ) * waveShare, plateShare );
+        slope  = mix( slope, plate.Slope, plateShare );
     }
     offset *= iceCalm;
     before *= iceCalm;
