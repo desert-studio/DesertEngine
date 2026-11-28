@@ -2,6 +2,7 @@
 
 #include <Common/Core/Logger.hpp>
 #include <Audio/AudioEngine.hpp>
+#include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 #include <Engine/Core/LevelTravel.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Core/TimerManager.hpp>
@@ -30,10 +31,18 @@ namespace Desert::Libraries
 
     void AudioLibrary::Play( const std::string& clip, float volume )
     {
-        // A path names no `.desound`, so it states no class or loading: Effects, decoded whole (AUD-API moves
-        // Audio.play to a sound GUID and takes both from the asset).
+        // A path names no `.desound`, so it states no class or loading: the project's default class, decoded
+        // whole (AUD-API moves Audio.play to a sound GUID and takes both from the asset). The table is read per
+        // call: a script one-shot is rare and Config/AudioSettings.json is a few lines, so no copy of it is kept
+        // to go stale beside the file.
+        const auto soundClass = Audio::ProjectSoundClass( Audio::ProjectClassRole::Default );
+        if ( !soundClass.IsSuccess() )
+        {
+            LOG_ERROR( "[Script] Audio.play '{}' refused: {}", clip, soundClass.GetError() );
+            return;
+        }
         Audio::AudioEngine::Get().PlayOneShot(
-             Audio::SoundSource{ clip, Audio::SoundClass::Effects, Audio::SoundLoading::Resident }, volume );
+             Audio::SoundSource{ clip, soundClass.GetValue(), Audio::SoundLoading::Resident }, volume );
     }
 
     void AudioLibrary::StopAll()

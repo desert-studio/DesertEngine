@@ -5,6 +5,7 @@
 #include <Engine/Assets/Mesh/AnimationAsset.hpp>
 #include <Engine/Assets/RegistryDiscovery.hpp>
 #include <Audio/AudioEngine.hpp>
+#include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/ECS/LevelSequencePlayback.hpp>
 #include <Engine/ECS/System/System.hpp>
@@ -14,6 +15,7 @@
 
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <Engine/ECS/LevelSequenceComponent.hpp>
@@ -148,6 +150,7 @@ namespace Desert::ECS
                     if ( actor.Playback )
                         ClearLevelSequenceBoneLayers( registry, actor.Playback->Layered, actor.Playback->Writer );
                 m_Actors.clear();
+                m_SoundClass.reset();
                 return;
             }
 
@@ -165,11 +168,19 @@ namespace Desert::ECS
                     LOG_ERROR( "[LevelSequence] '{}': {}", actor->Name, error );
                 for ( const auto& name : result.FiredEvents )
                     LOG_INFO( "[LevelSequence] '{}': event '{}'", actor->Name, name );
-                for ( const auto& clip : result.Sounds )
-                    Audio::AudioEngine::Get()
-                         .PlayOneShot( // a PlayAudio event names a path, no `.desound` (AUD-API)
-                              Audio::SoundSource{ clip, Audio::SoundClass::Effects,
-                                                  Audio::SoundLoading::Resident } );
+                if ( !result.Sounds.empty() && !m_SoundClass )
+                {
+                    m_SoundClass.emplace( Audio::ProjectSoundClass( Audio::ProjectClassRole::Default ) );
+                    if ( !m_SoundClass->IsSuccess() )
+                        LOG_ERROR( "[LevelSequence] PlayAudio events are not played: {}",
+                                   m_SoundClass->GetError() );
+                }
+                if ( m_SoundClass && m_SoundClass->IsSuccess() )
+                    for ( const auto& clip : result.Sounds )
+                        Audio::AudioEngine::Get()
+                             .PlayOneShot( // a PlayAudio event names a path, no `.desound` (AUD-API)
+                                  Audio::SoundSource{ clip, m_SoundClass->GetValue(),
+                                                      Audio::SoundLoading::Resident } );
 
                 if ( const auto target =
                           LevelSequenceViewTarget( actor->State, result, m_Scene->GetViewTarget() ) )
@@ -258,5 +269,9 @@ namespace Desert::ECS
         Core::Scene*                            m_Scene        = nullptr;
         Assets::AssetManager*                   m_AssetManager = nullptr;
         std::unordered_map<entt::entity, Actor> m_Actors;
+        // The project's default sound class for PlayAudio events, read from Config/AudioSettings.json on the
+        // first sound of a Play and dropped with the actors when Play ends, so an edited table is seen by the
+        // next Play. A refusal is kept too: it is logged once, at the read, and every later sound is skipped.
+        std::optional<Common::ResultStr<Audio::SoundClassId>> m_SoundClass;
     };
 } // namespace Desert::ECS
