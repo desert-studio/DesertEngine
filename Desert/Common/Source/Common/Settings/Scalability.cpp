@@ -634,6 +634,8 @@ namespace Common::Scalability
              { P::EffectsWaterFoamSize, G::Effects, "Effects.WaterFoamSize", 256, 2048, CL::None,
                "WaterRenderer::PrepareFoam (the side of one level of the foam clipmap, texels)", 1024, Vis::Advanced,
                /*PowersOfTwo*/ true },
+             { P::EffectsWaterInteraction, G::Effects, "Effects.WaterInteraction", 0, 1, CL::None,
+               "WaterFoamSimulation (impacts and wakes stamped into the water interaction field)", 1, Vis::Advanced },
              { P::EffectsDecalImpactPoolSize, G::Effects, "Effects.DecalImpactPoolSize", 0, 4096, CL::None,
                "DecalECSSystem::Update -> DecalImpactPool::SetCapacity (the impact decals World.spawnDecal keeps; "
                "a spawn into a full ring replaces the oldest; 0 = none)",

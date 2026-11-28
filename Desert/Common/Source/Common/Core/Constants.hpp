@@ -182,6 +182,7 @@ namespace Common::Constants
             VFX,
             Fracture,
             WaterWaves,
+            WaterLiquids,
             WorldParameters,
             Weather,
             Input,
@@ -291,6 +292,7 @@ namespace Common::Constants
              // Water wave sets (`.dwaves`, UE UWaterWavesAsset) get their own folder for the anim graph's
              // reason: a water body's waves slot offers only what is scanned from here.
              /* WaterWaves    */ { "Water/Waves/", DirRoot::Assets },
+             /* WaterLiquids  */ { "Liquids/", DirRoot::Assets },
              // World parameter collections (`.dworldparams`, UE UMaterialParameterCollection): the scene's
              // World Parameters slot offers only what is scanned from here.
              /* WorldParameters */ { "WorldParameters/", DirRoot::Assets },
@@ -664,6 +666,7 @@ namespace Common::Constants
         inline const std::filesystem::path& VFX_PATH            = Detail::Slot( ContentDir::VFX );
         inline const std::filesystem::path& FRACTURE_PATH       = Detail::Slot( ContentDir::Fracture );
         inline const std::filesystem::path& WATER_WAVES_PATH    = Detail::Slot( ContentDir::WaterWaves );
+        inline const std::filesystem::path& WATER_LIQUIDS_PATH  = Detail::Slot( ContentDir::WaterLiquids );
         inline const std::filesystem::path& WORLD_PARAMETERS_PATH = Detail::Slot( ContentDir::WorldParameters );
         inline const std::filesystem::path& WEATHER_PATH          = Detail::Slot( ContentDir::Weather );
         inline const std::filesystem::path& INPUT_PATH          = Detail::Slot( ContentDir::Input );
