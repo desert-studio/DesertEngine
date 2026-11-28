@@ -86,13 +86,16 @@ namespace Desert::Editor
 
             if ( reset )
             {
-                // The reset is an edit like a drag, and one undo step, through the entity's one writer.
-                ECS::LocalTransform restored = entity.GetComponent<ECS::TransformComponent>().GetLocal();
+                // The reset is an edit like a drag: written through the entity's one writer and recorded as
+                // the same transform undo step the gizmo records.
+                const ECS::LocalTransform old      = entity.GetComponent<ECS::TransformComponent>().GetLocal();
+                ECS::LocalTransform       restored = old;
                 ( row == Row::Location   ? restored.Translation
                   : row == Row::Rotation ? restored.Rotation
                                          : restored.Scale ) = dflt;
-                Commands::MutateEntityUndoable( entity.GetComponent<ECS::UUIDComponent>().UUID,
-                                                [&entity, restored] { entity.SetLocalTransform( restored ); } );
+                entity.SetLocalTransform( restored );
+                Commands::RecordTransformEdit( entity.GetComponent<ECS::UUIDComponent>().UUID, old.Translation,
+                                               old.Rotation, old.Scale );
             }
             else if ( changed )
                 entity.SetLocalTransform( transform );
