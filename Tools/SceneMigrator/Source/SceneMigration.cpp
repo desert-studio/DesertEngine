@@ -818,7 +818,7 @@ namespace Desert::Migration
                                                                      std::string_view             text )
     {
         using Result    = std::optional<SoundUpgrade>;
-        using LegacyMap = std::map<std::string, Common::Content::AssetGuid, std::less<>>;
+        using V1ClassMap = std::map<std::string, Common::Content::AssetGuid, std::less<>>;
         const auto raisedFrom = []( Common::ResultStr<std::optional<std::string>> raised, uint32_t from,
                                      const std::string& settingsRefusal ) -> Common::ResultStr<Result>
         {
@@ -855,7 +855,7 @@ namespace Desert::Migration
         // The project that owns the file states what its v1 Class names became: Config/AudioSettings.json of
         // the nearest folder above it. The search stops at the project - a folder with a `.deproj` or a
         // `Config/` (a test data tree is its own root) - so another project's settings never answer.
-        LegacyMap                   legacy;
+        V1ClassMap                   legacy;
         std::string                 settingsRefusal;
         std::error_code             ec;
         const std::filesystem::path absolute = std::filesystem::absolute( desoundPath, ec ).lexically_normal();
@@ -916,7 +916,7 @@ namespace Desert::Migration
             classes.User    = &legacy;
             classes.ForName = []( std::string_view v1Name, const void* user ) -> Audio::SoundClassId
             {
-                const auto& names = *static_cast<const LegacyMap*>( user );
+                const auto& names = *static_cast<const V1ClassMap*>( user );
                 const auto  found = names.find( v1Name );
                 return found == names.end() ? Audio::SoundClassId{} : found->second;
             };
