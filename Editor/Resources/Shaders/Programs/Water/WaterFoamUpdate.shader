@@ -21,7 +21,7 @@ Shader "WaterFoamUpdate"
         Uniform(1) texture2D FoamHistoryTexture;
         // This frame's interaction field ("Water: Interaction", Programs/Water/WaterInteractionUpdate.shader): RG16F,
         // R height (cm), G its rate (cm/s), in the SAME three windows as this target, so a texel reads its own pixel.
-        Uniform(4) sampler2D WaterInteractionTexture;
+        Uniform(4) texture2D WaterInteractionTexture;
 
         layout( std430, binding = 2 ) readonly buffer WaterFoamBodies
         {
