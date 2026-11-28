@@ -156,13 +156,24 @@ layout( set = 1, binding = 10 ) uniform texture2D WaterFoamTexture;
 #define WATER_FOAM_SIDE WaterFoamShape.x
 #include <Water/WaterFoamField.glslh>
 #include <Mesh/Surface/WaterFallSheet.glslh>
+// THE INTERACTION FIELD AND THE ICE (Water/WaterInteractionContract.glslh): the rings and wakes the bodies leave, and
+// the body's ice as a pure function of the world point (set 1, bindings 11 and 12).
+#include <Water/WaterInteractionField.glslh>
 
 // Water's index of refraction, and how much one centimetre's crossing of aerated water scatters (1/m at full bubbles).
-const float kWaterIor             = 1.333;
-const float kWaterBubbleScatter   = 4.0;
-const float kWaterFoamMaxCoverage = 0.85; // holes always stay in the lace
+const float kWaterIor           = 1.333;
+const float kWaterBubbleScatter = 4.0;
 // A water film this thin (cm) no longer hides the ground it wets.
 const float kWaterFilmCm = 3.0;
+// THE ICE (design WATER-NEXTGEN «Лёд»): a white multiply-scattering slab over the water. Its single-bounce albedo, the
+// matte roughness of its frozen top, and what the light loses per metre of ice it crosses - pure ice's absorption
+// (650 / 550 / 450 nm) times the path the scattered light walks inside it, so a thick slab turns blue.
+const float kWaterIceAlbedo     = 0.75;
+const float kWaterIceRoughness  = 0.35;
+const vec3  kWaterIceAbsorption = vec3( 1.2, 0.35, 0.12 ); // 1/m
+// A floe's edge: the wet, darker rim where the water laps it (Crack 1).
+const float kWaterIceCrackDark  = 0.35;
+const float kWaterIceCrackWetR  = 0.08;
 
 void main()
 {
@@ -184,6 +195,12 @@ void main()
     const int   waveSet   = WaterWaveSetOf( WaterFragmentTile( i.VertexColor ).Body.z );
     const float facing    = gl_FrontFacing ? 1.0 : -1.0; // DesertSurfaceInput's two-sided turn
     WaterSurface   field  = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
+    // The body's ice at this particle (a pure function of the point, the CPU's WaterIceAt), and the plate's normal the
+    // vertex stage tilted the whole floe by (Vertex_WaterMesh.glslh: every vertex of a floe carries the same one).
+    const WaterIce ice    = fall ? WaterIce( 0.0, 0.0, 0.0, i.UV1 )
+                                 : WaterIceSample( int( WaterFragmentTile( i.VertexColor ).Body.w + 0.5 ), i.UV1,
+                                                   field.ShoreDistance );
+    const vec3     plateN = normalize( v_Surface.Normal );
     // The material's water (and, on a fall, its strands and tearing) before the sheet is shaped by it.
     const SingleLayerWaterOutput w = EvaluateSingleLayerWater( i );
     WaterFallSheet sheet  = WaterFallSheetNone();
@@ -200,6 +217,8 @@ void main()
         // mouth's waves has its banks for a beach, WaterBankClipped).
         if ( waveSet >= 0 && i.VertexColor.b < 0.5 && field.Depth + field.Displacement.y < 0.0 )
             discard;
+        // The rings and wakes the bodies left (the interaction field) tilt the same surface the waves do.
+        field.Slope += WaterInteractionSample( i.UV1, footprint ).Slope;
         vec3 waveN = WaterSurfaceNormal( field.Slope );
         if ( i.VertexColor.b > 0.5 )
         {
@@ -249,11 +268,16 @@ void main()
     float       refrDev  = baseDev;
     vec3        refrBack = baseBack;
     vec3        behind   = texture( SceneColorTexture, uv ).rgb; // pre-exposed
-    if ( baseDev > 0.0 && dot( bentDir, bentDir ) > 0.5 )
+    // Where the bent ray leaves the screen (or passes behind the eye) the scene there was never drawn: the straight
+    // view stands in for it, never the edge column smeared down the frame. Under a whole slab of ice nothing is seen.
+    const vec4 clipOff = cameraUB.JitteredViewProjection *
+                         vec4( i.WorldPosition + bentDir * min( baseDown / max( -bentDir.y, 0.2 ), baseLen ), 1.0 );
+    const vec2 bentUv  = vec2( 0.5, -0.5 ) * ( clipOff.xy / max( clipOff.w, 1e-6 ) ) + 0.5;
+    const vec2 halfPx  = 0.5 / screen;
+    const bool bentIn  = clipOff.w > 0.0 && all( greaterThanEqual( bentUv, halfPx ) ) &&
+                        all( lessThanEqual( bentUv, vec2( 1.0 ) - halfPx ) );
+    if ( baseDev > 0.0 && dot( bentDir, bentDir ) > 0.5 && bentIn && ice.Mask < 1.0 )
     {
-        const vec3 bent    = i.WorldPosition + bentDir * min( baseDown / max( -bentDir.y, 0.2 ), baseLen );
-        const vec4 clipOff = cameraUB.JitteredViewProjection * vec4( bent, 1.0 );
-        const vec2 bentUv  = clamp( vec2( 0.5, -0.5 ) * ( clipOff.xy / clipOff.w ) + 0.5, vec2( 0.0 ), vec2( 1.0 ) );
         // Four taps about the bent point; each that lies in front of the surface is refused (a swimmer's silhouette
         // never bleeds into the water beside it). None left: the straight view.
         const float surfaceAhead = dot( i.WorldPosition - i.CameraPosition, -V );
@@ -354,12 +378,24 @@ void main()
     const vec3 water      = behind * seenBehind + ownLight * fog.a + fog.rgb * ( vec3( 1.0 ) - trans * through );
 
     // --- The foam: where the waves made it (the map), how it looks (the material). The amount is the share of the
-    // structure's height field under water: a little shows its tallest walls, more fills the cells. A rough diffuse
-    // layer on top, lit by the sun and sky. It is opaque, so the fog in front of it is the full fog.
-    const float lace    = kWaterFoamMaxCoverage * clamp( amount, 0.0, 1.0 );
-    const float foam    = smoothstep( 1.0 - lace, 1.0 - lace + 0.2, w.FoamHeight ) * smoothstep( 0.0, 0.05, amount );
-    const vec3  foamN   = normalize( i.TBN * w.FoamNormal );
-    const vec3  foamLit = w.FoamAlbedo * ( sun * max( dot( foamN, L ), 0.0 ) / kWaterPi + DesertAmbientIrradiance( foamN ) );
+    // structure's height field under water: a little shows its tallest walls, more fills the cells, full cover closes
+    // them (the height carries two hole sizes, WaterSurface.shader WaterFoamSheet). A rough diffuse layer on top, lit
+    // by the sun and sky; its bubbles scatter the light many times before it leaves, so the layer is whiter than one
+    // bounce of its albedo: the series a + a (a/2) + a (a/2)^2 ... = a / (1 - a/2), a white reflector at most. It is
+    // opaque, so the fog in front of it is the full fog. Ice carries none: the floes' gaps are water and keep theirs.
+    const float lace      = clamp( amount, 0.0, 1.0 );
+    const float foam      = smoothstep( 1.0 - lace, 1.0 - lace + 0.2, w.FoamHeight ) * smoothstep( 0.0, 0.05, amount );
+    const vec3  foamN     = normalize( i.TBN * w.FoamNormal );
+    const vec3  foamWhite = min( w.FoamAlbedo / ( vec3( 1.0 ) - 0.5 * w.FoamAlbedo ), vec3( 1.0 ) );
+    const vec3  foamLit   = foamWhite * ( sun * max( dot( foamN, L ), 0.0 ) / kWaterPi + DesertAmbientIrradiance( foamN ) );
+
+    // --- THE ICE (design WATER-NEXTGEN «Лёд»): an opaque slab over the water, tilted as its floe's plate. Its body
+    // scatters white and absorbs red over its thickness; the frozen top is matte (a blurred reflection through the
+    // same interface model); a floe's rim is darker and wet. No refraction under it and no foam on it.
+    const float iceThickM = ice.ThicknessCm * 0.01;
+    const vec3  iceBody   = kWaterIceAlbedo * exp( -kWaterIceAbsorption * iceThickM ) *
+                         mix( 1.0, kWaterIceCrackDark, ice.Crack );
+    const float iceRough  = mix( kWaterIceRoughness, kWaterIceCrackWetR, ice.Crack );
 
     // --- THE SURFACE SEEN FROM BELOW (WATER-UNDERWATER; UE SingleLayerWater's back face): the eye is in the water,
     // so the interface refracts the air above into Snell's window (the sky and the scene over the water, bent toward
@@ -412,6 +448,11 @@ void main()
         vec3 under = window * ( 1.0 - Fw ) + mirrored * Fw;
         // The foam on top, seen against the light: its lit layer over the window.
         under = mix( under, foamLit * exposure, foam );
+        // The ice overhead is opaque: what its slab lets through of the sun and sky (what it neither reflects back up
+        // nor absorbs over its thickness).
+        const vec3 iceBelow = ( 1.0 - kWaterIceAlbedo ) * exp( -kWaterIceAbsorption * iceThickM ) *
+                              ( sun * max( L.y, 0.0 ) / kWaterPi + skyIrrW );
+        under = mix( under, iceBelow * exposure, ice.Mask );
         // The medium from the eye up to the surface.
         vec3       fogIn;
         const vec3 fogT = UnderwaterSegment( sigmaSw, sigmaTw, w.PhaseG, up,
@@ -437,7 +478,22 @@ void main()
     const float shore    = ( fall ? sheet.Opacity : 1.0 - exp( -baseDown / kWaterFilmCm ) ) * bankFade;
     const vec3  plain = texture( SceneColorTexture, uv ).rgb;
 
-    oColor = vec4( mix( plain, mix( water, foamLit * exposure * fog.a + fog.rgb, foam ), shore ), 1.0 );
+    // The ice seen from above: its body lit by the sun and sky under the interface's share, and the interface itself
+    // (ice's index, 1.31, is water's to the specular: the same F0) with the matte top's blurred reflection.
+    vec3 iceColor = vec3( 0.0 );
+    if ( ice.Mask > 0.0 )
+    {
+        const vec3          iceN = WaterFacingNormal( plateN, V );
+        const DesertSurface SI   = DesertMakeSurface( i.WorldPosition, iceN, V, vec3( 0.0 ), 0.0, iceRough, s.Specular );
+        const DesertAmbient AI   = DesertSampleViewAmbient( SI, vec3( 0.0 ), 1.0, gl_FragCoord.xy );
+        const vec3 iceSpecular   = DesertEvaluateShadingModel( DESERT_SHADING_MODEL_INDEX, sunLight, SI, P ) +
+                                 DesertEvaluateShadingModelAmbient( DESERT_SHADING_MODEL_INDEX, AI, SI, P );
+        const vec3 iceThrough    = vec3( 1.0 ) - DesertAmbientSpecularAlbedo( DesertSpecularF0( SI ), AI.SpecularBRDF );
+        const vec3 iceDiffuse    = iceBody * ( sun * max( dot( iceN, L ), 0.0 ) / kWaterPi + DesertAmbientIrradiance( iceN ) );
+        iceColor                 = ( iceDiffuse * iceThrough + iceSpecular ) * exposure * fog.a + fog.rgb;
+    }
+    const vec3 topColor = mix( mix( water, foamLit * exposure * fog.a + fog.rgb, foam ), iceColor, ice.Mask );
+    oColor = vec4( mix( plain, topColor, shore ), 1.0 );
     if ( w.DebugFoamMask > 0.5 )
         oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 ); // the physics mask alone: white = foam, black = water
     oVelocity             = DesertVelocity( v_Surface.Clip, v_Surface.PrevClip, v_Surface.ObjectMoved );
