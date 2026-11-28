@@ -52,7 +52,7 @@ namespace Desert::Editor
         // The context first, then the editor fonts into its atlas, then the backend (which uploads them).
         ::ImGui::CreateContext();
         EditorResources::Initialize( UI::IconFontFile().string() );
-        auto created = ImGui::ImGuiLayer::Create();
+        auto created = Desert::ImGui::ImGuiLayer::Create();
         if ( !created )
             return Common::MakeFormattedError( "ImGui layer: {}", created.GetError() );
         m_ImGuiLayer = created.ExtractValue();
