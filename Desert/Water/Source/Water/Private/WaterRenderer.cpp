@@ -547,7 +547,6 @@ namespace Desert::Graphic::System
         m_FFTSurface.reset();
         m_FrameWaterRefs  = WaterFrameRefs{};
         m_FrameWaterGraph = nullptr;
-        m_FrameInteractionGraph = nullptr;
         m_FoamFrame.reset();
         m_FrameBodies.clear();
         m_FrameBodyWaveLanes.clear();

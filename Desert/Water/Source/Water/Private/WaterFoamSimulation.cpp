@@ -46,15 +46,18 @@ namespace
              ::Desert::Graphic::RDG::Erase( WaterInteractionTexture ) };
     };
     // Programs/Water/WaterInteractionUpdate.shader. WaterFoamBodies is the foam's list; an impact's
-    // PositionRadius.w indexes WaterIceRowsBuffer (the frame body index), never WaterFoamBodies.
+    // PositionRadius.w indexes WaterIceRowsBuffer (the frame body index), never WaterFoamBodies. WaterTiles is the
+    // foam's wave block: its WaterFoamOrigin / WaterFoamShape place this frame's windows.
     struct WaterInteractionShaderParameters
     {
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterTiles );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterFoamBodies );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterFoamImpacts );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer );
         DESERT_SHADER_PARAMETER( Texture, WaterInteractionHistory );
         DESERT_SHADER_PARAMETER( UniformBuffer, WaterInteractionUB );
         static constexpr std::array kAll{
+             ::Desert::Graphic::RDG::Erase( WaterTiles ),
              ::Desert::Graphic::RDG::Erase( WaterFoamBodies ),    ::Desert::Graphic::RDG::Erase( WaterFoamImpacts ),
              ::Desert::Graphic::RDG::Erase( WaterIceRowsBuffer ), ::Desert::Graphic::RDG::Erase( WaterInteractionHistory ),
              ::Desert::Graphic::RDG::Erase( WaterInteractionUB ) };
@@ -186,8 +189,9 @@ namespace Desert::Graphic::System
         return m_InteractionPipeline != nullptr;
     }
 
-    RDG::TextureRef WaterRenderer::AddInteractionPass( RDG::Builder& graph, const RDG::BufferRef bodies,
-                                                       const WaterFrameImports& imports, const float timeSeconds )
+    RDG::TextureRef WaterRenderer::AddInteractionPass( RDG::Builder& graph, const RDG::BufferRef tiles,
+                                                       const RDG::BufferRef bodies, const WaterFrameImports& imports,
+                                                       const float timeSeconds )
     {
         const bool enabled = Common::Scalability::QualityState::Resolved().As<uint32_t>(
                                   Common::Scalability::Parameter::EffectsWaterInteraction ) != 0;
@@ -240,6 +244,7 @@ namespace Desert::Graphic::System
                  pass.ColorTarget( 0, field, RDG::LoadOp::DontCare() );
                  pass.Bindings( m_InteractionLayout.Get( m_InteractionPipeline->GetSpecification().Shader ),
                                 RDG::NoOtherRouteFill() )
+                      .Storage( P::WaterTiles, tiles, RDG::Access::StorageRead )
                       .Storage( P::WaterFoamBodies, bodies, RDG::Access::StorageRead )
                       .Storage( P::WaterFoamImpacts, impacts, RDG::Access::StorageRead )
                       .Storage( P::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead )
@@ -254,9 +259,8 @@ namespace Desert::Graphic::System
              } );
         graph.Extract( field, written, RDG::Access::SampledGraphics,
                        { RDG::Access::ColorTarget, RDG::Access::SampledGraphics } );
-        m_InteractionRecorded   = true;
-        m_FrameInteraction      = field;
-        m_FrameInteractionGraph = &graph;
+        m_InteractionRecorded = true;
+        m_FrameInteraction    = field;
         return field;
     }
 
@@ -425,8 +429,7 @@ namespace Desert::Graphic::System
                                     : std::as_bytes( std::span( m_FrameIceRows ) );
         m_FrameIceRowsBuffer = graph.CreateBuffer( RDG::BufferDesc{ iceBytes.size_bytes() }, "Water.IceRows" );
         graph.QueueBufferUpload( m_FrameIceRowsBuffer, iceBytes );
-        m_FrameInteraction      = imports.Black;
-        m_FrameInteractionGraph = &graph;
+        m_FrameInteraction = imports.Black;
         const std::span<const std::byte> waves = GetFrameWavesBlock();
         if ( !m_FoamFrame || m_FoamPipeline == nullptr || waves.empty() || !imports.FoamTarget.IsValid() ||
              !imports.FoamHistory.IsValid() )
@@ -461,7 +464,7 @@ namespace Desert::Graphic::System
              graph.CreateBuffer( RDG::BufferDesc{ plungeBytes.size_bytes() }, "Water.FoamPlunges" );
         graph.QueueBufferUpload( plunges, plungeBytes );
         // The field first: the foam reads its energy, the surface its rings (BindInteraction).
-        const RDG::TextureRef interaction = AddInteractionPass( graph, bodies, imports, timeSeconds );
+        const RDG::TextureRef interaction = AddInteractionPass( graph, tiles, bodies, imports, timeSeconds );
 
         using P = WaterFoamShaderParameters;
         graph.AddPass(

@@ -479,9 +479,11 @@ namespace Desert::Graphic::System
         // impacts and wakes, on the foam's clipmap windows, ping-ponged like the waves image. Recorded first
         // inside AddFoamPass; the foam and the surface sample it.
         [[nodiscard]] bool EnsureInteraction();
+        // @p tiles: the foam pass's wave block (WaterTiles; its WaterFoamOrigin / WaterFoamShape place the windows).
         // @p bodies: the foam pass's WaterFoamBodies (the foam's list, not indexed by the frame body index).
-        [[nodiscard]] RDG::TextureRef AddInteractionPass( RDG::Builder& graph, RDG::BufferRef bodies,
-                                                          const WaterFrameImports& imports, float timeSeconds );
+        [[nodiscard]] RDG::TextureRef AddInteractionPass( RDG::Builder& graph, RDG::BufferRef tiles,
+                                                          RDG::BufferRef bodies, const WaterFrameImports& imports,
+                                                          float timeSeconds );
         std::array<RDG::ExternalTexture, 2>      m_Interaction;
         uint32_t                                 m_InteractionWritten = 0;
         std::shared_ptr<GraphicsPipeline>        m_InteractionPipeline;
@@ -490,11 +492,10 @@ namespace Desert::Graphic::System
         bool                                     m_InteractionRecorded = false;
         bool                                     m_InteractionHeld     = false; // history = the foam's last windows
         // What this frame's graph wrote and uploaded (the field, or the graph's black with the pass off; the
-        // ice rows of m_FrameIceRows), valid only while m_FrameInteractionGraph is that graph. AddFoamPass sets
+        // ice rows of m_FrameIceRows), valid only while m_FrameWaterGraph is that graph. AddFoamPass sets
         // them first thing, so a graph whose water frame is recorded (RecordedFrame) always has them.
         RDG::TextureRef                          m_FrameInteraction;
         RDG::BufferRef                           m_FrameIceRowsBuffer;
-        const RDG::Builder*                      m_FrameInteractionGraph = nullptr;
         // The materials read since the stamp moved.
         MaterialStamp                                    m_BodyMaterialStamp;
         std::unordered_map<uint64_t, BodyMaterialValues> m_BodyMaterials;
