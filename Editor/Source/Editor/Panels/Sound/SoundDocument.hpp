@@ -12,6 +12,11 @@
 #include <string>
 #include <type_traits>
 
+namespace Desert::Assets
+{
+    class AssetManager;
+}
+
 namespace Desert::Editor
 {
     /**
@@ -19,9 +24,9 @@ namespace Desert::Editor
      * sound CLASS the sound plays in (UE USoundBase::SoundClassObject), picked among the class set the project's
      * class assets state (AudioMix::Classes - what SoundClassRegistry loaded; the window keeps no second list).
      *
-     * A sound is a content-registry row, not an AssetManager record (it is resolved by GUID when a voice
-     * starts), so the window is about the FILE the row names: it reads it at open and writes it whole through
-     * SoundAsset::Save.
+     * A voice resolves a sound by GUID through its content-registry row; the window is opened on the sound's
+     * AssetManager record (the frame's path line and Browse read it) and edits the FILE the row names: it reads
+     * it at open and writes it whole through SoundAsset::Save.
      *
      * ONE CHOICE = ONE UNDO STEP: a pick is a byte record of the window's own edit (trivially copyable), recorded
      * as an edit OF THAT OBJECT (CommandHistory::FieldObject) so no scene file is dirtied; the destructor forgets
@@ -82,9 +87,10 @@ namespace Desert::Editor
         std::string                m_Refusal;   // the last refused save, shown inline
     };
 
-    // The `.desound` path opener: read the file's GUID, find its content-registry row, then ask the document well
-    // to open-or-focus the window. NotMine for another extension or a path with no file; Failed, with the reason
-    // logged, when the file does not parse, the registry does not list it, or no Sound editor is registered.
+    // The `.desound` path opener: find-or-create the SoundAsset record, then open it through the one handle route,
+    // Core::RequestOpenAsset - as RequestDataAssetDocument does. The record is what the asset-editor frame reads
+    // the path line and Browse from (UE: the asset editor shows the package it edits). NotMine for another
+    // extension or a path with no file; Failed, with the reason logged, when the file will not load or open.
     [[nodiscard]] SubjectEditorRegistry::PathOpenOutcome
-    RequestSoundDocument( const std::string& path, const SubjectEditorRegistry& editors );
+    RequestSoundDocument( Assets::AssetManager* assets, const std::string& path, const SubjectEditorRegistry& editors );
 } // namespace Desert::Editor
