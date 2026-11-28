@@ -33,6 +33,7 @@
 
 #include <filesystem>
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -163,7 +164,11 @@ namespace Desert::Water
                                           .Body         = m_Water.Bodies()[hit->Body].Id,
                                           .SubmergedNow = buoyant.SubmergedShare,
                                           .SubmergedWas = buoyant.SubmergedWas };
-                if ( impact.SubmergedNow == impact.SubmergedWas && impact.SlideCmS <= 0.0f )
+                // A floating body jitters by float noise every step: below these it is at rest, not a disturbance.
+                constexpr float kStillShare = 1.0e-3f; // of the body's volume
+                constexpr float kStillSlide = 1.0f;    // cm/s
+                if ( std::abs( impact.SubmergedNow - impact.SubmergedWas ) < kStillShare &&
+                     impact.SlideCmS < kStillSlide )
                     return std::nullopt;
                 return impact;
             }
@@ -383,12 +388,21 @@ namespace Desert::Water
                    for ( const auto& [handle, asset] : assetManager.FindAllByType<Assets::WaterWavesAsset>() )
                        if ( asset )
                            watched.push_back( asset );
-                   // A saved .deliquid: ECS::WaterLiquids re-reads its held assets' values on every Refresh.
+                   // A saved .deliquid: read again by the poll below.
                    for ( const auto& [handle, asset] : assetManager.FindAllByType<Assets::WaterLiquidAsset>() )
                        if ( asset )
                            watched.push_back( asset );
                },
-               []( Assets::AssetManager&, const std::function<bool( const std::filesystem::path& )>& ) {} } );
+               []( Assets::AssetManager& assetManager,
+                   const std::function<bool( const std::filesystem::path& )>& changed )
+               {
+                   // A saved .deliquid is read again here; the worlds' WaterLiquids take it by its revision.
+                   for ( const auto& [handle, asset] : assetManager.FindAllByType<Assets::WaterLiquidAsset>() )
+                       if ( asset && changed( asset->GetMetadata().Filepath ) )
+                           if ( auto loaded = asset->LoadFromFile(); !loaded )
+                               LOG_ERROR( "[Water] Liquid '{}' was saved but does not read: {}",
+                                          asset->GetMetadata().Filepath.string(), loaded.GetError() );
+               } } );
         // The bodies are gathered by the physics feature and the zone collector inside parallel groups.
         hooks.Prepares.push_back(
              []( entt::registry& r )

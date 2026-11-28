@@ -1,5 +1,6 @@
 #include <Water/Public/WaterLiquidAsset.hpp>
 #include <Water/Public/WaterBodyComponent.hpp>
+#include <Water/Public/WaterBodyGather.hpp>
 #include <Water/Public/WaterLiquidResolve.hpp>
 
 #include <Engine/Assets/AssetManager.hpp>
@@ -124,6 +125,7 @@ namespace Desert::Assets
 
     Common::BoolResultStr WaterLiquidAsset::LoadFromFile()
     {
+        ++m_Revision;
         const std::filesystem::path file = ContentRegistry::FileToOpen( m_Metadata.Filepath );
         const std::string           path = file.string();
 
@@ -194,38 +196,43 @@ namespace Desert::ECS
                        created.GetError() );
             return;
         }
-        std::shared_ptr<Assets::WaterLiquidAsset> asset = created.GetValue();
-        if ( !asset->IsReadyForUse() )
-            if ( auto loaded = asset->LoadFromFile(); !loaded )
-            {
+        // Held even when it does not read: the hot reload re-reads the fixed file and Refresh takes its value.
+        entry.Asset = created.GetValue();
+        if ( !entry.Asset->IsReadyForUse() )
+            if ( auto loaded = entry.Asset->LoadFromFile(); !loaded )
                 LOG_ERROR( "[Water] a water body's Liquid is refused, the body is left out of the water: {}",
                            loaded.GetError() );
-                return;
-            }
-        entry.Asset = std::move( asset );
+        entry.Revision = entry.Asset->GetRevision();
+        if ( entry.Asset->IsReadyForUse() )
+            entry.Value = entry.Asset->GetLiquid();
     }
 
-    void WaterLiquids::Refresh( const entt::registry& world )
+    void WaterLiquids::Refresh( entt::registry& world )
     {
-        for ( const auto [entity, body] : world.view<const WaterBodyComponent>().each() )
-            if ( !body.Data.Liquid.IsNull() && !m_Liquids.contains( body.Data.Liquid ) )
-                Resolve( body.Data.Liquid );
+        // New handles only when a body was added, patched or removed.
+        if ( const std::uint64_t bodies = WaterBodyRevisionOf( world ); bodies != m_BodiesRevision )
+        {
+            m_BodiesRevision = bodies;
+            for ( const auto [entity, body] : world.view<const WaterBodyComponent>().each() )
+                if ( !body.Data.Liquid.IsNull() && !m_Liquids.contains( body.Data.Liquid ) )
+                    Resolve( body.Data.Liquid );
+        }
 
+        // A held asset's value only when it was read again (the module's hot reload): one compare per liquid.
         for ( auto& [handle, entry] : m_Liquids )
         {
-            if ( !entry.Asset )
-                continue; // refused once, logged then
+            if ( !entry.Asset || entry.Asset->GetRevision() == entry.Revision )
+                continue; // refused once and logged then, or unchanged
+            entry.Revision = entry.Asset->GetRevision();
             if ( entry.Asset->IsReadyForUse() )
             {
                 entry.Value = entry.Asset->GetLiquid();
-                m_NotReadyLogged.erase( handle );
                 continue;
             }
             entry.Value.reset();
-            if ( m_NotReadyLogged.insert( handle ).second )
-                LOG_ERROR( "[Water] Liquid '{}' is no longer readable (its reload failed); the bodies of it are "
-                           "left out of the water until it reads again",
-                           entry.Asset->GetMetadata().Filepath.string() );
+            LOG_ERROR( "[Water] Liquid '{}' does not read (its reload failed); the bodies of it are left out of the "
+                       "water until it reads again",
+                       entry.Asset->GetMetadata().Filepath.string() );
         }
     }
 
