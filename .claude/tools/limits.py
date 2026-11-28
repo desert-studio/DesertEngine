@@ -45,6 +45,7 @@ MAX_BEHIND = 40           # commits behind dev at which a day-old task branch ma
 BUILD_MIN_MERGES = 2      # owner 11-05: merge commits since the last good build before the next one
 BUILD_WHY_PER_DAY = 3     # builds a day that may be forced with BUILD_WHY="reason"
 BUILD_RUNNING_S = 300     # a build log without .rc written within this many seconds = a build is running
+BUILD_MAX_PARALLEL = 2    # owner 11-28: two builds may run at once, never more, each in its own tree
 
 # ---- board --------------------------------------------------------------------------------------------------------
 BOARD_BATCH = 15          # owner 11-17: card updates go in batches; Stop is refused at this many queued (11-27: 10 -> 15, one board run per batch)

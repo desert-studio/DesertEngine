@@ -26,6 +26,8 @@ LEDGER = limits.BUILD_LEDGER
 MIN_MERGES = limits.BUILD_MIN_MERGES
 WHY_PER_DAY = limits.BUILD_WHY_PER_DAY
 RUNNING_SECONDS = limits.BUILD_RUNNING_S
+MAX_PARALLEL = limits.BUILD_MAX_PARALLEL
+LAND_PREFIX = limits.WORKTREE_ROOT.replace("\\", "/").rstrip("/") + "/LAND-"
 
 ENTRY = re.compile(r"(?:^|[;&|(]\s*|\bbash\s+|\bsh\s+)(?:\S*/)?build_land\.sh\s+(\S+)\s+(\S+)")
 FIRST = re.compile(r"(^|[/\\])(build_land\.sh|build_low(_run)?\.sh|BuildWindows\.bat|MSBuild(\.exe)?|ninja(\.exe)?)$", re.I)
@@ -139,18 +141,21 @@ def main():
     if not entry:
         emit("deny", "[build_gate] сборка только одной командой: " + form + " (LEAD_PROTOCOL «Сборка»).")
     tree, log = norm(entry.group(1)), entry.group(2).strip("\"'")
-    if tree != norm(LAND_TREE):
-        emit("deny", f"[build_gate] собирается только дерево пачки {LAND_TREE}: ветки агентов сливаются в него, "
+    if tree != norm(LAND_TREE) and not tree.lower().startswith(norm(LAND_PREFIX).lower()):
+        emit("deny", f"[build_gate] собирается только дерево пачки {LAND_TREE} или {LAND_PREFIX}*: ветки агентов сливаются в него, "
                      "сборка одна на пачку (LEAD_PROTOCOL «Сборка»).")
     rows = ledger()
     today = time.strftime("%Y-%m-%d")
     today_rows = [r for r in rows if r.get("day") == today]
-    for r in rows[-6:]:
-        if state_of(r) == "running":
-            emit("deny", f"[build_gate] сборка уже идёт ({r.get('log')}); одна сборка за раз.")
-    rc, head = git(LAND_TREE, "rev-parse", "HEAD")
+    running = [r for r in rows[-6:] if state_of(r) == "running"]
+    if any(norm(r.get("tree", "")) == tree for r in running):
+        emit("deny", f"[build_gate] в дереве {tree} сборка уже идёт; одна сборка на дерево.")
+    if len(running) >= MAX_PARALLEL:
+        emit("deny", f"[build_gate] идут {len(running)} сборки ({', '.join(r.get('log', '') for r in running)}); "
+                     f"предел limits.BUILD_MAX_PARALLEL.")
+    rc, head = git(tree, "rev-parse", "HEAD")
     if rc != 0:
-        emit("deny", f"[build_gate] не прочитан HEAD {LAND_TREE}.")
+        emit("deny", f"[build_gate] не прочитан HEAD {tree}.")
     prev = next((r for r in reversed(rows) if norm(r.get("tree", "")) == tree), None)
     why_m = WHY.search(cmd)
     why = why_m.group(1).strip("\"'") if why_m else ""
@@ -162,10 +167,10 @@ def main():
         if st in ("failed", "unknown"):
             reason = f"прошлая сборка {st}: цикл исправления"
         else:
-            rc, anc = git(LAND_TREE, "merge-base", "--is-ancestor", prev["head"], head)
+            rc, anc = git(tree, "merge-base", "--is-ancestor", prev["head"], head)
             merges = 0
             if rc == 0:
-                _, n = git(LAND_TREE, "rev-list", "--merges", "--count", f"{prev['head']}..{head}")
+                _, n = git(tree, "rev-list", "--merges", "--count", f"{prev['head']}..{head}")
                 merges = int(n or 0)
             if rc != 0:
                 reason = "HEAD не потомок прошлой сборки"
@@ -184,7 +189,7 @@ def main():
     try:
         os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
         with open(LEDGER, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": time.time(), "day": today, "tree": LAND_TREE, "head": head, "log": log,
+            f.write(json.dumps({"t": time.time(), "day": today, "tree": tree, "head": head, "log": log,
                                 "why": why, "reason": reason}, ensure_ascii=False) + "\n")
     except OSError:
         pass
