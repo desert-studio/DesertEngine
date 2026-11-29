@@ -124,10 +124,17 @@ Shader "WaterFoamUpdate"
                 cover = max( cover, SpeedFoam( p.Landing.z ) * ( 1.0 - d / p.FootRadius.w ) );
                 plungeFlow += WaterPlungeAt( p.FootRadius, p.AcrossHalf, p.Landing, world );
             }
-            // The rings and wakes the bodies leave: white where the field's rate is high. Full at 150 cm/s, the
-            // crown's threshold (kWaterInteractionFullRateCmS, Water/WaterInteractionField.glslh; that header is not
-            // included here: it reads WaterIceRows, which this pass does not bind).
-            const float energy = clamp( abs( texelFetch( WaterInteractionTexture, pixel, 0 ).g ) / 150.0, 0.0, 1.0 );
+            // The rings and wakes the bodies leave: white only where they break. A ring is a glint, not foam; a wave
+            // breaks at the Stokes limit of steepness (slope 0.443), its whitecap starts at half of it. The slope is
+            // the field's height difference across one texel of this window (its neighbours in the same window).
+            const int   lane   = level * side;
+            const float rightH = texelFetch( WaterInteractionTexture, ivec2( lane + ( ( slot.x + 1 ) & ( side - 1 ) ), slot.y ), 0 ).r;
+            const float leftH  = texelFetch( WaterInteractionTexture, ivec2( lane + ( ( slot.x - 1 ) & ( side - 1 ) ), slot.y ), 0 ).r;
+            const float upH    = texelFetch( WaterInteractionTexture, ivec2( pixel.x, ( slot.y + 1 ) & ( side - 1 ) ), 0 ).r;
+            const float downH  = texelFetch( WaterInteractionTexture, ivec2( pixel.x, ( slot.y - 1 ) & ( side - 1 ) ), 0 ).r;
+            const float steep  = length( vec2( rightH - leftH, upH - downH ) ) / ( 2.0 * texel );
+            const float kStokesSlope = 0.443;
+            const float energy = smoothstep( 0.5 * kStokesSlope, kStokesSlope, steep );
             cover = max( cover, energy );
             cover = clamp( cover, 0.0, 1.0 );
             const float wetNow = set >= 0 && s.Depth + s.RunUp > 0.0 ? 1.0 : 0.0;

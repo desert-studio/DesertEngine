@@ -59,6 +59,7 @@ Shader "WaterInteractionUpdate"
         // any more but a hole in the surface.
         const float kMaxHeightCm = 100.0;
         const float kMaxRateCmS  = 1000.0;
+        const float kGravityCmS2 = 981.0;
 
         // The body whose water stands at a texel: the highest still level whose rectangle holds it (the foam's
         // FoamBodyAt without the river's bank clip: the river texture is not bound here, and a ring needs only the
@@ -124,25 +125,34 @@ Shader "WaterInteractionUpdate"
             for ( int k = 0; k < impactCount; ++k )
             {
                 const WaterFoamImpact impact = Impacts[k];
+                // Every source is an impulse of zero net volume over the plane, the 2D Mexican hat
+                // (1 - u^2) exp(-u^2), u = d / r: the water a body pushes down inside its waterline rises around it,
+                // so the field's mean never drifts into a standing hump and the pulse leaves as rings (crest,
+                // trough, crest). Its width is never under two texels (the hat's zero sum needs the grid to resolve
+                // it); a wider stamp in a coarse window keeps the body's own volume (radius^2 / r^2).
                 const float           radius = max( impact.PositionRadius.z, 0.5 * texel );
+                const float           r      = max( radius, 2.0 * texel );
                 const float           d      = distance( world, impact.PositionRadius.xy );
-                if ( d > radius + 2.0 * texel )
+                if ( d > 3.0 * r )
                     continue;
-                const float speed = impact.SpeedSlide.x;
-                const float slide = impact.SpeedSlide.y;
-                // The entry: going in (its submerged share rising), the waterline ring is pushed down with the body.
-                const float ring = 1.0 - smoothstep( 0.0, texel, abs( d - radius ) );
-                if ( speed > 0.0 && impact.SpeedSlide.z > 0.0 )
-                    field.g = min( field.g, mix( field.g, -0.5 * speed, ring ) );
-                // The crown (D9): an entry faster than Wave.y throws the water just outside the waterline up.
-                const float crown = d >= radius ? 1.0 - smoothstep( 0.0, texel, d - radius - 0.5 * texel ) : 0.0;
-                if ( speed > Wave.y && impact.SpeedSlide.z > 0.0 )
-                    field.g = max( field.g, mix( field.g, speed - Wave.y, crown ) );
-                // The wake: a body that slides presses the surface down under its waterline section; as it moves on,
-                // the water it leaves springs back and the field carries the V away.
-                const float under = 1.0 - smoothstep( radius - texel, radius, d );
+                const float u2       = ( d * d ) / ( r * r );
+                const float hat      = ( 1.0 - u2 ) * exp( -u2 ) * ( radius * radius ) / ( r * r );
+                const float speed    = impact.SpeedSlide.x;
+                const float slide    = impact.SpeedSlide.y;
+                const bool  crossing = impact.SpeedSlide.z != 0.0; // its submerged share changed: it crosses the surface
+                // The entry and every heave after it: the waterline section moves the surface by the body's own
+                // travel this frame (speed * dt), down going in, up coming out; a bobbing body so radiates a ring
+                // per bob, the rings that follow the first.
+                if ( crossing )
+                    field.r -= speed * dt * hat;
+                // The crown (D9): an entry faster than Wave.y throws the water past the waterline up at the excess
+                // speed, spread over the frames the body takes to cross its own size (speed * dt / radius of it).
+                if ( crossing && speed > Wave.y )
+                    field.g -= ( speed - Wave.y ) * min( speed * dt / radius, 1.0 ) * hat;
+                // The wake: a sliding body is a moving pressure; its stagnation head slide^2 / 2g presses the
+                // surface under it, the same zero-sum stamp, at the rate the body sweeps its own width.
                 if ( slide > 0.0 )
-                    field.r = min( field.r, mix( field.r, -0.05 * slide, under ) );
+                    field.g -= ( slide * slide / ( 2.0 * kGravityCmS2 ) ) * ( slide / radius ) * hat;
             }
             field.r += field.g * dt;
 
