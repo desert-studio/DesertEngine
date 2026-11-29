@@ -99,10 +99,13 @@ namespace Desert::Graphic::GlobalIllumination
                                                                       "ReSTIRGISpatial", "ReSTIRGIResolve",
                                                                       "ReSTIRGIInitial" };
 
-        // The permutation of the programs that trace nothing (Temporal, Resolve): no define, cooked.
-        Core::ShaderVariant PlainVariant()
+        // The programs that trace nothing (Temporal, Resolve) have no permutation: each is its shader's DEFAULT
+        // program, the one ShaderService::Register built at startup and the cook ships with the file
+        // (PackageCook: every program's "" pass) - asked by name, never by AcquireVariant, which refuses the
+        // default variant rather than build a second copy (TemporalSuperResolution::PipelineFor, the same rule).
+        Core::ShaderVariant DefaultProgram()
         {
-            return Core::ShaderVariant{ .ShippedByCook = true };
+            return Core::ShaderVariant{};
         }
 
         // The initial pass of a frame without the view's previous reservoirs: the tracer's permutation, no
@@ -128,11 +131,27 @@ namespace Desert::Graphic::GlobalIllumination
     {
         static_assert( kReSTIRShaderNames.size() == ProgramCount );
         const std::string name( kReSTIRShaderNames[program] );
-        auto acquired = Runtime::ResourceRegistry::GetShaderService()->AcquireVariant( name, variant );
-        if ( !acquired )
-            return Common::MakeFormattedError<bool>( "ReSTIR gather: shader {} was refused: {}", name,
-                                                     acquired.GetError() );
-        auto shader  = acquired.ExtractValue();
+        Runtime::ShaderService* const service = Runtime::ResourceRegistry::GetShaderService();
+        if ( !service )
+            return Common::MakeFormattedError<bool>( "ReSTIR gather: no shader service to acquire {}", name );
+        std::shared_ptr<Shader> shader;
+        if ( variant.IsDefault() )
+        {
+            shader = service->GetByName( name );
+            if ( !shader )
+                return Common::MakeFormattedError<bool>(
+                     "ReSTIR gather: shader {} is not a registered program (expected "
+                     "Editor/Resources/Shaders/Programs/GlobalIllumination/{}.shader to compile)",
+                     name, name );
+        }
+        else
+        {
+            auto acquired = service->AcquireVariant( name, variant );
+            if ( !acquired )
+                return Common::MakeFormattedError<bool>( "ReSTIR gather: shader {} was refused: {}", name,
+                                                         acquired.GetError() );
+            shader = acquired.ExtractValue();
+        }
         auto compute = ComputePipeline::Create( { .Shader = shader, .DebugName = name } );
         if ( !compute )
             return Common::MakeFormattedError<bool>( "ReSTIR gather: {}: {}", name, compute.GetError() );
@@ -149,7 +168,7 @@ namespace Desert::Graphic::GlobalIllumination
                  TracerDefine( pipeline.Tracer ) );
         for ( const Program program : { Temporal, Resolve } )
             if ( !m_Pipelines[program] )
-                if ( auto acquired = Acquire( program, PlainVariant() ); !acquired )
+                if ( auto acquired = Acquire( program, DefaultProgram() ); !acquired )
                     return acquired;
         if ( m_TracingProgramsValid && pipeline == m_TracingProgramsFor )
             return BOOLSUCCESS;
@@ -167,9 +186,8 @@ namespace Desert::Graphic::GlobalIllumination
 
     std::vector<Core::CookedProgramVariant> ReSTIRGather::ProgramVariants()
     {
+        // Temporal and Resolve are default programs (DefaultProgram): the cook ships them with their files.
         std::vector<Core::CookedProgramVariant> variants;
-        for ( const Program program : { Temporal, Resolve } )
-            variants.push_back( { std::string( kReSTIRShaderNames[program] ), PlainVariant() } );
         for ( const Pipeline& tracer : kTracerPermutations )
             if ( HardwarePermutation( tracer ) )
             {

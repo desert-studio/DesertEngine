@@ -91,13 +91,15 @@ namespace Desert::Graphic::GlobalIllumination
         ReSTIRGather& operator=( const ReSTIRGather& ) = delete;
 
         // The five programs: Initial, InitialNoHistory (+ kReSTIRInitialNoHistoryDefine) and Spatial under
-        // TracerVariant( @p pipeline ) (re-acquired when it changes), Temporal and Resolve once. A refusal names
-        // the program.
+        // TracerVariant( @p pipeline ) (re-acquired when it changes), Temporal and Resolve once - their shaders'
+        // default programs, by name (no permutation; AcquireVariant refuses the default variant). Every program
+        // is acquired before AddPasses adds a pass, so a refusal - a value naming the program - leaves no half
+        // gather in the graph.
         [[nodiscard]] Common::BoolResultStr EnsurePrograms( const Pipeline& pipeline );
 
         // Every program variant EnsurePrograms can acquire: the tracing three under the hardware entries of
-        // kTracerPermutations (ReSTIRGatherRuns: the gather runs on no other tracer), the other two once. Each is
-        // ShaderVariant::ShippedByCook.
+        // kTracerPermutations (ReSTIRGatherRuns: the gather runs on no other tracer). Each is
+        // ShaderVariant::ShippedByCook. Temporal and Resolve are not listed: default programs ship with their files.
         [[nodiscard]] static std::vector<Core::CookedProgramVariant> ProgramVariants();
 
         // The gather of one frame into @p outputs. @p rayClamp = the screen probes' absolute ray clamp
