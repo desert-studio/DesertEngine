@@ -10,7 +10,7 @@
             "UNIT": 1,
             "WPAR": 14
         },
-        "Dependencies": ["431bf91b5caf4ac2898aaa39437a357e", "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91", "5c00f1bdd5ef499dafbefe57c2d38cfb", "d7fd66634cae4d88a1528bcf9d9b4d67", "df51ca6ed9cb71779a9b5634db0863bc"]
+        "Dependencies": ["431bf91b5caf4ac2898aaa39437a357e", "45d579b03cc0d0a8df2e4cb025d6bea5", "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91", "5c00f1bdd5ef499dafbefe57c2d38cfb", "d7fd66634cae4d88a1528bcf9d9b4d67", "df51ca6ed9cb71779a9b5634db0863bc"]
     },
     "SceneName": "Water_Density",
     "Entities": [
@@ -370,6 +370,27 @@
                     {
                         "Guid": "df51ca6ed9cb71779a9b5634db0863bc",
                         "Path": "assets:Materials/CB_Orange.demat"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 4300000000000000026,
+            "siblingIndex": 12,
+            "Tag": "Pool Floor",
+            "Translation": [0.0, -350.0, 0.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [40000.0, 1.0, 40000.0],
+            "StaticMesh": {
+                "Primitive": "Cube",
+                "MeshHandle": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "MaterialSlots": [
+                    {
+                        "Guid": "45d579b03cc0d0a8df2e4cb025d6bea5",
+                        "Path": "assets:Materials/M_CheckerFloor.demat"
                     }
                 ]
             }
