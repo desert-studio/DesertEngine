@@ -65,10 +65,10 @@ namespace Common::Scalability
                Vis::Advanced },
              { P::DistanceFieldPoolMiB, G::GlobalIllumination, "GlobalIllumination.DistanceFieldPoolMiB", 32, 512,
                CL::None,
-               "DistanceFieldSceneData::SetPoolCapMiB - ceiling of the distance-field brick atlas per scene; the "
-               "atlas "
+               "DistanceFieldSceneData::SetPoolCapMiB - ceiling of the distance-field brick atlas per scene; the atlas "
                "grows to the scene's need",
-               384, Vis::Advanced },
+               384,
+               Vis::Advanced },
              { P::AmbientOcclusionSamples, G::PostProcess, "PostProcess.AmbientOcclusionSamples", 4, 32, CL::None,
                "SSAORenderer GTAO horizon taps per direction (SSAO.shader kMaxTaps = 32)", 24, Vis::Advanced },
              { P::BloomQuality, G::PostProcess, "PostProcess.BloomQuality", 2, 6, CL::None,
@@ -153,8 +153,7 @@ namespace Common::Scalability
                "SceneRenderer::BeginScene -> SceneResources::PackShadowFilter (ShadowUB ShadowFilter.x: "
                "Mesh/CascadedShadow.glslh PCSS blocker search taps)",
                16, Vis::Advanced },
-             { P::ShadowLocalScreenTraceIterations, G::Shadows, "Shadows.LocalScreenTraceIterations", 8, 128,
-               CL::None,
+             { P::ShadowLocalScreenTraceIterations, G::Shadows, "Shadows.LocalScreenTraceIterations", 8, 128, CL::None,
                "SceneRenderer::BeginScene -> SceneResources::PackShadowFilter (ShadowUB ShadowFilter.w: "
                "Mesh/LocalLightShadow.glslh HZB walk)",
                64, Vis::Advanced },
@@ -454,12 +453,12 @@ namespace Common::Scalability
                "SceneRenderer::RefractionIsHardwareTraced -> AddFrameRayTracedRefraction -> "
                "\"Translucency: Ray Traced Refraction\" -> Pass_Forward_Translucent.glslh",
                0, Vis::Advanced },
-             { P::TranslucencyRefractionMaxInterfaces, G::Reflections, "Translucency.RefractionMaxInterfaces", 1,
-               8, CL::None, "SceneRenderer::AddFrameRayTracedRefraction -> ShaderPush::RayTracedTranslucencyPush",
+             { P::TranslucencyRefractionMaxInterfaces, G::Reflections, "Translucency.RefractionMaxInterfaces", 1, 8,
+               CL::None, "SceneRenderer::AddFrameRayTracedRefraction -> ShaderPush::RayTracedTranslucencyPush",
                4, Vis::Advanced },
              { P::TranslucencyRefractionComposite, G::Reflections, "Translucency.RefractionComposite", 0, 1,
-               CL::None, "SceneRenderer::AddFrameRayTracedRefraction -> ShaderPush::RayTracedTranslucencyPush", 1,
-               Vis::Advanced },
+               CL::None, "SceneRenderer::AddFrameRayTracedRefraction -> ShaderPush::RayTracedTranslucencyPush",
+               1, Vis::Advanced },
              { P::ShadingParallaxMinSteps, G::Shading, "Shading.ParallaxMinSteps", 1, 64, CL::None,
                "SceneRenderer::BeginScene -> ViewFrame::Parallax -> cameraUB.ParallaxMinSteps "
                "(Mesh/Surface/SurfaceParallax.glslh)",
@@ -656,8 +655,7 @@ namespace Common::Scalability
                "WaterRenderer::PrepareFrame (an FFT wave set's Tessendorf cascades, or its Gerstner generator)",
                Of( WaterWaveMethod::FFT ), Vis::Basic },
              { P::EffectsWaterFoamSize, G::Effects, "Effects.WaterFoamSize", 256, 2048, CL::None,
-               "WaterRenderer::PrepareFoam (the side of one level of the foam clipmap, texels)", 1024,
-               Vis::Advanced,
+               "WaterRenderer::PrepareFoam (the side of one level of the foam clipmap, texels)", 1024, Vis::Advanced,
                /*PowersOfTwo*/ true },
              { P::EffectsDecalImpactPoolSize, G::Effects, "Effects.DecalImpactPoolSize", 0, 4096, CL::None,
                "DecalECSSystem::Update -> DecalImpactPool::SetCapacity (the impact decals World.spawnDecal keeps; "
@@ -679,7 +677,8 @@ namespace Common::Scalability
              { P::EffectsCloudLightMarchSamples, G::Effects, "Effects.CloudLightMarchSamples", 1,
                kCloudLightMarchSamplesMax, CL::None,
                "Graphic::CloudQualityOf -> VolumetricCloudRenderer (light-march sample ceiling)",
-               kCloudLightMarchSamplesMax, Vis::Advanced },
+               kCloudLightMarchSamplesMax,
+               Vis::Advanced },
              { P::EffectsCloudShadowMapScalePercent, G::Effects, "Effects.CloudShadowMapScalePercent", 25, 100,
                CL::None, "Graphic::CloudQualityOf -> VolumetricCloudRenderer (cloud shadow map side)", 100,
                Vis::Advanced },
