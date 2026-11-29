@@ -588,17 +588,8 @@ namespace Desert::Graphic
                                       TraceProgramName( m_GIPipeline, true ), traced.GetError() );
                 return std::nullopt;
             }
-        // The ReSTIR final gather's programs, asked here - where the final gather was chosen - so the one that does
-        // not build refuses ReSTIR by name (Final gather axis, said once) and the next BeginScene resolves the
-        // gather to the screen probes; this frame gathers nothing rather than half a gather.
-        if ( m_ReSTIRGather )
-            if ( const auto restir = m_ScreenProbeGather->EnsureReSTIRPrograms( m_GIPipeline ); !restir )
-            {
-                constexpr std::array kReSTIR{ Common::Scalability::ScreenProbeGatherMethod::ReSTIR };
-                RefuseProgramMethods( std::span<const Common::Scalability::ScreenProbeGatherMethod>( kReSTIR ),
-                                      "ReSTIRGather", restir.GetError() );
-                return std::nullopt;
-            }
+        if ( m_ReSTIRGather && !EnsureReSTIRGatherPrograms() ) // refused by name: no half gather this frame
+            return std::nullopt;
         const RDG::TextureRef depth = textures.Depth( m_GBuffer, "GBuffer" );
         const auto            desc  = graph.GetTextureDesc( depth );
         if ( !desc )

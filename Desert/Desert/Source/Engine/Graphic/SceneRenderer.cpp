@@ -4646,12 +4646,16 @@ namespace Desert::Graphic
                        Common::Scalability::kShadowMethodNames, program, error );
     }
 
-    void SceneRendererImpl::RefuseProgramMethods(
-         const std::span<const Common::Scalability::ScreenProbeGatherMethod> methods, const std::string_view program,
-         const std::string_view error )
+    bool SceneRendererImpl::EnsureReSTIRGatherPrograms()
     {
-        RefuseMethods( m_ProgramRefusals.FinalGather, m_RetriedProgramRefusals.FinalGather, methods, "Final gather",
-                       Common::Scalability::kScreenProbeGatherMethodNames, program, error );
+        const auto built = m_ScreenProbeGather->EnsureReSTIRPrograms( m_GIPipeline );
+        if ( built )
+            return true;
+        static constexpr std::array kReSTIR{ Common::Scalability::ScreenProbeGatherMethod::ReSTIR };
+        RefuseMethods( m_ProgramRefusals.FinalGather, m_RetriedProgramRefusals.FinalGather,
+                       std::span<const Common::Scalability::ScreenProbeGatherMethod>( kReSTIR ), "Final gather",
+                       Common::Scalability::kScreenProbeGatherMethodNames, "ReSTIRGather", built.GetError() );
+        return false;
     }
 
     void SceneRendererImpl::RefuseShadowPrograms( const ProgramRefusals& deferred )

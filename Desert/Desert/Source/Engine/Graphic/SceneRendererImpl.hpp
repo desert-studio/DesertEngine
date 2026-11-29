@@ -1832,8 +1832,10 @@ namespace Desert::Graphic
                                    std::string_view program, std::string_view error );
         void RefuseProgramMethods( std::span<const Common::Scalability::ShadowMethod> methods,
                                    std::string_view program, std::string_view error );
-        void RefuseProgramMethods( std::span<const Common::Scalability::ScreenProbeGatherMethod> methods,
-                                   std::string_view program, std::string_view error );
+        // The ReSTIR final gather's programs (ScreenProbeGather::EnsureReSTIRPrograms on m_GIPipeline), asked where
+        // the final gather was chosen: false when one did not build - ReSTIR is refused by name on the FinalGather
+        // axis (one ERROR line, RefuseProgramMethods' rule) and the next BeginScene gathers with the screen probes.
+        [[nodiscard]] bool EnsureReSTIRGatherPrograms();
         // The DeferredLightingRenderer's refused Shadows programs (its Refusals) through RefuseProgramMethods.
         void RefuseShadowPrograms( const ProgramRefusals& deferred );
         // The path tracer (@p program: "PathTracer" or "EmissiveLightList", static storage) could not be brought
