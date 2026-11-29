@@ -65,6 +65,10 @@ dev_msvc_env() {
     before="$(cmd.exe //d //c set)" || { echo "dev: cmd.exe could not list the environment" >&2; return 1; }
     after="$(cmd.exe //d //c "$helper" --print)" ||
         { echo "dev: no MSVC build environment (scripts/Windows/MsvcEnv.bat, its [ERROR] above)" >&2; return 1; }
+    # cmd ends its lines with CR LF. The CR goes here, in a plain expansion: inside a <( ) process substitution Git
+    # Bash 5.3 keeps it, and every exported value then ended in CR, so the last entry of LIB (um\x64, kernel32.lib)
+    # named no directory (LNK1104 in the pool bootstrap, LAND-GIF-POOL4 11-29).
+    before="${before//$'\r'/}" after="${after//$'\r'/}"
     while IFS= read -r line; do
         name="${line%%=*}" value="${line#*=}"
         [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
@@ -73,8 +77,7 @@ dev_msvc_env() {
         else
             export "$name=$value"
         fi
-    done < <(awk 'NR == FNR { seen[$0] = 1; next } !($0 in seen)' <(printf '%s\n' "${before//$'\r'/}") \
-                 <(printf '%s\n' "${after//$'\r'/}"))
+    done < <(awk 'NR == FNR { seen[$0] = 1; next } !($0 in seen)' <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
 }
 
 # dev_configure <log dir> [A,B,...] — configure the host preset once; again only when the DevTests suite list changes.

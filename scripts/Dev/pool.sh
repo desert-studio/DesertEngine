@@ -23,9 +23,12 @@ pool_home() {
     native "$(cd "$h" && pwd)"
 }
 
-# The binary of this tree's BuildPool revision; built into the home the first time (BuildPoolBootstrap.cmake).
+# The binary of this tree's BuildPool revision; built into the home the first time (BuildPoolBootstrap.cmake), in
+# the build environment of dev_msvc_env: entered here when pool.sh is the first build entry of the shell, kept as it
+# is when a caller (dev_build) entered it already.
 pool_bin() {
     local out bin
+    dev_msvc_env || die "bootstrap: no build environment (dev_msvc_env above)"
     out="$(cmake -DBUILDPOOL_HOME="$HOME_DIR" -P "$DEV_ROOT/Tools/BuildPool/cmake/BuildPoolBootstrap.cmake" 2>&1)" ||
         die "bootstrap failed:
 $out"
