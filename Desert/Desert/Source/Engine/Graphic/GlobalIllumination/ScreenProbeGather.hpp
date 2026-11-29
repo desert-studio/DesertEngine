@@ -57,7 +57,9 @@
 //              (a hemisphere probe holds nothing there).
 //   ShortRangeAO  per pixel: a bent normal and its AO from four cosine rays marched through the scene depth over
 //              2 % of the screen (UE ScreenSpaceShortRangeAOCS, r.Lumen.ScreenProbeGather.ShortRangeAO): the
-//              occluders between the pixel and its probes, a tile away, which the probes cannot see.
+//              occluders between the pixel and its probes, a tile away, which the probes cannot see; blended
+//              with the view's AO history (ScreenProbeGatherHistory, reprojected through the history taps,
+//              1 / (1 + frames) like the diffuse), whose current texture the integrates read.
 //   Integrate  per pixel: the four uniform corners by plane and normal, each missed corner replaced by its
 //              tile's best adaptive probe; diffuse from the SH at the bent normal times the short-range AO, rough
 //              specular from GGX samples of the probes' radiance each weighted by its visibility in the bent cone
@@ -451,7 +453,8 @@ namespace Desert::Graphic::GlobalIllumination
         enum Program : uint32_t
         {
             Place = 0,
-            ShortRangeAO,
+            ShortRangeAO,          // reprojects the view's AO history through the history taps and blends it
+            ShortRangeAONoHistory, // SP_SR_AO_NO_HISTORY: a frame without the AO history or the taps starts it
             TraceScreen, // every texel traced: binds no disocclusion (no denoiser, no history or no sparse rays)
             TraceScreenSparseStable, // ScreenProbeTraceScreen SP_TRACE_SCREEN_SPARSE_STABLE: the sparse stable
                                      // probes skip texels of settled tiles (reads the disocclusion, FPS-SP-NEAR)
@@ -533,7 +536,6 @@ namespace Desert::Graphic::GlobalIllumination
 
         std::shared_ptr<Image2D>                m_Traced;   // SP_RES² texels per probe
         std::shared_ptr<Image2D>                m_Filtered; // (SP_RES + 2)² per probe
-        std::shared_ptr<Image2D>                m_ShortRangeAO; // half the G-buffer's extent
         glm::uvec2                              m_Extent{ 0u };
         uint32_t                                m_AtlasRows  = 0;
         uint32_t                                m_AtlasProbesRow    = 0;

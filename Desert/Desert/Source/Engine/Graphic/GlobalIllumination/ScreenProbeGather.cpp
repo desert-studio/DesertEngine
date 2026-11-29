@@ -89,6 +89,8 @@ namespace
         DESERT_SHADER_PARAMETER( StorageBuffer, GIMeshSDFObjectRowsUB );
         DESERT_SHADER_PARAMETER( StorageBuffer, GIMeshSDFCulledUB );
         DESERT_SHADER_PARAMETER( StorageTexture, ShortRangeAoOutTexture );
+        DESERT_SHADER_PARAMETER( Texture, ScreenProbeHistoryTaps );
+        DESERT_SHADER_PARAMETER( Texture, ShortRangeAoHistoryTexture );
         DESERT_SHADER_PARAMETER( StorageBuffer, ScreenProbeTraceHitUB );
         DESERT_SHADER_PARAMETER( StorageBuffer, ScreenProbeSpeedUB );
         DESERT_SHADER_PARAMETER( Texture, Velocity );
@@ -231,12 +233,14 @@ namespace Desert::Graphic::GlobalIllumination
     {
         using Common::Math::DivideRoundUp;
 
-        // One shader name a ScreenProbeGather::Program, in its order: Place, ShortRangeAO, the four screen-leg
+        // One shader name a ScreenProbeGather::Program, in its order: Place, ShortRangeAO and its no-history
+        // permutation, the four screen-leg
         // permutations, the seven world legs, Disocclusion, the two spatial filters, the two filters, the eight
         // integrates (classify, simple diffuse, full, uncovered, the two temporal ones, their two no-history
         // ones), the ReSTIR gather's temporal filter and its no-history permutation.
-        constexpr std::array<std::string_view, 28> kScreenProbeShaderNames{
-             "ScreenProbePlace",         "ScreenProbeShortRangeAO",  "ScreenProbeTraceScreen",
+        constexpr std::array<std::string_view, 29> kScreenProbeShaderNames{
+             "ScreenProbePlace",         "ScreenProbeShortRangeAO",  "ScreenProbeShortRangeAO",
+             "ScreenProbeTraceScreen",
              "ScreenProbeTraceScreen",   "ScreenProbeTraceScreen",   "ScreenProbeTraceScreen",
              "ScreenProbeTrace",         "ScreenProbeTrace",         "ScreenProbeTrace",
              "ScreenProbeTrace",         "ScreenProbeTrace",         "ScreenProbeTrace",
@@ -246,11 +250,11 @@ namespace Desert::Graphic::GlobalIllumination
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeTemporal",
              "ScreenProbeTemporal" };
-        static_assert( kScreenProbeShaderNames.size() == 28u, "one shader name a ScreenProbeGather::Program" );
+        static_assert( kScreenProbeShaderNames.size() == 29u, "one shader name a ScreenProbeGather::Program" );
 
         // The permutation define of a layout program that shares its shader with another (empty: none); the
-        // screen leg of the sparse stable probes (ScreenProbeTraceScreen.shader, the one that reads the
-        // disocclusion), the spatial filter's first pass rebuilding the sparse stable probes' skipped texels
+        // short-range AO of a frame without the view's AO history (ScreenProbeShortRangeAO.shader), the screen
+        // leg of the sparse stable probes (ScreenProbeTraceScreen.shader, the one that reads the disocclusion), the spatial filter's first pass rebuilding the sparse stable probes' skipped texels
         // (ScreenProbeSpatialFilter.shader), the filter with the spatial filter's last pass
         // (ScreenProbeFilter.shader), the integrate's tile
         // classification, its simple-diffuse, uncovered and temporal permutations and the temporal ones of a frame
@@ -259,6 +263,7 @@ namespace Desert::Graphic::GlobalIllumination
         constexpr std::array<std::string_view, kScreenProbeShaderNames.size()> kScreenProbeProgramDefines{
              "",
              "",
+             "SP_SR_AO_NO_HISTORY",
              "",
              "SP_TRACE_SCREEN_SPARSE_STABLE",
              "SP_TRACE_SCREEN_MARCH",
@@ -730,10 +735,7 @@ namespace Desert::Graphic::GlobalIllumination
         const uint32_t res = layout.TracedTexels;
         m_Traced               = CreateTarget( "ScreenProbes.Traced", row * res, layout.AtlasRows * res );
         m_Filtered = CreateTarget( "ScreenProbes.Filtered", row * ( res + 2u ), layout.AtlasRows * ( res + 2u ) );
-        // Half the G-buffer's resolution, rounded up (UE r.Lumen.ScreenProbeGather.ShortRangeAO.Downsample).
-        m_ShortRangeAO = CreateTarget( "ScreenProbes.ShortRangeAO", DivideRoundUp( extent.x, 2u ),
-                                       DivideRoundUp( extent.y, 2u ) );
-        if ( !m_Traced || !m_Filtered || !m_ShortRangeAO )
+        if ( !m_Traced || !m_Filtered )
             return Common::MakeError<bool>( "screen probes: an image could not be created" );
         m_Extent    = extent;
         m_AtlasRows         = layout.AtlasRows;
@@ -803,7 +805,6 @@ namespace Desert::Graphic::GlobalIllumination
 
         const RDG::TextureRef traced       = import( m_Traced, "ScreenProbes.Traced" );
         const RDG::TextureRef filtered     = import( m_Filtered, "ScreenProbes.Filtered" );
-        const RDG::TextureRef shortRangeAO = import( m_ShortRangeAO, "ScreenProbes.ShortRangeAO" );
         // The integrate's output: this frame's lighting, which the temporal filter blends with the view's history
         // (or the gather's result as it is when the denoiser is skipped).
         using History = ScreenProbeGatherHistory;
@@ -1133,22 +1134,39 @@ namespace Desert::Graphic::GlobalIllumination
         // runs on Graphics while the async queue runs the radiance cache and the trace legs, which it does not
         // gate (the integrate is ~1.5 ms of async work behind it), and the async chain the composite waits for
         // is shorter by the AO. The same dispatch, inputs and output: the image is unchanged.
+        // THE AO HISTORY (D1, GI-FLICKER): four rays a texel are grain a frame; the pass reprojects the view's AO
+        // history through the lighting set's history taps (the disocclusion's, graphics queue, above) and blends
+        // it 1 / (1 + frames) like the diffuse, so the integrates read the accumulated AO. Without the taps or a
+        // previous AO history the no-history permutation starts it at one frame.
+        RDG::TextureRef shortRangeAO; // the view's current AO history; invalid when the flag is off
         if ( inputs.ShortRangeAO )
         {
-            ComputePipeline* const pipeline = m_Pipelines[ShortRangeAO].get();
+            // Half the G-buffer's resolution, rounded up (UE r.Lumen.ScreenProbeGather.ShortRangeAO.Downsample).
+            const ViewExtent      aoExtent{ .Width  = DivideRoundUp( inputs.Extent.x, 2u ),
+                                            .Height = DivideRoundUp( inputs.Extent.y, 2u ) };
+            const RDG::TextureRef previousAO = history.RegisterPreviousShortRangeAO( graph, aoExtent );
+            shortRangeAO                     = history.CreateCurrentShortRangeAO( graph, aoExtent );
+            const bool    withHistory        = historyTaps.IsValid() && previousAO.IsValid();
+            const Program aoProgram          = withHistory ? ShortRangeAO : ShortRangeAONoHistory;
+            ComputePipeline* const pipeline  = m_Pipelines[aoProgram].get();
             // One thread per half-resolution texel (ScreenProbes.ShortRangeAO's extent).
-            const glm::uvec2 groups( DivideRoundUp( DivideRoundUp( inputs.Extent.x, 2u ), 8u ),
-                                     DivideRoundUp( DivideRoundUp( inputs.Extent.y, 2u ), 8u ) );
+            const glm::uvec2 groups( DivideRoundUp( aoExtent.Width, 8u ), DivideRoundUp( aoExtent.Height, 8u ) );
+            history.SetShortRangeAOWriterPass( graph.GetPassCount() );
             graph.AddPass(
                  "ScreenProbes: ShortRangeAO", kGraphicsPass,
                  [&]( RDG::PassBuilder& builder )
                  {
-                     auto block = builder.Bindings( m_Layouts[ShortRangeAO].Get( m_Shaders[ShortRangeAO] ),
+                     auto block = builder.Bindings( m_Layouts[aoProgram].Get( m_Shaders[aoProgram] ),
                                                     Renderer::GetPipelineRouteFill( *pipeline ) );
                      block.Storage( ScreenProbeGatherTraceShaderParameters::ScreenProbeParamsUB, paramsBuffer, kR )
                           .Storage( ScreenProbeGatherTraceShaderParameters::GIFrameUB, inputs.GIFrame, kR )
                           .Storage( ScreenProbeGatherTraceShaderParameters::ShortRangeAoOutTexture, shortRangeAO,
                                     kW );
+                     if ( withHistory )
+                         block.Texture( ScreenProbeGatherTraceShaderParameters::ScreenProbeHistoryTaps, historyTaps,
+                                        kS, all )
+                              .Texture( ScreenProbeGatherTraceShaderParameters::ShortRangeAoHistoryTexture,
+                                        previousAO, kS, all );
                      gbuf( block );
                  },
                  [pipeline, groups]( RDG::PassContext& context ) -> Common::BoolResultStr
