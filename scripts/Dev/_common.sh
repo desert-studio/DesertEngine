@@ -51,7 +51,6 @@ dev_help() {
     sed -n '2,/^[^#]/p' "$1" | sed -n '/^#/s/^# \{0,1\}//p'
 }
 
-# dev_configure <log dir> [A,B,...] — configure the host preset once; again only when the DevTests suite list changes.
 # dev_msvc_env — on Windows, the bash shell enters the build environment of scripts/Windows/MsvcEnv.bat (the x64
 # MSVC environment, CMake and Ninja), the one BuildWindows.bat enters: that script is the only lookup of vswhere and
 # vcvars64.bat. A CMake cache names cl.exe by its absolute path, so a build run without this environment reaches cl.exe
@@ -78,6 +77,7 @@ dev_msvc_env() {
                  <(printf '%s\n' "${after//$'\r'/}"))
 }
 
+# dev_configure <log dir> [A,B,...] — configure the host preset once; again only when the DevTests suite list changes.
 # A merge that adds or removes sources needs nothing here: it changes a committed Sources.cmake (sources_sync.py), and
 # the next build re-configures by itself because that list changed. The suite list (suite.sh --dev-suites) is the one input a build cannot see,
 # so it is compared with the cache: a plain call after a --dev-suites one configures DevTests out again.
