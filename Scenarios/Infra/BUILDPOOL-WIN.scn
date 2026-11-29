@@ -1,0 +1,17 @@
+# BUILDPOOL-WIN: one build pool and one compile cache per machine for every Windows tree (design S:/aftmp/BUILDPOOL-WIN-DESIGN.md).
+# Infrastructure: no editor frames; a "frame" is a step proven by the numbers of <home>/runs.tsv, <home>/ledger.tsv,
+# <home>/daemon.log, `scripts/Dev/pool.sh stats` and the build logs. Home = limits.BUILD_POOL_HOME (exported as BUILDPOOL_HOME
+# by .claude/tools/build_land.sh); builds through build_land.sh -> build_win.sh -> pool.sh run --class lead.
+# Before: home S:/DesertEngine/build/cmake/win-dev/buildpool (private, one tree): incremental 53 actions = 161 s and 148 s;
+# max_running 11; min_headroom_mb 6339-11949; ccache 0 hits / 1364 cacheable. Noise: 13 s (161 - 148, same size).
+# Reference side by side: a queue of two builds = the sum of their times.
+# Numbers that must hold: one `listening` per home; max_running <= 11 with two builds; min_headroom_mb >= 2048;
+# solo <= 174 s; 0 memory refusals; scripts/Dev/arch_census.py does not rise; .claude/tools/wrapper_lint.py clean.
+Дано state
+Тогда one_home после `build_land.sh` в `S:/DesertEngine` и в одном `S:/wt/LAND-*` строка `BUILDPOOL_HOME` обоих `CMakeCache.txt` равна `limits.BUILD_POOL_HOME`; в `daemon.log` этого home одна строка `listening`; частных `build/cmake/win-dev/buildpool/daemon.log` новых записей нет
+Тогда lead_class строка `runs.tsv` сборки лида несёт `class=lead` и метку «дерево HEAD12», не `-`
+Тогда solo инкрементальная сборка ~53 действий одна: rc=0, wall <= 161 с + 13 с (<= 174 с); `max_running` <= 11
+Тогда pair две сборки в двух деревьях стартуют вместе (ворота пускают обе, третью отклоняют): обе rc=0; `max_running` <= 11 на обе вместе (сейчас было бы до 22); `min_headroom_mb` >= 2048 (reserve/2); 0 строк C1060/C1076/LNK1102 в логах; общий wall меньше суммы двух solo
+Тогда same_tree вторая сборка в том же дереве отклонена воротами с именем дерева и лога
+Тогда cross_tree одна ревизия, второе дерево, общий home: `pool.sh stats` до и после; число попаданий записано в отчёт — это эксперимент D9, порога нет; 0 попаданий = D9 подтверждён, открывается отдельная фича
+Тогда solo_clean чистая сборка `Editor DesertCtl DesertHeaderTool` одна: wall и `waited_ms` записаны; wall > 3600 с = D10 воспроизведён, к отчёту прикладываются метки `[N/M]` лога
