@@ -14,8 +14,9 @@ REM
 REM The MSVC environment is kept when it is already complete -- cl.exe on PATH AND INCLUDE set ^(a Developer
 REM Command Prompt, CI's msvc-dev-cmd^). cl.exe alone is not enough: a CMake cache names cl.exe by its absolute
 REM path, and that cl.exe run without INCLUDE fails on the first standard header ^(C1083 cmath, land_dev.sh
-REM 11-29^). Otherwise vcvars64.bat of the newest Visual Studio with the C++ toolset. Checked by EXIT CODE,
-REM never by scraping the output. Exit 0 = entered; 1 = a named [ERROR] on stderr, the environment unusable.
+REM 11-29^). Otherwise vcvars64.bat of the newest RELEASE-channel Visual Studio with the C++ toolset ^(vswhere
+REM -latest, no -prerelease^). Checked by EXIT CODE, never by scraping the output. Exit 0 = entered; 1 = a named
+REM [ERROR] on stderr, the environment unusable.
 
 set "_MSVC_ENV_PRINT=0"
 if /I "%~1"=="--print" set "_MSVC_ENV_PRINT=1"
@@ -36,8 +37,15 @@ echo [ERROR] vcvars64.bat not found ^(vswhere: "%_MSVC_ENV_VSWHERE%"^). Run scri
 echo         the MSVC v143 toolset, or open an x64 Developer Command Prompt. 1>&2
 goto fail
 :msvc_call
+REM VsDevCmd.bat runs vswhere.exe by bare name after a pushd into the Installer folder ^(VsDevCmd.bat:180^): a
+REM current-directory lookup, which NoDefaultCurrentDirectoryInExePath ^(set in Git Bash callers^) turns off, and cmd
+REM then reports "vswhere.exe" as not a command. It is lifted for that call only and restored as the caller had it.
+set "_MSVC_ENV_NODEFCWD=%NoDefaultCurrentDirectoryInExePath%"
+set "NoDefaultCurrentDirectoryInExePath="
 call "%_MSVC_ENV_VCVARS%" >NUL
-if errorlevel 1 goto msvc_call_failed
+if errorlevel 1 (set "_MSVC_ENV_RC=1") else set "_MSVC_ENV_RC=0"
+set "NoDefaultCurrentDirectoryInExePath=%_MSVC_ENV_NODEFCWD%"
+if "%_MSVC_ENV_RC%"=="1" goto msvc_call_failed
 if not defined INCLUDE goto msvc_call_failed
 goto msvc_done
 :msvc_call_failed
@@ -46,10 +54,9 @@ goto fail
 
 :msvc_done
 REM CMake and Ninja: PATH first ^(a Developer Command Prompt, CI's msvc-dev-cmd, a standalone install^),
-REM then the copies Visual Studio bundles with its "C++ CMake tools for Windows" component, searched in
-REM EVERY instance vswhere knows ^(any edition, Build Tools and previews included, newest first^).
-REM vcvars64.bat puts them on PATH only for its OWN instance, and the instance that has the C++ toolset
-REM is not necessarily the one that has the CMake component.
+REM then the copies bundled with the "C++ CMake tools for Windows" component of the ENTERED instance
+REM ^(VSINSTALLDIR, set by its vcvars64.bat^) and of no other: one instance per environment. Another instance's
+REM tools are another toolchain; a preview's CMake 4.3.1-msvc1 segfaults on file^(LOCK GUARD FILE^) ^(11-29^).
 set "_MSVC_ENV_CMAKE_REL=Common7\IDE\CommonExtensions\Microsoft\CMake"
 where cmake >NUL 2>&1
 if errorlevel 1 call :find_vs_tool "CMake\bin\cmake.exe"
@@ -65,9 +72,14 @@ if "%_MSVC_ENV_PRINT%"=="1" (set "_MSVC_ENV_PRINT=" & set) else set "_MSVC_ENV_P
 exit /b 0
 
 :tool_missing
-echo [ERROR] %_MSVC_ENV_MISSING% not found: not on PATH and in no Visual Studio instance. Install the Visual Studio 1>&2
-echo         component "C++ CMake tools for Windows" ^(Microsoft.VisualStudio.Component.VC.CMake.Project: 1>&2
-echo         CMake 3.28+ and Ninja^); scripts\Windows\Setup.bat installs it. 1>&2
+if not defined VSINSTALLDIR goto tool_missing_no_instance
+echo [ERROR] %_MSVC_ENV_MISSING% not found: not on PATH and not in the entered Visual Studio instance 1>&2
+echo         "%VSINSTALLDIR%". Add to it the component "C++ CMake tools for Windows" 1>&2
+echo         ^(Microsoft.VisualStudio.Component.VC.CMake.Project: CMake 3.28+ and Ninja^); scripts\Windows\Setup.bat installs it. 1>&2
+goto fail
+:tool_missing_no_instance
+echo [ERROR] %_MSVC_ENV_MISSING% not found: not on PATH, and the kept MSVC environment names no Visual Studio 1>&2
+echo         instance ^(VSINSTALLDIR unset^) to take it from. Put CMake 3.28+ and Ninja on PATH. 1>&2
 goto fail
 
 :fail
@@ -80,21 +92,16 @@ set "_MSVC_ENV_VSWHERE="
 set "_MSVC_ENV_VCVARS="
 set "_MSVC_ENV_CMAKE_REL="
 set "_MSVC_ENV_MISSING="
-set "_MSVC_ENV_TOOL="
+set "_MSVC_ENV_NODEFCWD="
+set "_MSVC_ENV_RC="
 exit /b 0
 
 :find_vs_tool
-REM %~1: the tool under an instance's bundled CMake directory. The newest instance that has it wins and
-REM its folder is prepended to PATH ^(same environment: a `call :label` has no setlocal of its own^).
-REM The -find path is UNQUOTED on purpose: it has no spaces, and a second quoted pair inside for /f's
-REM backquotes makes cmd strip the outer quotes, so "vswhere.exe" stops being a command.
-set "_MSVC_ENV_TOOL="
-if not exist "%_MSVC_ENV_VSWHERE%" exit /b 0
-for /f "usebackq delims=" %%i in (`"%_MSVC_ENV_VSWHERE%" -all -prerelease -products * -sort -find %_MSVC_ENV_CMAKE_REL%\%~1 2^>NUL`) do (
-    if not defined _MSVC_ENV_TOOL set "_MSVC_ENV_TOOL=%%i"
-)
-if defined _MSVC_ENV_TOOL call :prepend_dir "%_MSVC_ENV_TOOL%"
-set "_MSVC_ENV_TOOL="
+REM %~1: the tool under the entered instance's bundled CMake directory; when it is there, its folder is prepended
+REM to PATH ^(same environment: a `call :label` has no setlocal of its own^). Absent, PATH stays as it was and the
+REM caller's `where` names the missing tool.
+if not defined VSINSTALLDIR exit /b 0
+if exist "%VSINSTALLDIR%%_MSVC_ENV_CMAKE_REL%\%~1" call :prepend_dir "%VSINSTALLDIR%%_MSVC_ENV_CMAKE_REL%\%~1"
 exit /b 0
 
 :prepend_dir
