@@ -19,6 +19,9 @@ Shader "WaterFoamUpdate"
         #include <Generated/Water/WaterFoamRows.glslh>
         Uniform(0) WaterFoamUB { DESERT_WaterFoamUniforms_MEMBERS };
         Uniform(1) texture2D FoamHistoryTexture;
+        // This frame's interaction field ("Water: Interaction", Programs/Water/WaterInteractionUpdate.shader): RG16F,
+        // R height (cm), G its rate (cm/s), in the SAME three windows as this target, so a texel reads its own pixel.
+        Uniform(4) texture2D WaterInteractionTexture;
 
         layout( std430, binding = 2 ) readonly buffer WaterFoamBodies
         {
@@ -89,13 +92,21 @@ Shader "WaterFoamUpdate"
             const float time    = FoamTime.x;
             const float dt      = FoamTime.y;
             const float slope   = body.Level.w;
-            const WaterSurface s = WaterSurfaceAt( set, world, stillY, time, time, texel, slope );
+            // The jacobian is taken at no coarser a step than 50 cm: a whitecap is a crest of a few metres, and a
+            // far window's texel (up to several metres) filtered at its own size would smooth every crest away.
+            const float jacobianStep = min( texel, 50.0 );
+            const WaterSurface s = WaterSurfaceAt( set, world, stillY, time, time, jacobianStep, slope );
             const vec4  swell    = set >= 0 ? WaterWaveSets[set].Swell : vec4( 0.0 );
 
-            // What breaks here now. A coarse texel holds crests it does not resolve: its mean is softer, and lower.
+            // What breaks here now. A texel coarser than the step holds crests the one jacobian sample does not
+            // resolve: the share of the texel that breaks is the step convolved with their spread, so the edge widens
+            // by the unresolved part (0 at a 50 cm texel, towards one softness at a coarse one) on both sides.
             float cover = 0.0;
             if ( set >= 0 && s.Depth > 0.0 )
-                cover = body.Source.z * smoothstep( 0.0, body.Source.y, body.Source.x - s.Jacobian );
+            {
+                const float spread = body.Source.y * ( 1.0 - jacobianStep / texel );
+                cover = body.Source.z * smoothstep( -spread, body.Source.y + spread, body.Source.x - s.Jacobian );
+            }
             cover = max( cover, s.Front );
             cover = max( cover, SpeedFoam( length( flow.xy ) ) );
             if ( onRiver )
@@ -113,6 +124,18 @@ Shader "WaterFoamUpdate"
                 cover = max( cover, SpeedFoam( p.Landing.z ) * ( 1.0 - d / p.FootRadius.w ) );
                 plungeFlow += WaterPlungeAt( p.FootRadius, p.AcrossHalf, p.Landing, world );
             }
+            // The rings and wakes the bodies leave: white only where they break. A ring is a glint, not foam; a wave
+            // breaks at the Stokes limit of steepness (slope 0.443), its whitecap starts at half of it. The slope is
+            // the field's height difference across one texel of this window (its neighbours in the same window).
+            const int   lane   = level * side;
+            const float rightH = texelFetch( WaterInteractionTexture, ivec2( lane + ( ( slot.x + 1 ) & ( side - 1 ) ), slot.y ), 0 ).r;
+            const float leftH  = texelFetch( WaterInteractionTexture, ivec2( lane + ( ( slot.x - 1 ) & ( side - 1 ) ), slot.y ), 0 ).r;
+            const float upH    = texelFetch( WaterInteractionTexture, ivec2( pixel.x, ( slot.y + 1 ) & ( side - 1 ) ), 0 ).r;
+            const float downH  = texelFetch( WaterInteractionTexture, ivec2( pixel.x, ( slot.y - 1 ) & ( side - 1 ) ), 0 ).r;
+            const float steep  = length( vec2( rightH - leftH, upH - downH ) ) / ( 2.0 * texel );
+            const float kStokesSlope = 0.443;
+            const float energy = smoothstep( 0.5 * kStokesSlope, kStokesSlope, steep );
+            cover = max( cover, energy );
             cover = clamp( cover, 0.0, 1.0 );
             const float wetNow = set >= 0 && s.Depth + s.RunUp > 0.0 ? 1.0 : 0.0;
 
