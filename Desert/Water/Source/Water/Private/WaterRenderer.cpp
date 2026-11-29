@@ -495,6 +495,15 @@ namespace Desert::Graphic::System
         {
             // FPS-MAT-HANDLES3: the defaults, then each param by its handle (resolved once per layout stamp).
             cell.ApplyOverrides( folded.Overrides );
+            // The textures too start from the schema's defaults: a slot this material does not name must not keep
+            // the image the previous material of the cell bound, which that material's eviction may have freed.
+            // False is a slot left holding that image (a texture the layout names and the executor lacks, or a
+            // default DefaultTextures could not make): said with the slot, since it is the defect this guards.
+            for ( const auto& param : cell.GetMaterialLayout().Params )
+                if ( param.IsTexture && !cell.BindSchemaDefaultTexture( param.Name ) )
+                    LOG_ERROR( "[Water] the cell of shader '{}' could not reset its texture '{}' to the schema "
+                               "default; it keeps the image the previous body material bound",
+                               cell.GetShaderName(), param.Name );
             program.Applied = static_cast<uint64_t>( material );
         }
         const auto& textures = folded.Overrides.Textures;
@@ -504,14 +513,15 @@ namespace Desert::Graphic::System
             if ( handle == 0 )
                 continue;
             auto* texture = Runtime::ResourceRegistry::GetTextureService()->Get( Common::UUID( handle ) );
-            if ( texture == nullptr )
-                continue; // still loading: picked up the frame it lands
-            const auto* image = dynamic_cast<Image2D*>(
-                 Runtime::GetImageService()->Resolve( texture->GetImageHandle() ) );
+            const Image2D* image =
+                 texture != nullptr
+                      ? dynamic_cast<Image2D*>( Runtime::GetImageService()->Resolve( texture->GetImageHandle() ) )
+                      : nullptr;
             // FPS-MAT-HANDLES3: through the cell's handle for this override's place (re-resolved by name only
-            // when the layout, the executor or the name there moved).
-            if ( image != nullptr )
-                (void)cell.SetTexture( cell.OverrideTextureHandle( index ), name, image );
+            // when the layout, the executor or the name there moved). The cell holds only the image the texture
+            // service has THIS frame: a texture not resident (still loading, or released and reloading) binds the
+            // schema default (a null image is "none", DataDrivenMaterial::SetTexture), never the pointer it held.
+            (void)cell.SetTexture( cell.OverrideTextureHandle( index ), name, image );
         }
         const Core::Formats::MaterialParamRow& row = cell.GetParamRow();
         rows.insert( rows.end(), row.begin(), row.end() );

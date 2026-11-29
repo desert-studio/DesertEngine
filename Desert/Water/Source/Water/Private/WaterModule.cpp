@@ -17,6 +17,7 @@
 #include <Water/Public/WaterZoneECSSystem.hpp>
 
 #include <Engine/Assets/AssetManager.hpp>
+#include <Engine/Assets/AssetRootSet.hpp>
 #include <Engine/Core/ModuleHooks.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Core/WorldSystems.hpp>
@@ -345,6 +346,23 @@ namespace Desert::Water
              { return std::make_shared<Graphic::System::WaterRenderer>( renderer, target ); } );
 
         Core::ModuleHookLists& hooks = Core::ModuleHooks();
+        // THE ASSETS A WATER BODY NAMES ARE ROOTS of the loaded scene (UE: UWaterBodyComponent's WaterMaterial is
+        // a hard reference of the level). Without this walker the eviction swept after a scene open released the
+        // body's `.demat` textures while WaterRenderer still drew them, and the material cell kept a freed image.
+        hooks.AssetRoots.push_back(
+             []( entt::registry& registry, Assets::AssetRootSet& roots )
+             {
+                 for ( const auto entity : registry.view<ECS::WaterBodyComponent>() )
+                 {
+                     const ECS::WaterBodyData& body = registry.get<ECS::WaterBodyComponent>( entity ).Data;
+                     roots.Mark( body.WaterMaterial, "a water body draws with it" );
+                     roots.Mark( body.WaterWaves, "a water body moves by it" );
+                     roots.Mark( body.Liquid, "a water body is made of it" );
+                     roots.Mark( body.FallSpray, "a water body's falls play it" );
+                     roots.Mark( body.FallMist, "a water body's falls play it" );
+                     roots.Mark( body.FallSound, "a water body's falls play it" );
+                 }
+             } );
         hooks.Services.push_back( { []( const std::weak_ptr<Assets::AssetManager>& assets )
                                     { Runtime::GetWaterWavesService()->BindAssetManager( assets ); },
                                     []() { Runtime::GetWaterWavesService()->Clear(); } } );
