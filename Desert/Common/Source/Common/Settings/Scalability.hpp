@@ -93,8 +93,8 @@ namespace Common::Scalability
                             // off..32
         // COST knobs of passes whose LOOK is authored per scene (PostProcessSettings): they scale what the pass
         // spends (steps, taps, mips), never its intensity - UE sg.* semantics.
-        ReflectionMaxSteps,      // SSR HZB traversal iterations per ray (SSRRenderer push constant). 8..128
-        DistanceFieldPoolMiB,    // per-scene ceiling of the grown brick atlas (DistanceFieldSceneData). 32..512 MiB
+        ReflectionMaxSteps,   // SSR HZB traversal iterations per ray (SSRRenderer push constant). 8..128
+        DistanceFieldPoolMiB, // per-scene ceiling of the grown brick atlas (DistanceFieldSceneData). 32..512 MiB
         AmbientOcclusionSamples, // GTAO horizon taps per direction (SSAORenderer). 4..32, SSAO.shader kMaxTaps
         // Gaussian bloom stages (UE r.BloomQuality): 2..6 of Bloom1..6, the coarsest kept - a lower quality drops
         // the finest. The bloom METHOD is the post-process volume's (Core::PostProcessSettings::BloomMethod).
@@ -195,8 +195,8 @@ namespace Common::Scalability
         // The MegaLights translucency volume (System::MegaLightsVolumeRenderer; UE MegaLights' volume, sampled by
         // the forward and translucent surfaces): its froxel edge in render pixels (UE r.MegaLights.Volume's grid
         // cell, the fog grid's 16 px times DownsampleFactor), its depth slices over the light grid's near..far
-        // (logarithmic), the traced light samples per froxel per frame (UE NumSamplesPerVoxel), and the history cap in
-        // frames of its temporal accumulation (0 = none). 8..64, 16..128, 1..4, 0..30.
+        // (logarithmic), the traced light samples per froxel per frame (UE NumSamplesPerVoxel), and the history
+        // cap in frames of its temporal accumulation (0 = none). 8..64, 16..128, 1..4, 0..30.
         ShadowMegaLightsVolumeTilePixels,
         ShadowMegaLightsVolumeSlices,
         ShadowMegaLightsVolumeSamples,
@@ -317,9 +317,24 @@ namespace Common::Scalability
                                        // half its texels a frame, a checkerboard alternating per frame, the
                                        // other half rebuilt from its traced neighbours (FPS-SP-NEAR); 0 = every
                                        // probe traces every texel
-        ScreenProbeGatherMethod,       // the traced GI's final gather: ScreenProbeGatherMethod
-                                       // (CapabilityCatalog.hpp) - ScreenProbes, or ReSTIR on the hardware
-                                       // tracer (UE r.Lumen.ScreenProbeGather.ReSTIR)
+        // The screen probe gather's denoiser stages, read by SceneRenderer::BeginScene into
+        // ScreenProbeGatherInputs (GI-FLICKER2):
+        // the most frames a screen probe pixel's history holds, 1..64 (UE
+        // r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated)
+        ScreenProbeTemporalMaxFrames,
+        // the largest fast update amount of the temporal filter, percent 0..100 (UE
+        // r.Lumen.ScreenProbeGather.Temporal.MaxFastUpdateModeAmount x 100)
+        ScreenProbeTemporalFastUpdatePercent,
+        // 0/1: the probes' spatial filter passes run (UE filters its probes by setting, e.g.
+        // r.Lumen.RadianceCache.SpatialFilterProbes); 0 = the filter reads the traced atlas as it is, and no
+        // probe traces sparsely
+        ScreenProbeSpatialFilter,
+        // 0/1: a radiance cache probe texel's ray is jittered inside the texel each trace; 0 = the texel's
+        // centre (UE LumenRadianceCache.usf traces the centre), read by RadianceCache::MakeRadianceCacheInputs
+        RadianceCacheTexelJitter,
+        ScreenProbeGatherMethod, // the traced GI's final gather: ScreenProbeGatherMethod
+                                 // (CapabilityCatalog.hpp) - ScreenProbes, or ReSTIR on the hardware
+                                 // tracer (UE r.Lumen.ScreenProbeGather.ReSTIR)
         // GI ScreenSpace (System::SSGIRenderer::Settings, read by SceneRenderer::BeginScene; UE r.SSGI.Quality):
         GlobalIlluminationScreenSpaceRays,           // cosine rays per pixel, 1..32
         GlobalIlluminationScreenSpaceSteps,          // HZB walk iterations per ray, 8..128
