@@ -1,0 +1,100 @@
+# GI-FLICKER2: the screen probe gather's denoiser stages as settings - which one carries the left wall's crawling blotches (D1) and its drift (D2); judged by S:/aftmp/GI-FLICKER2/kos.py with the k2_ prefix (b16 / hf / drift per area, lag 1, mean of three pairs).
+Проект ../BistroFoliageProj/Desert.deproj --scene Content/Scenes/B16_Bistro_Street.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering High"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing High"
+Дано run Quality "Quality: Foliage High"
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано run Quality "Quality: Resolution.Percent 100"
+Дано --subject viewport set Camera.Position -370,300,-861
+Дано --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Дано set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure false
+Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Когда frames 512
+Тогда-вид k2_base_0 Lit, значения по умолчанию, кирпич за стеклом - тот же кадр, что ko_base_0: b16 кирпича и wallL не выше большего из двух «До» (кирпич 0.51, wallL 0.67) плюс шум b16 0.24, hf не выше 0.60 (порог GI-FLICKER.scn), wallR b16 не выше 0.15; настройки по умолчанию ничего не изменили
+Когда frames 1
+Тогда-вид k2_base_1 следующий кадр той же конфигурации (base)
+Когда frames 1
+Тогда-вид k2_base_2 следующий кадр той же конфигурации (base)
+Когда frames 1
+Тогда-вид k2_base_3 следующий кадр той же конфигурации (base)
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeTemporalMaxFrames 40"
+Когда frames 512
+Тогда-вид k2_cap40_0 Lit, потолок истории сбора 40 кадров: пятна на левой стене стоят (wallL b16 ниже 0.2, |дрейф| ниже 0.1) = история названа, иначе оправдана; кадр цел - среднее кадра в 23.8-28.1 (флаг листвы не потерян)
+Когда frames 1
+Тогда-вид k2_cap40_1 следующий кадр той же конфигурации (cap40)
+Когда frames 1
+Тогда-вид k2_cap40_2 следующий кадр той же конфигурации (cap40)
+Когда frames 1
+Тогда-вид k2_cap40_3 следующий кадр той же конфигурации (cap40)
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeTemporalMaxFrames Level"
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeTemporalFastUpdatePercent 0"
+Когда frames 512
+Тогда-вид k2_fast0_0 Lit, fast update выключен: пятна на левой стене стоят (wallL b16 ниже 0.2, |дрейф| ниже 0.1) = fast update назван, иначе оправдан; среднее кадра в 23.8-28.1
+Когда frames 1
+Тогда-вид k2_fast0_1 следующий кадр той же конфигурации (fast0)
+Когда frames 1
+Тогда-вид k2_fast0_2 следующий кадр той же конфигурации (fast0)
+Когда frames 1
+Тогда-вид k2_fast0_3 следующий кадр той же конфигурации (fast0)
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeTemporalFastUpdatePercent Level"
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeSpatialFilter 0"
+Когда frames 512
+Тогда-вид k2_filter0_0 Lit, пространственный фильтр проб выключен (шахматная трасса при этом выключена, поэтому «До» - ko_ssr: wallL b16 0.66 / 0.56, hf 0.46 / 0.44): пятна мельче и резче (hf wallL выше «До» плюс шум) = фильтр растягивает шум проб в пятна; b16 без изменений = оправдан
+Когда frames 1
+Тогда-вид k2_filter0_1 следующий кадр той же конфигурации (filter0)
+Когда frames 1
+Тогда-вид k2_filter0_2 следующий кадр той же конфигурации (filter0)
+Когда frames 1
+Тогда-вид k2_filter0_3 следующий кадр той же конфигурации (filter0)
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeSpatialFilter Level"
+Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter 0"
+Когда frames 512
+Тогда-вид k2_rcjit0_0 Lit, луч пробы радианс-кэша в центр текселя: wallL b16 ниже 0.2 = D5 назван, иначе оправдан
+Когда frames 1
+Тогда-вид k2_rcjit0_1 следующий кадр той же конфигурации (rcjit0)
+Когда frames 1
+Тогда-вид k2_rcjit0_2 следующий кадр той же конфигурации (rcjit0)
+Когда frames 1
+Тогда-вид k2_rcjit0_3 следующий кадр той же конфигурации (rcjit0)
+Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter Level"
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeSparseStableRays 0"
+Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter 0"
+Когда frames 512
+Тогда-вид k2_ssr0_rcjit0_0 Lit, без шахматных лучей и без джиттера текселя кэша: дрейф wallL остаётся нулём (|s| не выше 0.05, как ssr в «До»), b16 показывает, что осталось от пятен без обоих носителей
+Когда frames 1
+Тогда-вид k2_ssr0_rcjit0_1 следующий кадр той же конфигурации (ssr0_rcjit0)
+Когда frames 1
+Тогда-вид k2_ssr0_rcjit0_2 следующий кадр той же конфигурации (ssr0_rcjit0)
+Когда frames 1
+Тогда-вид k2_ssr0_rcjit0_3 следующий кадр той же конфигурации (ssr0_rcjit0)
+Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter Level"
+Когда run Quality "Quality: GlobalIllumination.ScreenProbeSparseStableRays Level"
+Когда run Quality "Quality: GlobalIllumination.FinalGather ReSTIR"
+Когда run Quality "Quality: Translucency.Refraction Level"
+Когда frames 512
+Тогда-вид k2_restir_noglass_0 Lit, финальный сбор ReSTIR без преломления стекла (опыт D6): hf кирпича против 1.63 / 1.85 ko_restir - шум ушёл = преломление читает сырой ReSTIR, остался = временная стадия ReSTIR
+Когда frames 1
+Тогда-вид k2_restir_noglass_1 следующий кадр той же конфигурации (restir_noglass)
+Когда frames 1
+Тогда-вид k2_restir_noglass_2 следующий кадр той же конфигурации (restir_noglass)
+Когда frames 1
+Тогда-вид k2_restir_noglass_3 следующий кадр той же конфигурации (restir_noglass)
+Когда run Quality "Quality: GlobalIllumination.FinalGather Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Translucency.Refraction Level"
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure true

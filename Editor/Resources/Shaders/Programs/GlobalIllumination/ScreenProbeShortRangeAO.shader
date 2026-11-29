@@ -20,7 +20,7 @@
 //   history   its own (UE's short-range AO is denoised by the gather's temporal filter with the lighting): the
 //             new trace is blended into last frame's AO at the taps the history classification kept for the
 //             traced pixel (ScreenProbeDisocclusion's packed taps, Common/ScreenProbeTemporal.glslh), alpha =
-//             1 / (1 + frames) with the frames capped at SP_TEMPORAL_MAX_FRAMES_ACCUMULATED, the lighting's
+//             1 / (1 + frames) with the frames capped at screenProbeParams.temporal.x, the lighting's
 //             convention. Without it the integrate's history took the quad's four-frame cycle and the four rays
 //             as they came, and they flickered on every contact surface (GI-FLICKER). A disoccluded pixel, the
 //             first frame and SP_SR_AO_NO_HISTORY (no readable history) start again at 1 frame.
@@ -225,7 +225,7 @@ Shader "ScreenProbeShortRangeAO"
             float frames      = 1.0;
             if ( historyWeight > 0.0 && dot( historyBent, historyBent ) > 1e-6 )
             {
-                const float held  = min( historyFrames / historyWeight, SP_TEMPORAL_MAX_FRAMES_ACCUMULATED );
+                const float held  = min( historyFrames / historyWeight, screenProbeParams.temporal.x );
                 const float alpha = 1.0 / ( 1.0 + held );
                 const vec3  mixed = mix( normalize( historyBent ), bent, alpha );
                 blendedBent       = dot( mixed, mixed ) > 1e-6 ? normalize( mixed ) : bent;

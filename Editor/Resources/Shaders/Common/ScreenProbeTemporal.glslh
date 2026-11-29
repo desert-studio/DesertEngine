@@ -21,9 +21,9 @@
 // SCREEN_PROBE_HISTORY_REPROJECT: only the history classification (ScreenProbeDisocclusion) reprojects; the
 // temporal filter reads its packed taps (SPUnpackHistoryTaps) and binds no velocity.
 
-// UE r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated: caps both of the gather's histories, the lighting's
-// (ScreenProbeTemporal) and the short-range AO's (ScreenProbeShortRangeAO).
-#define SP_TEMPORAL_MAX_FRAMES_ACCUMULATED 10.0
+// UE r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated is screenProbeParams.temporal.x (Scalability
+// GlobalIllumination.ScreenProbeTemporalMaxFrames, 1..64): it caps both of the gather's histories, the lighting's
+// (ScreenProbeIntegrate, ScreenProbeTemporal) and the short-range AO's (ScreenProbeShortRangeAO).
 // UE r.Lumen.ScreenProbeGather.Temporal.DistanceThreshold: the relative change of the distance above which a
 // tap is another surface (raised at grazing angles and dithered, as UE does, for the jitter's depth change).
 #define SP_TEMPORAL_DISTANCE_THRESHOLD 0.01
@@ -36,24 +36,26 @@
 // holds fewer frames is disoccluded; a probe whose tile has more than that fraction of them filters harder.
 #define SP_DISOCCLUSION_MAX_FRAMES 4.0
 #define SP_DISOCCLUSION_FRACTION 0.4
-// UE r.Lumen.ScreenProbeGather.Temporal.FractionOfLightingMovingForFastUpdateMode and MaxFastUpdateModeAmount: the
-// share of moving rays at which the history goes fully fast, and the most of it the fast update may drop (the
-// history always keeps (1 - this) x SP_TEMPORAL_MAX_FRAMES_ACCUMULATED frames' worth).
+// UE r.Lumen.ScreenProbeGather.Temporal.FractionOfLightingMovingForFastUpdateMode: the share of moving rays at
+// which the history goes fully fast. Its MaxFastUpdateModeAmount, the most of the history the fast update may
+// drop, is screenProbeParams.temporal.y (Scalability GlobalIllumination.ScreenProbeTemporalFastUpdatePercent / 100):
+// the history always keeps (1 - temporal.y) x temporal.x frames' worth.
 #define SP_TEMPORAL_FRACTION_OF_LIGHTING_MOVING_FOR_FAST_UPDATE_MODE 0.1
-#define SP_TEMPORAL_MAX_FAST_UPDATE_MODE_AMOUNT 0.9
 
 // UE LumenScreenProbeGatherTemporal.usf:488-489: the fast-update amount of a pixel whose LightIsMoving (the probes'
-// moving share, ScreenProbeIntegrate) is @p lightIsMoving - nothing below a fifth of the fraction, then linear.
-float SPFastUpdateModeAmount( float lightIsMoving )
+// moving share, ScreenProbeIntegrate) is @p lightIsMoving - nothing below a fifth of the fraction, then linear, and
+// never above @p maxAmount (MaxFastUpdateModeAmount, screenProbeParams.temporal.y).
+float SPFastUpdateModeAmount( float lightIsMoving, float maxAmount )
 {
     const float amount =
          clamp( lightIsMoving / SP_TEMPORAL_FRACTION_OF_LIGHTING_MOVING_FOR_FAST_UPDATE_MODE, 0.0, 1.0 );
-    return clamp( min( ( amount - 0.2 ) / 0.8, SP_TEMPORAL_MAX_FAST_UPDATE_MODE_AMOUNT ), 0.0, 1.0 );
+    return clamp( min( ( amount - 0.2 ) / 0.8, maxAmount ), 0.0, 1.0 );
 }
 
-// HistoryGuide.w = frames accumulated (<= SP_TEMPORAL_MAX_FRAMES_ACCUMULATED) + this for a foliage pixel: both
-// exact in RGBA16F (UE packs its foliage bit with the shading info, its frames with the fast-update amount).
-#define SP_HISTORY_GUIDE_FOLIAGE 16.0
+// HistoryGuide.w = frames accumulated (<= screenProbeParams.temporal.x, at most 64) + this for a foliage pixel:
+// above every frame count the cap allows, and every integer up to 2048 is exact in RGBA16F (UE packs its foliage
+// bit with the shading info, its frames with the fast-update amount).
+#define SP_HISTORY_GUIDE_FOLIAGE 128.0
 
 // The guide's w of a pixel: its accumulated @p frames and whether it is foliage (UE bHasBackfaceDiffuse).
 float SPPackGuideW( float frames, bool foliage )
@@ -63,8 +65,9 @@ float SPPackGuideW( float frames, bool foliage )
 
 bool SPGuideFoliage( float w )
 {
-    // Halfway between the most frames a pixel holds and the flag: an averaged w of either kind stays on its side.
-    return w > 0.5 * ( SP_HISTORY_GUIDE_FOLIAGE + SP_TEMPORAL_MAX_FRAMES_ACCUMULATED );
+    // The flag lies above the largest cap (64 frames): a foliage w, averaged or not, is never below it, any other
+    // never reaches it.
+    return w >= SP_HISTORY_GUIDE_FOLIAGE;
 }
 
 float SPGuideFrames( float w )

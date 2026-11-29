@@ -916,13 +916,13 @@ Shader "ScreenProbeIntegrate"
             // UE (VALID_HISTORY): this frame's amount from the moving share, held at least at the history's.
             const SPHistoryTaps taps = SPUnpackHistoryTaps( texelFetch( ScreenProbeHistoryTaps, pixel, 0 ).xy );
             const vec4 historySpecular = SPHistoryAverage( RoughSpecularIndirectHistory, taps );
-            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving );
+            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving, screenProbeParams.temporal.y );
             const float fastUpdate =
-                 max( fastUpdateOut, min( historySpecular.a, SP_TEMPORAL_MAX_FAST_UPDATE_MODE_AMOUNT ) );
+                 max( fastUpdateOut, min( historySpecular.a, screenProbeParams.temporal.y ) );
             if ( SPHistoryAnyValid( taps ) )
             {
-                frames = min( min( SPHistoryFrames( taps ) + 1.0, SP_TEMPORAL_MAX_FRAMES_ACCUMULATED ),
-                              ( 1.0 - fastUpdate ) * SP_TEMPORAL_MAX_FRAMES_ACCUMULATED );
+                frames = min( min( SPHistoryFrames( taps ) + 1.0, screenProbeParams.temporal.x ),
+                              ( 1.0 - fastUpdate ) * screenProbeParams.temporal.x );
                 const float alpha = 1.0 / ( 1.0 + frames );
                 diffuse  = mix( SPHistoryAverage( DiffuseIndirectHistory, taps ).rgb, diffuse, alpha );
                 specular = mix( historySpecular.rgb, specular, alpha );
