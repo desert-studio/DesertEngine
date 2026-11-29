@@ -706,6 +706,11 @@ namespace Desert::Graphic::GlobalIllumination
         return BOOLSUCCESS;
     }
 
+    Common::BoolResultStr ScreenProbeGather::EnsureReSTIRPrograms( const Pipeline& pipeline )
+    {
+        return m_ReSTIR.EnsurePrograms( pipeline );
+    }
+
     std::vector<Core::CookedProgramVariant> ScreenProbeGather::ProgramVariants( const uint32_t downsample,
                                                                               const uint32_t tracedTexels )
     {
@@ -790,9 +795,18 @@ namespace Desert::Graphic::GlobalIllumination
             return Common::MakeFormattedError<ScreenProbeGatherFrame>( "screen probes: {}", missing );
         if ( const auto programs = EnsureLayoutPrograms( inputs.Downsample, inputs.TracedTexels ); !programs )
             return Common::MakeError<ScreenProbeGatherFrame>( programs.GetError() );
-        if ( !inputs.ReSTIR ) // the ReSTIR gather traces with its own programs (ReSTIRGather::EnsurePrograms)
+        // The ReSTIR gather traces with its own programs. Either set is asked before any pass, so a refusal adds
+        // none (no half frame); the view resolves a refused ReSTIR gather to the screen probes.
+        if ( !inputs.ReSTIR )
+        {
             if ( const auto traced = EnsureTraceProgram( inputs.Tracer.Pipeline ); !traced )
                 return Common::MakeError<ScreenProbeGatherFrame>( traced.GetError() );
+        }
+        else if ( const auto restir = EnsureReSTIRPrograms( inputs.Tracer.Pipeline ); !restir )
+            return Common::MakeFormattedError<ScreenProbeGatherFrame>(
+                 "screen probes: the ReSTIR final gather is refused ({}); set GlobalIllumination.FinalGather to "
+                 "ScreenProbes",
+                 restir.GetError() );
         if ( inputs.SceneColorHistoryReadable && ( !inputs.HZB.IsValid() || !inputs.SceneColorHistory.IsValid() ) )
             return Common::MakeError<ScreenProbeGatherFrame>(
                  "screen probes: the screen trace is readable but its HZB or scene colour history is missing" );

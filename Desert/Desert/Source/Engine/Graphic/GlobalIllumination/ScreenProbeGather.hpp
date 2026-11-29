@@ -406,6 +406,11 @@ namespace Desert::Graphic::GlobalIllumination
         // view asks for it first and refuses the GI method of that tracer by name when it does not build
         // (SceneRenderer::AddFrameTracedGI); AddPasses asks again (cached).
         [[nodiscard]] Common::BoolResultStr EnsureTraceProgram( const Pipeline& pipeline );
+        // The ReSTIR final gather's programs (ReSTIRGather::EnsurePrograms) under TracerVariant( @p pipeline ).
+        // Public so the view asks for them when it chooses that final gather and resolves to the screen probes
+        // with the reason when they do not build; AddPasses asks again (cached) before it adds any pass, so a
+        // refusal never leaves half a frame.
+        [[nodiscard]] Common::BoolResultStr EnsureReSTIRPrograms( const Pipeline& pipeline );
 
         // Every program under the layout permutation of @p downsample / @p tracedTexels (rebuilt on a change;
         // the trace legs re-acquired by EnsureTraceProgram). Public so the view validates the layout ONCE, when

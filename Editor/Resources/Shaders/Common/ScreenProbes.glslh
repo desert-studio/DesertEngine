@@ -236,7 +236,8 @@ float SPSHCosineBand( uint k )
 // ---- Short-range AO at half resolution (UE r.Lumen.ScreenProbeGather.ShortRangeAO.Downsample): texel t of
 // ScreenProbes.ShortRangeAO traces the G-buffer pixel 2t + this offset, one of its 2x2 quad cycling over four
 // frames, so the integrate's temporal filter sees every pixel's own rays every fourth frame. The texel holds
-// xy = the WORLD-space bent normal, octahedral (SPOctEncode), z = AO, w = 1 (0 = no surface). World space, not
+// xy = the WORLD-space bent normal, octahedral (SPOctEncode), z = AO, w = the frames its own history accumulated
+// (>= 1; 0 = no surface; ScreenProbeShortRangeAO blends each trace into the texel's reprojection). World space, not
 // a tangent frame of the traced pixel: no frame is continuous over the sphere (SPProbeFrame turns 180 degrees
 // where n.z changes sign, the side of every wall facing +-X in a Y-up world), so a bend stored in one pixel's
 // frame and read in its neighbour's mirrors. The integrate's upsample carries each texel's bend from its traced
