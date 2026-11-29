@@ -109,6 +109,8 @@ namespace Desert::Assets
         // A WATER WAVE SET (`.dwaves`): UE's UWaterWavesAsset — a seeded Gerstner generator whose waves every
         // water body naming it shares. See Engine/Assets/WaterWavesAsset.hpp.
         WaterWaves,
+        // A WATER LIQUID (`.deliquid`): density, drag and look of the liquid a water body holds.
+        WaterLiquid,
         // AN INPUT ACTION (`.deinputaction`): UE's UInputAction — what the player can do (Jump, Move), its value
         // type and whether it consumes the keys mapped to it. See Engine/Assets/EnhancedInputAssets.hpp.
         InputAction,
@@ -264,6 +266,7 @@ namespace Desert::Assets
             // A WAVE SET IS SCENE-SCOPED for the retarget's reason: the water body that names it holds its
             // `AssetHandle`, and a wave set no live entity names displaces nothing.
             case AssetTypeID::WaterWaves:
+            case AssetTypeID::WaterLiquid:
             // A MAPPING CONTEXT IS SCENE-SCOPED for the retarget's reason: the player's
             // EnhancedInputPlayerComponent names it by `AssetHandle` (UE: the contexts a pawn adds at BeginPlay).
             case AssetTypeID::InputMappingContext:
@@ -374,6 +377,8 @@ namespace Desert::Assets
                 return "Fracture";
             case AssetTypeID::WaterWaves:
                 return "WaterWaves";
+            case AssetTypeID::WaterLiquid:
+                return "WaterLiquid";
             case AssetTypeID::InputAction:
                 return "InputAction";
             case AssetTypeID::InputMappingContext:
