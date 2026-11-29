@@ -10,7 +10,7 @@ namespace Desert::Water
         // What the queue ranks by: a fast entry and a fast slide disturb the surface most.
         [[nodiscard]] float StrengthOf( const WaterImpact& impact ) noexcept
         {
-            return std::abs( impact.SpeedCmS ) + impact.SlideCmS;
+            return std::abs( impact.SpeedCmS ) + glm::length( impact.SlideXZ );
         }
     } // namespace
 

@@ -200,8 +200,10 @@ namespace Desert::Graphic::System
 #define DESERT_WATER_FOAM_IMPACT_FIELDS( X )                                                                      \
     /* xy = world X, Z (cm), z = the waterline radius (cm), w = the frame body index (WaterIceRows' row) */       \
     X( glm::vec4, PositionRadius, "PositionRadius", glm::vec4( 0.0f ) )                                           \
-    /* x = SpeedCmS (+ = going in), y = SlideCmS, z = SubmergedNow - SubmergedWas, w = 0 */                       \
-    X( glm::vec4, SpeedSlide, "SpeedSlide", glm::vec4( 0.0f ) )
+    /* x = SpeedCmS (+ = going in), y = SubmergedNow - SubmergedWas, zw = SlideXZ (cm/s, world X and Z) */        \
+    X( glm::vec4, SpeedSlide, "SpeedSlide", glm::vec4( 0.0f ) )                                                   \
+    /* xy = FlowXZ (cm/s, the liquid's own velocity at the body: it carries the field), zw = 0 */                 \
+    X( glm::vec4, FlowPad, "FlowPad", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( WaterFoamImpact, "WaterFoamImpact", Std430, DESERT_WATER_FOAM_IMPACT_FIELDS );
 #undef DESERT_WATER_FOAM_IMPACT_FIELDS
 

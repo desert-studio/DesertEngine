@@ -156,12 +156,15 @@ namespace Desert::Water
                 if ( !hit )
                     return std::nullopt;
                 const glm::vec3 velocity = m_World.GetLinearVelocity( buoyant.Body );
-                const glm::vec2 slide    = glm::vec2( velocity.x, velocity.z ) -
-                                        glm::vec2( hit->Result.Velocity.x, hit->Result.Velocity.z );
+                // The liquid's own horizontal velocity at the body (a river's current, a body's drift): it carries
+                // the field. The body's velocity relative to it is the slide: a body held against a current and a
+                // body towed through still water make the same wake.
+                const glm::vec2   flow = glm::vec2( hit->Result.Velocity.x, hit->Result.Velocity.z );
                 const WaterImpact impact{ .PositionXZ   = glm::vec2( position.x, position.z ),
                                           .RadiusCm     = buoyant.RadiusCm,
                                           .SpeedCmS     = -velocity.y,
-                                          .SlideCmS     = glm::length( slide ),
+                                          .SlideXZ      = glm::vec2( velocity.x, velocity.z ) - flow,
+                                          .FlowXZ       = flow,
                                           .Body         = m_Water.Bodies()[hit->Body].Id,
                                           .SubmergedNow = buoyant.SubmergedShare,
                                           .SubmergedWas = buoyant.SubmergedWas };
@@ -169,7 +172,7 @@ namespace Desert::Water
                 constexpr float kStillShare = 1.0e-3f; // of the body's volume
                 constexpr float kStillSlide = 1.0f;    // cm/s
                 if ( std::abs( impact.SubmergedNow - impact.SubmergedWas ) < kStillShare &&
-                     impact.SlideCmS < kStillSlide )
+                     glm::length( impact.SlideXZ ) < kStillSlide )
                     return std::nullopt;
                 return impact;
             }
