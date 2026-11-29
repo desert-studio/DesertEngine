@@ -272,6 +272,24 @@ namespace Desert::Graphic
         // unwritten.
         void SetReservoirWriterPass( uint32_t writerPass );
 
+        // ---- THE SHORT-RANGE AO HISTORY (ScreenProbeShortRangeAO)
+        // ----------------------------------------------- The short-range AO accumulated over frames, one texel
+        // per half-resolution pixel (@p aoExtent = the G-buffer's extent / 2, rounded up; kGIShortRangeAO: xy =
+        // the bent normal, z = the AO, w = the frames it accumulated). Under the same protocol as the sets above
+        // and swapped by the same EndFrame, but a set of its own: the AO pass reprojects it through the lighting
+        // set's history taps and writes the current one, which the integrates read. A frame without the AO pass
+        // creates none and the next frame has no previous.
+        [[nodiscard]] static RDG::TextureDesc ShortRangeAODesc( ViewExtent aoExtent );
+        // Last frame's AO history at @p aoExtent ("ScreenProbes.ShortRangeAO.Previous"); invalid when there is
+        // none (first frame, Reset, a frame without the AO pass or with it lost, another extent). At most one call
+        // per graph, before CreateCurrentShortRangeAO.
+        [[nodiscard]] RDG::TextureRef RegisterPreviousShortRangeAO( RDG::Builder& graph, ViewExtent aoExtent );
+        // This frame's AO history ("ScreenProbes.ShortRangeAO"), extracted into the view for the next frame.
+        [[nodiscard]] RDG::TextureRef CreateCurrentShortRangeAO( RDG::Builder& graph, ViewExtent aoExtent );
+        // The AddPass index of the AO pass (Builder::GetPassCount() before its AddPass). Not called -> the AO
+        // history counts as unwritten.
+        void SetShortRangeAOWriterPass( uint32_t writerPass );
+
     private:
         // [slot][Texture]
         std::array<std::array<RDG::ExternalTexture, TextureCount>, 2> m_Slots;
@@ -290,6 +308,15 @@ namespace Desert::Graphic
         bool                                                            m_HasPreviousReservoirs = false;
         bool                                                            m_ReservoirsCreated     = false;
         uint32_t                                                        m_ReservoirWriterPass   = UINT32_MAX;
+
+        // [slot]
+        std::array<RDG::ExternalTexture, 2> m_ShortRangeAOSlots;
+        ViewExtent                          m_PreviousShortRangeAOExtent{};
+        ViewExtent                          m_CurrentShortRangeAOExtent{};
+        uint32_t                            m_PreviousShortRangeAOSlot = 0;
+        bool                                m_HasPreviousShortRangeAO  = false;
+        bool                                m_ShortRangeAOCreated      = false;
+        uint32_t                            m_ShortRangeAOWriterPass   = UINT32_MAX;
     };
 
     // ---- Temporal history ------------------------------------------------------------------------------------
