@@ -69,9 +69,12 @@ HOME_DIR="$(pool_home)" || exit 1
 # The build environment, entered once for the process and inherited by everything it runs: the bootstrap, the daemon
 # and the `run` command. Entered inside $(pool_bin) it died with the subshell, and `pool.sh run` from a fresh shell
 # built without LIB / INCLUDE (LNK1104 kernel32.lib, BUILDPOOL-WIN-FIX2 11-29). Kept as it is when a caller
-# (dev_build, build_win.sh) entered it already (scripts/Windows/MsvcEnv.bat). cmake comes from it on Windows.
-dev_msvc_env || die "no build environment (dev_msvc_env above)"
-command -v cmake >/dev/null || die "cmake is not on PATH"
+# (dev_build, build_win.sh) entered it already (scripts/Windows/MsvcEnv.bat). Only the commands that reach the pool
+# binary enter it; cmake is the one on PATH after it (the pip prologue above stays first when present).
+case "$cmd" in bootstrap|start|status|window|stop|run)
+    dev_msvc_env || die "no build environment (dev_msvc_env above)"
+    command -v cmake >/dev/null || die "cmake is not on PATH" ;;
+esac
 
 case "$cmd" in
 bootstrap)

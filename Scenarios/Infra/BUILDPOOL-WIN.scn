@@ -7,7 +7,7 @@
 # command and the lander's one build was the land build, so nothing started them; each now names the steps below.
 # Steps, by the lander, in this order, nothing else building and no editor running. L1 = the batch's land tree; L2, L3 = two
 # other S:/wt/LAND-* trees with an empty `git status`; <log> = S:/wt/logs/<tree name>-<step>.log.
-#   S1 solo        the land build of L1 itself (land_dev.sh / build_land.sh); its runs.tsv row is the solo row.
+#   S1 solo        the land build of L1 itself (land_dev.sh / build_land.sh); its solo row is the runs.tsv row labelled `<L1 name> <HEAD12>` with class lead.
 #   S2 checkout    git -C L2 checkout --detach <L1 HEAD>; the same for L3 (one revision, second trees).
 #   S3 stats       bash L1/scripts/Dev/pool.sh stats -> the line before.
 #   S4 pair        bash L1/.claude/tools/build_land.sh L2 <log>, run_in_background, then at once the same for L3; when the gate
