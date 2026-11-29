@@ -24,7 +24,7 @@ struct WaterInteraction
 struct WaterIce
 {
     float Mask;        // 0 water .. 1 ice (the CPU twin: Water/Public/WaterIce.hpp WaterIceAt)
-    float Crack;       // 0..1 at a floe's edge
+    float Crack;       // 1 in a lead of open water between two floes, else 0
     float ThicknessCm;
     vec2  FloeCentre;  // world XZ: waves are evaluated here for the whole floe
 };
