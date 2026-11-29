@@ -234,25 +234,24 @@ namespace Desert::Graphic::GlobalIllumination
         using Common::Math::DivideRoundUp;
 
         // One shader name a ScreenProbeGather::Program, in its order: Place, ShortRangeAO and its no-history
-        // permutation, the four screen-leg
-        // permutations, the seven world legs, Disocclusion, the two spatial filters, the two filters, the eight
-        // integrates (classify, simple diffuse, full, uncovered, the two temporal ones, their two no-history
-        // ones), the same seven with the short-range AO, the ReSTIR gather's temporal filter and its
-        // no-history permutation.
-        constexpr std::array<std::string_view, 29> kScreenProbeShaderNames{
+        // permutation, the four screen-leg permutations, the seven world legs, Disocclusion, the two spatial
+        // filters, the two filters, the eight integrates (classify, simple diffuse, full, uncovered, the two
+        // temporal ones, their two no-history ones), the same seven with the short-range AO, the ReSTIR gather's
+        // temporal filter and its no-history permutation. Its size is checked against the Program enum where
+        // the enum is visible (ScreenProbeGather::Initialize).
+        constexpr std::array<std::string_view, 36> kScreenProbeShaderNames{
              "ScreenProbePlace",         "ScreenProbeShortRangeAO",  "ScreenProbeShortRangeAO",
-             "ScreenProbeTraceScreen",
              "ScreenProbeTraceScreen",   "ScreenProbeTraceScreen",   "ScreenProbeTraceScreen",
+             "ScreenProbeTraceScreen",   "ScreenProbeTrace",         "ScreenProbeTrace",
              "ScreenProbeTrace",         "ScreenProbeTrace",         "ScreenProbeTrace",
-             "ScreenProbeTrace",         "ScreenProbeTrace",         "ScreenProbeTrace",
-             "ScreenProbeTrace",         "ScreenProbeDisocclusion",  "ScreenProbeSpatialFilter",
-             "ScreenProbeSpatialFilter", "ScreenProbeFilter",        "ScreenProbeFilter",
+             "ScreenProbeTrace",         "ScreenProbeTrace",         "ScreenProbeDisocclusion",
+             "ScreenProbeSpatialFilter", "ScreenProbeSpatialFilter", "ScreenProbeFilter",
+             "ScreenProbeFilter",        "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
-             "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
-             "ScreenProbeTemporal",      "ScreenProbeTemporal" };
+             "ScreenProbeIntegrate",     "ScreenProbeTemporal",      "ScreenProbeTemporal" };
         static_assert( kScreenProbeShaderNames.size() == 36u, "one shader name a ScreenProbeGather::Program" );
 
         // The permutation define of a layout program that shares its shader with another (empty: none); the
