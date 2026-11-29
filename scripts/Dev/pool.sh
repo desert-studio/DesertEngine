@@ -13,6 +13,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh" || exit 1
 
 die() { echo "pool.sh: $*" >&2; exit 1; }
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) POOL_WIN=1 ;; *) POOL_WIN=0 ;; esac
+# cmake of a Windows machine is a pip package in the user scripts of python3: every caller of the pool finds it here.
+if [ "$POOL_WIN" = 1 ] && ! command -v cmake >/dev/null; then
+    py_scripts="$(python3 -c 'import os, sysconfig; print(sysconfig.get_path("scripts", os.name + "_user"))' | tr -d '')"
+    [ -d "$py_scripts" ] && PATH="$(cygpath -u "$py_scripts"):$PATH"
+fi
+command -v cmake >/dev/null || { echo "pool.sh: cmake is not on PATH" >&2; exit 1; }
 # A path as the native tools take it (Windows: C:/x, forward slashes).
 native() { if [ "$POOL_WIN" = 1 ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 
