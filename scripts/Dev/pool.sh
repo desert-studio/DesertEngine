@@ -18,7 +18,6 @@ if [ "$POOL_WIN" = 1 ] && ! command -v cmake >/dev/null; then
     py_scripts="$(python3 -c 'import os, sysconfig; print(sysconfig.get_path("scripts", os.name + "_user"))' | tr -d '')"
     [ -d "$py_scripts" ] && PATH="$(cygpath -u "$py_scripts"):$PATH"
 fi
-command -v cmake >/dev/null || { echo "pool.sh: cmake is not on PATH" >&2; exit 1; }
 # A path as the native tools take it (Windows: C:/x, forward slashes).
 native() { if [ "$POOL_WIN" = 1 ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 
@@ -31,11 +30,9 @@ pool_home() {
 }
 
 # The binary of this tree's BuildPool revision; built into the home the first time (BuildPoolBootstrap.cmake), in
-# the build environment of dev_msvc_env: entered here when pool.sh is the first build entry of the shell, kept as it
-# is when a caller (dev_build) entered it already.
+# the build environment the script entered at its top level.
 pool_bin() {
     local out bin
-    dev_msvc_env || die "bootstrap: no build environment (dev_msvc_env above)"
     out="$(cmake -DBUILDPOOL_HOME="$HOME_DIR" -P "$DEV_ROOT/Tools/BuildPool/cmake/BuildPoolBootstrap.cmake" 2>&1)" ||
         die "bootstrap failed:
 $out"
@@ -69,6 +66,15 @@ case "$cmd" in
     -h|--help|"") dev_help "$0"; exit 0 ;;
 esac
 HOME_DIR="$(pool_home)" || exit 1
+# The build environment, entered once for the process and inherited by everything it runs: the bootstrap, the daemon
+# and the `run` command. Entered inside $(pool_bin) it died with the subshell, and `pool.sh run` from a fresh shell
+# built without LIB / INCLUDE (LNK1104 kernel32.lib, BUILDPOOL-WIN-FIX2 11-29). Kept as it is when a caller
+# (dev_build, build_win.sh) entered it already (scripts/Windows/MsvcEnv.bat). Only the commands that reach the pool
+# binary enter it; cmake is the one on PATH after it (the pip prologue above stays first when present).
+case "$cmd" in bootstrap|start|status|window|stop|run)
+    dev_msvc_env || die "no build environment (dev_msvc_env above)"
+    command -v cmake >/dev/null || die "cmake is not on PATH" ;;
+esac
 
 case "$cmd" in
 bootstrap)
