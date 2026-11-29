@@ -13,7 +13,7 @@
 // THE SCREEN PROBE GATHER, TEMPORAL FILTER: one thread per G-buffer pixel. The integrated lighting of this frame
 // blended with the pixel's reprojected history, by how many frames the history holds: a pixel the history does
 // not hold (disoccluded, off-screen last frame, a cut) restarts at this frame's value and converges in a few
-// frames (1/2, 1/3, ...), a held one keeps up to SP_TEMPORAL_MAX_FRAMES_ACCUMULATED - fewer where the probes'
+// frames (1/2, 1/3, ...), a held one keeps up to screenProbeParams.temporal.x - fewer where the probes'
 // rays hit something moving relative to them (fast update: moving lighting leaves no trail). Writes the view's new
 // history set (SceneViewState ScreenProbeGatherHistory), which the deferred composite reads this frame.
 // RESTIR-GI LAND: the screen probes' own integrates carry this filter fused in (ScreenProbeIntegrate
@@ -110,13 +110,13 @@ Shader "ScreenProbeTemporal"
             // UE (VALID_HISTORY): this frame's amount from the moving share, held at least at the history's (it
             // stabilises the amount and keeps propagating around where the moving object was last frame).
             const vec4 historySpecular = SPHistoryAverage( RoughSpecularIndirectHistory, taps );
-            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving );
+            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving, screenProbeParams.temporal.y );
             const float fastUpdate =
-                 max( fastUpdateOut, min( historySpecular.a, SP_TEMPORAL_MAX_FAST_UPDATE_MODE_AMOUNT ) );
+                 max( fastUpdateOut, min( historySpecular.a, screenProbeParams.temporal.y ) );
             if ( SPHistoryAnyValid( taps ) )
             {
-                frames = min( min( SPHistoryFrames( taps ) + 1.0, SP_TEMPORAL_MAX_FRAMES_ACCUMULATED ),
-                              ( 1.0 - fastUpdate ) * SP_TEMPORAL_MAX_FRAMES_ACCUMULATED );
+                frames = min( min( SPHistoryFrames( taps ) + 1.0, screenProbeParams.temporal.x ),
+                              ( 1.0 - fastUpdate ) * screenProbeParams.temporal.x );
                 const float alpha = 1.0 / ( 1.0 + frames );
                 diffuse  = mix( SPHistoryAverage( DiffuseIndirectHistory, taps ).rgb, diffuse, alpha );
                 specular = mix( historySpecular.rgb, specular, alpha );

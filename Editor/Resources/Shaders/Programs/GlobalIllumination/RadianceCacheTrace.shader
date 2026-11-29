@@ -128,7 +128,7 @@ Shader "RadianceCacheTrace"
         // How far a probe ray looks before it is a miss, cm (UE r.Lumen.MaxTraceDistance).
         #define RC_PROBE_TRACE_DISTANCE 20000.0
 
-        // Per texel and frame, a stratified jitter inside the texel (PCG hash).
+        // Per texel and frame, a stratified jitter inside the texel (PCG hash); weighted by radianceCache.sampling.w.
         vec2 TexelJitter( uint probe, uint texel, uint frame )
         {
             uvec3 v = uvec3( probe, texel, frame ) * 1664525u + 1013904223u;
@@ -237,8 +237,11 @@ Shader "RadianceCacheTrace"
                 // The texel's row-order index: its jitter sequence (the same ray whatever the tile shape).
                 const uint  texel = uint( t.y ) * traceRes + uint( t.x );
                 // A full-resolution texel keeps its own jitter sequence; a lower level's ray spans its block.
-                const vec2  o = ( vec2( t ) + TexelJitter( probe, texel, FrameIndex ) ) / float( traceRes ) * 2.0 -
-                               1.0;
+                // radianceCache.sampling.w = 0 (GlobalIllumination.RadianceCacheTexelJitter 0) traces the texel's
+                // centre every time, as UE's radiance cache does (LumenRadianceCache.usf, JITTER_TRACE_DIRECTION 0).
+                const vec2  jitter =
+                     mix( vec2( 0.5 ), TexelJitter( probe, texel, FrameIndex ), radianceCache.sampling.w );
+                const vec2  o = ( vec2( t ) + jitter ) / float( traceRes ) * 2.0 - 1.0;
                 GITraceInput ray;
                 ray.origin    = position;
                 ray.tMin      = RadianceCacheProbeTMin( radianceCache, clipmap );
