@@ -52,7 +52,7 @@
 Когда run Quality "Quality: GlobalIllumination.ScreenProbeTemporalFastUpdatePercent Level"
 Когда run Quality "Quality: GlobalIllumination.ScreenProbeSpatialFilter 0"
 Когда frames 512
-Тогда-вид k2_filter0_0 Lit, пространственный фильтр проб выключен (шахматная трасса с ним, «До» - ko_ssr: wallL b16 0.66 / 0.56, hf 0.46 / 0.44): пятна мельче и резче (hf wallL выше «До» плюс шум) = фильтр растягивает шум проб в пятна; b16 без изменений = оправдан
+Тогда-вид k2_filter0_0 Lit, пространственный фильтр проб выключен (шахматная трасса при этом выключена, поэтому «До» - ko_ssr: wallL b16 0.66 / 0.56, hf 0.46 / 0.44): пятна мельче и резче (hf wallL выше «До» плюс шум) = фильтр растягивает шум проб в пятна; b16 без изменений = оправдан
 Когда frames 1
 Тогда-вид k2_filter0_1 следующий кадр той же конфигурации (filter0)
 Когда frames 1
