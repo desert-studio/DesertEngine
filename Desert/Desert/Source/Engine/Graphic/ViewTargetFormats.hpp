@@ -140,6 +140,10 @@ namespace Desert::Graphic::ViewTargetFormats
     // The screen probe gather's temporal guide, per pixel (ScreenProbeGatherHistory): the world normal and the
     // frames the history accumulated.
     inline constexpr ImageFormat kGIFinalGatherGuide = ImageFormat::RGBA16F;
+    // The screen probe gather's short-range AO history, per half-resolution texel (ScreenProbeGatherHistory,
+    // written by ScreenProbeShortRangeAO, read by the integrate): xy = the bent normal (octahedral, world space),
+    // z = the AO, w = the frames it accumulated including this one (0 = no surface, the sky).
+    inline constexpr ImageFormat kGIShortRangeAO = ImageFormat::RGBA16F;
     // The ReSTIR final gather's reservoirs (GlobalIllumination::ReSTIRGather,
     // ScreenProbeGatherHistory::Reservoir): the sample's hit point and the reservoir's state (W, M, the visible
     // point's distance, its packed normal) in 32-bit floats - a world position in cm and a packed normal's bits do

@@ -442,6 +442,9 @@ namespace Desert::Graphic
                    F::kGIFinalGather, width, height, 1, 6 } );
             add( { "ScreenProbes.HistoryGuide x2", "SceneViewState.cpp", F::kGIFinalGatherGuide, width, height, 1,
                    2 } );
+            // The short-range AO's own history (half the G-buffer's extent, rounded up), two slots.
+            add( { "ScreenProbes.ShortRangeAO x2", "SceneViewState.cpp", F::kGIShortRangeAO, Div( width, 2 ),
+                   Div( height, 2 ), 1, 2 } );
         }
         if ( profile.Shadows.CascadeCount != 0 )
         {
