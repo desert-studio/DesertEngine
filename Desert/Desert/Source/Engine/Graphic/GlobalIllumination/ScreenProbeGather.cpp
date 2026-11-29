@@ -237,7 +237,8 @@ namespace Desert::Graphic::GlobalIllumination
         // permutation, the four screen-leg
         // permutations, the seven world legs, Disocclusion, the two spatial filters, the two filters, the eight
         // integrates (classify, simple diffuse, full, uncovered, the two temporal ones, their two no-history
-        // ones), the ReSTIR gather's temporal filter and its no-history permutation.
+        // ones), the same seven with the short-range AO, the ReSTIR gather's temporal filter and its
+        // no-history permutation.
         constexpr std::array<std::string_view, 29> kScreenProbeShaderNames{
              "ScreenProbePlace",         "ScreenProbeShortRangeAO",  "ScreenProbeShortRangeAO",
              "ScreenProbeTraceScreen",
@@ -248,9 +249,11 @@ namespace Desert::Graphic::GlobalIllumination
              "ScreenProbeSpatialFilter", "ScreenProbeFilter",        "ScreenProbeFilter",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
              "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
-             "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeTemporal",
-             "ScreenProbeTemporal" };
-        static_assert( kScreenProbeShaderNames.size() == 29u, "one shader name a ScreenProbeGather::Program" );
+             "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
+             "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
+             "ScreenProbeIntegrate",     "ScreenProbeIntegrate",     "ScreenProbeIntegrate",
+             "ScreenProbeTemporal",      "ScreenProbeTemporal" };
+        static_assert( kScreenProbeShaderNames.size() == 36u, "one shader name a ScreenProbeGather::Program" );
 
         // The permutation define of a layout program that shares its shader with another (empty: none); the
         // short-range AO of a frame without the view's AO history (ScreenProbeShortRangeAO.shader), the screen
@@ -288,6 +291,13 @@ namespace Desert::Graphic::GlobalIllumination
              "SP_INTEGRATE_TEMPORAL",
              "SP_INTEGRATE_SIMPLE_DIFFUSE_TEMPORAL SP_INTEGRATE_NO_HISTORY",
              "SP_INTEGRATE_TEMPORAL SP_INTEGRATE_NO_HISTORY",
+             "SP_INTEGRATE_SIMPLE_DIFFUSE SP_SHORT_RANGE_AO",
+             "SP_SHORT_RANGE_AO",
+             "SP_INTEGRATE_UNCOVERED SP_SHORT_RANGE_AO",
+             "SP_INTEGRATE_SIMPLE_DIFFUSE_TEMPORAL SP_SHORT_RANGE_AO",
+             "SP_INTEGRATE_TEMPORAL SP_SHORT_RANGE_AO",
+             "SP_INTEGRATE_SIMPLE_DIFFUSE_TEMPORAL SP_INTEGRATE_NO_HISTORY SP_SHORT_RANGE_AO",
+             "SP_INTEGRATE_TEMPORAL SP_INTEGRATE_NO_HISTORY SP_SHORT_RANGE_AO",
              "",
              "SP_TEMPORAL_NO_HISTORY" };
 
@@ -848,9 +858,8 @@ namespace Desert::Graphic::GlobalIllumination
         params.Jitter             = glm::vec4( inputs.JitterNdc, inputs.PrevJitterNdc );
         params.Grid               = glm::uvec4( layout.Grid, layout.UniformProbes, layout.AdaptiveProbes );
         const glm::uvec2 jitter   = ScreenProbeJitter( ++m_FrameIndex, layout.Downsample );
-        const uint32_t   flags    = inputs.ShortRangeAO ? kScreenProbeShortRangeAO : 0u;
-        params.Atlas =
-             glm::uvec4( layout.AtlasProbesRow, m_FrameIndex, flags, jitter.x | ( jitter.y << 16u ) );
+        // z: no flag (ScreenProbeGather.hpp, ScreenProbeParamsPayload::Atlas.z).
+        params.Atlas = glm::uvec4( layout.AtlasProbesRow, m_FrameIndex, 0u, jitter.x | ( jitter.y << 16u ) );
 
         const RDG::BufferRef paramsBuffer =
              graph.CreateBuffer( RDG::BufferDesc{ sizeof( params ) }, "ScreenProbes.Params" );
@@ -1598,13 +1607,14 @@ namespace Desert::Graphic::GlobalIllumination
                                                   2u * sizeof( uint32_t ) },
                                  "ScreenProbes.UncoveredMask" );
         {
-            ComputePipeline* const pipeline = m_Pipelines[IntegrateUncovered].get();
+            const Program uncoveredProgram  = IntegrateProgram( IntegrateUncovered, shortRangeAO.IsValid() );
+            ComputePipeline* const pipeline = m_Pipelines[uncoveredProgram].get();
             graph.AddPass(
                  "ScreenProbes: Integrate Uncovered", kGraphicsPass,
                  [&]( RDG::PassBuilder& builder )
                  {
                      auto block =
-                          builder.Bindings( m_Layouts[IntegrateUncovered].Get( m_Shaders[IntegrateUncovered] ),
+                          builder.Bindings( m_Layouts[uncoveredProgram].Get( m_Shaders[uncoveredProgram] ),
                                             Renderer::GetPipelineRouteFill( *pipeline ) );
                      block.Sampler( IntegrateSlots::LinearClampSampler, RDG::SamplerDesc::LinearClamp() )
                           .Storage( IntegrateSlots::ScreenProbeParamsUB, paramsBuffer, kR )
@@ -1624,8 +1634,9 @@ namespace Desert::Graphic::GlobalIllumination
                           .Texture( IntegrateSlots::RadianceCacheDepthTexture, inputs.RadianceCache.Depth, kS,
                                     all )
                           .Texture( IntegrateSlots::GBufferShadingWord, inputs.GBufferShadingWord, kS, all )
-                          .Texture( IntegrateSlots::ShortRangeAoTexture, shortRangeAO, kS, all )
                           .Sampler( IntegrateSlots::PointClampSampler, RDG::SamplerDesc::PointClamp() );
+                     if ( shortRangeAO.IsValid() ) // the SP_SHORT_RANGE_AO permutation's slot (IntegrateProgram)
+                         block.Texture( IntegrateSlots::ShortRangeAoTexture, shortRangeAO, kS, all );
                      gbuf( block );
                  },
                  [pipeline, integrateTiles]( RDG::PassContext& context ) -> Common::BoolResultStr
@@ -1753,11 +1764,12 @@ namespace Desert::Graphic::GlobalIllumination
         // integrates write the set (disjoint tiles): both are its writers.
         const bool          temporal = inputs.Denoise;
         const History::Refs current  = temporal ? history.CreateCurrent( graph, extent ) : History::Refs{};
-        const auto integrate = [&]( const Program program, const std::string_view name, const uint64_t argsOffset )
+        const auto integrate = [&]( const Program base, const std::string_view name, const uint64_t argsOffset )
         {
+            const Program          program  = IntegrateProgram( base, shortRangeAO.IsValid() );
             ComputePipeline* const pipeline = m_Pipelines[program].get();
-            const bool simple = program == IntegrateSimpleDiffuse || program == IntegrateSimpleDiffuseTemporal ||
-                                program == IntegrateSimpleDiffuseTemporalNoHistory;
+            const bool simple = base == IntegrateSimpleDiffuse || base == IntegrateSimpleDiffuseTemporal ||
+                                base == IntegrateSimpleDiffuseTemporalNoHistory;
             if ( temporal )
                 history.AddWriterPass( graph.GetPassCount() );
             graph.AddPass(
@@ -1799,10 +1811,11 @@ namespace Desert::Graphic::GlobalIllumination
                                     kS, all )
                           .Texture( IntegrateSlots::RadianceCacheDepthTexture, inputs.RadianceCache.Depth, kS, all )
                           .Texture( IntegrateSlots::GBufferShadingWord, inputs.GBufferShadingWord, kS, all )
-                          .Texture( ScreenProbeGatherIntegrateShaderParameters::ShortRangeAoTexture, shortRangeAO,
-                                    kS, all )
                           .Sampler( ScreenProbeGatherIntegrateShaderParameters::PointClampSampler,
                                     RDG::SamplerDesc::PointClamp() );
+                     if ( shortRangeAO.IsValid() ) // the SP_SHORT_RANGE_AO permutation's slot (IntegrateProgram)
+                         block.Texture( ScreenProbeGatherIntegrateShaderParameters::ShortRangeAoTexture,
+                                        shortRangeAO, kS, all );
                      gbuf( block );
                      // FPS-GI-ASYNC (UE SkipBarrier): the classification lists every tile in one integrate
                      // permutation only, so the simple-diffuse and the full integrate write disjoint pixels (each

@@ -106,12 +106,10 @@ namespace Desert::Graphic::GlobalIllumination
     // (FPS-GLOW-ROOT: the red-orange ball in the grass of FIELD-BARN t0).
     inline constexpr float kScreenProbeMaxRayIntensity = 40.0f;
 
-    // ScreenProbeParamsPayload::Atlas.z — must match SP_FLAG_* in Common/ScreenProbes.glslh. Bit 1 is free: no
-    // shader tests the view's history (without it the disocclusion pass is not added and the temporal filter is
-    // its no-history permutation: Program::Integrate*TemporalNoHistory, the ReSTIR gather's
-    // Program::TemporalNoHistory). Bits 4 and 8 are free: the screen walk and the
-    // sparse stable probes are the screen leg's permutations (ScreenProbeGather::TraceScreenProgram).
-    inline constexpr uint32_t kScreenProbeShortRangeAO = 2u; // the ShortRangeAO pass ran: the integrate reads it
+    // ScreenProbeParamsPayload::Atlas.z carries no flag (0): what a frame has is a program permutation, never a
+    // bit a shader tests - the view's history (Program::Integrate*TemporalNoHistory, the ReSTIR gather's
+    // Program::TemporalNoHistory), the screen walk and the sparse stable probes (ScreenProbeGather::
+    // TraceScreenProgram), the short-range AO (ScreenProbeGather::IntegrateProgram, SP_SHORT_RANGE_AO).
 
     // The probe layout of an extent (pure; Common/ScreenProbes.glslh computes the same on the GPU).
     struct ScreenProbeLayout
@@ -490,6 +488,15 @@ namespace Desert::Graphic::GlobalIllumination
             // the set from this frame's lighting and bind no history, no taps (RESTIR-GI).
             IntegrateSimpleDiffuseTemporalNoHistory,
             IntegrateTemporalNoHistory,
+            // The same seven, in their order, on a frame whose ShortRangeAO pass ran (ScreenProbeIntegrate
+            // SP_SHORT_RANGE_AO, IntegrateProgram): they declare and bind the AO, the seven above neither.
+            IntegrateSimpleDiffuseShortRangeAO,
+            IntegrateShortRangeAO,
+            IntegrateUncoveredShortRangeAO,
+            IntegrateSimpleDiffuseTemporalShortRangeAO,
+            IntegrateTemporalShortRangeAO,
+            IntegrateSimpleDiffuseTemporalNoHistoryShortRangeAO,
+            IntegrateTemporalNoHistoryShortRangeAO,
             // The ReSTIR final gather's temporal filter (ScreenProbeTemporal): its resolve writes the three
             // intermediates, this pass blends them into the view's new history set.
             Temporal,
@@ -506,6 +513,21 @@ namespace Desert::Graphic::GlobalIllumination
         // A trace leg's permutation define (SP_TRACE_*): the one key TraceLegExists / TraceLegLightsHits decide
         // on.
         [[nodiscard]] static std::string_view TraceLegDefine( Program program );
+
+        // @p program (one of the seven integrates from IntegrateSimpleDiffuse to IntegrateTemporalNoHistory) or,
+        // when the frame's ShortRangeAO pass ran (@p shortRangeAO), its SP_SHORT_RANGE_AO permutation: the one
+        // place the AO selects a program, so a frame without it binds no AO (the order is static_asserted).
+        [[nodiscard]] static constexpr Program IntegrateProgram( const Program program, const bool shortRangeAO )
+        {
+            return shortRangeAO ? static_cast<Program>( program + ( IntegrateSimpleDiffuseShortRangeAO -
+                                                                    IntegrateSimpleDiffuse ) )
+                                : program;
+        }
+        static_assert( IntegrateTemporalNoHistoryShortRangeAO - IntegrateSimpleDiffuseShortRangeAO ==
+                            IntegrateTemporalNoHistory - IntegrateSimpleDiffuse &&
+                       IntegrateUncoveredShortRangeAO - IntegrateSimpleDiffuseShortRangeAO ==
+                            IntegrateUncovered - IntegrateSimpleDiffuse,
+                       "the integrates' short-range AO permutations follow the plain ones' order" );
 
         [[nodiscard]] Common::BoolResultStr EnsureImages( glm::uvec2 extent, const ScreenProbeLayout& layout );
 
