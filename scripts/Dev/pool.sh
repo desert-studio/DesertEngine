@@ -13,6 +13,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh" || exit 1
 
 die() { echo "pool.sh: $*" >&2; exit 1; }
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) POOL_WIN=1 ;; *) POOL_WIN=0 ;; esac
+# cmake of a Windows machine is a pip package in the user scripts of python3: every caller of the pool finds it here.
+if [ "$POOL_WIN" = 1 ] && ! command -v cmake >/dev/null; then
+    py_scripts="$(python3 -c 'import os, sysconfig; print(sysconfig.get_path("scripts", os.name + "_user"))' | tr -d '')"
+    [ -d "$py_scripts" ] && PATH="$(cygpath -u "$py_scripts"):$PATH"
+fi
+command -v cmake >/dev/null || { echo "pool.sh: cmake is not on PATH" >&2; exit 1; }
 # A path as the native tools take it (Windows: C:/x, forward slashes).
 native() { if [ "$POOL_WIN" = 1 ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 
@@ -24,9 +30,12 @@ pool_home() {
     native "$(cd "$h" && pwd)"
 }
 
-# The binary of this tree's BuildPool revision; built into the home the first time (BuildPoolBootstrap.cmake).
+# The binary of this tree's BuildPool revision; built into the home the first time (BuildPoolBootstrap.cmake), in
+# the build environment of dev_msvc_env: entered here when pool.sh is the first build entry of the shell, kept as it
+# is when a caller (dev_build) entered it already.
 pool_bin() {
     local out bin
+    dev_msvc_env || die "bootstrap: no build environment (dev_msvc_env above)"
     out="$(cmake -DBUILDPOOL_HOME="$HOME_DIR" -P "$DEV_ROOT/Tools/BuildPool/cmake/BuildPoolBootstrap.cmake" 2>&1)" ||
         die "bootstrap failed:
 $out"

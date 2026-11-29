@@ -87,7 +87,11 @@ namespace Desert::Graphic::GlobalIllumination
     X( glm::uvec4, Atlas, "atlas", glm::uvec4( 0u ) )                                                             \
     /* x = the largest component a traced ray's radiance may carry, absolute (kScreenProbeMaxRayIntensity /       \
        PreExposure); yzw unused */                                                                                \
-    X( glm::vec4, RayClamp, "rayClamp", glm::vec4( 0.0f ) )
+    X( glm::vec4, RayClamp, "rayClamp", glm::vec4( 0.0f ) )                                                       \
+    /* the temporal filter (Common/ScreenProbeTemporal.glslh): x = the most frames a pixel's history holds,       \
+       1..64 (Scalability GlobalIllumination.ScreenProbeTemporalMaxFrames), y = the largest fast update           \
+       amount, 0..1 (GlobalIllumination.ScreenProbeTemporalFastUpdatePercent / 100); zw unused */                 \
+    X( glm::vec4, Temporal, "temporal", glm::vec4( 10.0f, 0.9f, 0.0f, 0.0f ) )
     DESERT_SHADER_STRUCT( ScreenProbeParamsPayload, "ScreenProbeParams", Std430,
                           DESERT_SCREEN_PROBE_PARAMS_PAYLOAD_FIELDS );
 #undef DESERT_SCREEN_PROBE_PARAMS_PAYLOAD_FIELDS
@@ -119,7 +123,9 @@ namespace Desert::Graphic::RadianceCache
     /* x = probe atlas resolution in probes, y = irradiance probe resolution, z = probes per frame,               \
        w = distance-moment probe resolution */                                                                    \
     X( glm::uvec4, Atlas, "atlas", glm::uvec4( 0u ) )                                                             \
-    /* x = reprojection radius scale, y = 1 / clipmap fade size (cells), z = 1 / final radiance atlas texels */   \
+    /* x = reprojection radius scale, y = 1 / clipmap fade size (cells), z = 1 / final radiance atlas texels,     \
+       w = 1: a probe texel's ray is jittered inside the texel each trace, 0: it is the texel's centre            \
+       (Scalability GlobalIllumination.RadianceCacheTexelJitter) */                                               \
     X( glm::vec4, Sampling, "sampling", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( RadianceCacheParamsPayload, "RadianceCacheParams", Std430,
                           DESERT_RADIANCE_CACHE_PARAMS_PAYLOAD_FIELDS );

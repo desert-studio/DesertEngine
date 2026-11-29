@@ -1948,6 +1948,12 @@ namespace Desert::Graphic
         // GlobalIllumination.ScreenProbeSparseStableRays, ScreenProbeGatherInputs::SparseStableRays), refreshed
         // each BeginScene.
         bool m_ScreenProbeSparseStableRays = true;
+        // The gather's denoiser stages (Scalability GlobalIllumination.ScreenProbeTemporalMaxFrames,
+        // ScreenProbeTemporalFastUpdatePercent / 100, ScreenProbeSpatialFilter; ScreenProbeGatherInputs::
+        // TemporalMaxFrames, TemporalMaxFastUpdate, SpatialFilter), refreshed each BeginScene.
+        float m_ScreenProbeTemporalMaxFrames     = 10.0f;
+        float m_ScreenProbeTemporalMaxFastUpdate = 0.9f; // 0..1
+        bool  m_ScreenProbeSpatialFilter         = true;
         // The traced GI's final gather is the ReSTIR one (Scalability GlobalIllumination.FinalGather = ReSTIR on
         // the hardware tracer, GlobalIllumination::ReSTIRGatherRuns; ScreenProbeGatherInputs::ReSTIR), refreshed
         // each BeginScene.
