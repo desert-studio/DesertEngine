@@ -7,5 +7,6 @@ set -u
 source "$(dirname "$0")/_common.sh"
 [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] && { dev_help "$0"; exit 0; }
 [ -f "$DEV_BUILD/build.ninja" ] || { echo "schema_lock: no configured build tree at $DEV_BUILD (run a build first)"; exit 2; }
+dev_msvc_env || exit 1
 cmake --build "$DEV_BUILD" --config "$DEV_CONFIG" --target DesertSchemaLock || exit 1
 git -C "$DEV_ROOT" --no-pager diff --stat -- Desert/Schema/ComponentSchema.lock
