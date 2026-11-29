@@ -1,0 +1,146 @@
+# GI-FLICKER-EXP: which term boils - consecutive stills per knock-out (design experiment, not acceptance).
+Проект ../BistroFoliageProj/Desert.deproj --scene Content/Scenes/B16_Bistro_Street.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering High"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing High"
+Дано run Quality "Quality: Foliage High"
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано run Quality "Quality: Resolution.Percent 100"
+Дано --subject viewport set Camera.Position -370,300,-861
+Дано --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Дано set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure false
+Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Когда frames 512
+Тогда-вид base_0 Lit, HW GI, стекло в кадре, подряд 0
+Когда frames 1
+Тогда-вид base_1 Lit, HW GI, стекло в кадре, подряд 1
+Когда frames 1
+Тогда-вид base_2 Lit, HW GI, стекло в кадре, подряд 2
+Когда frames 1
+Тогда-вид base_3 Lit, HW GI, стекло в кадре, подряд 3
+Когда run Quality "Quality: Translucency.Refraction HardwareTraced"
+Когда frames 256
+Тогда-вид refrhw_0 Lit, преломление HardwareTraced, подряд 0
+Когда frames 1
+Тогда-вид refrhw_1 Lit, преломление HardwareTraced, подряд 1
+Когда frames 1
+Тогда-вид refrhw_2 Lit, преломление HardwareTraced, подряд 2
+Когда frames 1
+Тогда-вид refrhw_3 Lit, преломление HardwareTraced, подряд 3
+Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда frames 256
+Тогда-вид norefl_0 Lit, отражения не трассируются, подряд 0
+Когда frames 1
+Тогда-вид norefl_1 Lit, отражения не трассируются, подряд 1
+Когда frames 1
+Тогда-вид norefl_2 Lit, отражения не трассируются, подряд 2
+Когда frames 1
+Тогда-вид norefl_3 Lit, отражения не трассируются, подряд 3
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда run Quality "Quality: Shadows.Method CascadedMaps"
+Когда frames 256
+Тогда-вид csm_0 Lit, тень солнца каскадами, подряд 0
+Когда frames 1
+Тогда-вид csm_1 Lit, тень солнца каскадами, подряд 1
+Когда frames 1
+Тогда-вид csm_2 Lit, тень солнца каскадами, подряд 2
+Когда frames 1
+Тогда-вид csm_3 Lit, тень солнца каскадами, подряд 3
+Когда run Quality "Quality: Shadows.Method Level"
+Когда run Quality "Quality: GlobalIllumination.ShortRangeAO 0"
+Когда frames 256
+Тогда-вид nosrao_0 Lit, ShortRangeAO 0, подряд 0
+Когда frames 1
+Тогда-вид nosrao_1 Lit, ShortRangeAO 0, подряд 1
+Когда frames 1
+Тогда-вид nosrao_2 Lit, ShortRangeAO 0, подряд 2
+Когда frames 1
+Тогда-вид nosrao_3 Lit, ShortRangeAO 0, подряд 3
+Когда run Quality "Quality: GlobalIllumination.ShortRangeAO Level"
+Когда run Quality "Quality: GlobalIllumination.FinalGather ReSTIR"
+Когда frames 256
+Тогда-вид restir_0 Lit, FinalGather ReSTIR, подряд 0
+Когда frames 1
+Тогда-вид restir_1 Lit, FinalGather ReSTIR, подряд 1
+Когда frames 1
+Тогда-вид restir_2 Lit, FinalGather ReSTIR, подряд 2
+Когда frames 1
+Тогда-вид restir_3 Lit, FinalGather ReSTIR, подряд 3
+Когда run Quality "Quality: GlobalIllumination.FinalGather Level"
+Когда run View "View mode: Indirect Lighting (GI)"
+Когда frames 256
+Тогда-вид gi_0 вид GI, подряд 0
+Когда frames 1
+Тогда-вид gi_1 вид GI, подряд 1
+Когда frames 1
+Тогда-вид gi_2 вид GI, подряд 2
+Когда frames 1
+Тогда-вид gi_3 вид GI, подряд 3
+Когда run View "View mode: Shadow Factor"
+Когда frames 64
+Тогда-вид shadow_0 вид Shadow Factor, подряд 0
+Когда frames 1
+Тогда-вид shadow_1 вид Shadow Factor, подряд 1
+Когда frames 1
+Тогда-вид shadow_2 вид Shadow Factor, подряд 2
+Когда frames 1
+Тогда-вид shadow_3 вид Shadow Factor, подряд 3
+Когда run View "View mode: Albedo"
+Когда frames 64
+Тогда-вид albedo_0 вид Albedo: только джиттер TAA и стекло, подряд 0
+Когда frames 1
+Тогда-вид albedo_1 вид Albedo: только джиттер TAA и стекло, подряд 1
+Когда frames 1
+Тогда-вид albedo_2 вид Albedo: только джиттер TAA и стекло, подряд 2
+Когда frames 1
+Тогда-вид albedo_3 вид Albedo: только джиттер TAA и стекло, подряд 3
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Direction -0.8806,0.07,-0.4738
+Когда frames 512
+Тогда-вид noglass_0 Lit, камера развёрнута от окна (проверь по кадру, что стекла нет), подряд 0
+Когда frames 1
+Тогда-вид noglass_1 Lit, камера развёрнута от окна (проверь по кадру, что стекла нет), подряд 1
+Когда frames 1
+Тогда-вид noglass_2 Lit, камера развёрнута от окна (проверь по кадру, что стекла нет), подряд 2
+Когда frames 1
+Тогда-вид noglass_3 Lit, камера развёрнута от окна (проверь по кадру, что стекла нет), подряд 3
+Когда --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 256
+Тогда-вид litaa0_0 Lit, сглаживание выключено, подряд 0
+Когда frames 1
+Тогда-вид litaa0_1 Lit, сглаживание выключено, подряд 1
+Когда frames 1
+Тогда-вид litaa0_2 Lit, сглаживание выключено, подряд 2
+Когда frames 1
+Тогда-вид litaa0_3 Lit, сглаживание выключено, подряд 3
+Когда run View "View mode: Albedo"
+Когда frames 16
+Тогда-вид albedoaa0_0 вид Albedo, сглаживание выключено, подряд 0
+Когда frames 1
+Тогда-вид albedoaa0_1 вид Albedo, сглаживание выключено, подряд 1
+Когда frames 1
+Тогда-вид albedoaa0_2 вид Albedo, сглаживание выключено, подряд 2
+Когда frames 1
+Тогда-вид albedoaa0_3 вид Albedo, сглаживание выключено, подряд 3
+Когда run View "View mode: Lit"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Shadows.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Translucency.Refraction Level"
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure true

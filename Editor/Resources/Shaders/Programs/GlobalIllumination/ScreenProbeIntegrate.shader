@@ -476,7 +476,7 @@ Shader "ScreenProbeIntegrate"
         // AO; the frame that traces the pixel itself always matches (its own texel, weight 1), the AO history
         // (ScreenProbeShortRangeAO) carries each texel's value between the frames that trace it, and the temporal
         // filter holds the lighting.
-#if defined( SP_SHORT_RANGE_AO )
+        // Shared with the half-resolution path (SPIntegratePixel), which weighs its samples the same way.
         #define SP_SHORT_RANGE_AO_PLANE_TOLERANCE 0.03 // the plane distance, relative, that halves a weight
         // The normal weight: max(dot(n_traced, n), 0) ^ 8, as three squarings (a pow is an exp2 of a log2).
         float SPShortRangeAONormalWeight( float facing )
@@ -485,6 +485,7 @@ Shader "ScreenProbeIntegrate"
             const float f4 = f2 * f2;
             return f4 * f4;
         }
+#if defined( SP_SHORT_RANGE_AO )
         // THE TILE'S TRACED TEXELS, LOADED ONCE (UE ScreenProbeIntegrateCS reads its G-buffer once a pixel): an 8x8
         // tile's pixels upsample from the SP_SR_AO_TILE^2 texels starting at (tile origin - offset) / 2, each with
         // its traced pixel's normal and world position. One thread a texel fetches the AO texel, the traced

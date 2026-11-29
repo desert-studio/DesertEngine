@@ -82,7 +82,7 @@ namespace Desert::Graphic::GlobalIllumination
     X( glm::vec4, Jitter, "jitter", glm::vec4( 0.0f ) ) /* xy = this frame's jitter in NDC, zw = last frame's */  \
     /* xy = level-0 grid, z = uniform probes, w = adaptive probe budget */                                        \
     X( glm::uvec4, Grid, "grid", glm::uvec4( 0u ) )                                                               \
-    /* x = probes per atlas row, y = frame index, z = kScreenProbe* flags (SP_FLAG_*), w = the frame's probe      \
+    /* x = probes per atlas row, y = frame index, z = 0, no flag (ScreenProbeGather.hpp), w = the frame's probe   \
        jitter in pixels (x | y << 16, ScreenProbeJitter) */                                                       \
     X( glm::uvec4, Atlas, "atlas", glm::uvec4( 0u ) )                                                             \
     /* x = the largest component a traced ray's radiance may carry, absolute (kScreenProbeMaxRayIntensity /       \
