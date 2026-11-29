@@ -868,6 +868,9 @@ namespace Desert::Graphic::GlobalIllumination
         // UE ClampMaxRayIntensity: MaxRayIntensity * View.OneOverPreExposure, the clamp of every traced ray.
         params.RayClamp =
              glm::vec4( kScreenProbeMaxRayIntensity / std::max( inputs.PreExposure, 1e-30f ), 0.0f, 0.0f, 0.0f );
+        // The temporal filter's history cap and largest fast update amount (GILayout.hpp Temporal; Scalability
+        // GlobalIllumination.ScreenProbeTemporalMaxFrames / ScreenProbeTemporalFastUpdatePercent).
+        params.Temporal = glm::vec4( inputs.TemporalMaxFrames, inputs.TemporalMaxFastUpdate, 0.0f, 0.0f );
         params.Jitter             = glm::vec4( inputs.JitterNdc, inputs.PrevJitterNdc );
         params.Grid               = glm::uvec4( layout.Grid, layout.UniformProbes, layout.AdaptiveProbes );
         const glm::uvec2 jitter   = ScreenProbeJitter( ++m_FrameIndex, layout.Downsample );
@@ -1281,9 +1284,10 @@ namespace Desert::Graphic::GlobalIllumination
         // inputs the placement already holds. The leg is the permutation of what the view has (UE: no stand-in
         // resource): the walk only with a readable screen trace (SP_TRACE_SCREEN_MARCH), the sparse stable probes
         // only with the denoiser and the view's history (SP_TRACE_SCREEN_SPARSE_STABLE, the one that reads the
-        // disocclusion; the temporal filter accumulates the two checkerboard halves into that history).
+        // disocclusion; the temporal filter accumulates the two checkerboard halves into that history) and the
+        // spatial filter, whose first pass rebuilds the skipped half (SpatialFilterFill).
         const bool screenMarch  = inputs.SceneColorHistoryReadable;
-        const bool sparseStable = inputs.SparseStableRays && historyReadable;
+        const bool sparseStable = inputs.SparseStableRays && inputs.SpatialFilter && historyReadable;
         static_assert( TraceScreenSparseStable == TraceScreen + 1u && TraceScreenMarch == TraceScreen + 2u &&
                        TraceScreenMarchSparseStable == TraceScreen + 3u );
         const Program traceScreen =
@@ -1666,8 +1670,11 @@ namespace Desert::Graphic::GlobalIllumination
         // FilterScreenProbes, SpatialFilterNumPasses): then three passes across neighbouring probes, each reading
         // the last one's radiance; the last of them inside the filter (FilterSpatial, FPS-GI-FARFIELD: its output
         // was read by its own probe's filter workgroup alone, so it skips the atlas round trip and a barrier).
-        RDG::TextureRef radiance = traced;
-        if ( inputs.Denoise )
+        // Scalability GlobalIllumination.ScreenProbeSpatialFilter 0 adds none of them: the filter reads the traced
+        // atlas (Program Filter), the history classification and the temporal filter still run.
+        const bool      spatialFilter = inputs.Denoise && inputs.SpatialFilter;
+        RDG::TextureRef radiance      = traced;
+        if ( spatialFilter )
         {
             const uint32_t         res = layout.TracedTexels;
             const RDG::TextureDesc atlasDesc{
@@ -1718,9 +1725,8 @@ namespace Desert::Graphic::GlobalIllumination
             }
         }
         {
-            // With the denoiser the filter runs the spatial filter's last pass on its texels first
-            // (FilterSpatial).
-            const Program          program  = inputs.Denoise ? FilterSpatial : Filter;
+            // With the spatial filter the filter runs its last pass on its texels first (FilterSpatial).
+            const Program          program  = spatialFilter ? FilterSpatial : Filter;
             ComputePipeline* const pipeline = m_Pipelines[program].get();
             graph.AddPass(
                  "ScreenProbes: Filter", kAsyncPass,
