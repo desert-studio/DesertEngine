@@ -1832,6 +1832,8 @@ namespace Desert::Graphic
                                    std::string_view program, std::string_view error );
         void RefuseProgramMethods( std::span<const Common::Scalability::ShadowMethod> methods,
                                    std::string_view program, std::string_view error );
+        void RefuseProgramMethods( std::span<const Common::Scalability::ScreenProbeGatherMethod> methods,
+                                   std::string_view program, std::string_view error );
         // The DeferredLightingRenderer's refused Shadows programs (its Refusals) through RefuseProgramMethods.
         void RefuseShadowPrograms( const ProgramRefusals& deferred );
         // The path tracer (@p program: "PathTracer" or "EmissiveLightList", static storage) could not be brought
@@ -1948,9 +1950,9 @@ namespace Desert::Graphic
         // GlobalIllumination.ScreenProbeSparseStableRays, ScreenProbeGatherInputs::SparseStableRays), refreshed
         // each BeginScene.
         bool m_ScreenProbeSparseStableRays = true;
-        // The traced GI's final gather is the ReSTIR one (Scalability GlobalIllumination.FinalGather = ReSTIR on
-        // the hardware tracer, GlobalIllumination::ReSTIRGatherRuns; ScreenProbeGatherInputs::ReSTIR), refreshed
-        // each BeginScene.
+        // The traced GI's final gather is the ReSTIR one (ReSTIRGathers( m_RenderMethods ): Scalability
+        // GlobalIllumination.FinalGather = ReSTIR on the hardware tracer, its programs not refused -
+        // ResolveFinalGather; ScreenProbeGatherInputs::ReSTIR), refreshed each BeginScene.
         bool m_ReSTIRGather = false;
         // The surface cache's radiosity on the async compute queue (Scalability
         // GlobalIllumination.SurfaceCacheAsyncRadiosity, SurfaceCacheRenderer::IndirectLightingInputs::Async),
