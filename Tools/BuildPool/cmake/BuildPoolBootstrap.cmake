@@ -33,7 +33,7 @@ else()
 endif()
 
 file(MAKE_DIRECTORY "${_bp_home}/build")
-file(LOCK "${_bp_home}/build/${BUILDPOOL_REV}.lock" GUARD FILE TIMEOUT 900 RESULT_VARIABLE _bp_lock)
+file(LOCK "${_bp_home}/build/${BUILDPOOL_REV}.lock" GUARD PROCESS TIMEOUT 900 RESULT_VARIABLE _bp_lock)
 if(NOT _bp_lock EQUAL 0)
     message(FATAL_ERROR "BuildPoolBootstrap: no lock on ${_bp_home}/build/${BUILDPOOL_REV}.lock after 900 s: ${_bp_lock}")
 endif()
