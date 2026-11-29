@@ -13,14 +13,16 @@
 // FastUpdateMode_NumFramesAccumulated) and the fast-update amount in RoughSpecularIndirectHistory.a; the surface's
 // position of last frame is the inverse previous view-projection of its previous NDC.xyz (the velocity carries the device depth's change, UE
 // VELOCITY_ENCODE_DEPTH), so a surface moving toward or away from the camera keeps its history.
-// The constants are for every pass of the gather's denoiser; the functions need SCREEN_PROBE_HISTORY_DECLARED,
-// defined by ScreenProbeDisocclusion and ScreenProbeTemporal after they declare screenProbeParams, giFrame,
-// Velocity, GBufferShadingWord, PointClampSampler and the bare texture2D DiffuseIndirectHistory and HistoryGuide
+// The constants, the guide's packing and the packed taps (SPHistoryTaps .. SPHistoryAnyValid, which read no
+// resource) are for every pass of the gather's denoiser and for the short-range AO's own history
+// (ScreenProbeShortRangeAO reads the same taps); the other functions need SCREEN_PROBE_HISTORY_DECLARED, defined
+// by ScreenProbeDisocclusion and ScreenProbeTemporal after they declare screenProbeParams, giFrame, Velocity, GBufferShadingWord, PointClampSampler and the bare texture2D DiffuseIndirectHistory and HistoryGuide
 // (read through SPHistoryAverage) and include Generated/ShadingModels.glslh. SPHistoryReproject also needs
 // SCREEN_PROBE_HISTORY_REPROJECT: only the history classification (ScreenProbeDisocclusion) reprojects; the
 // temporal filter reads its packed taps (SPUnpackHistoryTaps) and binds no velocity.
 
-// UE r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated.
+// UE r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated: caps both of the gather's histories, the lighting's
+// (ScreenProbeTemporal) and the short-range AO's (ScreenProbeShortRangeAO).
 #define SP_TEMPORAL_MAX_FRAMES_ACCUMULATED 10.0
 // UE r.Lumen.ScreenProbeGather.Temporal.DistanceThreshold: the relative change of the distance above which a
 // tap is another surface (raised at grazing angles and dithered, as UE does, for the jitter's depth change).
@@ -70,18 +72,6 @@ float SPGuideFrames( float w )
     return SPGuideFoliage( w ) ? w - SP_HISTORY_GUIDE_FOLIAGE : w;
 }
 
-#if defined( SCREEN_PROBE_HISTORY_DECLARED ) || defined( SCREEN_PROBE_FOLIAGE_DECLARED )
-// The pixel's shading model has UE's backface diffuse (two-sided foliage): the foliage threshold and the material
-// test of the history (UE Material.bHasBackfaceDiffuse), and the flag the new history's guide keeps. Needs
-// GBufferShadingWord and Generated/ShadingModels.glslh; SCREEN_PROBE_FOLIAGE_DECLARED alone: the temporal filter's
-// no-history permutation (SP_TEMPORAL_NO_HISTORY), which binds no history.
-bool SPPixelIsFoliage( ivec2 pixel )
-{
-    return DesertHasBackfaceDiffuse( DesertShadingModelIndex( texelFetch( GBufferShadingWord, pixel, 0 ).rg ) );
-}
-#endif
-
-#ifdef SCREEN_PROBE_HISTORY_DECLARED
 // The history's 2x2 bilinear footprint around a pixel's previous position: the top-left tap and each tap's
 // weight (00, 10, 01, 11), zero where the tap failed a test or left the screen.
 struct SPHistoryTaps
@@ -121,6 +111,23 @@ SPHistoryTaps SPUnpackHistoryTaps( uvec2 packed )
     return taps;
 }
 
+bool SPHistoryAnyValid( SPHistoryTaps taps )
+{
+    return dot( taps.weights, vec4( 1.0 ) ) > 0.0;
+}
+
+#if defined( SCREEN_PROBE_HISTORY_DECLARED ) || defined( SCREEN_PROBE_FOLIAGE_DECLARED )
+// The pixel's shading model has UE's backface diffuse (two-sided foliage): the foliage threshold and the material
+// test of the history (UE Material.bHasBackfaceDiffuse), and the flag the new history's guide keeps. Needs
+// GBufferShadingWord and Generated/ShadingModels.glslh; SCREEN_PROBE_FOLIAGE_DECLARED alone: the temporal filter's
+// no-history permutation (SP_TEMPORAL_NO_HISTORY), which binds no history.
+bool SPPixelIsFoliage( ivec2 pixel )
+{
+    return DesertHasBackfaceDiffuse( DesertShadingModelIndex( texelFetch( GBufferShadingWord, pixel, 0 ).rg ) );
+}
+#endif
+
+#ifdef SCREEN_PROBE_HISTORY_DECLARED
 // The temporal filter's per-pixel dither of the depth threshold (UE BlueNoiseScalar; the same hash as
 // ScreenProbeIntegrate's SPPixelNoise, another stream).
 float SPTemporalNoise( uvec2 pixel, uint frame )
@@ -182,11 +189,6 @@ SPHistoryTaps SPHistoryReproject( ivec2 pixel, float deviceDepth, vec3 p, vec3 n
     return taps;
 }
 #endif // SCREEN_PROBE_HISTORY_REPROJECT
-
-bool SPHistoryAnyValid( SPHistoryTaps taps )
-{
-    return dot( taps.weights, vec4( 1.0 ) ) > 0.0;
-}
 
 // The kept taps of @p history, averaged by their weights (UE WeightedAverage). The history textures are declared
 // bare (no `#define name sampler2D(name, ...)`, which a function argument cannot carry): the read pairs each with

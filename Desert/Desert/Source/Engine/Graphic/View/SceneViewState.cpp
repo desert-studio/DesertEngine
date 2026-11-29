@@ -280,6 +280,49 @@ namespace Desert::Graphic
         m_ReservoirWriterPass = writerPass;
     }
 
+    RDG::TextureDesc ScreenProbeGatherHistory::ShortRangeAODesc( const ViewExtent aoExtent )
+    {
+        return RDG::TextureDesc{ .Size   = { .Width = aoExtent.Width, .Height = aoExtent.Height },
+                                 .Format = ViewTargetFormats::kGIShortRangeAO };
+    }
+
+    RDG::TextureRef ScreenProbeGatherHistory::RegisterPreviousShortRangeAO( RDG::Builder&    graph,
+                                                                            const ViewExtent aoExtent )
+    {
+        m_ShortRangeAOCreated          = false;
+        m_ShortRangeAOWriterPass       = UINT32_MAX;
+        RDG::ExternalTexture& previous = m_ShortRangeAOSlots[m_PreviousShortRangeAOSlot];
+        if ( !m_HasPreviousShortRangeAO || !previous.Physical ||
+             m_PreviousShortRangeAOExtent.Width != aoExtent.Width ||
+             m_PreviousShortRangeAOExtent.Height != aoExtent.Height )
+            return {};
+        return graph.RegisterExternal( previous, "ScreenProbes.ShortRangeAO.Previous" );
+    }
+
+    RDG::TextureRef ScreenProbeGatherHistory::CreateCurrentShortRangeAO( RDG::Builder&    graph,
+                                                                         const ViewExtent aoExtent )
+    {
+        // The image of two frames ago is written again, as CreateCurrent does with the lighting set.
+        RDG::ExternalTexture&  next     = m_ShortRangeAOSlots[m_PreviousShortRangeAOSlot ^ 1u];
+        const RDG::TextureDesc wanted   = ShortRangeAODesc( aoExtent );
+        const bool             reusable = next.Physical && next.Desc.Size.Width == wanted.Size.Width &&
+                              next.Desc.Size.Height == wanted.Size.Height && next.Desc.Format == wanted.Format;
+        if ( !reusable )
+            next = {};
+        const RDG::TextureRef current = reusable ? graph.RegisterExternal( next, "ScreenProbes.ShortRangeAO" )
+                                                 : graph.CreateTexture( wanted, "ScreenProbes.ShortRangeAO" );
+        graph.Extract( current, next, RDG::Access::SampledCompute );
+        m_CurrentShortRangeAOExtent = aoExtent;
+        m_ShortRangeAOCreated       = true;
+        m_ShortRangeAOWriterPass    = UINT32_MAX;
+        return current;
+    }
+
+    void ScreenProbeGatherHistory::SetShortRangeAOWriterPass( const uint32_t writerPass )
+    {
+        m_ShortRangeAOWriterPass = writerPass;
+    }
+
     RDG::TextureDesc ScreenProbeGatherHistory::Desc( const Texture texture, const ViewExtent extent )
     {
         return RDG::TextureDesc{ .Size   = { .Width = extent.Width, .Height = extent.Height },
@@ -362,6 +405,25 @@ namespace Desert::Graphic
                 m_HasPreviousReservoirs   = true;
             }
         }
+        // The short-range AO history, by the same rule, on its own writer (the AO pass).
+        {
+            const bool aoCreated = std::exchange( m_ShortRangeAOCreated, false );
+            const bool aoLost =
+                 m_ShortRangeAOWriterPass == UINT32_MAX ||
+                 std::ranges::find( report.FaultCulled, m_ShortRangeAOWriterPass ) != report.FaultCulled.end();
+            const uint32_t nextAO = m_PreviousShortRangeAOSlot ^ 1u;
+            if ( !aoCreated || aoLost || !m_ShortRangeAOSlots[nextAO].Physical )
+            {
+                m_ShortRangeAOSlots       = {};
+                m_HasPreviousShortRangeAO = false;
+            }
+            else
+            {
+                m_PreviousShortRangeAOSlot   = nextAO;
+                m_PreviousShortRangeAOExtent = m_CurrentShortRangeAOExtent;
+                m_HasPreviousShortRangeAO    = true;
+            }
+        }
         const bool created = std::exchange( m_Created, false );
         const bool lost    = m_WriterPasses.empty() ||
                           std::ranges::any_of( m_WriterPasses,
@@ -401,6 +463,13 @@ namespace Desert::Graphic
         m_HasPreviousReservoirs   = false;
         m_ReservoirsCreated       = false;
         m_ReservoirWriterPass     = UINT32_MAX;
+        m_ShortRangeAOSlots          = {};
+        m_PreviousShortRangeAOExtent = {};
+        m_CurrentShortRangeAOExtent  = {};
+        m_PreviousShortRangeAOSlot   = 0;
+        m_HasPreviousShortRangeAO    = false;
+        m_ShortRangeAOCreated        = false;
+        m_ShortRangeAOWriterPass     = UINT32_MAX;
     }
 
     uint64_t ScreenProbeGatherHistory::HeldBytes() const
@@ -414,6 +483,9 @@ namespace Desert::Graphic
             for ( const RDG::ExternalTexture& texture : slot )
                 if ( texture.Physical )
                     bytes += TextureBytes( texture.Desc );
+        for ( const RDG::ExternalTexture& texture : m_ShortRangeAOSlots )
+            if ( texture.Physical )
+                bytes += TextureBytes( texture.Desc );
         return bytes;
     }
 

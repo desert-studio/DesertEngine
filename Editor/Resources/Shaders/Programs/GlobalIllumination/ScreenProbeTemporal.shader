@@ -8,8 +8,8 @@
 // the integrate into the rough specular's alpha - turns into a fast-update amount that caps the frames the history
 // may hold; the amount kept in the new rough specular history's alpha, UE's FastUpdateMode_NumFramesAccumulated)
 // without its neighbourhood clamp (UE r.Lumen.ScreenProbeGather.Temporal.FastUpdateModeUseNeighborhoodClamp,
-// off by default); the short-range AO is not accumulated separately (it is already in the integrated diffuse and
-// specular).
+// off by default). The short-range AO keeps its own history (ScreenProbeShortRangeAO, the same packed taps and
+// the same 1 / (1 + frames) blend), which the integrate already multiplied into the diffuse and specular.
 // THE SCREEN PROBE GATHER, TEMPORAL FILTER: one thread per G-buffer pixel. The integrated lighting of this frame
 // blended with the pixel's reprojected history, by how many frames the history holds: a pixel the history does
 // not hold (disoccluded, off-screen last frame, a cut) restarts at this frame's value and converges in a few

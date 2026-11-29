@@ -84,12 +84,10 @@ vec3 SPPreviousWorldPosition( ScreenProbeParams params, vec3 previousNdc )
     return world.xyz / world.w;
 }
 
-// ScreenProbeParams.atlas.z — must match GlobalIllumination::kScreenProbe* (ScreenProbeGather.hpp). Bit 1 is
-// free: no pass tests the view's history - without it the history passes are not added (or are their
-// no-history permutation, ScreenProbeTemporal SP_TEMPORAL_NO_HISTORY). Bits 4 and 8 are free too: the screen walk
-// and the sparse stable probes are permutations of the screen leg (ScreenProbeTraceScreen SP_TRACE_SCREEN_MARCH /
-// SP_TRACE_SCREEN_SPARSE_STABLE), chosen by what the view has, so no pass tests a flag for them.
-#define SP_FLAG_SHORT_RANGE_AO 2u // the ShortRangeAO pass ran this frame: the integrate reads its bent normal + AO
+// ScreenProbeParams.atlas.z carries no flag (GlobalIllumination::ScreenProbeGather.hpp): what a frame has is a
+// permutation - the view's history (SP_INTEGRATE_NO_HISTORY, ScreenProbeTemporal SP_TEMPORAL_NO_HISTORY), the
+// screen walk and the sparse stable probes (ScreenProbeTraceScreen SP_TRACE_SCREEN_MARCH /
+// SP_TRACE_SCREEN_SPARSE_STABLE), the short-range AO (ScreenProbeIntegrate SP_SHORT_RANGE_AO).
 
 // THE SPARSE STABLE PROBES (FPS-SP-NEAR; UE spends a probe's rays by importance, here by the history's need): a
 // uniform probe whose tile's history is settled (ScreenProbes.Disocclusion 0: every surface pixel of the tile holds
@@ -238,7 +236,8 @@ float SPSHCosineBand( uint k )
 // ---- Short-range AO at half resolution (UE r.Lumen.ScreenProbeGather.ShortRangeAO.Downsample): texel t of
 // ScreenProbes.ShortRangeAO traces the G-buffer pixel 2t + this offset, one of its 2x2 quad cycling over four
 // frames, so the integrate's temporal filter sees every pixel's own rays every fourth frame. The texel holds
-// xy = the WORLD-space bent normal, octahedral (SPOctEncode), z = AO, w = 1 (0 = no surface). World space, not
+// xy = the WORLD-space bent normal, octahedral (SPOctEncode), z = AO, w = the frames its own history accumulated
+// (>= 1; 0 = no surface; ScreenProbeShortRangeAO blends each trace into the texel's reprojection). World space, not
 // a tangent frame of the traced pixel: no frame is continuous over the sphere (SPProbeFrame turns 180 degrees
 // where n.z changes sign, the side of every wall facing +-X in a Y-up world), so a bend stored in one pixel's
 // frame and read in its neighbour's mirrors. The integrate's upsample carries each texel's bend from its traced

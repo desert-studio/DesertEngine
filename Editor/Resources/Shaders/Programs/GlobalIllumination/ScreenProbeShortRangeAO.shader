@@ -14,8 +14,16 @@
 //             wall, and counting it drew a speckled dark ring along every crown, BISTRO-FOLIAGE-HALO);
 //   output    xy = the bent normal (the mean of the unoccluded directions, normalised; the normal when none is) in
 //             world space, octahedral (SPOctEncode), z = the unoccluded share (cosine-weighted by the sampling),
-//             w = 1 (0 = sky); the integrate's upsample reads the traced pixel's normal and depth from the
-//             G-buffer, once a texel for its whole 8x8 tile (ScreenProbeIntegrate SPShortRangeAOLoadTile).
+//             w = the frames accumulated (>= 1; 0 = sky); the integrate's upsample reads the traced pixel's normal
+//             and depth from the G-buffer, once a texel for its whole 8x8 tile (ScreenProbeIntegrate
+//             SPShortRangeAOLoadTile);
+//   history   its own (UE's short-range AO is denoised by the gather's temporal filter with the lighting): the
+//             new trace is blended into last frame's AO at the taps the history classification kept for the
+//             traced pixel (ScreenProbeDisocclusion's packed taps, Common/ScreenProbeTemporal.glslh), alpha =
+//             1 / (1 + frames) with the frames capped at SP_TEMPORAL_MAX_FRAMES_ACCUMULATED, the lighting's
+//             convention. Without it the integrate's history took the quad's four-frame cycle and the four rays
+//             as they came, and they flickered on every contact surface (GI-FLICKER). A disoccluded pixel, the
+//             first frame and SP_SR_AO_NO_HISTORY (no readable history) start again at 1 frame.
 // The integrate reads it as UE's ScreenProbeIntegrateCS does with SHORT_RANGE_AO: the diffuse irradiance is the
 // probes' SH at the bent normal times the AO, and every rough-specular sample is weighted by its visibility in the
 // bent cone (UE CalculateSpecularOcclusion). This is what occludes thin leaf cards: the scalar SSAO samples a
@@ -44,9 +52,18 @@ Shader "ScreenProbeShortRangeAO"
         Uniform(3) texture2D GBufferBTexture;
         #define GBufferBTexture sampler2D(GBufferBTexture, PointClampSampler)
         layout(binding = 4, rgba16f) restrict writeonly uniform image2D ShortRangeAoOutTexture;
+        #include <Common/ScreenProbeTemporal.glslh>
+#ifndef SP_SR_AO_NO_HISTORY
+        // The traced pixel's packed taps (ScreenProbeDisocclusion, this frame; full resolution) and last frame's
+        // AO (half resolution, bare: read through texelFetch with the point sampler).
+        Uniform(5) utexture2D ScreenProbeHistoryTaps;
+        #define ScreenProbeHistoryTaps usampler2D(ScreenProbeHistoryTaps, PointClampSampler)
+        Uniform(6) texture2D ShortRangeAoHistoryTexture;
+        #define ShortRangeAoHistoryTexture sampler2D(ShortRangeAoHistoryTexture, PointClampSampler)
+#endif
 
-        // UE r.Lumen.ScreenProbeGather.ShortRangeAO: 4 rays a pixel, the temporal filter (here the integrate's
-        // history) gathers the rest.
+        // UE r.Lumen.ScreenProbeGather.ShortRangeAO: 4 rays a pixel, the AO's own history (above) gathers the
+        // rest.
         #define SR_AO_RAYS 4
         #define SR_AO_STEPS 8
         // UE r.Lumen.ScreenProbeGather.ShortRangeAO.MaxScreenTraceFraction.
@@ -178,8 +195,45 @@ Shader "ScreenProbeShortRangeAO"
             }
             const float ao   = unoccluded / float( SR_AO_RAYS );
             const vec3  bent = dot( unoccludedSum, unoccludedSum ) > 1e-6 ? normalize( unoccludedSum ) : n;
-            // In world space (Common/ScreenProbes.glslh: no tangent frame is continuous over the sphere).
+            // In world space (Common/ScreenProbes.glslh: no tangent frame is continuous over the sphere), so the
+            // history's bent normals average without a frame.
+#ifdef SP_SR_AO_NO_HISTORY
             imageStore( ShortRangeAoOutTexture, aoTexel, vec4( SPOctEncode( bent ), ao, 1.0 ) );
+#else
+            // Last frame's AO at the traced pixel's kept taps: each tap of the full-resolution footprint is the
+            // half-resolution texel holding its quad; a sky texel (w = 0) holds none.
+            const SPHistoryTaps taps = SPUnpackHistoryTaps( texelFetch( ScreenProbeHistoryTaps, pixel, 0 ).xy );
+            vec3  historyBent   = vec3( 0.0 );
+            float historyAO     = 0.0;
+            float historyFrames = 0.0;
+            float historyWeight = 0.0;
+            for ( int k = 0; k < 4; ++k )
+            {
+                if ( taps.weights[k] <= 0.0 )
+                    continue;
+                const ivec2 tap = clamp( ( taps.origin + ivec2( k & 1, k >> 1 ) ) >> 1, ivec2( 0 ), aoExtent - 1 );
+                const vec4  h   = texelFetch( ShortRangeAoHistoryTexture, tap, 0 );
+                if ( h.w <= 0.0 )
+                    continue;
+                historyBent += taps.weights[k] * SPOctDecode( h.xy );
+                historyAO += taps.weights[k] * h.z;
+                historyFrames += taps.weights[k] * h.w;
+                historyWeight += taps.weights[k];
+            }
+            vec3  blendedBent = bent;
+            float blendedAO   = ao;
+            float frames      = 1.0;
+            if ( historyWeight > 0.0 && dot( historyBent, historyBent ) > 1e-6 )
+            {
+                const float held  = min( historyFrames / historyWeight, SP_TEMPORAL_MAX_FRAMES_ACCUMULATED );
+                const float alpha = 1.0 / ( 1.0 + held );
+                const vec3  mixed = mix( normalize( historyBent ), bent, alpha );
+                blendedBent       = dot( mixed, mixed ) > 1e-6 ? normalize( mixed ) : bent;
+                blendedAO         = mix( historyAO / historyWeight, ao, alpha );
+                frames            = held + 1.0;
+            }
+            imageStore( ShortRangeAoOutTexture, aoTexel, vec4( SPOctEncode( blendedBent ), blendedAO, frames ) );
+#endif
         }
     }
 }
