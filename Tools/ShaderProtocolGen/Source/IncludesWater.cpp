@@ -9,7 +9,8 @@ namespace Desert::ShaderProtocolGen
 {
     namespace
     {
-        constexpr std::array<const ShaderIncludeDecl*, 8> kWaterIncludes = {
+        constexpr std::array<const ShaderIncludeDecl*, 9> kWaterIncludes = {
+             &Graphic::System::kWaterInteractionUpdateShaderInclude,
              &Water::kWaterShoreSampleShaderInclude,
              &Graphic::System::kWaterMeshTilesShaderInclude,
              &Graphic::System::kWaterCausticsShaderInclude,

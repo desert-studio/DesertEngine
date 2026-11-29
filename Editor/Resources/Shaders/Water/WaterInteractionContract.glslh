@@ -1,0 +1,58 @@
+// CONTRACT (WATER-NEXTGEN): what package B's field gives the surface shader (package C). B implements these in
+// Water/WaterInteractionField.glslh (its file); C includes that file and calls only what is declared here.
+#ifndef WATER_INTERACTION_CONTRACT_GLSLH
+#define WATER_INTERACTION_CONTRACT_GLSLH
+
+// set 1, the slots after WaterFoamTexture (binding 10, Mesh/Surface/Pass_SingleLayerWater.glslh:153)
+#define WATER_INTERACTION_TEXTURE_BINDING 11 // RG16F: R height cm, G its rate cm/s; the foam map's three windows
+#define WATER_ICE_ROWS_BINDING            12 // std430 WaterIceRow[], one per drawn body, indexed by the tile's body
+
+struct WaterIceRow
+{
+    vec4 CoverageThicknessFloeBias; // WaterIceData: Coverage, ThicknessCm, FloeSizeCm, ShoreBiasCm
+    vec4 SeedDraftViscousPad;       // float( Seed ) (exact: Seed < 2^24), draft share (IceDensity / Density),
+                                    // ViscousDecayPerSecond at k = 1/cm, 0
+};
+
+struct WaterInteraction
+{
+    vec2  Slope;    // d(height)/dxz of the rings and wakes, added to the wave slope before the normal
+    float HeightCm; // added to the displacement in the vertex stage
+    float Energy;   // 0..1 |rate| normalised: feeds foam cover in the update, sparkle in the surface
+};
+
+struct WaterIce
+{
+    float Mask;        // 0 water .. 1 ice (the CPU twin: Water/Public/WaterIce.hpp WaterIceAt)
+    float Crack;       // 0..1 at a floe's edge
+    float ThicknessCm;
+    vec2  FloeCentre;  // world XZ: waves are evaluated here for the whole floe
+};
+
+WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm );
+WaterIce         WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm );
+
+// The row of one drawn body (body = int( WaterTileRow.Body.w + 0.5 ), the frame body index). The buffer on
+// WATER_ICE_ROWS_BINDING is declared and named in WaterInteractionField.glslh; the surface only calls this.
+WaterIceRow WaterIceRowOf( int body );
+
+// Decay per second of a wave of wavenumber k (1/cm) in the body's liquid: the rate at k = 1 times k^2 (the C++ twin:
+// Water/Public/WaterLiquid.hpp ViscousDecayPerSecond). Ripples and rings are multiplied by exp( -this * seconds ).
+float WaterViscousDecayOf( int body, float waveNumberPerCm )
+{
+    return WaterIceRowOf( body ).SeedDraftViscousPad.z * waveNumberPerCm * waveNumberPerCm;
+}
+
+// THE cell draw of the ice mask, 0 <= u < 1. The C++ twin is Water::WaterIceCellUnit (Water/Public/WaterIce.hpp):
+// the same lines, bit for bit; the whole rule of the mask is written there above WaterIceAt, and WaterIceSample
+// follows it line for line (seed = uint( row.SeedDraftViscousPad.x + 0.5 ), cell = ivec2( floor( worldXZ / size ) )).
+float WaterIceCellUnit( ivec2 cell, uint seed )
+{
+    uint v     = ( uint( cell.x ) * 73856093u ) ^ ( uint( cell.y ) * 19349663u );
+    uint state = v * 747796405u + 2891336453u;
+    uint word  = ( ( state >> ( ( state >> 28u ) + 4u ) ) ^ state ) * 277803737u;
+    uint hash  = ( ( word >> 22u ) ^ word ) ^ ( seed * 2654435769u );
+    return float( hash >> 8u ) / 16777216.0;
+}
+
+#endif

@@ -18,7 +18,7 @@ namespace Desert::Core::Serialize
         if ( type == "MaterialAsset" || type == "CloudModellingVolumeAsset" || type == "ControlRigAsset" ||
              type == "AnimGraphAsset" || type == "UIThemeAsset" || type == "RetargetAsset" ||
              type == "PrefabAsset" || type == "FoliageTypeAsset" || type == "FractureAsset" ||
-             type == "WaterWavesAsset" || type == "InputMappingContextAsset" || type == "PhysicsAsset" ||
+             type == "WaterWavesAsset" || type == "WaterLiquidAsset" || type == "InputMappingContextAsset" || type == "PhysicsAsset" ||
              type == "SoundAsset" || type == "VFXSystemAsset" || type == "WorldParametersAsset" ||
              type == "WeatherPresetAsset" || type == "IesProfileAsset" || type == "SparseVolumeAsset" ||
              type == "DataAsset" )

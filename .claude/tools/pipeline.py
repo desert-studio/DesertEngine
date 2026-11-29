@@ -579,7 +579,8 @@ def ownership(s, feat_code, letter):
     feat = s["features"][feat_code]
     pk = feat["packages"][letter]
     bad, stray = [], []
-    for f in changed_files(pk["tree"], feat.get("base") or limits.TRUNK):
+    # a package that merged the int branch into its tree carries its own base (feature base + that int head)
+    for f in changed_files(pk["tree"], pk.get("base") or feat.get("base") or limits.TRUNK):
         owner = owner_of(feat, f)
         if owner is None:
             stray.append(f)

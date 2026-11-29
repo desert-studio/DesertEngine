@@ -150,6 +150,7 @@ namespace Common::Content
              /* Fracture             */ { KindName( ContentKind::Fracture ), ".dfrac", &P::FRACTURE_PATH },
              // UE's UWaterWavesAsset: a seeded Gerstner generator (Engine/Assets/Serialization/WaterWaves.hpp).
              /* WaterWaves           */ { KindName( ContentKind::WaterWaves ), ".dwaves", &P::WATER_WAVES_PATH },
+             /* WaterLiquid          */ { KindName( ContentKind::WaterLiquid ), ".deliquid", &P::WATER_LIQUIDS_PATH },
              // UE's UInputAction and UInputMappingContext (Engine/Assets/Serialization/InputAssets.hpp).
              /* InputAction          */ { KindName( ContentKind::InputAction ), ".deinputaction", &P::INPUT_PATH },
              /* InputMappingContext  */ { KindName( ContentKind::InputMappingContext ), ".deinputcontext", &P::INPUT_PATH },

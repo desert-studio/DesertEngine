@@ -69,6 +69,7 @@ namespace Desert::Editor
              { "FoliageTypeAsset", "##foliagetype", "None", "foliage type" },
              { "FractureAsset", "##fracture", "None", "fracture" },
              { "WaterWavesAsset", "##waterwaves", "None", "water waves asset" },
+             { "WaterLiquidAsset", "##waterliquid", "None", "water liquid asset" },
              { "InputMappingContextAsset", "##inputmapping", "None", "input mapping context" },
              { "PhysicsAsset", "##physicsasset", "None", "physics asset" },
              { "WeatherPresetAsset", "##weatherpreset", "None", "weather preset" },
