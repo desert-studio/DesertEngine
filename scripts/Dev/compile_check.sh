@@ -41,6 +41,7 @@ report() {  # report <pass log>: the first errors, paths relative to the tree
     grep -E '(error|fatal error):|^FAILED: ' "$LOG/$1.log" | grep -v '^FAILED: ' | sed -E 's#^(\.\./)+##' | awk '!seen[$0]++' | head -15
     echo "objects that failed: $(grep -c '^FAILED: ' "$LOG/$1.log")"
 }
+dev_msvc_env || exit 1
 run_pass own "$LOG/own.txt" || { report own; exit 1; }
 run_pass all "$LOG/objects.txt" || { report all; exit 1; }
 compiled=$(cat "$LOG/own.log" "$LOG/all.log" 2>/dev/null | grep -cE '^\[[0-9]+/[0-9]+\] Building')

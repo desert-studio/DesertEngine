@@ -51,6 +51,35 @@ dev_help() {
     sed -n '2,/^[^#]/p' "$1" | sed -n '/^#/s/^# \{0,1\}//p'
 }
 
+# dev_msvc_env — on Windows, the bash shell enters the build environment of scripts/Windows/MsvcEnv.bat (the x64
+# MSVC environment, CMake and Ninja), the one BuildWindows.bat enters: that script is the only lookup of vswhere and
+# vcvars64.bat. A CMake cache names cl.exe by its absolute path, so a build run without this environment reaches cl.exe
+# with no INCLUDE and stops on the first standard header (C1083 cmath, land_dev.sh 11-29). The script runs with --print
+# in one cmd and a bare `set` in another, both children of this shell: the lines only the first prints are what it
+# changed, and only those are exported (PATH converted to the shell's form). A missing toolset is the script's named
+# [ERROR] and a non-zero return here, never a build that goes on without it. Elsewhere it does nothing.
+dev_msvc_env() {
+    [ "$DEV_HOST" = Windows ] || return 0
+    local helper before after line name value
+    helper="$(cygpath -w "$DEV_ROOT/scripts/Windows/MsvcEnv.bat")"
+    before="$(cmd.exe //d //c set)" || { echo "dev: cmd.exe could not list the environment" >&2; return 1; }
+    after="$(cmd.exe //d //c "$helper" --print)" ||
+        { echo "dev: no MSVC build environment (scripts/Windows/MsvcEnv.bat, its [ERROR] above)" >&2; return 1; }
+    # cmd ends its lines with CR LF. The CR goes here, in a plain expansion: inside a <( ) process substitution Git
+    # Bash 5.3 keeps it, and every exported value then ended in CR, so the last entry of LIB (um\x64, kernel32.lib)
+    # named no directory (LNK1104 in the pool bootstrap, LAND-GIF-POOL4 11-29).
+    before="${before//$'\r'/}" after="${after//$'\r'/}"
+    while IFS= read -r line; do
+        name="${line%%=*}" value="${line#*=}"
+        [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        if [ "${name^^}" = PATH ]; then
+            export PATH="$(cygpath -u -p "$value")"
+        else
+            export "$name=$value"
+        fi
+    done < <(awk 'NR == FNR { seen[$0] = 1; next } !($0 in seen)' <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
+}
+
 # dev_configure <log dir> [A,B,...] — configure the host preset once; again only when the DevTests suite list changes.
 # A merge that adds or removes sources needs nothing here: it changes a committed Sources.cmake (sources_sync.py), and
 # the next build re-configures by itself because that list changed. The suite list (suite.sh --dev-suites) is the one input a build cannot see,
@@ -59,6 +88,8 @@ dev_configure() {
     local logdir="$1" suites="${2:-}" current
     current="$(sed -n 's/^DESERT_DEV_SUITES:STRING=//p' "$DEV_BUILD/CMakeCache.txt" 2>/dev/null)"
     [ -f "$DEV_BUILD/build.ninja" ] && [ "$current" = "$suites" ] && return 0
+    dev_msvc_env >>"$logdir/configure.log" 2>&1 ||
+        { echo "dev: no MSVC build environment; log $logdir/configure.log"; tail -3 "$logdir/configure.log"; return 1; }
     (cd "$DEV_ROOT" && cmake --preset "$DEV_PRESET" -DDESERT_DEV_SUITES="$suites") >"$logdir/configure.log" 2>&1 ||
         { echo "cmake --preset $DEV_PRESET FAILED; log $logdir/configure.log"; tail -3 "$logdir/configure.log"; return 1; }
 }
@@ -105,6 +136,7 @@ dev_build() {
     for t in "$@"; do args+=(--target "$t"); done
     # The compile cache's settings are the build's own: buildpool_enable in CMakeLists.txt (Tools/BuildPool/cmake).
     dev_drop_foreign_pch >>"$log"
+    dev_msvc_env >>"$log" 2>&1 || { echo "dev: no MSVC build environment; log $log"; tail -3 "$log"; return 1; }
     # The branch's own changed sources leave the unity batches (adaptive unity); a changed list reconfigures.
     python "$DEV_ROOT/scripts/Dev/adaptive_unity.py" "$DEV_BUILD" >>"$log" 2>&1 || return 1
     bash "$DEV_ROOT/scripts/Dev/pool.sh" run --label "$(basename "$DEV_ROOT") ${args[*]}" --\

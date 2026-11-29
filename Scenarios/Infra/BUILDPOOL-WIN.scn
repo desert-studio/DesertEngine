@@ -15,3 +15,4 @@
 Тогда same_tree вторая сборка в том же дереве отклонена воротами с именем дерева и лога
 Тогда cross_tree одна ревизия, второе дерево, общий home: `pool.sh stats` до и после; число попаданий записано в отчёт — это эксперимент D9, порога нет; 0 попаданий = D9 подтверждён, открывается отдельная фича
 Тогда solo_clean чистая сборка `Editor DesertCtl DesertHeaderTool` одна: wall и `waited_ms` записаны; wall > 3600 с = D10 воспроизведён, к отчёту прикладываются метки `[N/M]` лога
+Тогда bootstrap_lib `bash scripts/Dev/pool.sh bootstrap` из свежего Git Bash (без cmake и cl на PATH) в дереве LAND-* печатает `buildpool: <path>`, в `<home>/build/<rev>.log` нет LNK1104
