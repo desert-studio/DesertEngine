@@ -10,7 +10,7 @@
             "UNIT": 1,
             "WPAR": 14
         },
-        "Dependencies": ["7012a81f62884202b922e14c2317132a", "e04d99eaf3ddd30e0184e38e5c3bcc57"]
+        "Dependencies": ["431bf91b5caf4ac2898aaa39437a357e", "7012a81f62884202b922e14c2317132a", "e04d99eaf3ddd30e0184e38e5c3bcc57"]
     },
     "SceneName": "Water_River_Buoyancy",
     "Entities": [
@@ -160,11 +160,20 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 1000.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "431bf91b5caf4ac2898aaa39437a357e",
+                    "Path": "assets:Liquids/Water.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {

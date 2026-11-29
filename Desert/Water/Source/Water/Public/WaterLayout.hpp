@@ -52,7 +52,8 @@ namespace Desert::Graphic::System
     X( glm::vec4, Zone, "Zone", glm::vec4( 0.0f ) )                                                               \
     /* The tile's body (UE WaterBodyIndex; TileWalk::Bodies): x = its material's row, y = 1 for a river, -1 for   \
        an ocean drawn under a river's cut leaf, 2 for a fall's stretch, z = 1 + its wave set in                   \
-       WaterWavesBlock::Sets (0 = flat), w = the body's index in its zone. */                                     \
+       WaterWavesBlock::Sets (0 = flat), w = the body's index in the FRAME (its WaterIceRows row; the shader reads \
+       int( Body.w + 0.5 )). */                                                                                   \
     X( glm::vec4, Body, "Body", glm::vec4( 0.0f ) )                                                               \
     /* The body's medium (WaterBodyLane::Medium): y = its river's two-phase flow period (s; 0 off a river); on a  \
        river's tile x = its mouth's radius (cm) and zw = the mouth's world (X, Z); on a fall's row zw = the       \
@@ -107,7 +108,7 @@ namespace Desert::Graphic::System
     X( glm::vec4, River, "WaterRiverFrame", glm::vec4( 0.0f ) )                                                   \
     /* the foam's levels: xy = the window's lower texel on the level's grid, z = 1 / texel (1/cm) */              \
     X( WaterVec4x3, FoamOrigin, "WaterFoamOrigin", {} )                                                           \
-    /* x = a level's side in texels, y = 1 when the map holds foam */                                             \
+    /* x = a level's side in texels, y = 1 when the map holds foam, z = 1 under the Water Foam Mask view */       \
     X( glm::vec4, FoamShape, "WaterFoamShape", glm::vec4( 0.0f ) )                                                \
     X( WaterWaveSetArray, Sets, "WaterWaveSets", {} )
     DESERT_SHADER_STRUCT( WaterWavesBlock, "WaterWavesBlock", Std430, DESERT_WATER_WAVES_BLOCK_FIELDS );
@@ -194,11 +195,32 @@ namespace Desert::Graphic::System
     DESERT_SHADER_STRUCT( WaterFoamPlunge, "WaterFoamPlunge", Std430, DESERT_WATER_FOAM_PLUNGE_FIELDS );
 #undef DESERT_WATER_FOAM_PLUNGE_FIELDS
 
+    // One surface impact of the frame (Water::WaterImpact): the ring, crown and wake the interaction update
+    // (Programs/Water/WaterInteractionUpdate.shader WaterFoamImpacts) stamps into the field.
+#define DESERT_WATER_FOAM_IMPACT_FIELDS( X )                                                                      \
+    /* xy = world X, Z (cm), z = the waterline radius (cm), w = the frame body index (WaterIceRows' row) */       \
+    X( glm::vec4, PositionRadius, "PositionRadius", glm::vec4( 0.0f ) )                                           \
+    /* x = SpeedCmS (+ = going in), y = SlideCmS, z = SubmergedNow - SubmergedWas, w = 0 */                       \
+    X( glm::vec4, SpeedSlide, "SpeedSlide", glm::vec4( 0.0f ) )
+    DESERT_SHADER_STRUCT( WaterFoamImpact, "WaterFoamImpact", Std430, DESERT_WATER_FOAM_IMPACT_FIELDS );
+#undef DESERT_WATER_FOAM_IMPACT_FIELDS
+
     inline constexpr const ShaderProtocols::ShaderStructDecl* kWaterFoamRowsStructs[] = {
-         &kWaterFoamBodyStruct, &kWaterFoamPlungeStruct };
+         &kWaterFoamBodyStruct, &kWaterFoamPlungeStruct, &kWaterFoamImpactStruct };
     inline constexpr ShaderProtocols::ShaderIncludeDecl kWaterFoamRowsShaderInclude{
          .Path         = "Generated/Water/WaterFoamRows.glslh",
          .SourceHeader = "Desert/Water/Source/Water/Public/WaterLayout.hpp",
          .Structs      = kWaterFoamRowsStructs,
     };
+
+    // One drawn body's ice and liquid, a row of WaterIceRows (set 1 binding WATER_ICE_ROWS_BINDING of the surface,
+    // and the interaction update's own binding). The GLSL struct is the contract's (Water/
+    // WaterInteractionContract.glslh WaterIceRow), so this is a plain mirror of its std430 layout, not a
+    // DESERT_SHADER_STRUCT: a generated twin would define the struct twice in one program.
+    struct WaterIceRow
+    {
+        glm::vec4 CoverageThicknessFloeBias{ 0.0f }; // WaterIceData: Coverage, ThicknessCm, FloeSizeCm, ShoreBiasCm
+        glm::vec4 SeedDraftViscousPad{ 0.0f }; // float( Seed ), IceDensity / Density, ViscousDecayPerSecond at k = 1, 0
+    };
+    static_assert( sizeof( WaterIceRow ) == 32, "WaterIceRow mirrors the std430 GLSL struct: two vec4" );
 } // namespace Desert::Graphic::System

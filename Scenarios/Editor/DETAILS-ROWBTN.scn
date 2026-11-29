@@ -1,0 +1,22 @@
+# DETAILS-ROWBTN: a Details row's buttons sit in fixed slots at the right of the label column, like UE's Details row:
+# [reset][star]. Every row has them, Transform's Location/Rotation/Scale included (PropertyEditorBuilder::DrawRowSlots,
+# the one place they are drawn). The star is a dim outline, filled accent once pinned; the reset arrow is drawn only
+# while the value differs from its default, but its slot is always reserved, so neither the star nor the label moves.
+# No pixel clicks: both buttons are the palette's Details commands ("Pin: Transform / Rotation"), so the same lines
+# work at any window size; the scroll is panel-relative.
+Дано run Entity "Sun"
+Дано run View "View mode: Lit"
+Тогда rows_default every row of the Sun's Details, Transform's Location, Rotation and Scale included, shows a dim outline star at one and the same x at the right of the label column, the Transform stars aligned with those of Color and Intensity; only rows whose value differs from its default show a reset arrow
+# The Sun Elevation number is the Sun's Rotation (Rules::SunAngles): it changes the Transform's Rotation row.
+Когда --subject selection set SunElevation 33.3
+Тогда rows_changed the Transform Rotation row shows the reset arrow just left of its star; that star is at the same x as the star of every other row, and the label did not move
+# Details scrolled down to the Sun Direction widget (below Transform/Light), as PORT-SUN-ROTATION does.
+Когда input scroll Details 150,300 -10
+Тогда rows_elevation the Sun Direction widget in view with Elevation 33.3; the rows above it keep their stars at one x
+Когда input scroll Details 150,300 10
+Когда run Details "Pin: Transform / Rotation"
+Тогда rows_pinned the Sun is still selected; a "Pinned (1)" section at the top of Details repeats the Rotation row with a filled accent star and its reset arrow; the Transform Rotation row's star is filled too, at the same x as on rows_changed
+# Unpin, so a rerun (and every other Details scenario) starts with no favourite field: the pin is an editor preference
+# that ToggleFavouriteField saves at once.
+Когда run Details "Unpin: Transform / Rotation"
+Тогда rows_unpinned the Sun is still selected; no "Pinned" section at the top of Details; every star is a dim outline again, the Rotation row keeps its reset arrow

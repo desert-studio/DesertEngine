@@ -922,7 +922,7 @@ VolumeResolution: int32_t
 WindOffset: vec3
 Drift: bool
 
-[WaterBody] Version 3
+[WaterBody] Version 4
 WaterWaves: AssetHandle
 OceanExtents: vec2
 WaterMaterial: AssetHandle
@@ -934,8 +934,13 @@ RiverFlowPeriod: float
 FallSpray: AssetHandle
 FallMist: AssetHandle
 FallSound: AssetHandle
-Density: float
-Drag: float
+Liquid: AssetHandle
+Ice: {}
+Ice.Coverage: float
+Ice.ThicknessCm: float
+Ice.FloeSizeCm: float
+Ice.ShoreBiasCm: float
+Ice.Seed: uint32_t
 
 [WaterZone] Version 1
 ZoneExtent: vec2

@@ -67,6 +67,27 @@ namespace Desert::Graphic::System
          .Structs      = kWaterFoamUpdateStructs,
     };
 
+    // Programs/Water/WaterInteractionUpdate.shader WaterInteractionUB: the field of rings and wakes (RG16F,
+    // R height cm, G its rate cm/s) over the foam map's windows.
+#define DESERT_WATER_INTERACTION_UB_DATA_FIELDS( X )                                                              \
+    /* xy = the history's window origins (as FoamPrevious) */                                                     \
+    X( WaterFoamLevelOrigins, Previous, "Previous", {} )                                                          \
+    /* x = the time (s), y = since the history (s), z = 1 with a history, w = the impacts in WaterFoamImpacts */  \
+    X( glm::vec4, Time, "Time", glm::vec4( 0.0f ) )                                                               \
+    /* x = the ring's wave speed c (cm/s; c * dt < one texel), y = the crown's entry speed (cm/s) */              \
+    X( glm::vec4, Wave, "Wave", glm::vec4( 0.0f ) )
+    DESERT_SHADER_STRUCT( WaterInteractionUBData, "WaterInteractionUniforms", Std140,
+                          DESERT_WATER_INTERACTION_UB_DATA_FIELDS );
+#undef DESERT_WATER_INTERACTION_UB_DATA_FIELDS
+
+    inline constexpr const ShaderProtocols::ShaderStructDecl* kWaterInteractionUpdateStructs[] = {
+         &kWaterInteractionUBDataStruct };
+    inline constexpr ShaderProtocols::ShaderIncludeDecl kWaterInteractionUpdateShaderInclude{
+         .Path         = "Generated/Water/WaterInteractionUpdate.glslh",
+         .SourceHeader = "Desert/Water/Source/Water/Private/WaterLayout.hpp",
+         .Structs      = kWaterInteractionUpdateStructs,
+    };
+
     // Programs/Water/WaterShoreUpload.shader WaterShoreUploadParams.
 #define DESERT_SHORE_UPLOAD_PARAMS_FIELDS( X )                                                                    \
     /* the rectangle [x0, x1) x [z0, z1) as (x0, z0, x1, z1) */                                                   \
