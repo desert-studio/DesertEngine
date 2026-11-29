@@ -71,6 +71,10 @@ namespace
         DESERT_SHADER_PARAMETER( Sampler, LinearRepeatSampler );
         // Water/WaterFoamField.glslh (the water's own cell): this frame's foam.
         DESERT_SHADER_PARAMETER( Texture, WaterFoamTexture );
+        // Water/WaterInteractionField.glslh (both cells, the vertex stage too): this frame's interaction field
+        // (WATER_INTERACTION_TEXTURE_BINDING) and the drawn bodies' ice rows (WATER_ICE_ROWS_BINDING).
+        DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer ); // its array: WaterIceRows[]
     };
     static_assert( WaterShaderParameters::FrontLayerReflectionTexture.Name ==
                    ::Desert::Graphic::kPassFrontLayerReflectionTextureName );
@@ -491,6 +495,15 @@ namespace Desert::Graphic::System
         {
             // FPS-MAT-HANDLES3: the defaults, then each param by its handle (resolved once per layout stamp).
             cell.ApplyOverrides( folded.Overrides );
+            // The textures too start from the schema's defaults: a slot this material does not name must not keep
+            // the image the previous material of the cell bound, which that material's eviction may have freed.
+            // False is a slot left holding that image (a texture the layout names and the executor lacks, or a
+            // default DefaultTextures could not make): said with the slot, since it is the defect this guards.
+            for ( const auto& param : cell.GetMaterialLayout().Params )
+                if ( param.IsTexture && !cell.BindSchemaDefaultTexture( param.Name ) )
+                    LOG_ERROR( "[Water] the cell of shader '{}' could not reset its texture '{}' to the schema "
+                               "default; it keeps the image the previous body material bound",
+                               cell.GetShaderName(), param.Name );
             program.Applied = static_cast<uint64_t>( material );
         }
         const auto& textures = folded.Overrides.Textures;
@@ -500,14 +513,15 @@ namespace Desert::Graphic::System
             if ( handle == 0 )
                 continue;
             auto* texture = Runtime::ResourceRegistry::GetTextureService()->Get( Common::UUID( handle ) );
-            if ( texture == nullptr )
-                continue; // still loading: picked up the frame it lands
-            const auto* image = dynamic_cast<Image2D*>(
-                 Runtime::GetImageService()->Resolve( texture->GetImageHandle() ) );
+            const Image2D* image =
+                 texture != nullptr
+                      ? dynamic_cast<Image2D*>( Runtime::GetImageService()->Resolve( texture->GetImageHandle() ) )
+                      : nullptr;
             // FPS-MAT-HANDLES3: through the cell's handle for this override's place (re-resolved by name only
-            // when the layout, the executor or the name there moved).
-            if ( image != nullptr )
-                (void)cell.SetTexture( cell.OverrideTextureHandle( index ), name, image );
+            // when the layout, the executor or the name there moved). The cell holds only the image the texture
+            // service has THIS frame: a texture not resident (still loading, or released and reloading) binds the
+            // schema default (a null image is "none", DataDrivenMaterial::SetTexture), never the pointer it held.
+            (void)cell.SetTexture( cell.OverrideTextureHandle( index ), name, image );
         }
         const Core::Formats::MaterialParamRow& row = cell.GetParamRow();
         rows.insert( rows.end(), row.begin(), row.end() );
@@ -546,6 +560,9 @@ namespace Desert::Graphic::System
         m_FoamFrame.reset();
         m_FrameBodies.clear();
         m_FrameBodyWaveLanes.clear();
+        m_FrameIceRows.clear();
+        m_FrameBodyIds.clear();
+        m_FrameImpacts.clear();
         m_FrameBodyLooks.clear();
         m_FrameBodyCaustics.clear();
         m_Underwater = UnderwaterFrame{};
@@ -644,12 +661,22 @@ namespace Desert::Graphic::System
                      river && flow != nullptr ? flow->Mouth : std::optional<Water::RiverMouth>{};
                 bodyLanes[z][b] = WaterBodyLane{
                      .Body   = glm::vec4( static_cast<float>( slot - frame->Materials.begin() ), river ? 1.0f : 0.0f,
-                                          waveLane, static_cast<float>( b ) ),
+                                          waveLane, static_cast<float>( m_FrameBodies.size() ) ),
                      .Medium = mouth ? glm::vec4( mouth->Radius, flowPeriod, mouth->Point.x, mouth->Point.y )
                                      : glm::vec4( 0.0f, flowPeriod, 0.0f, 0.0f ) };
                 // Every body that draws this frame (WATER-CAUSTICS: its footprint, still level and wave set).
                 m_FrameBodies.push_back( bodies.Footprints[b] );
                 m_FrameBodyWaveLanes.push_back( waveLane );
+                // Its ice and liquid (WATER-NEXTGEN): the row WaterIceRowOf( int( tile.Body.w + 0.5 ) ) reads.
+                m_FrameBodyIds.push_back( bodies.Ids[b] );
+                const Water::WaterIceData& ice    = bodies.Ice[b];
+                const Water::WaterLiquid&  liquid = bodies.Liquids[b];
+                m_FrameIceRows.push_back( WaterIceRow{
+                     .CoverageThicknessFloeBias =
+                          glm::vec4( ice.Coverage, ice.ThicknessCm, ice.FloeSizeCm, ice.ShoreBiasCm ),
+                     .SeedDraftViscousPad = glm::vec4( static_cast<float>( ice.Seed ),
+                                                       liquid.IceDensityKgM3 / liquid.DensityKgM3,
+                                                       Water::ViscousDecayPerSecond( liquid, 1.0f ), 0.0f ) } );
                 const auto riverAt = std::find( rivers.begin(), rivers.end(), flow );
                 m_FrameBodyLooks.push_back( FrameBodyLook{
                      .Material = body,
@@ -659,6 +686,22 @@ namespace Desert::Graphic::System
                 m_FrameBodyCaustics.push_back( MaterialValuesOf( body, stamp ).Caustics );
             }
         }
+        // The bodies' impacts of this frame (the first zone carries them all), their WaterBodyState::Id resolved
+        // to the frame body index; an impact on a body not drawn this frame stamps nothing.
+        for ( const std::reference_wrapper<const WaterZoneDraw>& zone : m_Queue )
+            for ( const Water::WaterImpact& impact : zone.get().Impacts )
+            {
+                if ( m_FrameImpacts.size() >= Water::WaterImpactQueue::kMaxPerFrame )
+                    break;
+                const auto id = std::find( m_FrameBodyIds.begin(), m_FrameBodyIds.end(), impact.Body );
+                if ( id == m_FrameBodyIds.end() )
+                    continue;
+                m_FrameImpacts.push_back( WaterFoamImpact{
+                     .PositionRadius = glm::vec4( impact.PositionXZ, impact.RadiusCm,
+                                                  static_cast<float>( id - m_FrameBodyIds.begin() ) ),
+                     .SpeedSlide     = glm::vec4( impact.SpeedCmS, impact.SlideCmS,
+                                                  impact.SubmergedNow - impact.SubmergedWas, 0.0f ) } );
+            }
         if ( programs.empty() )
             return; // no body's template builds: no water (each refusal said once)
 
@@ -765,6 +808,9 @@ namespace Desert::Graphic::System
             if ( waves.Sets[index].Header.y > 0.5f )
                 fftSet = static_cast<int32_t>( index );
         PrepareFoam( stamp, observer, fftSet, shore, rivers, waves.FoamOrigin, waves.FoamShape );
+        // The view's "Water Foam Mask" buffer view (a viewport state, never a material's): the surface draws the mask.
+        waves.FoamShape.z =
+             m_SceneRenderer->GetDebugView().DeferredDebug == DeferredDebugMode::WaterFoamMask ? 1.0f : 0.0f;
         m_Upload.resize( sizeof( WaterWavesBlock ) );
         std::memcpy( m_Upload.data(), &waves, sizeof( WaterWavesBlock ) );
 
@@ -1225,6 +1271,7 @@ namespace Desert::Graphic::System
                        RDG::SubresourceRange::All() )
              .Sampler( WaterShaderParameters::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() )
              .Sampler( WaterShaderParameters::LinearClampSampler, RDG::SamplerDesc::LinearClamp() );
+        BindInteraction( block );
         // The front layer's traced reflection where this fragment is the front layer (FrontLayerReflection.glslh),
         // fetched by texel through the clamp state above; the caller hands the graph's black for both without one,
         // which the water reads as "no trace" (its captures and sky alone).
@@ -1274,6 +1321,17 @@ namespace Desert::Graphic::System
              .Texture( WaterShaderParameters::WaterWavesTexture, water.Waves, RDG::Access::SampledGraphics,
                        RDG::SubresourceRange::All() )
              .Sampler( WaterShaderParameters::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() );
+        // Vertex_WaterMesh.glslh reads the field and the ice in this cell too (WaterInteractionField.glslh).
+        BindInteraction( block );
+    }
+
+    void WaterRenderer::BindInteraction( RDG::BindingBlockBuilder& block ) const
+    {
+        // Both callers run only for a graph whose water frame is recorded (water.IsValid()), and AddFoamPass set
+        // these in that graph before AddFramePasses returned.
+        block.Texture( WaterShaderParameters::WaterInteractionTexture, m_FrameInteraction,
+                       RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
+             .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead );
     }
 
     Common::BoolResultStr WaterRenderer::RenderManual( const RDG::PassContext& context )

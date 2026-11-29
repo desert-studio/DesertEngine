@@ -1,0 +1,48 @@
+# WATER-ICE (WATER-NEXTGEN D10, D11, D13): the analytic ice mask of the ocean at three coverages, the ice crate's
+# draft, and one 850 kg/m3 crate in three liquids. Ice frames with the clock stopped («Realtime: Off» + frames 64).
+# Crate_Ice_917 (100 cm, 917 kg/m3) in water 1000: draft 91.7 cm, so its centre sits at level - 41.7 cm (8.3 cm above).
+# Crate 850 kg/m3: draft 850/1000 = 85 % in water, 850/900 = 94 % in oil, 850/1400 = 61 % in honey.
+# Scene edits (Ice.Coverage) come last: no scene is opened over an edited one.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position -300,110,-520
+Дано --subject viewport set Camera.Direction 0,-0.12,1
+Когда run Action "Simulate"
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Когда advance 2
+# The reply (kept as line_NNN_properties.txt in the run folder) prints the Transform of Crate_Ice_917.
+Когда properties 4300000000000000003
+Тогда-вид 4_ice_crate ледяной ящик 100 см выступает над водой на 8 ± 2 см (Y центра = уровень − 41.7 ± 2 см, напечатано шагом properties)
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Density.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,250,-1800
+Дано --subject viewport set Camera.Direction 0,-0.1,1
+Когда run Action "Simulate"
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Когда properties 4300000000000000022
+Когда properties 4300000000000000023
+Когда properties 4300000000000000025
+Тогда-вид 5_density ящик 850 кг в масле (в центре) сидит глубже, чем в воде (справа) (94 % против 85 %), в мёде (слева) — выше обоих (61 %)
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Ocean.desce"
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда frames 64
+Тогда-вид 0_no_ice эталон для 1_open: вода без льда
+Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 0
+Когда frames 64
+Тогда-вид 1_open Coverage 0 — открытая вода, кадр равен кадру без льда 0_no_ice (разность не больше 2.0)
+Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 0.5
+Когда frames 64
+Тогда-вид 2_floes Coverage 0.5 — у берега сплошной лёд, дальше отдельные льдины с тёмной водой в трещинах; льдины качаются целыми плитами
+Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 1
+Когда frames 64
+Тогда-вид 3_sheet Coverage 1 — сплошной матово-белый лёд с голубизной, волн и пены нет, отражение размытое

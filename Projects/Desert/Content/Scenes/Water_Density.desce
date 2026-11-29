@@ -10,7 +10,7 @@
             "UNIT": 1,
             "WPAR": 14
         },
-        "Dependencies": ["5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91", "df51ca6ed9cb71779a9b5634db0863bc"]
+        "Dependencies": ["431bf91b5caf4ac2898aaa39437a357e", "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91", "5c00f1bdd5ef499dafbefe57c2d38cfb", "d7fd66634cae4d88a1528bcf9d9b4d67", "df51ca6ed9cb71779a9b5634db0863bc"]
     },
     "SceneName": "Water_Density",
     "Entities": [
@@ -146,7 +146,7 @@
                     "Guid": "",
                     "Path": ""
                 },
-                "OceanExtents": [2000.0, 2000.0],
+                "OceanExtents": [1000.0, 2000.0],
                 "TargetWaveMaskDepth": 2048.0,
                 "WaterMaterial": {
                     "Guid": "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91",
@@ -157,18 +157,27 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 1000.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "431bf91b5caf4ac2898aaa39437a357e",
+                    "Path": "assets:Liquids/Water.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {
             "id": 4300000000000000021,
             "siblingIndex": 7,
             "Tag": "Oil_900",
-            "Translation": [1000.0, 0.0, 0.0],
+            "Translation": [0.0, 0.0, 0.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
             "WaterBody": {
@@ -176,7 +185,7 @@
                     "Guid": "",
                     "Path": ""
                 },
-                "OceanExtents": [2000.0, 2000.0],
+                "OceanExtents": [1000.0, 2000.0],
                 "TargetWaveMaskDepth": 2048.0,
                 "WaterMaterial": {
                     "Guid": "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91",
@@ -187,18 +196,27 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 900.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "d7fd66634cae4d88a1528bcf9d9b4d67",
+                    "Path": "assets:Liquids/Oil.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {
             "id": 4300000000000000022,
             "siblingIndex": 8,
             "Tag": "Crate_850_InWater",
-            "Translation": [-250.0, 150.0, 0.0],
+            "Translation": [-1000.0, 150.0, 0.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
             "Buoyancy": {
@@ -239,7 +257,87 @@
             "id": 4300000000000000023,
             "siblingIndex": 9,
             "Tag": "Crate_850_InOil",
-            "Translation": [250.0, 150.0, 0.0],
+            "Translation": [0.0, 150.0, 0.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.0, 1.0, 1.0],
+            "Buoyancy": {
+                "PontoonSource": 0,
+                "ColliderCellsPerAxis": 3,
+                "Pontoons": []
+            },
+            "Collider": {
+                "Shape": 0,
+                "HalfExtents": [50.0, 50.0, 50.0],
+                "Radius": 50.0,
+                "HalfHeight": 50.0,
+                "Axis": 1,
+                "Center": [0.0, 0.0, 0.0]
+            },
+            "RigidBody": {
+                "Type": 1,
+                "Mass": 850.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "PhysicsActor"
+            },
+            "StaticMesh": {
+                "Primitive": "Cube",
+                "MeshHandle": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "MaterialSlots": [
+                    {
+                        "Guid": "df51ca6ed9cb71779a9b5634db0863bc",
+                        "Path": "assets:Materials/CB_Orange.demat"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 4300000000000000024,
+            "siblingIndex": 10,
+            "Tag": "Honey_1400",
+            "Translation": [1000.0, 0.0, 0.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.0, 1.0, 1.0],
+            "WaterBody": {
+                "WaterWaves": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "OceanExtents": [1000.0, 2000.0],
+                "TargetWaveMaskDepth": 2048.0,
+                "WaterMaterial": {
+                    "Guid": "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91",
+                    "Path": "assets:Water/Materials/M_Water_Ocean.demat"
+                },
+                "Type": 0,
+                "RiverSpline": [],
+                "RiverWidth": 800.0,
+                "RiverFlowSpeed": 150.0,
+                "RiverFlowPeriod": 1.0,
+                "FallSpray": "",
+                "FallMist": "",
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "5c00f1bdd5ef499dafbefe57c2d38cfb",
+                    "Path": "assets:Liquids/Honey.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
+            }
+        },
+        {
+            "id": 4300000000000000025,
+            "siblingIndex": 11,
+            "Tag": "Crate_850_InHoney",
+            "Translation": [1000.0, 150.0, 0.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
             "Buoyancy": {

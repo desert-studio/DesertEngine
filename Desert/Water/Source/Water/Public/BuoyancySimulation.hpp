@@ -48,16 +48,15 @@ namespace Desert::Water
         bool      Valid    = false;
         uint32_t  Body     = 0;    // WaterBodyState::Id
         float     SurfaceY = 0.0f; // cm
-        float     Density  = 0.0f; // the water's, kg/m^3
-        float     Drag     = 0.0f; // 1/s
+        WaterLiquid Liquid;        // the body's liquid (WaterBodyState::Liquid): its density and drag
         glm::vec3 Velocity{ 0.0f };
     };
 
     /// Adds to @p world the forces the @p pontoons of @p body take in the water this step (call from the
     /// pre-step: a force added there acts on that step only), each at its pontoon's centre, kg*cm/s^2:
-    ///  - up, the weight of the water its submerged part displaces (Archimedes), rho the Density of the water body
-    ///    the pontoon is in (WaterBodyState::Density), g the world's gravity;
-    ///  - that water's drag towards its own velocity (a river's current): -Drag * displaced mass * (v_point -
+    ///  - up, the weight of the water its submerged part displaces (Archimedes), rho the density of the liquid of
+    ///    the water body the pontoon is in (WaterBodyState::Liquid.DensityKgM3), g the world's gravity;
+    ///  - that water's drag towards its own velocity (a river's current): -Liquid.DragPerSecond * displaced mass * (v_point -
     ///    v_water).
     /// @p holds: one per pontoon, kept by the caller across steps; a ready answer fills it, an unready one reads it.
     /// Returns the submerged share of the pontoons' volume, [0, 1].
