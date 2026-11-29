@@ -260,6 +260,16 @@ namespace Desert::Graphic::GlobalIllumination
         // rebuilds the other half from their traced neighbours. Only with the denoiser (Denoise): it is what
         // measures the history and accumulates the two halves.
         bool SparseStableRays = true;
+        // Scalability GlobalIllumination.ScreenProbeTemporalMaxFrames, 1..64: the most frames a pixel's history
+        // holds (ScreenProbeParamsPayload::Temporal.x; UE r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated).
+        float TemporalMaxFrames = 10.0f;
+        // Scalability GlobalIllumination.ScreenProbeTemporalFastUpdatePercent / 100, 0..1: the largest fast update
+        // amount (ScreenProbeParamsPayload::Temporal.y; UE ...Temporal.MaxFastUpdateModeAmount).
+        float TemporalMaxFastUpdate = 0.9f;
+        // Scalability GlobalIllumination.ScreenProbeSpatialFilter: false = no spatial filter pass is added and the
+        // filter runs without its spatial pass (Program Filter). The sparse stable probes' skipped texels are
+        // rebuilt by the spatial filter's first pass, so without it no probe traces sparsely either.
+        bool SpatialFilter = true;
         // The final gather is the ReSTIR one (SceneRenderer m_ReSTIRGather, ReSTIRGatherRuns: Scalability
         // GlobalIllumination.FinalGather = ReSTIR on the hardware tracer): one ray a reservoir texel, temporal and
         // spatial reservoir reuse, resolved per pixel into the same diffuse / rough specular / backface textures

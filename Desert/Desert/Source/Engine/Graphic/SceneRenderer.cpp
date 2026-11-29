@@ -1376,6 +1376,12 @@ namespace Desert::Graphic
         m_ScreenProbeAdaptivePercent = quality.As<uint32_t>( Parameter::ScreenProbeAdaptiveAllocation );
         m_ScreenProbeShortRangeAO    = quality.As<int>( Parameter::ScreenProbeShortRangeAO ) != 0;
         m_ScreenProbeSparseStableRays = quality.As<int>( Parameter::ScreenProbeSparseStableRays ) != 0;
+        m_ScreenProbeTemporalMaxFrames =
+             static_cast<float>( quality.As<int>( Parameter::ScreenProbeTemporalMaxFrames ) );
+        // Percent (Scalability.cpp row) -> the 0..1 amount the temporal filter blends with.
+        m_ScreenProbeTemporalMaxFastUpdate =
+             static_cast<float>( quality.As<int>( Parameter::ScreenProbeTemporalFastUpdatePercent ) ) / 100.0f;
+        m_ScreenProbeSpatialFilter = quality.As<int>( Parameter::ScreenProbeSpatialFilter ) != 0;
         // The tier's final gather, run only where its tracer is (ReSTIRGatherRuns: the hardware one); every other
         // traced view gathers with the screen probes.
         m_ReSTIRGather =

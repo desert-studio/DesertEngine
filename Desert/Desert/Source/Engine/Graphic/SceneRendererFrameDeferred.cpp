@@ -16,11 +16,8 @@
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRendererInternal.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 
-
 #include <Common/Core/Units.hpp>
-
 #include <Common/Core/Profiler.hpp>
-
 
 #include <algorithm>
 #include <array>
@@ -822,6 +819,9 @@ namespace Desert::Graphic
         gather.AdaptiveProbePercent = m_ScreenProbeAdaptivePercent;
         gather.ShortRangeAO         = m_ScreenProbeShortRangeAO;
         gather.SparseStableRays     = m_ScreenProbeSparseStableRays;
+        gather.TemporalMaxFrames     = m_ScreenProbeTemporalMaxFrames;
+        gather.TemporalMaxFastUpdate = m_ScreenProbeTemporalMaxFastUpdate;
+        gather.SpatialFilter         = m_ScreenProbeSpatialFilter;
         gather.ReSTIR               = m_ReSTIRGather;
         gather.Downsample           = m_ScreenProbeDownsample;
         gather.TracedTexels         = m_ScreenProbeTracedTexels;

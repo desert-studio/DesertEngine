@@ -399,6 +399,29 @@ namespace Common::Scalability
                "(ScreenProbeGatherInputs::SparseStableRays: "
                "settled uniform probes trace a checkerboard half of their texels)",
                1, Vis::Advanced },
+             { P::ScreenProbeTemporalMaxFrames, G::GlobalIllumination,
+               "GlobalIllumination.ScreenProbeTemporalMaxFrames", 1, 64, CL::None,
+               "SceneRenderer -> GlobalIllumination::ScreenProbeGather "
+               "(ScreenProbeGatherInputs::TemporalMaxFrames -> ScreenProbeParams.temporal.x: the most frames a "
+               "pixel's history holds)",
+               10, Vis::Advanced },
+             { P::ScreenProbeTemporalFastUpdatePercent, G::GlobalIllumination,
+               "GlobalIllumination.ScreenProbeTemporalFastUpdatePercent", 0, 100, CL::None,
+               "SceneRenderer -> GlobalIllumination::ScreenProbeGather "
+               "(ScreenProbeGatherInputs::TemporalMaxFastUpdate -> ScreenProbeParams.temporal.y: the largest fast "
+               "update amount, percent)",
+               90, Vis::Advanced },
+             { P::ScreenProbeSpatialFilter, G::GlobalIllumination, "GlobalIllumination.ScreenProbeSpatialFilter",
+               0, 1, CL::None,
+               "SceneRenderer -> GlobalIllumination::ScreenProbeGather "
+               "(ScreenProbeGatherInputs::SpatialFilter: the probes' spatial filter passes)",
+               1, Vis::Advanced },
+             { P::RadianceCacheTexelJitter, G::GlobalIllumination, "GlobalIllumination.RadianceCacheTexelJitter",
+               0, 1, CL::None,
+               "SceneRenderer::BeginScene -> RadianceCache::MakeRadianceCacheInputs "
+               "(RadianceCacheParams.sampling.w: "
+               "a probe texel's ray jittered inside the texel, else its centre)",
+               1, Vis::Advanced },
              { P::ScreenProbeGatherMethod, G::GlobalIllumination, "GlobalIllumination.FinalGather", 0,
                LastOf( kScreenProbeGatherMethodNames.size() ), CL::None,
                "SceneRenderer::BeginScene -> GlobalIllumination::ScreenProbeGather "
