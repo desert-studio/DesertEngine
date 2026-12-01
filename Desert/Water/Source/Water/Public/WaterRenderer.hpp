@@ -33,6 +33,7 @@
 #include <unordered_set>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace Desert::Water
 {
@@ -374,6 +375,7 @@ namespace Desert::Graphic::System
             TooManyWaves,
             FFTPipelinesMissing,
             FFTReadbackUnreadable,
+            FlowReadbackUnreadable,
             UnderwaterMediumMissing,
             UnderwaterPipelineMissing,
             FoamMissing,
@@ -508,10 +510,14 @@ namespace Desert::Graphic::System
         // inside AddFoamPass (Inject, Splat, Resolve, Advect, Readback). The particles and their alive counter
         // persist and are zeroed when the desc changes; the grid is the graph's (rebuilt every step); the atlas is
         // extracted, so a second view of the same frame binds it without stepping again.
+        // The five pipelines, built once (a failure is logged once and leaves the flow off).
+        [[nodiscard]] bool EnsureFlowPipelines();
+        // Compares the desc with the one the buffers were made for; a change drops them (zeroed on the next step).
+        // False when the desc is unusable (logged on the change only).
         [[nodiscard]] bool EnsureFlow( const Water::WaterFlowDesc& desc );
-        // Records the step (or registers this frame's atlas); sets m_FrameFlowAtlas / m_FrameFlowWindow first.
-        void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore,
-                            const WaterFrameImports& imports );
+        // Records the step (or registers this frame's atlas); sets m_FrameFlowAtlas / m_FrameFlowWindow first. An
+        // invalid tiles buffer (no waves block this frame) or no flow frame binds the zero window and a zero atlas.
+        void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore );
         // Reads the slot this frame reuses and publishes it to its sink (before the slot is extracted into).
         void PublishFlowReadback( uint32_t slot );
         std::shared_ptr<const Water::WaterFlowFrame>  m_FlowFrame; // PrepareFrame: the first zone's, or null
@@ -520,8 +526,11 @@ namespace Desert::Graphic::System
         RDG::ExternalBuffer                           m_FlowParticles;
         RDG::ExternalBuffer                           m_FlowAlive;
         RDG::ExternalTexture                          m_FlowAtlas;
-        bool                                          m_FlowFresh   = false; // the buffers need their zeroing
-        uint64_t                                      m_FlowStepped = std::numeric_limits<uint64_t>::max();
+        bool                                          m_FlowFresh     = false; // the buffers need their zeroing
+        bool                                          m_FlowDescValid = false; // m_FlowDesc passed EnsureFlow's checks
+        // The flow time (Window.Step.x) of the last recorded step: a paused scene does not step, and a second view
+        // of the same frame registers m_FlowAtlas instead of stepping again.
+        std::optional<float>                          m_FlowSteppedTime;
         struct FlowPass
         {
             std::shared_ptr<ComputePipeline> Pipeline;
@@ -537,12 +546,13 @@ namespace Desert::Graphic::System
             RDG::ExternalBuffer                           Buffer;
             std::shared_ptr<Water::WaterFlowReadbackSink> Sink; // null: nothing extracted into this slot
             Water::WaterFlowWindowData                    Window; // the readback's (rows scaled to its side)
-            uint32_t                                      Side = 0;
+            uint32_t                                      Side  = 0;
+            uint64_t                                      Frame = 0; // absolute frame of the extract (not read in it)
         };
         std::vector<FlowReadbackSlot> m_FlowReadback;
         // Published readbacks, reused once no reader holds one (a steady frame allocates nothing).
         std::array<std::shared_ptr<Water::WaterFlowReadback>, 3> m_FlowReadbackPool;
-        // This graph's atlas (imports' zero array before the first step) and window block, as m_FrameInteraction.
+        // This graph's atlas (a zero array while the flow is off) and window block, as m_FrameInteraction.
         RDG::TextureRef m_FrameFlowAtlas;
         RDG::BufferRef  m_FrameFlowWindow;
         // The materials read since the stamp moved.
