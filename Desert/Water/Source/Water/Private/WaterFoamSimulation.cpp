@@ -156,8 +156,10 @@ namespace Desert::Graphic::System
                  name, RDG::PassFlags::Compute,
                  [&]( RDG::PassBuilder& pass )
                  {
-                     fill( pass.Bindings( layout.Get( pipeline->GetSpecification().Shader ),
-                                          Renderer::GetPipelineRouteFill( *pipeline ) ) );
+                     RDG::BindingBlockBuilder block =
+                          pass.Bindings( layout.Get( pipeline->GetSpecification().Shader ),
+                                         Renderer::GetPipelineRouteFill( *pipeline ) );
+                     fill( block );
                  },
                  [pipeline, groups]( RDG::PassContext& context ) -> Common::BoolResultStr
                  {

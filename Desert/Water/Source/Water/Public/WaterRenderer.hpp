@@ -33,7 +33,10 @@
 #include <unordered_set>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace Desert::Water
 {
@@ -41,10 +44,6 @@ namespace Desert::Water
     struct WaterFlowReadback;
     class WaterFlowReadbackSink;
 } // namespace Desert::Water
-#include <limits>
-#include <optional>
-#include <span>
-#include <vector>
 
 namespace Desert::Graphic::RDG
 {
