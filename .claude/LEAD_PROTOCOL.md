@@ -63,6 +63,9 @@
 (починка может уже лежать в невлитой ветке).
 После `limits.FIXES_BEFORE_REVIEW` неудачных починок следующей нет без `DESIGN_REVIEW.md` от `Agent(architect)` рядом
 с брифом: причина с file:line и дешёвая проверка, бриф пишется из него (`agent_guard`; владелец 11-26).
+Тот разбор и каждый архитектор фичи сверх `limits.ARCH_RUNS_BEFORE_PROBE` опираются на пробу: строка
+«Замер: Scenarios/….scn — что показал» (knock-out/инструментирование, `desert-engine-verify`), иначе `agent_guard`
+откажет (spend 12-01: GI-RTPT шесть архитекторов, SPLASH пять, ICE-B FIX2/FIX3 — переделки на догадках).
 
 ## Агенты и лимиты
 
