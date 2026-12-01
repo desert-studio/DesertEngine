@@ -35,11 +35,13 @@ namespace Desert::Assets
          *   1 - the text asset header (Kind "WaterLiquid", the GUID that is the asset's identity and handle) and
          *       one `Liquid` block: DensityKgM3, ViscosityMPaS, DragPerSecond, FreezeCelsius, IceDensityKgM3
          *       (WATER-NEXTGEN). No Dependencies.
+         *   2 - Liquid.EntrySplash (VFX system handle); its GUID is the header's one Dependency
+         *       (WATER-SPLASH-RETHINK-DR3).
          *
          * An unknown value is refused in both directions; there is no migration step in the runtime.
          */
         inline constexpr std::uint32_t kWaterLiquidSchemaTag     = Common::Content::FourCC( "LIQD" );
-        inline constexpr std::uint32_t kWaterLiquidSchemaVersion = 1;
+        inline constexpr std::uint32_t kWaterLiquidSchemaVersion = 2;
 
         struct WaterLiquidFile
         {
