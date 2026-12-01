@@ -566,6 +566,8 @@ namespace Desert::Graphic::System
         m_FrameBodyLooks.clear();
         m_FrameBodyCaustics.clear();
         m_Underwater = UnderwaterFrame{};
+        m_FlowFrame.reset();
+        m_FlowSink.reset();
         if ( m_Queue.empty() )
             m_ZoneTrees.clear(); // no water this frame: the retained trees (and their body sets) go
         if ( camera == nullptr || m_Queue.empty() )
@@ -584,6 +586,13 @@ namespace Desert::Graphic::System
         for ( const WaterZoneDraw& zone : m_Queue )
             if ( shore == nullptr )
                 shore = zone.Shore;
+        // The world's flow (WATER-SUPREME): the zone that carries it (the first), stepped once in AddFoamPass.
+        for ( const WaterZoneDraw& zone : m_Queue )
+            if ( m_FlowFrame == nullptr && zone.Flow != nullptr )
+            {
+                m_FlowFrame = zone.Flow;
+                m_FlowSink  = zone.FlowSink;
+            }
         for ( const WaterZoneDraw& zone : m_Queue )
             for ( size_t b = 0; b < zone.Bodies->Materials.size() && static_cast<uint64_t>( material ) == 0; ++b )
                 material = zone.Bodies->Materials[b];
