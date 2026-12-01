@@ -1,0 +1,99 @@
+#ifndef DESERT_PATH_TRACING_MEDIA_GLSLH
+#define DESERT_PATH_TRACING_MEDIA_GLSLH
+
+// THE PATH TRACER'S MEDIA CONTRACT (NG-PT-REF). PathTracer.shader (package A) owns the path loop and calls the
+// functions declared here; their bodies live in one include per owner, included by PathTracer.shader after this file:
+//   Common/PathTracingWater.glslh      (A)  the medium behind a water surface, MNEE sun caustics
+//   Common/PathTracingVolumes.glslh    (B)  height fog, volumetric clouds, heterogeneous volumes (delta tracking)
+//   Common/PathTracingSurfaceExt.glslh (C)  random-walk subsurface, decals at the hit
+// UE reference: PathTracingCore.ush 543-597 (medium inside a refractive interface), 715-770 (volume loop),
+// 1209-1382 (random walk), 427-441 (decals); Volume/PathTracingVolume.ush 17-37, 149-200, 292-340.
+// Units: centimetres for positions and distances, coefficients in 1/cm (PathTracingMedia.hpp converts 1/m once).
+
+// ---- Binding slots of the media inputs in PathTracer.shader (bound by PathTracer.hpp AddTracePass).
+#define DESERT_PT_MEDIA_SLOT_UNIFORMS      48 // uniform PathTracingMediaUB { DESERT_PT_MEDIA_UNIFORM_MEMBERS }
+#define DESERT_PT_MEDIA_SLOT_VOLUMES       49 // readonly buffer PathTracingVolumeRecord[]
+#define DESERT_PT_MEDIA_SLOT_CLOUD_DENSITY 50 // sampler3D: the baked cloud volume (CloudMaterialBake), r = density
+#define DESERT_PT_MEDIA_SLOT_DECALS        51 // readonly buffer PathTracingDecalRecord[]
+#define DESERT_PT_MEDIA_SLOT_DECAL_GRID    52 // readonly buffer uint[]: per cell [count, ids...], the light grid's layout
+#define DESERT_PT_MEDIA_SLOT_WATER_BODIES  53 // readonly buffer PathTracingWaterRecord[]
+
+// ---- Ray mask of water surface instances (beside kPathTracingMaskShadowCaster 0x02 and
+// kPathTracingMaskTranslucentShadowCaster 0x08 in PathTracer.shader): camera and bounce rays and MNEE see it, the
+// straight-line light transmittance (PathTracingTransmittance) does not - refraction toward the sun is MNEE's.
+#define kPathTracingMaskWater 0x10u
+
+// A water hit (Pass_RayHit.glslh, Usage WaterMesh cell) writes payload.Transmission = vec3(1), payload.Ior = 1.333 and
+// the SingleLayerWater model in payload.ShadingWord; payload.InstanceIndex names its PathTracingWaterRecord.
+
+struct PathTracingMedium
+{
+    vec3  SigmaA; // absorption, 1/cm
+    vec3  SigmaS; // scattering, 1/cm
+    float PhaseG; // Henyey-Greenstein anisotropy
+};
+
+struct PathTracingWaterRecord
+{
+    vec4  SigmaA_PhaseG; // xyz sigma_a (1/cm), w = phase g
+    vec4  SigmaS_Ior;    // xyz sigma_s (1/cm), w = IOR
+    uvec4 Instance;      // x = TLAS instance index of the surface
+};
+
+struct PathTracingVolumeRecord // one HeterogeneousVolumeComponent
+{
+    mat4 WorldToLocal;         // box local space, [-1,1]^3
+    vec4 Extinction_Coverage;  // x = extinction 1/cm at density 1, y = coverage, z = noise scale (cm), w = edge fade
+    vec4 Albedo_PhaseG;        // xyz albedo, w = phase g
+    vec4 Emissive_Temperature; // xyz emissive radiance, w = temperature K (0 = cold smoke)
+    vec4 Wind_Time;            // xyz wind offset of this frame (cm), w = blackbody intensity
+};
+
+struct PathTracingDecalRecord // one DecalComponent
+{
+    mat4  WorldToDecal; // decal box local space [-1,1]^3, z = the projection axis
+    uvec4 Material;     // x = material row, y = callable shader index, z = channel mask, w = sort order (biased)
+    vec4  Fade;         // x = fade start (cm), y = fade length (cm)
+};
+
+// std140 members of PathTracingMediaUB (mirror: PathTracingMediaUniforms in PathTracingMedia.hpp).
+#define DESERT_PT_MEDIA_UNIFORM_MEMBERS                                                                              \
+    vec4  FogDensityFalloff;  /* x = density at FogHeight (1/cm), y = falloff (1/cm), z = FogHeight (cm), w = 1: on */ \
+    vec4  FogAlbedoPhaseG;    /* xyz albedo, w = phase g */                                                         \
+    vec4  FogStartMaxOpacity; /* x = start distance (cm), y = max opacity */                                       \
+    vec4  CloudLayer;         /* x = bottom altitude (cm), y = top altitude (cm), z = planet radius (cm), w = 1: on */ \
+    vec4  CloudRegion;        /* xy = region min corner xz (cm), z = region size (cm), w = extinction at density 1 (1/cm) */ \
+    vec4  CloudAlbedoPhaseG;  /* xyz albedo, w = phase g */                                                         \
+    uvec4 Counts;             /* x = volumes, y = decals, z = water bodies, w = 1: subsurface on (scene switch) */   \
+    vec4  DecalGrid;          /* xyz min corner (cm), w = cell side (cm) */                                         \
+    uvec4 DecalGridSize;      /* xyz cells, w = slots per cell */
+
+// ---- Functions: prototypes here, bodies in the owners' includes.
+
+// B: free flight through the air media on [0, tMax) by delta tracking against the majorant (UE VolumeSampleDistance).
+// true: the ray scatters at t (< tMax) in `medium`, `weight` = the analogue throughput; false: it reached tMax.
+bool PathTracingSampleAirMedium( vec3 origin, vec3 dir, float tMax, inout uint rng, out float t,
+                                 out PathTracingMedium medium, out vec3 weight );
+// B: transmittance of the air media between origin and origin + dir * tMax (ratio tracking; the height fog analytic).
+vec3 PathTracingAirTransmittance( vec3 origin, vec3 dir, float tMax, inout uint rng );
+// B: radiance the air media emit at a point (a fire's blackbody, the fog's emissive).
+vec3 PathTracingAirEmission( vec3 position );
+
+// A: the medium behind a water surface instance; false = the instance is not water.
+bool PathTracingWaterMedium( uint instanceIndex, out PathTracingMedium medium, out float ior );
+// A: MNEE (Hanika 2015) sun connection from a vertex under water through the one water interface. true: `lightDir`
+// leaves the vertex toward the refraction point, `weight` = Fresnel transmittance x the generalized geometry term x the
+// medium transmittance along the refracted segment.
+bool PathTracingWaterCausticSun( vec3 position, vec3 sunDirection, uint waterInstance, inout uint rng,
+                                 out vec3 lightDir, out vec3 weight );
+
+// C: random-walk subsurface (UE ProcessSubsurfaceRandomWalk) from a subsurface hit; walk rays are masked to the hit
+// instance. true: the walk left the surface at exitPosition with exitNormal and throughput weight; false: absorbed.
+bool PathTracingSubsurfaceWalk( vec3 position, vec3 normal, vec3 dir, vec3 albedo, vec3 meanFreePathCm,
+                                uint instanceIndex, inout uint rng, out vec3 exitPosition, out vec3 exitNormal,
+                                out vec3 weight );
+// C: the decals over a hit (UE EvaluateDecals + ApplyDecal), blended in sort order through the decal grid.
+void PathTracingApplyDecals( vec3 position, inout vec3 baseColor, inout vec3 normal, inout float roughness,
+                             inout float metallic, inout vec3 emissive );
+
+#endif
