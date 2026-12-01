@@ -20,7 +20,8 @@
 Дано --subject viewport set Camera.Position 300,600,-1200
 Дано --subject viewport set Camera.Direction 0,-0.4,1
 Когда run Action "Simulate"
-Когда advance 4.0
+Когда advance 2.0
+Когда advance 2.0
 Тогда-вид 3_wake за неподвижной Barrel_70 клиновой след по течению, не замкнутый круг
 Когда run Action "Stop"
 # Far off shore, the real ocean material seen through the foam mask view: black = no foam source, white = foam.
