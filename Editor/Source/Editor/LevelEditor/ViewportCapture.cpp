@@ -79,9 +79,8 @@ namespace Desert::Editor
         }
     } // namespace
 
-    // The one readback. Every picture the editor writes out of the viewport comes through here, so a
-    // capture cannot quietly differ from a dump in flip, format or the device-idle wait that makes the
-    // readback legal at all.
+    // The LIVE readback, after a device-idle wait: only for a picture that belongs to no frame (the project
+    // thumbnail). A shot names its frame and writes that frame's own copy (WriteFrameCopyPng).
     Common::BoolResultStr ViewportCapture::ReadViewportRGBA8( std::vector<uint8_t>& outPixels, uint32_t& outWidth,
                                                               uint32_t& outHeight )
     {
@@ -181,71 +180,60 @@ namespace Desert::Editor
         return BOOLSUCCESS;
     }
 
-    // Read the resolved viewport back off the GPU and write it as a PNG. The one place that does this: the
-    // still capture, every frame of a `--shot-sequence`, and the F9 dump all go through here, so a capture
-    // cannot quietly differ from a dump in flip, format or the device-idle wait that makes the readback
-    // legal at all.
-    bool ViewportCapture::WriteViewportPng( const std::string& path )
+    namespace
     {
-        if ( !m_Workspace.ActiveScene() )
+        // THE ONE WRITER OF A FRAME'S OWN COPY (Image2D::RecordReadbackInFrame, completed once that frame's fence
+        // signalled): `shot.viewport` and every frame of a capture. @p subject names the frame in the log. Refused,
+        // with the reason logged, when there is no copy or it has not completed - never a live read in its place.
+        bool WriteFrameCopyPng( const std::string& path, const ShotDirector::FrameCopy* copy,
+                                const std::string& subject )
         {
-            LOG_ERROR( "[Shot] no scene to capture ('{}')", path );
-            return false;
+            if ( !copy || !copy->Readback )
+            {
+                LOG_ERROR( "[Shot] {} has no copy of its own image: {} ('{}')", subject,
+                           !copy || copy->Refusal.empty() ? std::string( "the frame never recorded one" )
+                                                          : copy->Refusal,
+                           path );
+                return false;
+            }
+            if ( !copy->Readback->IsComplete() )
+            {
+                LOG_ERROR( "[Shot] {}: the copy of its image has not completed ('{}')", subject, path );
+                return false;
+            }
+            if ( !CreateParentDirectory( path ) )
+                return false;
+            auto read = copy->Readback->ReadRGBA8();
+            if ( !read.IsSuccess() )
+            {
+                LOG_ERROR( "[Shot] {}: {} ('{}')", subject, read.GetError(), path );
+                return false;
+            }
+            const std::vector<uint8_t>& px = read.GetValue();
+            const uint32_t              w  = copy->Width;
+            const uint32_t              h  = copy->Height;
+            if ( px.size() != static_cast<size_t>( w ) * h * 4 )
+            {
+                LOG_ERROR( "[Shot] {}: the copy is {} bytes, expected {}x{}x4 ('{}')", subject, px.size(), w, h,
+                           path );
+                return false;
+            }
+            const bool written = WritePngRGBA8( path, w, h, px.data() );
+            LOG_INFO( "[Shot] {} -> {} ({}x{})", written ? "wrote" : "FAILED to write", path, w, h );
+            return written;
         }
+    } // namespace
 
-        if ( !CreateParentDirectory( path ) )
-            return false;
-
-        std::vector<uint8_t> px;
-        uint32_t             w = 0;
-        uint32_t             h = 0;
-        if ( const auto read = ReadViewportRGBA8( px, w, h ); !read.IsSuccess() )
-        {
-            LOG_ERROR( "[Shot] {} ('{}')", read.GetError(), path );
-            return false;
-        }
-
-        const bool written = WritePngRGBA8( path, w, h, px.data() );
-        LOG_INFO( "[Shot] {} -> {} ({}x{})", written ? "wrote" : "FAILED to write", path, w, h );
-        return written;
+    bool ViewportCapture::WriteViewportPng( const std::string& path, const ShotDirector::FrameCopy* copy )
+    {
+        return WriteFrameCopyPng( path, copy, "the viewport shot's frame" );
     }
 
     bool ViewportCapture::WriteShotPng( const std::string& path, const ShotDirector::RecordedFrame& frame )
     {
-        const ShotDirector::FrameCopy& copy = frame.Pixels;
-        if ( !copy.Readback )
-        {
-            LOG_ERROR( "[Shot] frame_{:05d} (game frame {}) has no copy of its own image: {} ('{}')",
-                       frame.SequenceIndex, frame.GameFrame,
-                       copy.Refusal.empty() ? std::string( "the frame never recorded one" ) : copy.Refusal, path );
-            return false;
-        }
-        if ( !copy.Readback->IsComplete() )
-        {
-            LOG_ERROR( "[Shot] frame_{:05d} (game frame {}): the copy of its image has not completed ('{}')",
-                       frame.SequenceIndex, frame.GameFrame, path );
-            return false;
-        }
-        if ( !CreateParentDirectory( path ) )
-            return false;
-        auto read = copy.Readback->ReadRGBA8();
-        if ( !read.IsSuccess() )
-        {
-            LOG_ERROR( "[Shot] frame_{:05d}: {} ('{}')", frame.SequenceIndex, read.GetError(), path );
-            return false;
-        }
-        const std::vector<uint8_t>& px = read.GetValue();
-        const uint32_t              w  = copy.Width;
-        const uint32_t              h  = copy.Height;
-        if ( px.size() != static_cast<size_t>( w ) * h * 4 )
-        {
-            LOG_ERROR( "[Shot] frame_{:05d}: the copy is {} bytes, expected {}x{}x4 ('{}')", frame.SequenceIndex,
-                       px.size(), w, h, path );
-            return false;
-        }
-        const bool written = WritePngRGBA8( path, w, h, px.data() );
-        LOG_INFO( "[Shot] {} -> {} ({}x{})", written ? "wrote" : "FAILED to write", path, w, h );
-        return written;
+        return WriteFrameCopyPng(
+             path, &frame.Pixels,
+             std::format( "frame_{:05d} (game frame {})", frame.SequenceIndex, frame.GameFrame ) );
     }
 
     bool ViewportCapture::WriteSceneColorPfm( const std::string& path, const ShotDirector::RecordedFrame& frame )

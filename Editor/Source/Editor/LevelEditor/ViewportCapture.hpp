@@ -30,10 +30,11 @@ namespace Desert::Editor
         {
         }
 
-        // Read the resolved viewport back off the GPU NOW and write it to @p path as a PNG, creating the parent
-        // directory if it is missing. False on any failure, always with the reason logged. Only for a picture
-        // that names no frame (F9, the control channel's `shot.viewport`): a capture frame is WriteShotPng.
-        bool WriteViewportPng( const std::string& path );
+        // The control channel's `shot.viewport`: writes @p copy - the judged frame's final image, copied in that
+        // frame's own submission (ControlService::BuiltFrame::ViewportCopy) - to @p path as a PNG, creating the
+        // parent directory if it is missing. Refused, with the reason logged, when the frame holds no copy or the
+        // copy has not completed - never a live read of the image the next frame is drawing into.
+        bool WriteViewportPng( const std::string& path, const ShotDirector::FrameCopy* copy );
 
         // A FRAME OF THE CAPTURE: writes @p frame's own pixels (the copy recorded in its submission,
         // RecordedFrame::Pixels) to @p path. Refused, with the reason logged, when the frame has no copy or the
@@ -95,7 +96,7 @@ namespace Desert::Editor
         void LogHdrRenditionPeak();
 
     private:
-        // The one readback: a capture cannot differ from a dump in flip, format or the device-idle wait.
+        // The live readback (device-idle wait): only for a picture of no frame (the project thumbnail).
         [[nodiscard]] Common::BoolResultStr ReadViewportRGBA8( std::vector<uint8_t>& outPixels, uint32_t& outWidth,
                                                                uint32_t& outHeight );
 

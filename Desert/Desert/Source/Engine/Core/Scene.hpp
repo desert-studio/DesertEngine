@@ -262,14 +262,6 @@ namespace Desert::Core
         // The picture view @p viewIndex drew, or null for an index nobody opened.
         [[nodiscard]] std::shared_ptr<Graphic::Image2D> GetFinalImage( size_t viewIndex ) const;
 
-        // How many frames view 0 has been handed to the render task to draw (an open that succeeded): the
-        // index of the newest picture GetFinalImage() can hold once that frame is presented. A capture that
-        // must show a frame drawn after its request compares two of these (ControlService, `shot.*`).
-        [[nodiscard]] uint64_t FinalImageDrawCount() const
-        {
-            return m_FinalImageDraws;
-        }
-
         ECS::Entity& CreateNewEntity( std::string&& entityName );
         ECS::Entity& CreateEntityWithUUID( const Common::UUID& uuid, const std::string& name );
 
@@ -939,8 +931,6 @@ namespace Desert::Core
         // `weak_ptr<Camera>`; see SceneViewList.hpp for why a pair of scalars could not express the
         // question the editor was asking.
         ViewList m_Views;
-        // See FinalImageDrawCount. Game thread only: counted where view 0 is enqueued (OnUpdate).
-        uint64_t m_FinalImageDraws = 0;
 
         // The extension passes the editor registered: the ONE place they live. Each view's renderer reads them at
         // BeginScene and adds them at their points while it builds its frame, so a view opened later has them

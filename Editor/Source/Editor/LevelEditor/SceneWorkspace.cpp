@@ -585,13 +585,6 @@ namespace Desert::Editor
                 doc->Registry->TickRenderTextures( *m_Assets, ts );
     }
 
-    SceneWorkspace::ViewportDraw SceneWorkspace::ActiveViewportDraw() const
-    {
-        if ( !m_ActiveScene )
-            return {};
-        return ViewportDraw{ m_ActiveScene, m_ActiveScene->FinalImageDrawCount() };
-    }
-
     Common::BoolResultStr SceneWorkspace::TickWorlds( const Common::Timestep& ts, PlaySession& play,
                                                       bool shotCounting, const std::optional<bool> controlCounting )
     {

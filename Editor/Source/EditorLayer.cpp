@@ -803,14 +803,15 @@ namespace Desert::Editor
 
     std::function<void()> EditorLayer::CaptureFramePresented( bool handedOver )
     {
-        const ControlService::BuiltFrame           built = m_Control.CaptureBuiltFrame();
+        ControlService::BuiltFrame                 built = m_Control.CaptureBuiltFrame();
         std::optional<ShotDirector::RecordedFrame> shot  = m_Shots.TakePendingFrame();
         // THE SHOT'S OWN COPY (UE FScreenshotRequest), IN BOTH MODES: a job in this frame's order, after its views
         // and interface and before its submit and present (Application::Run captures before enqueueing them),
         // records the copy of THIS frame's final image - and on `--shot-hdr`'s last frame view 0's scene colour -
         // into the frame's own command buffer. The announcement then writes those pixels, whatever frame the live
         // images show by then (D1/D3, NET-PAWN-TELEPORT-FRAME). The images are taken here, on the game thread;
-        // the job touches only them. Nothing is allocated on a frame that writes no picture.
+        // the job touches only them. Nothing is allocated on a frame that writes no picture. A `shot.viewport`
+        // waiting for its effect gets the same: its own copy of this frame's final image (BuiltFrame::ViewportCopy).
         struct Copies
         {
             ShotDirector::FrameCopy Pixels;
@@ -819,17 +820,24 @@ namespace Desert::Editor
         std::shared_ptr<Copies> copies; // null: this frame writes no picture
         const bool              wantsPixels     = shot && ShotDirector::WantsPixels( *shot );
         const bool              wantsSceneColor = shot && ShotDirector::WantsSceneColor( *shot );
-        if ( wantsPixels || wantsSceneColor )
+        const auto              viewportCopy    = m_Control.ViewportShotPending()
+                                                       ? std::make_shared<ShotDirector::FrameCopy>()
+                                                       : nullptr;
+        built.ViewportCopy                      = viewportCopy;
+        if ( wantsPixels || wantsSceneColor || viewportCopy )
         {
             copies = std::make_shared<Copies>();
             std::shared_ptr<Graphic::Image2D> finalImage;
             std::shared_ptr<Graphic::Image2D> sceneColor;
             const auto&                       scene = m_Workspace.ActiveScene();
-            if ( wantsPixels )
+            if ( wantsPixels || viewportCopy )
             {
                 finalImage = scene ? scene->GetFinalImage() : nullptr;
-                if ( !finalImage )
-                    copies->Pixels.Refusal = "the active scene has no final image to copy";
+                constexpr const char* kNoImage = "the active scene has no final image to copy";
+                if ( !finalImage && wantsPixels )
+                    copies->Pixels.Refusal = kNoImage;
+                if ( !finalImage && viewportCopy )
+                    viewportCopy->Refusal = kNoImage;
             }
             if ( wantsSceneColor )
             {
@@ -852,7 +860,7 @@ namespace Desert::Editor
                      ::Desert::Engine::RenderTask::FrameOwner() );
                 ::Desert::Engine::RenderTask::Get().Enqueue(
                      "Editor: shot copy",
-                     [copies, finalImage, sceneColor]() -> Common::BoolResultStr
+                     [copies, finalImage, sceneColor, wantsPixels, viewportCopy]() -> Common::BoolResultStr
                      {
                          // A refusal is the shot's, named by its writer (WriteShotPng, WriteSceneColorPfm); not
                          // the frame's.
@@ -870,8 +878,10 @@ namespace Desert::Editor
                              into.Width    = image->GetWidth();
                              into.Height   = image->GetHeight();
                          };
-                         if ( finalImage )
+                         if ( finalImage && wantsPixels )
                              record( finalImage, false, copies->Pixels );
+                         if ( finalImage && viewportCopy )
+                             record( finalImage, false, *viewportCopy );
                          if ( sceneColor )
                              record( sceneColor, true, copies->SceneColor );
                          return BOOLSUCCESS;
