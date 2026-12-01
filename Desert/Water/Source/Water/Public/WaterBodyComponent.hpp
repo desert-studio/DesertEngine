@@ -10,6 +10,7 @@
 
 #include <Water/Public/WaterIce.hpp>
 #include <Water/Public/WaterRiver.hpp>
+#include <Water/Public/WaterShoreField.hpp> // kRiverDefaultDepthCm
 
 #include <glm/vec2.hpp>
 
@@ -62,6 +63,15 @@ namespace Desert::ECS
                   EditCondition( "Type == River" ),
                   Tooltip( "The river's width across its spline, cm (UE the spline's RiverWidth)." ) )
         float RiverWidth = 800.0f;
+
+        // WATER-RIVER-CHANNEL (v5): the river owns its channel (UE WaterSplineMetadata Depth). The shore field's bake
+        // (Water::BakeWaterShoreField) lowers the ground under the ribbon to the surface - this depth and raises a
+        // bank beside it where no landscape stands, so the flow solve has a bed and shores under every river.
+        PROPERTY( DisplayName( "River Depth" ), Category( "River" ), Length, Range( 1.0f, 10000.0f ),
+                  EditCondition( "Type == River" ),
+                  Tooltip( "The depth of the river's channel on its centre line, cm (UE the spline's Depth); the bed "
+                           "rises to the surface at the banks." ) )
+        float RiverDepth = Water::kRiverDefaultDepthCm;
 
         PROPERTY( DisplayName( "River Flow Speed" ), Category( "River" ), Range( 0.0f, 10000.0f ),
                   EditCondition( "Type == River" ),
@@ -116,7 +126,7 @@ namespace Desert::ECS
 
     struct WaterBodyComponent
     {
-        COMPONENT( Key( "WaterBody" ), Block( Data ), Run( SkyAndAtmosphere ), Version( 4 ) )
+        COMPONENT( Key( "WaterBody" ), Block( Data ), Run( SkyAndAtmosphere ), Version( 5 ) )
         WaterBodyData Data;
     };
 } // namespace Desert::ECS
