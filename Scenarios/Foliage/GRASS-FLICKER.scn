@@ -11,7 +11,7 @@
 Когда frames 1
 Тогда-вид still_2 the same view a moment later: the same grass
 Когда frames 1
-Тогда-вид still_3 the same view a moment later: the same grass; ko.py still d <= 0.95, hf >= 52.2
+Тогда-вид still_3 the same view a moment later: the same grass; покой меряет KO3 tlit без ветра, hf >= 52.2
 Когда --subject viewport set Camera.Spin 0.02
 Когда frames 30
 Тогда-вид pan_0 slow pan (0.02 deg/frame): the grass is as sharp and as calm as at rest, shifted only
