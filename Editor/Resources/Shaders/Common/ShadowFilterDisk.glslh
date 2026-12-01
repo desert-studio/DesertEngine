@@ -16,8 +16,9 @@ const float kMaxSoftKernelTexels = 40.0;
 // The fewest filter taps a soft-shadow penumbra gets (the adaptive kernel of both): a one-texel disc's four bilinear
 // taps.
 const int kMinFilterTaps = 4;
-// The widest penumbra radius, in texels, the kMinFilterTaps bilinear 2x2 taps cover whole: under it the sun's
-// filter disc is NOT turned by the frame, a fixed kernel as UE's default CSM filter ManualPCF
+// The widest contact-hard penumbra radius, in texels - the disc the adaptive kernel fills with 4 (r = 1) to 13
+// (r = 2) bilinear 2x2 taps, each overlapping its neighbours: up to it the sun's filter disc is NOT turned by the
+// frame, a fixed kernel as UE's default CSM filter ManualPCF
 // (ShadowProjectionPixelShader.usf:261, USE_PCSS 0) - four bilinear taps turned on a one-texel disc sum differently
 // every frame on a texel-wide shadow (a grass blade's), and no history resolves that under a blade narrower than a
 // pixel. Over it the disc turns by the frame (below).
@@ -36,7 +37,8 @@ float shadowInterleavedGradientNoise(vec2 pixel, float frame)
 	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
-// The pixel alone (frame 0): the local lights' PCF, whose layout carries no view dither frame.
+// The pixel alone (frame 0): the local lights' PCF, whose layout carries no view dither frame; the sun's blocker
+// search and its contact-hard filter (Mesh/CascadedShadow.glslh), which must not change from frame to frame.
 float shadowInterleavedGradientNoise(vec2 pixel)
 {
 	return shadowInterleavedGradientNoise(pixel, 0.0);
