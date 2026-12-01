@@ -342,6 +342,8 @@ namespace Desert::Water
                 const auto    boxCount = boxWidth * static_cast<std::size_t>( bz1 - bz0 + 1 );
                 std::vector<float> nearest( boxCount, reach * reach );
                 std::vector<float> nearestY( boxCount, kNoRiver );
+                // 1: the nearest point is the river's last one, past its mouth (no bank: the water leaves there).
+                std::vector<uint8_t> pastMouth( boxCount, 0u );
                 for ( std::size_t s = 0; s + 1u < line.size(); ++s )
                 {
                     const glm::vec2 a( line[s].x, line[s].z );
@@ -368,8 +370,9 @@ namespace Desert::Water
                                  static_cast<std::size_t>( z - bz0 ) * boxWidth + static_cast<std::size_t>( x - bx0 );
                             if ( d2 < nearest[j] )
                             {
-                                nearest[j]  = d2;
-                                nearestY[j] = line[s].y + t * ( line[s + 1u].y - line[s].y );
+                                nearest[j]   = d2;
+                                nearestY[j]  = line[s].y + t * ( line[s + 1u].y - line[s].y );
+                                pastMouth[j] = s + 2u == line.size() && t >= 1.0f ? 1u : 0u;
                             }
                         }
                 }
@@ -390,20 +393,35 @@ namespace Desert::Water
                             bed[i]            = std::min( bed[i], bottom );
                             surface[i]        = std::max( surface[i], at ); // kNoRiver is the lowest float
                         }
-                        else
+                        else if ( pastMouth[j] == 0u )
                         {
                             const float rise = std::min( ( distance - halfWidth ) * kRiverBankSlope, kRiverBankRiseCm );
                             bank[i]          = std::min( bank[i], at + rise );
                         }
                     }
             }
+            // Ground the channel only lowers and the bank never raises: a texel a landscape tile covers or a still
+            // body's footprint holds (a river ending in a lake keeps the lake's floor around its mouth).
+            const auto held = [&]( const std::size_t i )
+            {
+                if ( covered[i] != 0u )
+                    return true;
+                const glm::vec2 at =
+                     field.MinCm + ( glm::vec2( static_cast<float>( i % field.Width ),
+                                                static_cast<float>( i / field.Width ) ) + 0.5f ) * field.TexelCm;
+                for ( const WaterBodyLevel& body : bodies )
+                    if ( body.HasShore && at.x >= body.FootprintMinMax.x && at.y >= body.FootprintMinMax.y &&
+                         at.x <= body.FootprintMinMax.z && at.y <= body.FootprintMinMax.w )
+                        return true;
+                return false;
+            };
             for ( std::size_t i = 0; i < count; ++i )
             {
                 float& ground = field.Texels[i].GroundCm;
                 if ( surface[i] != kNoRiver )
-                    ground = covered[i] != 0u ? std::min( ground, bed[i] ) : bed[i];
-                else if ( covered[i] == 0u && bank[i] < std::numeric_limits<float>::max() )
-                    ground = bank[i]; // a landscape texel beside the ribbon is never changed
+                    ground = held( i ) ? std::min( ground, bed[i] ) : bed[i];
+                else if ( bank[i] < std::numeric_limits<float>::max() && !held( i ) )
+                    ground = bank[i];
                 ground = RelativeClamp( ground, field.ReferenceLevelCm );
             }
             return surface;
