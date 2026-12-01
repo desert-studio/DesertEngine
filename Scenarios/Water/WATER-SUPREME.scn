@@ -1,4 +1,5 @@
-# WATER-SUPREME: one frame per water element, steps 1-9 of the design's «## Приёмка» (package D owns this file).
+# WATER-SUPREME: one frame per water element, steps 1-9 of the design's «## Приёмка»; frames 2 and 7-9 also judge
+# WATER-RIVER-CHANNEL (the river owns its channel, the window is seeded full).
 # Clocks stopped on every frame: Simulate + advance, or «Realtime: Off» + frames 64. Frames 1-6 play the scenes that
 # existed before the feature; 7-9 play the package's scenes Water_Supreme_{Floes,Rapids,Pool}.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_River_Buoyancy.desce --gpu-profile
@@ -9,7 +10,7 @@
 Когда advance 2.0
 Когда advance 2.0
 Когда profile-dump
-Тогда-вид 2_river река обтекает бочку: подпор перед ней, V-след и пена за ней, струи огибают препятствие
+Тогда-вид 2_river река обтекает бочку, как в эталоне scn-1201-104015; поверхность не выше берегов и не ниже их подножия
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Buoyancy.desce"
 Дано run View "View mode: Lit"
@@ -52,10 +53,10 @@
 Когда run Action "Simulate"
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 7_floes_drift_t0 льдины-тела на реке, первый кадр пары
+Тогда-вид 7_floes_drift_t0 река мокрая по всей ленте в кадре (нет сухого русла), льдины на плаву
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 7_floes_drift льдины плывут по реке: через 4 с каждая сместилась по течению и повернулась
+Тогда-вид 7_floes_drift льдины на реке сдвинуты вниз по течению относительно 7_floes_drift_t0 и повёрнуты
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Supreme_Rapids.desce"
 Дано run View "View mode: Lit"
@@ -64,7 +65,7 @@
 Когда run Action "Simulate"
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 8_rapids порог: белая вода за камнями, гладкий «язык» между ними
+Тогда-вид 8_rapids белая вода за камнями, русло не сухое
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Supreme_Pool.desce"
 Дано run View "View mode: Lit"
@@ -80,11 +81,20 @@
 Когда advance 2.0
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 9_pool через 10 с после остановки истока в ложбине русла стоит лужа
+Тогда-вид 9_pool через 10 с после остановки истока в ложбине стоит лужа, остальное русло осушено и не залито заново
 Когда run Action "Stop"
 Порог 2_river ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-104015 >= 1.9
 Порог 2_river profile:gpu-frame-ms <= 8.828
 Порог 7_floes_drift flicker:7_floes_drift_t0 >= 2.0
+# Against the red run scn-1201-141607 (no channel, no water: a near-black frame, mean 4.27 / 14.96). Noise: ref of
+# the same build's second run scn-1201-142415 against it reads 0.0001 (7_floes_drift_t0) and 0.041 (8_rapids).
+Порог 7_floes_drift_t0 ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-141607 >= 2.0
+Порог 8_rapids ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-141607 >= 2.0
+# The river wet along the whole ribbon in 7_floes_drift_t0: the ribbon (z -600..600 under the camera at 1600 cm,
+# pitched 35 degrees) fills 30-42% of the frame's rows (vertical FOV 60-45); a water row reads about +40-50 over the
+# black frame (2_river's reference scn-1201-104015: 28-81 against 4). Whole ribbon wet: mean >= 4.27 + 0.30 * 40 = 16;
+# half of it dry: about 10. The gate sits between them.
+Порог 7_floes_drift_t0 mean >= 13.0
 # The flow's 3.80 ms (the particle system's budget) over its five passes, 0.76 ms each, read in the ocean's dump:
 # its frames step the flow clock (Realtime Off + frames 64); a Simulate + advance dump is taken on a stopped clock.
 Порог 1_ocean profile:gpu-ms:Water: Flow Inject <= 0.76

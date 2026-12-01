@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -33,6 +34,9 @@ namespace Desert::Water
         constexpr uint32_t kSplineSamplesPerSegment = 16u;
         // The sea edge is found on a coarse grid of the outer window: this many of its texels per cell side.
         constexpr uint32_t kSeaEdgeCellTexels = 8u;
+        // The river seed samples the ribbon's centre line at most this far apart (a quarter of the inner level's
+        // seed block side at the default windows: the nearest point a block reads is that close).
+        constexpr float kSeedSampleCm = 50.0f;
 
         // One level's row of WaterFlowWindowData: the lower corner snapped to the level's texel.
         glm::vec4 LevelRow( const WaterFlowDesc& desc, const uint32_t level, const glm::vec2 centreXZ )
@@ -318,6 +322,15 @@ namespace Desert::Water
             return; // no bed baked yet: the solver has none either, the first bake's frame brings the inflows
         const auto* const bakesLink = registry.try_ctx<std::shared_ptr<ECS::WaterRiverBakes>>();
 
+        // The river seed: every block for a new shore field (or an empty key after a reset), only the blocks new
+        // to the window when the outer window moved.
+        const bool seedAll = shore != m_SeedShore;
+        const bool seedNew = !seedAll && frame.Window.Level1 != m_SeedWindow;
+        if ( seedAll )
+            m_Seed.clear();
+        const std::optional<glm::vec4> seedPrevious =
+             seedNew ? std::optional<glm::vec4>( m_SeedWindow ) : std::nullopt;
+
         m_SeaOceansNext.clear();
         for ( const entt::entity entity : registry.view<ECS::WaterBodyComponent, ECS::TransformComponent>() )
         {
@@ -363,11 +376,18 @@ namespace Desert::Water
                 const float     depth   = std::max( p.y - bed, 0.0f );
                 WaterFlowSource row;
                 row.Place = glm::vec4( p.x, p.y, p.z, halfWidth );
-                row.Flow  = glm::vec4( along.x * data.RiverFlowSpeed, depth, along.y * data.RiverFlowSpeed, 0.0f );
+                row.Flow  = glm::vec4( along.x * data.RiverFlowSpeed, depth, along.y * data.RiverFlowSpeed,
+                                       kFlowSourceRiverInflow );
                 frame.Sources.push_back( row );
                 break;
             }
+
+            // Its seed: a still river (no flow speed) has no inflow to carry and is not seeded either.
+            if ( ( seedAll || seedNew ) && data.RiverFlowSpeed > 0.0f )
+                AppendRiverSeed( frame, *shore, halfWidth, data.RiverFlowSpeed, seedPrevious );
         }
+        m_SeedShore  = shore;
+        m_SeedWindow = frame.Window.Level1;
 
         // The sea edge: rebuilt only when what it is found from changed.
         if ( shore != m_SeaShore || frame.Window.Level1 != m_SeaWindow || m_SeaOceansNext != m_SeaOceans )
@@ -377,7 +397,205 @@ namespace Desert::Water
             m_SeaWindow = frame.Window.Level1;
             BuildSeaEdge( frame );
         }
+        // The rows in order: the inflows, the seed the cap leaves room for, the sea edge.
+        PublishSeed( frame );
         frame.Sources.insert( frame.Sources.end(), m_SeaEdge.begin(), m_SeaEdge.end() );
+    }
+
+    void WaterFlowSim::FindSeedBlocks( const float blockCm, const glm::vec2 lo, const glm::vec2 hi,
+                                       const float halfWidth )
+    {
+        m_SeedBlocks.clear();
+        const float reach = halfWidth + 0.5f * blockCm * std::numbers::sqrt2_v<float>;
+        for ( std::size_t i = 0; i + 1 < m_SeedSamples.size(); ++i )
+        {
+            const glm::vec3& a3 = m_SeedSamples[i];
+            const glm::vec3& b3 = m_SeedSamples[i + 1];
+            const glm::vec2  a( a3.x, a3.z );
+            const glm::vec2  b( b3.x, b3.z );
+            const glm::vec2  boxLo = glm::max( glm::min( a, b ) - reach, lo );
+            const glm::vec2  boxHi = glm::min( glm::max( a, b ) + reach, hi );
+            if ( boxLo.x >= boxHi.x || boxLo.y >= boxHi.y )
+                continue;
+            const glm::ivec2 first( glm::floor( boxLo / blockCm ) );
+            const glm::ivec2 last( glm::floor( boxHi / blockCm ) );
+            const glm::vec2  ab   = b - a;
+            const float      abSq = glm::dot( ab, ab );
+            for ( int32_t iz = first.y; iz <= last.y; ++iz )
+            {
+                for ( int32_t ix = first.x; ix <= last.x; ++ix )
+                {
+                    const glm::vec2 centre = ( glm::vec2( float( ix ), float( iz ) ) + 0.5f ) * blockCm;
+                    if ( centre.x < lo.x || centre.y < lo.y || centre.x >= hi.x || centre.y >= hi.y )
+                        continue;
+                    const float u =
+                         abSq > 0.0f ? std::clamp( glm::dot( centre - a, ab ) / abSq, 0.0f, 1.0f ) : 0.0f;
+                    const float distance = glm::length( centre - ( a + u * ab ) );
+                    if ( distance > reach )
+                        continue;
+                    const std::uint64_t key =
+                         ( std::uint64_t( std::uint32_t( ix ) ) << 32u ) | std::uint32_t( iz );
+                    const glm::vec2 along = glm::mix( m_SeedAlong[i], m_SeedAlong[i + 1], u );
+                    m_SeedBlocks.push_back( SeedBlock{
+                         .Key     = key,
+                         .Nearest = SeedNearest{ .DistanceCm = distance,
+                                                 .Point      = glm::mix( a3, b3, u ),
+                                                 .Along = glm::length( along ) > 0.0f ? glm::normalize( along )
+                                                                                      : glm::vec2( 0.0f ) } } );
+                }
+            }
+        }
+        // One per block, the nearest segment's point: sorted by key, then by distance, the first of a key kept.
+        std::sort( m_SeedBlocks.begin(), m_SeedBlocks.end(), []( const SeedBlock& a, const SeedBlock& b )
+                   { return a.Key != b.Key ? a.Key < b.Key : a.Nearest.DistanceCm < b.Nearest.DistanceCm; } );
+        const auto duplicates =
+             std::unique( m_SeedBlocks.begin(), m_SeedBlocks.end(),
+                          []( const SeedBlock& a, const SeedBlock& b ) { return a.Key == b.Key; } );
+        m_SeedBlocks.erase( duplicates, m_SeedBlocks.end() );
+    }
+
+    void WaterFlowSim::AppendRiverSeed( const WaterFlowFrame& frame, const WaterShoreField& shore,
+                                        const float halfWidth, const float flowSpeed,
+                                        const std::optional<glm::vec4>& previous )
+    {
+        // The ribbon's centre line, sampled at most kSeedSampleCm apart (the nearest point a block's row reads).
+        m_SeedSamples.clear();
+        m_SeedAlong.clear();
+        const auto sample = [&]( const float t )
+        {
+            const glm::vec3 tangent = RiverSplineTangent( m_SplineScratch, t );
+            const glm::vec2 along( tangent.x, tangent.z );
+            m_SeedSamples.push_back( RiverSplinePoint( m_SplineScratch, t ) );
+            m_SeedAlong.push_back( glm::length( along ) > 0.0f ? glm::normalize( along ) : glm::vec2( 0.0f ) );
+        };
+        for ( std::size_t i = 0; i + 1 < m_SplineScratch.size(); ++i )
+        {
+            const float chord = glm::length( glm::vec2( m_SplineScratch[i + 1].x - m_SplineScratch[i].x,
+                                                        m_SplineScratch[i + 1].z - m_SplineScratch[i].z ) );
+            const auto  steps = std::max( static_cast<uint32_t>( std::ceil( chord / kSeedSampleCm ) ), 1u );
+            for ( uint32_t s = 0u; s < steps; ++s )
+                sample( static_cast<float>( i ) + static_cast<float>( s ) / static_cast<float>( steps ) );
+        }
+        sample( static_cast<float>( m_SplineScratch.size() - 1u ) );
+
+        const float      size   = static_cast<float>( m_Desc.Size );
+        const glm::vec4& outer  = frame.Window.Level1;
+        const glm::vec4& inner  = frame.Window.Level0;
+        const float      coarse = static_cast<float>( kFlowSeedBlockTexels ) * outer.w;
+        const float      fine   = static_cast<float>( kFlowSeedBlockTexels ) * inner.w;
+        const glm::vec2  outerLo( outer.x, outer.y );
+        const glm::vec2  outerHi = outerLo + outer.w * size;
+        const glm::vec2  innerLo( inner.x, inner.y );
+        const glm::vec2  innerHi = innerLo + inner.w * size;
+
+        // A coarse block (world grid) the seed owns: its centre in the outer window and, when the window moved,
+        // outside the previous one.
+        const auto newToWindow = [&]( const glm::vec2 centre )
+        { return !previous || !InsideLevel( *previous, size, centre, 0.0f ); };
+        const auto touchesInner = [&]( const glm::vec2 centre )
+        {
+            const float h = 0.5f * coarse;
+            return centre.x + h > innerLo.x && centre.x - h < innerHi.x && centre.y + h > innerLo.y &&
+                   centre.y - h < innerHi.y;
+        };
+        const auto emit = [&]( const glm::vec2 centre, const SeedNearest& nearest, const float blockCm )
+        {
+            // The column the block fills: the river's surface at its nearest spline point over the channel's bed
+            // on the centre line there (the Courant bound of the step).
+            const float depth =
+                 nearest.Point.y -
+                 SampleWaterShoreField( shore, glm::vec2( nearest.Point.x, nearest.Point.z ) ).GroundCm;
+            if ( depth <= 0.0f )
+                return; // the centre line is not under the surface here: no channel to fill
+            WaterFlowSource row;
+            row.Place = glm::vec4( centre.x, nearest.Point.y, centre.y, 0.5f * blockCm );
+            row.Flow  = glm::vec4( nearest.Along.x * flowSpeed, depth, nearest.Along.y * flowSpeed,
+                                   kFlowSourceRiverSeed );
+            m_Seed.push_back( SeedRow{ .Row = row } );
+        };
+
+        // The coarse blocks off the inner window.
+        const auto blockCentre = []( const std::uint64_t key, const float blockCm )
+        {
+            return ( glm::vec2( float( int32_t( key >> 32u ) ), float( int32_t( key & 0xffffffffu ) ) ) + 0.5f ) *
+                   blockCm;
+        };
+        FindSeedBlocks( coarse, outerLo, outerHi, halfWidth );
+        for ( const SeedBlock& block : m_SeedBlocks )
+        {
+            const glm::vec2 centre = blockCentre( block.Key, coarse );
+            if ( newToWindow( centre ) && !touchesInner( centre ) )
+                emit( centre, block.Nearest, coarse );
+        }
+
+        // The coarse blocks that touch the inner window, split into the inner level's blocks. Their parents'
+        // centres lie inside [splitLo, splitHi): when the previous window held all of it, none of them is new.
+        const glm::vec2 splitLo = glm::max( glm::floor( innerLo / coarse ) * coarse, outerLo );
+        const glm::vec2 splitHi = glm::min( glm::ceil( innerHi / coarse ) * coarse, outerHi );
+        const bool      splitHeld = previous && splitLo.x >= previous->x && splitLo.y >= previous->y &&
+                               splitHi.x <= previous->x + previous->w * size &&
+                               splitHi.y <= previous->y + previous->w * size;
+        if ( !splitHeld )
+        {
+            FindSeedBlocks( fine, splitLo, splitHi, halfWidth );
+            for ( const SeedBlock& block : m_SeedBlocks )
+            {
+                const glm::vec2 centre = blockCentre( block.Key, fine );
+                const glm::vec2 parent = ( glm::floor( centre / coarse ) + 0.5f ) * coarse;
+                if ( InsideLevel( outer, size, parent, 0.0f ) && touchesInner( parent ) && newToWindow( parent ) )
+                    emit( centre, block.Nearest, fine );
+            }
+        }
+
+        // The particle budget: one row releases at most kFlowSeedBlockTexels^2 particles.
+        const std::size_t perRow     = std::size_t( kFlowSeedBlockTexels ) * kFlowSeedBlockTexels;
+        const std::size_t budgetRows = m_Desc.MaxParticles / perRow;
+        if ( m_Seed.size() > budgetRows )
+        {
+            if ( !m_SeedRefusalLogged )
+                LOG_ERROR( "[Water] the river seed needs {} flow particles, the budget is {} (WaterFlowDesc::"
+                           "MaxParticles): {} seed rows are not queued, that channel starts dry",
+                           m_Seed.size() * perRow, m_Desc.MaxParticles, m_Seed.size() - budgetRows );
+            m_SeedRefusalLogged = true;
+            m_Seed.resize( budgetRows );
+        }
+    }
+
+    void WaterFlowSim::PublishSeed( WaterFlowFrame& frame )
+    {
+        // Rows a later step solved are done. Strictly later, not the same time: a readback can carry the flow time
+        // of the frame that first published a row while it was solved from the frame before (one step per flow
+        // time), so an equal stamp does not prove the row was injected; a kept row is idempotent and costs one
+        // more step at most. The flow time restarts at a reset: a readback stamped past this frame's time was
+        // solved before it and says nothing about the queue.
+        if ( const std::shared_ptr<const WaterFlowReadback> solved = m_World->Sink()->Latest() )
+        {
+            const float stepTime = solved->Window.Step.x;
+            if ( stepTime <= static_cast<float>( m_Time ) )
+                std::erase_if( m_Seed, [stepTime]( const SeedRow& seed )
+                               { return seed.FirstPublished && *seed.FirstPublished < stepTime; } );
+        }
+        if ( m_Seed.empty() )
+            return;
+
+        const std::size_t cap  = FlowSourceCap( m_Desc );
+        const std::size_t used = frame.Sources.size() + m_SeaEdge.size();
+        const std::size_t room = cap > used ? cap - used : 0u;
+        if ( room == 0u && !m_SeedRefusalLogged )
+        {
+            LOG_ERROR( "[Water] the river seed gets no source row: the inflows and the sea edge take {} of the {} "
+                       "rows a flow step dispatches; {} seed rows wait",
+                       used, cap, m_Seed.size() );
+            m_SeedRefusalLogged = true;
+        }
+        const std::size_t count = std::min( room, m_Seed.size() );
+        for ( std::size_t i = 0; i < count; ++i )
+        {
+            SeedRow& seed = m_Seed[i];
+            if ( !seed.FirstPublished )
+                seed.FirstPublished = static_cast<float>( m_Time );
+            frame.Sources.push_back( seed.Row );
+        }
     }
 
     void WaterFlowSim::BuildSeaEdge( const WaterFlowFrame& frame )
@@ -418,7 +636,7 @@ namespace Desert::Water
                 const float     half     = 0.5f * cell * ( std::abs( onshore.x ) + std::abs( onshore.y ) );
                 WaterFlowSource source;
                 source.Place = glm::vec4( xz.x, *level, xz.y, half );
-                source.Flow  = glm::vec4( onshore.x * celerity, depth, onshore.y * celerity, 1.0f );
+                source.Flow  = glm::vec4( onshore.x * celerity, depth, onshore.y * celerity, kFlowSourceSeaEdge );
                 m_SeaEdge.push_back( source );
             }
         }
@@ -427,14 +645,22 @@ namespace Desert::Water
     void WaterFlowSim::Reset()
     {
         // Play began or ended: the bodies jump to their saved places, no velocity is carried over the jump.
+        // The channel is filled again from the reset world: the seed queue and its key go with it.
         m_Tracked.clear();
-        m_Time = 0.0;
+        m_Seed.clear();
+        m_SeedShore.reset();
+        m_SeedWindow = glm::vec4( 0.0f );
+        m_Time       = 0.0;
     }
 
     void WaterFlowSim::Clear()
     {
         m_Tracked.clear();
         m_Refused.clear();
+        m_Seed.clear();
+        m_SeedShore.reset();
+        m_SeedWindow        = glm::vec4( 0.0f );
+        m_SeedRefusalLogged = false;
         m_SeaEdge.clear();
         m_SeaShore.reset();
         m_SeaOceans.clear();
