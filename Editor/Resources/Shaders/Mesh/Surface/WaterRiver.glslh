@@ -12,6 +12,8 @@
 // A flow column at least this deep (cm) is fully wet; the drawn water ends where the wet share drops below
 // WATER_RIVER_BANK_CLIP (half of it), the same line the CPU queries answer by (Water::WaterBodyQuery).
 #define WATER_FLOW_WET_CM 2.0
+// The drawn bank clip (Water::kRiverBankClip): the wet share at and above which a river column is drawn.
+#define WATER_RIVER_BANK_CLIP 0.5
 
 // The sheet's flow streaks: its texture is stretched this much along the fall (falling water draws long streaks).
 #define WATER_FALL_STREAK 0.25
@@ -172,8 +174,7 @@ float WaterRiverBankBand( vec2 worldXZ, float riverTile )
 // to the fragment in VertexColor.b (Vertex_WaterMesh.glslh). The clip is THE one the CPU queries answer by
 // (Water::RiverInsideBank: the same bilinear mask, Water::SampleRiverFlowBilinear, against Water::kRiverBankClip),
 // so a body is never told it floats where no water is drawn. The bank band's outer edge (WaterRiverBankBand = 1)
-// sits on this line: the foam runs along the cut.
-#define WATER_RIVER_BANK_CLIP 0.5
+// sits on this line: the foam runs along the cut. WATER_RIVER_BANK_CLIP is defined at the top (its readers precede it).
 bool WaterOutsideBank( vec2 worldXZ, float riverTile )
 {
     return riverTile > 0.5 && !WaterTileIsFall( riverTile ) && !WaterRiverDraws( worldXZ );
