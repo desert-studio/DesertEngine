@@ -849,9 +849,10 @@ namespace Desert::Graphic::System
         const auto        sink = std::exchange( read.Sink, nullptr );
         if ( sink == nullptr || !read.Buffer.Physical )
             return; // nothing extracted into this slot yet, or its graph faulted before the extract
-        if ( m_FlowFrame == nullptr || m_FlowFrame->Epoch != read.Epoch )
+        if ( m_FlowFrame != nullptr && m_FlowFrame->Epoch != read.Epoch )
         {
-            // Solved for another life of the flow (another world, or before its Reset / Clear): never published.
+            // Solved for another life of the flow (another world, or before its Reset / Clear): never published. A
+            // frame without a flow zone publishes to the slot's own sink (its world's readback of its own epoch).
             read.Buffer.Physical.reset();
             return;
         }

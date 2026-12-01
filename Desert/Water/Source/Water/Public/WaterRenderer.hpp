@@ -508,8 +508,8 @@ namespace Desert::Graphic::System
         // THE FLOW SOLVE (WATER-SUPREME D2, Water/WaterFlowContract.glslh): the particle shallow-water step of the
         // world's WaterFlowFrame (WaterZoneDraw::Flow, the first zone of the frame), recorded once a frame first
         // inside AddFoamPass (Inject, Splat, Resolve, Advect, Readback). The particles and their alive counter
-        // persist and are zeroed when the desc or the epoch changes; the grid is the graph's (rebuilt every step); the atlas is
-        // extracted, so a second view of the same frame binds it without stepping again.
+        // persist and are zeroed when the desc or the epoch changes; the grid is the graph's (rebuilt every step);
+        // the atlas is extracted, so a second view of the same frame binds it without stepping again.
         // The five pipelines, built once (a failure is logged once and leaves the flow off).
         [[nodiscard]] bool EnsureFlowPipelines();
         // Compares the desc and the flow life (WaterFlowFrame::Epoch) with the ones the buffers were made for; a
