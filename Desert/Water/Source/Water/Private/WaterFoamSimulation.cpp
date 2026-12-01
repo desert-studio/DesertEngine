@@ -42,12 +42,16 @@ namespace
         DESERT_SHADER_PARAMETER( Texture, FoamHistoryTexture );
         DESERT_SHADER_PARAMETER( UniformBuffer, WaterFoamUB );
         DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture ); // this frame's field (its Energy source)
+        // The flow's atlas and window (Water/WaterFlowField.glslh): where the solve churns, the foam is born.
+        DESERT_SHADER_PARAMETER( Texture, WaterFlowTexture );
+        DESERT_SHADER_PARAMETER( UniformBuffer, WaterFlowWindowUB );
         static constexpr std::array kAll{
              ::Desert::Graphic::RDG::Erase( WaterTiles ),         ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
              ::Desert::Graphic::RDG::Erase( WaterRiverTexture ),  ::Desert::Graphic::RDG::Erase( WaterWavesTexture ),
              ::Desert::Graphic::RDG::Erase( LinearRepeatSampler ), ::Desert::Graphic::RDG::Erase( FoamHistoryTexture ),
              ::Desert::Graphic::RDG::Erase( WaterFoamUB ),         ::Desert::Graphic::RDG::Erase( WaterFoamBodies ),
-             ::Desert::Graphic::RDG::Erase( WaterInteractionTexture ) };
+             ::Desert::Graphic::RDG::Erase( WaterInteractionTexture ), ::Desert::Graphic::RDG::Erase( WaterFlowTexture ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ) };
     };
     // Programs/Water/WaterInteractionUpdate.shader. WaterFoamBodies is the foam's list; an impact's
     // PositionRadius.w indexes WaterIceRowsBuffer (the frame body index), never WaterFoamBodies. WaterTiles is the
@@ -500,9 +504,18 @@ namespace Desert::Graphic::System
         m_FrameIceRowsBuffer = graph.CreateBuffer( RDG::BufferDesc{ iceBytes.size_bytes() }, "Water.IceRows" );
         graph.QueueBufferUpload( m_FrameIceRowsBuffer, iceBytes );
         m_FrameInteraction = imports.Black;
+        // The wave block (the foam's windows and the flow's bed); none without waves, which turns the flow off.
         const std::span<const std::byte> waves = GetFrameWavesBlock();
+        RDG::BufferRef                   tiles;
+        if ( !waves.empty() )
+        {
+            tiles = graph.CreateBuffer( RDG::BufferDesc{ waves.size_bytes() }, "Water.FoamWaves" );
+            graph.QueueBufferUpload( tiles, waves );
+        }
+        // The flow before any early return: the surface binds its atlas and window whether the foam runs or not.
+        AddFlowPasses( graph, tiles, water.Shore );
         if ( !m_FoamFrame || m_FoamPipeline == nullptr || waves.empty() || !imports.FoamTarget.IsValid() ||
-             !imports.FoamHistory.IsValid() )
+             !imports.FoamHistory.IsValid() || !m_FrameFlowAtlas.IsValid() )
             return imports.Black;
         const FoamFrame& frame = *m_FoamFrame;
         const float      age   = timeSeconds - m_FoamTime;
@@ -519,8 +532,6 @@ namespace Desert::Graphic::System
 
         const RDG::BufferRef uniforms = graph.CreateBuffer( RDG::BufferDesc{ sizeof( data ) }, "Water.FoamUB" );
         graph.QueueBufferUpload( uniforms, std::as_bytes( std::span<const WaterFoamUBData>( &data, 1 ) ) );
-        const RDG::BufferRef tiles = graph.CreateBuffer( RDG::BufferDesc{ waves.size_bytes() }, "Water.FoamWaves" );
-        graph.QueueBufferUpload( tiles, waves );
         const std::span<const std::byte> bodyBytes = std::as_bytes( std::span( frame.Bodies ) );
         const RDG::BufferRef             bodies =
              graph.CreateBuffer( RDG::BufferDesc{ bodyBytes.size_bytes() }, "Water.FoamBodies" );
@@ -548,7 +559,10 @@ namespace Desert::Graphic::System
                                 RDG::SubresourceRange::All() )
                       .Texture( P::WaterInteractionTexture, interaction, RDG::Access::SampledGraphics,
                                 RDG::SubresourceRange::All() )
-                      .Uniform( P::WaterFoamUB, uniforms );
+                      .Uniform( P::WaterFoamUB, uniforms )
+                      .Texture( P::WaterFlowTexture, m_FrameFlowAtlas, RDG::Access::SampledGraphics,
+                                RDG::SubresourceRange::All() )
+                      .Uniform( P::WaterFlowWindowUB, m_FrameFlowWindow );
              },
              [pipeline = m_FoamPipeline]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
