@@ -18,6 +18,9 @@
 // The bank clip and the FFT pixel frame the fragment below shares with Pass_SingleLayerWater (the vertex stage's
 // include of this header does not reach the fragment stage).
 #include <Mesh/Surface/WaterRiver.glslh>
+// The body's ice the single layer shades (WaterIceSample, WaterIceRowOf, kWaterIceRoughness): the trace leaves from
+// the same plate and matte top. Its bindings (set 1, 11 and 12) are the cell's (WaterRenderer::BindInteraction).
+#include <Mesh/Surface/WaterMeshInteraction.glslh>
 #endif
 
 DESERT_SURFACE_VARYINGS( in )
@@ -44,12 +47,21 @@ void main()
     // The surface per pixel, as Pass_SingleLayerWater shades with (WaterPixelSurface): the trace starts from the
     // normal and the lobe the water mirrors with.
     float waterVariance = 0.0;
+    float iceMask       = 0.0;
     if ( !WaterTileIsFall( i.VertexColor.b ) )
     {
         const float footprint = sqrt( length( dFdx( i.WorldPosition.xz ) ) * length( dFdy( i.WorldPosition.xz ) ) );
-        const WaterSurface field = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
+        WaterSurface field = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
         if ( WaterWaveSetOf( WaterFragmentTile( i.VertexColor ).Body.z ) >= 0 && field.Depth + field.Displacement.y < 0.0 )
             discard;
+        // The ice as the single layer sees it (Pass_SingleLayerWater.glslh): the cover calms the waves under it, and
+        // the slab's plate normal and matte top are what the reflection trace leaves from.
+        const int      body    = int( WaterFragmentTile( i.VertexColor ).Body.w + 0.5 );
+        const WaterIce ice     = WaterIceSample( body, i.UV1, field.ShoreDistance );
+        const float    iceCalm = 1.0 - clamp( WaterIceRowOf( body ).CoverageThicknessFloeBias.x, 0.0, 1.0 );
+        iceMask                = ice.Mask;
+        field.Slope    *= iceCalm;
+        field.Variance *= iceCalm * iceCalm;
         vec3 waveN = WaterSurfaceNormal( field.Slope );
         if ( i.VertexColor.b > 0.5 )
         {
@@ -68,9 +80,10 @@ void main()
     vec3 N = DesertSurfaceWorldNormal( i, s );
 #ifdef DESERT_SURFACE_PATH_WaterMesh
     const vec3 V = normalize( i.CameraPosition - i.WorldPosition );
-    N            = WaterMirrorNormal( WaterFacingNormal( N, V ), V );
+    const vec3 iceN = WaterFacingNormal( normalize( v_Surface.Normal ), V );
+    N               = WaterMirrorNormal( normalize( mix( WaterFacingNormal( N, V ), iceN, iceMask ) ), V );
     const float alpha = s.Roughness * s.Roughness;
-    s.Roughness       = sqrt( sqrt( alpha * alpha + 2.0 * waterVariance ) );
+    s.Roughness       = mix( sqrt( sqrt( alpha * alpha + 2.0 * waterVariance ) ), kWaterIceRoughness, iceMask );
 #endif
     oFrontLayerNormal   = vec4( N, max( s.Roughness, kDesertMinRoughness ) );
     oFrontLayerVelocity = DesertVelocity( v_Surface.Clip, v_Surface.PrevClip, v_Surface.ObjectMoved );

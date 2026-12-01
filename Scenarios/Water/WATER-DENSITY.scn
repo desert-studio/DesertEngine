@@ -1,12 +1,16 @@
-# WATER-DENSITY: the same crate (850 kg/m3, 100 cm, Mass 850) in two still bodies side by side: water (Density 1000)
-# and «oil» (Density 900, its own WaterBody with OceanExtents 2000 x 2000). Draft = 850/1000 = 85 % in water,
-# 850/900 = 94 % in oil.
+# WATER-DENSITY: the same crate (850 kg/m3, 100 cm, Mass 850) in three still bodies side by side, each 1000 x 2000 cm,
+# its liquid an asset (WaterBodyData.Liquid): water (Liquids/Water.deliquid, 1000) at x -1000, «oil» (Liquids/Oil.deliquid,
+# 900) at x 0, honey (Liquids/Honey.deliquid, 1400) at x +1000. Seen from -Z, so +X is on the left.
+# Draft = 850/1000 = 85 % in water, 850/900 = 94 % in oil, 850/1400 = 61 % in honey.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Density.desce
-Дано --subject viewport set Camera.Position 0,200,-800
+Дано --subject viewport set Camera.Position 0,250,-1800
 Дано --subject viewport set Camera.Direction 0,-0.1,1
 Когда run Action "Simulate"
 Когда advance 2
 Когда advance 2
 Когда advance 2
 Когда advance 2
-Тогда-вид 5_density в масле осадка ящика заметно глубже, чем в воде (≈ 94 % против 85 %)
+Когда properties 4300000000000000022
+Когда properties 4300000000000000023
+Когда properties 4300000000000000025
+Тогда-вид 5_density в масле (в центре) осадка ящика заметно глубже, чем в воде (справа) (≈ 94 % против 85 %), в мёде (слева) ящик сидит выше обоих (≈ 61 %)

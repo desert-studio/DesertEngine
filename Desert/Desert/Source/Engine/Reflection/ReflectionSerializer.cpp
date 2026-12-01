@@ -29,7 +29,7 @@ namespace Desert::Reflection
         {
             return assetType == "SkyboxAsset" || assetType == "TextureAsset" || assetType == "PrefabAsset" ||
                    assetType == "FoliageTypeAsset" || assetType == "SoundAsset" || assetType == "StaticMeshAsset" ||
-                   assetType == "MaterialAsset" || assetType == "WaterWavesAsset" ||
+                   assetType == "MaterialAsset" || assetType == "WaterWavesAsset" || assetType == "WaterLiquidAsset" ||
                    assetType == "IesProfileAsset" || assetType == "SparseVolumeAsset";
         }
 

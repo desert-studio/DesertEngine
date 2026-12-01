@@ -1,0 +1,17 @@
+{
+    "Header": {
+        "Kind": "WaterLiquid",
+        "Guid": "d7fd66634cae4d88a1528bcf9d9b4d67",
+        "Versions": {
+            "LIQD": 1
+        },
+        "Dependencies": []
+    },
+    "Liquid": {
+        "DensityKgM3": 900.0,
+        "ViscosityMPaS": 80.0,
+        "DragPerSecond": 1.5,
+        "FreezeCelsius": -20.0,
+        "IceDensityKgM3": 960.0
+    }
+}
