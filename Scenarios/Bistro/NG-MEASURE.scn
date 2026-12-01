@@ -39,6 +39,7 @@
 Когда frames 30
 Тогда-вид fly_3 облёт, 3.75 с
 Когда frames 30
+Когда profile-dump
 Тогда-вид fly_4 конец облёта (5 с) - тот же кадр в обоих прогонах
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position -370,300,-861
@@ -50,5 +51,5 @@
 Тогда-вид cut_8 восьмой кадр после склейки - тот же в обоих прогонах
 Порог still_1 hdr-flicker:still_0 <= 0.1
 Порог still_1 hdr-flicker:still_0#0.011,0.152,0.129,0.913 <= 0.1
-Порог cut_8 profile:gpu-system:Shadows > 0
+Порог fly_4 profile:gpu-system:Shadows > 0
 Порог cut_8 profile:gpu-system:GlobalIllumination > 0
