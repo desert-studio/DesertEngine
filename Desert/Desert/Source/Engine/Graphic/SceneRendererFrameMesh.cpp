@@ -6,6 +6,7 @@
 #include <Engine/Graphic/ViewTargetFormats.hpp>
 #include <Engine/Core/ShaderCompiler/ShadingModels/ShadingModelManifest.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/VirtualGeometry/VirtualGeometryClusterView.hpp>
 #include <Engine/Graphic/VirtualGeometry/VirtualMeshTable.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
@@ -128,6 +129,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameShadowDepths( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         // The sun's cascades (MeshRenderer::ShadowCascadePasses): the static layers that went stale, each clearing
         // its cache (to 1: standard Z); each rebuilt map copied from its cache; the movable casters LOADING the
         // map over the copy. A cascade with none of the three keeps last frame's map.
@@ -151,6 +153,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameSunCascades( RDG::Builder& graph, FrameTextures& textures,
                                                  System::MeshRenderer& mesh )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         {
             // The cascade array ImportSceneViewTextures acquired (layer c = cascade c).
             const RDG::TextureRef                          maps     = textures.Transients.ShadowCascades;
@@ -258,6 +261,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameBasePass( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // The scene target's opaque raster, one clearing sequence: on the forward path the sky first (it CLEARS
         // colour; the depth is its depth prepass's, LOADED), then the meshes, then the terrain, both LOADING and
         // sharing the depth (CloserOrEqual against the prepass, no write). On the deferred path the first node
@@ -277,6 +281,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameSkyBehindScene( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Atmosphere );
         // THE DEFERRED SKY (UE: the sky after the base pass, where the depth is the far plane): over the scene
         // target LOADED - its depth is the G-buffer's (AddFrameDepthResolve: every opaque draw, the forward
         // meshes' depth/normal prepass included) - at CloserOrEqual against depth 0, writing none. The composite
@@ -288,6 +293,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameSilhouette( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // The outlined meshes' mask, cleared every frame so the Jump Flood outline has a fresh input.
         if ( auto* mesh = m_Systems.Mesh.get() )
         {
@@ -299,6 +305,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameTranslucency( RDG::Builder& graph, FrameTextures& textures,
                                                   const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         // The translucency of the frame, in draw order - the order of these calls IS the order, there is no
         // numeric placement. The height fog's apply is NOT here: it fogs the OPAQUE scene and ran before the scene
         // copy and the first translucent draw; what is drawn here fogs itself at its own depth.
@@ -340,6 +347,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameRainStreaks( RDG::Builder& graph, FrameTextures& textures,
                                                  const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         auto* rain = m_Systems.RainStreaks.get();
         if ( rain == nullptr || !rain->IsReady() || m_DebugView.HidesAtmosphere() )
             return;
@@ -546,6 +554,7 @@ namespace Desert::Graphic
 
     RDG::TextureRef SceneRendererImpl::AddFrameForwardDepthPrepass( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // THE FORWARD PATH'S DEPTH PREPASS (UE: the forward renderer's full DepthPass; FDepthPassMeshProcessor):
         // into the scene target's depth ALONE - no colour attachment, no shading. The meshes' node CLEARS it and
         // draws every opaque mesh the base pass shades (static, instanced, skinned, the opaque generics through
@@ -583,6 +592,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameDecals( RDG::Builder& graph, FrameTextures& textures,
                                             const RDG::TextureRef sceneDepth )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // No decal in this view: no node and no DBuffer - the view inputs bind System.Black (transmittance 1),
         // and every G-buffer writer keeps its exact bits (Common/DBuffer.glslh DesertApplyDBuffer).
         if ( !m_Decals.HasDraws() )
@@ -627,6 +637,7 @@ namespace Desert::Graphic
                                              System::MeshRenderer*                         meshRenderer,
                                              const VirtualGeometry::VisibilityBufferFrame& grassVisibility )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         const auto targets = TargetsOf( textures, m_GBuffer, "GBuffer", "Deferred: GBuffer" );
         if ( !targets || meshRenderer == nullptr )
             return false;
@@ -727,6 +738,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameGBufferPostOcclusion( RDG::Builder& graph, FrameTextures& textures,
                                                           System::MeshRenderer* meshRenderer )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // LOAD: "Deferred: GBuffer" and "TerrainGBuffer" wrote it; only the main view's phase-2 bins are drawn.
         const auto targets = TargetsOf( textures, m_GBuffer, "GBuffer", "Deferred: GBuffer Post-Occlusion" );
         if ( !targets || meshRenderer == nullptr )
@@ -760,6 +772,7 @@ namespace Desert::Graphic
                                                      const VirtualGeometry::VisibilityBufferFrame& visibility,
                                                      const bool                                    postOcclusion )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
         // THE GRASS VISIBILITY BUFFER (GRASS-VIS; UE 5 Nanite: the raster into VisBuffer64, then the material
         // pass). The raster LOADs the G-buffer's depth (the early-Z's - the ground, the large occluders, the
         // masked meshes; every opaque mesh in a view with decals - before "Deferred: Decals" and the base pass
@@ -888,6 +901,7 @@ namespace Desert::Graphic
                                                        System::MeshRenderer*                         meshRenderer,
                                                        const VirtualGeometry::VisibilityBufferFrame& visibility )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
         // Two triangles per screen tile per blade section over the camera's list, the tiles that hold none of the
         // section's rows collapsed in its vertex stage (FPS-GRASS-RESOLVE; UE 5 Nanite material tile culling):
         // "Grass: Visibility Classify" reads every word once after phase 2's raster and writes the tiles' records
@@ -987,6 +1001,7 @@ namespace Desert::Graphic
                                                         System::MeshRenderer* meshRenderer, const ViewFrame& frame,
                                                         const VirtualGeometry::VisibilityBufferFrame& visibility )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
         // GRASS-VIS phase 2 (UE two-phase occlusion): the grass last frame's HZB held back from the camera, tested
         // against this frame's furthest HZB of the phase-1 depth (built by AddFrameDrawBinsPostOcclusion), then
         // drawn into the same G-buffer: the visibility buffer's sections by a second raster and resolve, the rest
@@ -1037,6 +1052,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameTerrainGBuffer( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Landscape );
         // Its own row, so the ground's G-buffer cost reads as a pass line (the forward path's is the
         // graph's "TerrainPass"). LOAD: the meshes' G-buffer node cleared it; the graph merges the two into
         // one render pass.
@@ -1061,6 +1077,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameForwardDepthNormal( RDG::Builder& graph, FrameTextures& textures,
                                                         System::MeshRenderer* meshRenderer )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // The generic queue's opaque draws are shaded forward over the composite, but the screen passes that run
         // before it (the ray-traced sun trace above all, which reads G-buffer depth + normal) must see them: their
         // depth and normal go into the G-buffer here, UE's depth prepass for what the base pass does not draw.
@@ -1087,6 +1104,7 @@ namespace Desert::Graphic
                                              const RDG::TextureRef sunShadowMask,
                                              const RDG::TextureRef localShadowMasks )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         const auto targets = TargetsOf( textures, m_TargetFramebuffer, "SceneColor", "Deferred: Generic" );
         if ( !targets || meshRenderer == nullptr )
             return;
@@ -1144,6 +1162,7 @@ namespace Desert::Graphic
                                                                     const RDG::TextureRef               sceneCopy,
                                                                     const ViewFrame&                    frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         using namespace Common::Scalability;
         // The front layer and the TLAS were asked for by the same predicate (TranslucentFrontLayerRequired,
         // ViewRayTracingSceneRequired); a device without a ray tracing pipeline never resolves HardwareTraced.
@@ -1209,7 +1228,7 @@ namespace Desert::Graphic
              .MaxRoughness              = System::kRayTracedTranslucencyMaxRoughness,
              .MaxInterfaces             = static_cast<uint32_t>(
                   QualityState::Resolved().As<int>( Parameter::TranslucencyRefractionMaxInterfaces ) ),
-             .FrameIndex = static_cast<uint32_t>( frame.FrameIndex ),
+             .FrameIndex = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ),
              .Composite  = static_cast<uint32_t>(
                   QualityState::Resolved().As<int>( Parameter::TranslucencyRefractionComposite ) ) };
         auto traced = m_RayTracedTranslucency.AddPass( graph, inputs, push );
@@ -1222,6 +1241,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameGlass( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef sceneCopy,
                                            System::MeshRenderer* meshRenderer, const FrameFrontLayer& frontLayer )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         if ( !sceneCopy.IsValid() || meshRenderer == nullptr )
             return;
         const auto targets = TargetsOf( textures, m_TargetFramebuffer, "SceneColor", "Deferred: Glass" );
@@ -1250,6 +1270,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameWater( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef sceneCopy,
                                            const FrameFrontLayer& frontLayer )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Water );
         auto* water = m_Systems.Water.get();
         if ( water == nullptr || ( !water->HasDraws() && !water->HasUnderwater() ) || !sceneCopy.IsValid() )
             return;
