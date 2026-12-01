@@ -12,7 +12,9 @@
 // update programs declare WaterIceRows themselves). The field is read through WATER_INTERACTION_FETCH( ivec2 texel )
 // (its .rg is R height, G rate), as the foam through WATER_FOAM_FETCH: with the bindings it is the texture here; an
 // update program defines it over its own input first, or leaves it out and has the ice alone (WaterIceRowOf,
-// WaterIceSample), never a second copy of the rule.
+// WaterIceSample), never a second copy of the rule. An includer that binds no ice rows (the foam's step) defines
+// WATER_INTERACTION_FIELD_NO_ICE first: the ice is absent there, WaterIceRowOf and WaterIceSample are not compiled,
+// and the contract's declarations of them stay uncalled.
 #include <Water/WaterInteractionContract.glslh>
 
 #if !defined( WATER_FOAM_ORIGIN ) || !defined( WATER_FOAM_SIDE )
@@ -36,10 +38,12 @@ layout( set = 1, binding = WATER_ICE_ROWS_BINDING, std430 ) readonly buffer Wate
 // The rate (cm/s) a ring reads as full energy: the crown's threshold (WaterInteractionUB.Wave.y).
 const float kWaterInteractionFullRateCmS = 150.0;
 
+#ifndef WATER_INTERACTION_FIELD_NO_ICE
 WaterIceRow WaterIceRowOf( int body )
 {
     return WaterIceRows[body];
 }
+#endif
 
 #ifdef WATER_INTERACTION_FETCH
 // One grid texel of a window (R height, G rate); texels off the window are its edge's.
@@ -93,32 +97,40 @@ float WaterInteractionWindowShare( int level, vec2 worldXZ )
     return left * WaterFoamWindowWeight( level, worldXZ );
 }
 
-// The field at a point of the still plane. The windows hold one band-limited field (the finest stamp is two fine
-// texels wide in every window), so the sample's footprint @p footprintCm chooses nothing: a window chosen by the
-// footprint gave the vertex (its quad) and the pixel (its derivatives) two windows and two rings.
-WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
+// The field at a point of the still plane, through the one choice of window: x height (cm), y its rate (cm/s), and
+// the height's slope (@p slope, cm per cm). The windows hold one band-limited field (the finest stamp is two fine
+// texels wide in every window), so no footprint chooses a window: a window chosen by the footprint gave the vertex
+// (its quad) and the pixel (its derivatives) two windows and two rings.
+vec2 WaterInteractionAt( vec2 worldXZ, out vec2 slope )
 {
-    WaterInteraction stir = WaterInteraction( vec2( 0.0 ), 0.0, 0.0 );
-    float            rate = 0.0;
+    vec2 field = vec2( 0.0 );
+    slope      = vec2( 0.0 );
     for ( int level = 0; level < 3; ++level )
     {
         const float share = WaterInteractionWindowShare( level, worldXZ );
         if ( share <= 0.0 )
             continue;
-        vec2       slope;
-        const vec2 c = WaterInteractionLevel( level, worldXZ, slope );
-        stir.HeightCm += share * c.r;
-        stir.Slope += share * slope;
-        rate += share * c.g;
+        vec2       levelSlope;
+        const vec2 c = WaterInteractionLevel( level, worldXZ, levelSlope );
+        field += share * c;
+        slope += share * levelSlope;
     }
-    stir.Energy = clamp( abs( rate ) / kWaterInteractionFullRateCmS, 0.0, 1.0 );
-    return stir;
+    return field;
+}
+
+// The contract's sample: WaterInteractionAt, its rate read as energy. @p footprintCm chooses nothing (above).
+WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
+{
+    vec2       slope;
+    const vec2 field = WaterInteractionAt( worldXZ, slope );
+    return WaterInteraction( slope, field.x, clamp( abs( field.y ) / kWaterInteractionFullRateCmS, 0.0, 1.0 ) );
 }
 #endif // WATER_INTERACTION_FETCH
 
 // The matte roughness of the ice's frozen top: the single layer's reflection lobe and the front layer's GBuffer.
 const float kWaterIceRoughness = 0.35;
 
+#ifndef WATER_INTERACTION_FIELD_NO_ICE
 // The body's ice at a world point (Water::WaterIceAt, the same lines in the same order).
 WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
 {
@@ -173,5 +185,6 @@ WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
     ice.ThicknessCm = thickness * ice.Mask;
     return ice;
 }
+#endif // WATER_INTERACTION_FIELD_NO_ICE
 
 #endif
