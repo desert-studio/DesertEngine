@@ -1,0 +1,87 @@
+# WATER-SUPREME: one frame per water element, steps 1-9 of the design's «## Приёмка» (package D owns this file).
+# Clocks stopped on every frame: Simulate + advance, or «Realtime: Off» + frames 64. Frames 1-6 play the scenes that
+# existed before the feature; 7-9 play the package's scenes Water_Supreme_{Floes,Rapids,Pool}.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_River_Buoyancy.desce --gpu-profile
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 300,600,-1200
+Дано --subject viewport set Camera.Direction 0,-0.4,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+Когда profile-dump
+Тогда-вид 2_river река обтекает бочку: подпор перед ней, V-след и пена за ней, струи огибают препятствие
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Buoyancy.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,300,-900
+Дано --subject viewport set Camera.Direction 0,-0.3,1
+Когда run Action "Simulate"
+Когда advance 0.7
+Когда advance 0.3
+Тогда-вид 4_entry корона входа над каждым ящиком
+Когда advance 1.7
+Тогда-вид 5_rings кольца от каждого входа, ящики по плотности: дерево и лёд плавают, камень утонул
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Density.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,250,-1800
+Дано --subject viewport set Camera.Direction 0,-0.1,1
+Когда run Action "Simulate"
+Когда advance 2
+Когда advance 2
+Тогда-вид 6_liquids три жидкости: вода, масло, мёд различимы цветом и осадкой ящика
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Falls.desce"
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано --subject viewport set Camera.Position 1400,250,-700
+Дано --subject viewport set Camera.Direction -0.75,-0.1,0.65
+Когда frames 64
+Тогда-вид 3_falls полотно водопада, кипение и пена у подножия
+Когда run Scene "Open Scene Water_Ocean.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда frames 64
+Когда profile-dump
+Тогда-вид 1_ocean берег океана: накат, пена-кружево, дно сквозь ближнюю воду
+Когда run Scene "Open Scene Water_Supreme_Floes.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,1600,-1800
+Дано --subject viewport set Camera.Direction 0,-0.7,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+Тогда-вид 7_floes_drift_t0 льдины-тела на реке, первый кадр пары
+Когда advance 2.0
+Когда advance 2.0
+Тогда-вид 7_floes_drift льдины плывут по реке: через 4 с каждая сместилась по течению и повернулась
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Supreme_Rapids.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,500,-1300
+Дано --subject viewport set Camera.Direction 0,-0.35,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+Тогда-вид 8_rapids порог: белая вода за камнями, гладкий «язык» между ними
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Supreme_Pool.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,500,-1300
+Дано --subject viewport set Camera.Direction 0,-0.4,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+# The source stops: the river's inflow speed is written to 0 on the Pool's river (entity 4300000000000000400).
+Когда set 4300000000000000400 WaterBody.RiverFlowSpeed 0
+Когда advance 2.0
+Когда advance 2.0
+Когда advance 2.0
+Когда advance 2.0
+Когда advance 2.0
+Тогда-вид 9_pool через 10 с после остановки истока в ложбине русла стоит лужа
+Когда run Action "Stop"
+Порог 2_river ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-104015 >= 1.9
+Порог 2_river profile:gpu-frame-ms <= 8.828
+Порог 7_floes_drift flicker:7_floes_drift_t0 >= 2.0
