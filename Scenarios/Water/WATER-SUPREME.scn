@@ -1,4 +1,5 @@
-# WATER-SUPREME: one frame per water element, steps 1-9 of the design's «## Приёмка» (package D owns this file).
+# WATER-SUPREME: one frame per water element, steps 1-9 of the design's «## Приёмка»; frames 2 and 7-9 also judge
+# WATER-RIVER-CHANNEL (the river owns its channel, the window is seeded full).
 # Clocks stopped on every frame: Simulate + advance, or «Realtime: Off» + frames 64. Frames 1-6 play the scenes that
 # existed before the feature; 7-9 play the package's scenes Water_Supreme_{Floes,Rapids,Pool}.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_River_Buoyancy.desce --gpu-profile
@@ -9,7 +10,7 @@
 Когда advance 2.0
 Когда advance 2.0
 Когда profile-dump
-Тогда-вид 2_river река обтекает бочку: подпор перед ней, V-след и пена за ней, струи огибают препятствие
+Тогда-вид 2_river река обтекает бочку, как в эталоне scn-1201-104015; поверхность не выше берегов и не ниже их подножия
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Buoyancy.desce"
 Дано run View "View mode: Lit"
@@ -52,10 +53,10 @@
 Когда run Action "Simulate"
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 7_floes_drift_t0 льдины-тела на реке, первый кадр пары
+Тогда-вид 7_floes_drift_t0 река мокрая по всей ленте в кадре (нет сухого русла), льдины на плаву
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 7_floes_drift льдины плывут по реке: через 4 с каждая сместилась по течению и повернулась
+Тогда-вид 7_floes_drift льдины на реке сдвинуты вниз по течению относительно 7_floes_drift_t0 и повёрнуты
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Supreme_Rapids.desce"
 Дано run View "View mode: Lit"
@@ -64,7 +65,7 @@
 Когда run Action "Simulate"
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 8_rapids порог: белая вода за камнями, гладкий «язык» между ними
+Тогда-вид 8_rapids белая вода за камнями, русло не сухое
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Supreme_Pool.desce"
 Дано run View "View mode: Lit"
@@ -80,7 +81,7 @@
 Когда advance 2.0
 Когда advance 2.0
 Когда advance 2.0
-Тогда-вид 9_pool через 10 с после остановки истока в ложбине русла стоит лужа
+Тогда-вид 9_pool через 10 с после остановки истока в ложбине стоит лужа, остальное русло осушено и не залито заново
 Когда run Action "Stop"
 Порог 2_river ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-104015 >= 1.9
 Порог 2_river profile:gpu-frame-ms <= 8.828

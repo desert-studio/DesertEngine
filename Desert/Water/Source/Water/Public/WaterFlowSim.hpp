@@ -95,7 +95,10 @@ namespace Desert::Water
      * entity. Inflows: each baked river where its spline enters the outer window (kind 0); each ocean's shore
      * inside the outer window (kind 1): one row per coarse cell on the water side of its waterline, the still
      * level's column over the shore field's ground driven up the beach at the shallow-water celerity. The sea
-     * edge is rebuilt only when the shore field, the outer window or an ocean changes.
+     * edge is rebuilt only when the shore field, the outer window or an ocean changes. River seed (kind 2): every
+     * flowing river's channel inside the window, filled once - all of it for a new shore field or after a reset,
+     * only the blocks new to the window when the outer window moves (a drained channel is never flooded again).
+     * A seed wider than the particle budget is refused once a world by LOG_ERROR with both numbers.
      */
     class WaterFlowSim final : public Core::ISceneModuleState
     {
@@ -147,5 +150,39 @@ namespace Desert::Water
         glm::vec4                              m_SeaWindow{ 0.0f };
         std::vector<StillWater>                m_SeaOceans;
         std::vector<StillWater>                m_SeaOceansNext; // swapped in when the key changes
+
+        // WATER-RIVER-CHANNEL: the river seed - the window's channel filled as an initial condition (kind
+        // kFlowSourceRiverSeed rows). A row is published every frame until a readback solved at a later flow time
+        // than its first publication lands (the step that carried it is solved), then dropped for good.
+        struct SeedRow
+        {
+            WaterFlowSource      Row;
+            std::optional<float> FirstPublished; // the flow time of the first frame that carried it
+        };
+        // A seed block's nearest point of a river's ribbon: its spline point and the flow's direction there.
+        struct SeedNearest
+        {
+            float     DistanceCm = 0.0f;
+            glm::vec3 Point{ 0.0f };
+            glm::vec2 Along{ 0.0f };
+        };
+        /// Queues the blocks of the river in m_SplineScratch that lie in the frame's outer window (and, given
+        /// @p previous, outside that window): kFlowSeedBlockTexels-texel blocks of the outer level, the ones that
+        /// touch the inner window split into blocks of the inner level.
+        void AppendRiverSeed( const WaterFlowFrame& frame, const WaterShoreField& shore, float halfWidth,
+                              float flowSpeed, const std::optional<glm::vec4>& previous );
+        /// Fills m_SeedBlocks with the blocks of side @p blockCm (world grid) inside [@p lo, @p hi) whose centre
+        /// lies within half the width plus half the block's diagonal of the ribbon in m_SeedSamples.
+        void FindSeedBlocks( float blockCm, glm::vec2 lo, glm::vec2 hi, float halfWidth );
+        /// Publishes the seed rows the source cap leaves beside the inflows and the sea edge.
+        void PublishSeed( WaterFlowFrame& frame );
+
+        std::vector<SeedRow>                   m_Seed;
+        std::shared_ptr<const WaterShoreField> m_SeedShore;                 // the field the queue was built for
+        glm::vec4                              m_SeedWindow{ 0.0f };        // and the outer window's row
+        bool                                   m_SeedRefusalLogged = false; // the budget refusal, once a world
+        std::vector<glm::vec3>                 m_SeedSamples;        // the ribbon's centre line, densely sampled
+        std::vector<glm::vec2>                 m_SeedAlong;          // its unit direction per sample
+        std::unordered_map<std::uint64_t, SeedNearest> m_SeedBlocks; // scratch: block key -> nearest point
     };
 } // namespace Desert::Water
