@@ -13,6 +13,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -195,10 +196,17 @@ namespace Desert::Water
     /// WaterOutsideBank, `WATER_RIVER_BANK_CLIP`) and for every CPU query (WaterBodyCovers) alike.
     inline constexpr float kRiverBankClip = 0.5f;
 
-    /// THE WET DEPTH: a flow-solve column (WaterFlowField) at least this deep is fully wet; its wet share is
-    /// clamp(Depth / kFlowWetCm, 0, 1), and a column is water where that share is >= kRiverBankClip - for the drawn
-    /// surface (WaterRiver.glslh WaterFlowWet, `WATER_FLOW_WET_CM`) and for every CPU query inside a flow window, cm.
+    /// THE WET DEPTH: a flow-solve column (WaterFlowField) at least this deep is fully wet, cm.
     inline constexpr float kFlowWetCm = 2.0f;
+
+    /// Whether a flow-solve column of @p depthCm is water: its wet share clamp(depth / kFlowWetCm, 0, 1) reaches
+    /// kRiverBankClip. The one line for the drawn surface (WaterRiver.glslh WaterFlowWet against
+    /// WATER_RIVER_BANK_CLIP) and every CPU query inside a flow window (WaterBodyQuery): a body never floats in a
+    /// film the surface does not draw.
+    inline bool FlowColumnIsWater( float depthCm )
+    {
+        return std::clamp( depthCm / kFlowWetCm, 0.0f, 1.0f ) >= kRiverBankClip;
+    }
 
     /// The baked flow at @p xz (world XZ, cm) exactly as the water surface reads it outside every flow window
     /// (WaterRiver.glslh WaterRiverBakedFlow; inside a window the flow's WaterFlowSample answers):
