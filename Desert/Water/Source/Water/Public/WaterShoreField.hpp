@@ -78,10 +78,33 @@ namespace Desert::Water
     {
         glm::vec4 FootprintMinMax{ 0.0f }; // min X, min Z, max X, max Z, cm
         float     StillLevelCm = 0.0f;
-        bool      HasShore     = true; // false: a river - a floor under its ribbon, but no still shore
+        bool      HasShore     = true; // false: a river - its shore is its channel's banks, it has no still level
+        /// A river's channel, world cm (empty: an ocean). The bake samples the spline with Water::RiverSplinePoint.
+        /// Under the ribbon (within RiverWidth / 2 of the spline) the ground is
+        /// min( landscape, surface - RiverDepth * RiverChannelProfile( across ) ), the surface being the nearest
+        /// spline sample's Y, and the texel is water of that surface; beside the ribbon, where no landscape tile
+        /// covers the texel, the ground is the bank: surface + min( (distance - RiverWidth / 2) * kRiverBankSlope,
+        /// kRiverBankRiseCm ). A landscape texel beside the ribbon is never changed.
+        std::vector<glm::vec3> RiverPoints;
+        float                  RiverWidth = 0.0f;
+        float                  RiverDepth = 0.0f;
     };
 
-    /// A world with no landscape bakes a 1 x 1 field of the open sea. @p ground: every tile's frame
+    /// The channel depth a river is authored with until its RiverDepth is edited, cm.
+    inline constexpr float kRiverDefaultDepthCm = 150.0f;
+    /// The bank a river raises beside its ribbon where no landscape stands: rise over run, and its height, cm.
+    inline constexpr float kRiverBankSlope  = 0.5f;
+    inline constexpr float kRiverBankRiseCm = 200.0f;
+    /// The channel's cross-section: 1 on the centre line, 0 at the bank. @p across: |offset| / (RiverWidth / 2).
+    [[nodiscard]] constexpr float RiverChannelProfile( const float across ) noexcept
+    {
+        const float a = across < 0.0f ? 0.0f : ( across > 1.0f ? 1.0f : across );
+        return 1.0f - a * a;
+    }
+
+    /// The field's grid covers the landscape under the bodies AND every river's ribbon box (FootprintMinMax of a
+    /// body with RiverPoints), at max( landscape spacing or, with no landscape, 50 cm (Water::kRiverFlowCmPerTexel),
+    /// extent / kShoreFieldMaxTexels ). A world with no landscape and no river bakes a 1 x 1 field of the open sea. @p ground: every tile's frame
     /// already raised by its root material's mean displacement (ECS::WaterShoreFieldSource), so the drawn sand and
     /// the water's floor are one height.
     /// @p base: the field this one replaces (null: none), what Changed is stated against.
