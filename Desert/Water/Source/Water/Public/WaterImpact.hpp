@@ -1,7 +1,12 @@
 #pragma once
-// CONTRACT (WATER-NEXTGEN): one disturbance of a water surface by a body, and the per-world queue that carries it
-// from the physics step (package A writes) to the frame packet (package B reads). A value queue, no callbacks.
-// FLUID-NEXTGEN pushes its own impacts (a poured stream landing) through the same queue.
+// CONTRACT (WATER-SPLASH-RETHINK): one disturbance of a water surface by a body, and the per-world queue that
+// carries it from the physics step (package A writes) to the interaction field (package B reads the GPU row).
+// A value queue, no callbacks. FLUID-NEXTGEN pushes its own impacts through the same queue.
+//
+// THE GPU ROW (Water/Public/WaterLayout.hpp WaterFoamImpact, std430; package A writes it, package B reads it):
+//   vec4 PositionRadius : xy = PositionXZ (world cm), z = RadiusCm, w = frame body index
+//   vec4 SpeedSlide     : x = SpeedCmS, y = SubmergedNow - SubmergedWas, zw = SlideXZ (cm/s, world X and Z)
+//   vec4 FlowPad        : xy = FlowXZ (cm/s, the liquid's own velocity at the body), zw = 0
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -13,23 +18,24 @@ namespace Desert::Water
 {
     struct WaterImpact
     {
-        glm::vec2     PositionXZ{ 0.0f }; // world, cm
+        glm::vec2     PositionXZ{ 0.0f };  // world, cm
         float         RadiusCm     = 0.0f; // of the body's waterline section
         float         SpeedCmS     = 0.0f; // vertical speed of the body relative to the surface, + = going in
-        float         SlideCmS     = 0.0f; // horizontal speed relative to the liquid (a wake, not a splash)
+        glm::vec2     SlideXZ{ 0.0f };     // the body's horizontal velocity relative to the liquid, cm/s (a wake)
+        glm::vec2     FlowXZ{ 0.0f };      // the liquid's horizontal velocity at the body, cm/s (carries the field)
         std::uint32_t Body         = 0;    // WaterBodyState::Id of the water hit
         float         SubmergedNow = 0.0f; // 0..1 share of the body under water this step
         float         SubmergedWas = 0.0f; // the same one step earlier: Now - Was > 0 is an entry
     };
 
     // Lives in the world's registry context (one per world; a PIE server and client never share it).
-    // Written on the physics pre-step, drained once per rendered frame by the zone system.
+    // Written after a frame's physics steps, drained once per rendered frame by the zone system.
     class WaterImpactQueue final
     {
     public:
         static constexpr std::size_t kMaxPerFrame = 64; // the GPU row buffer's length
 
-        void Push( const WaterImpact& impact ); // keeps the kMaxPerFrame strongest by |SpeedCmS| + SlideCmS
+        void Push( const WaterImpact& impact ); // keeps the kMaxPerFrame strongest by |SpeedCmS| + |SlideXZ|
         [[nodiscard]] std::span<const WaterImpact> Pending() const noexcept { return m_Pending; }
         void Clear() noexcept { m_Pending.clear(); } // the drain's last call; storage is kept
 

@@ -699,8 +699,9 @@ namespace Desert::Graphic::System
                 m_FrameImpacts.push_back( WaterFoamImpact{
                      .PositionRadius = glm::vec4( impact.PositionXZ, impact.RadiusCm,
                                                   static_cast<float>( id - m_FrameBodyIds.begin() ) ),
-                     .SpeedSlide     = glm::vec4( impact.SpeedCmS, impact.SlideCmS,
-                                                  impact.SubmergedNow - impact.SubmergedWas, 0.0f ) } );
+                     .SpeedSlide     = glm::vec4( impact.SpeedCmS, impact.SubmergedNow - impact.SubmergedWas,
+                                                  impact.SlideXZ ),
+                     .FlowPad        = glm::vec4( impact.FlowXZ, 0.0f, 0.0f ) } );
             }
         if ( programs.empty() )
             return; // no body's template builds: no water (each refusal said once)
