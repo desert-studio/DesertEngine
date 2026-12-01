@@ -47,3 +47,5 @@
 Когда add-component 7302958142618440311 "Water Zone"
 Когда frames 64
 Тогда-вид 4_two_zones разность с 4_one_zone не больше 2.0.
+Порог 3_wake ref:S:/DesertEngine-scratch/WATER-SPLASH/frames/scn-1201-090752 >= 1.9
+Порог 4_two_zones flicker:4_one_zone <= 2.0
