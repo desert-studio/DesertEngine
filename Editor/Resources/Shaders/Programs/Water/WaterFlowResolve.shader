@@ -8,8 +8,9 @@ Shader "WaterFlowResolve"
         // reads - a 3x3 tent of the sums (the particle noise), depth, velocity = momentum / depth, the carried
         // turbulence - and adds the whitewater of a hydraulic jump: where the flow upstream shoots (Froude > 1) and here
         // it no longer does, the water breaks (rapids, the foot of a fall, the wake behind a stone). A dry texel under an
-        // obstacle's footprint holds a ghost column - the mean of its wet neighbours, moving with the obstacle - so the
-        // water around a hull or a floe stays one surface instead of a hole.
+        // obstacle's footprint holds a ghost column - its wet neighbours' depth and current - so the water around a hull
+        // or a floe stays one surface instead of a hole, and what floats there feels the river's current, never its own
+        // velocity echoed back (the buoyancy's drag pulls a body to the flow under it: an echo would hold it still).
         LocalSize(8, 8, 1);
 
         #define WATER_FLOW_FIELD_NO_BINDINGS
@@ -41,23 +42,14 @@ Shader "WaterFlowResolve"
                          FlowUnfixed( FlowGrid[FlowGridIndex( level, ij, 3 )] ) );
         }
 
-        float GridDepth( int level, ivec2 ij )
-        {
-            const int n = FlowSize();
-            if ( any( lessThan( ij, ivec2( 0 ) ) ) || any( greaterThanEqual( ij, ivec2( n ) ) ) )
-                return 0.0;
-            return FlowUnfixed( FlowGrid[FlowGridIndex( level, ij, 0 )] );
-        }
-
         float Froude( vec2 velocity, float depth, float gravity )
         {
             return length( velocity ) / sqrt( gravity * max( depth, 1.0e-3 ) );
         }
 
-        // The velocity of the first obstacle whose footprint (its local X/Z at its own centre height) covers worldXZ.
-        bool ObstacleUnder( vec2 worldXZ, out vec2 velocity )
+        // Whether an obstacle's footprint (its local X/Z at its own centre height) covers worldXZ.
+        bool ObstacleUnder( vec2 worldXZ )
         {
-            velocity = vec2( 0.0 );
             for ( uint o = 0u; o < FlowCounts.z; ++o )
             {
                 const WaterFlowObstacleRow row = FlowObstacles[o];
@@ -66,7 +58,6 @@ Shader "WaterFlowResolve"
                 if ( FlowObstacleHit( row.Centre.xyz, row.HalfExtent.xyz, row.Rotation,
                                       vec3( worldXZ.x, row.Centre.y, worldXZ.y ), normalXZ, depthCm ) )
                 {
-                    velocity = row.Velocity.xz;
                     return true;
                 }
             }
@@ -106,25 +97,25 @@ Shader "WaterFlowResolve"
 
             const vec4 window  = FlowLevel( level );
             const vec2 worldXZ = window.xy + ( vec2( ij ) + 0.5 ) * window.w;
-            vec2       obstacleVelocity;
-            if ( FlowCounts.z > 0u && ObstacleUnder( worldXZ, obstacleVelocity ) )
+            if ( FlowCounts.z > 0u && ObstacleUnder( worldXZ ) )
             {
-                float wetSum   = 0.0;
+                // The wet neighbours' sums: depth averaged, velocity = their momentum over their depth.
+                vec3  wetSums  = vec3( 0.0 );
                 float wetCount = 0.0;
                 for ( int dy = -1; dy <= 1; ++dy )
                     for ( int dx = -1; dx <= 1; ++dx )
                     {
-                        const float d = GridDepth( level, ij + ivec2( dx, dy ) );
-                        if ( ( dx != 0 || dy != 0 ) && d >= kFlowDryCm )
+                        const vec4 s = GridSums( level, ij + ivec2( dx, dy ) );
+                        if ( ( dx != 0 || dy != 0 ) && s.x >= kFlowDryCm )
                         {
-                            wetSum += d;
+                            wetSums += s.xyz;
                             wetCount += 1.0;
                         }
                     }
                 if ( wetCount > 0.0 )
                 {
                     imageStore( WaterFlowAtlasTarget, ivec3( ij, level ),
-                                vec4( wetSum / wetCount, obstacleVelocity, 0.0 ) );
+                                vec4( wetSums.x / wetCount, wetSums.yz / wetSums.x, 0.0 ) );
                     return;
                 }
             }

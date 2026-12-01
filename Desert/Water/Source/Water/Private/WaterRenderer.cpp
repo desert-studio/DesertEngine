@@ -78,7 +78,7 @@ namespace
         // Water/WaterFlowField.glslh through Mesh/Surface/WaterRiver.glslh (both cells): the flow solve's atlas
         // (WATER_FLOW_TEXTURE_BINDING, fetched by texel) and its window (WATER_FLOW_WINDOW_BINDING).
         DESERT_SHADER_PARAMETER( Texture, WaterFlowTexture );
-        DESERT_SHADER_PARAMETER( UniformBuffer, WaterFlowWindowUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterFlowWindowBuffer );
     };
     static_assert( WaterShaderParameters::FrontLayerReflectionTexture.Name ==
                    ::Desert::Graphic::kPassFrontLayerReflectionTextureName );
@@ -1351,7 +1351,7 @@ namespace Desert::Graphic::System
              .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead )
              .Texture( WaterShaderParameters::WaterFlowTexture, m_FrameFlowAtlas, RDG::Access::SampledGraphics,
                        RDG::SubresourceRange::All() )
-             .Uniform( WaterShaderParameters::WaterFlowWindowUB, m_FrameFlowWindow );
+             .Storage( WaterShaderParameters::WaterFlowWindowBuffer, m_FrameFlowWindow, RDG::Access::StorageRead );
     }
 
     Common::BoolResultStr WaterRenderer::RenderManual( const RDG::PassContext& context )

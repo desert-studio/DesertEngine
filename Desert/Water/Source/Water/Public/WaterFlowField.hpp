@@ -75,8 +75,9 @@ namespace Desert::Water
     X( glm::vec4, Step, "FlowStep", glm::vec4( 0.0f ) )                                                           \
     /* x = alive particles (HUD only), y = MaxParticles, z = obstacle rows, w = source rows */                    \
     X( glm::uvec4, Counts, "FlowCounts", glm::uvec4( 0u ) )
-    /// Std140: set 1 WATER_FLOW_WINDOW_BINDING of every water surface draw, and binding 0 of every solver pass.
-    /// The GLSL block (and the name the RDG binds by) is WaterFlowWindowUB: WaterFlowWindow is the generated struct.
+    /// Std140 (all 16-byte rows, so std430 alike): set 1 WATER_FLOW_WINDOW_BINDING of every water surface draw and
+    /// the foam, the read-only storage block WaterFlowWindowBuffer the pass alone binds; binding 0 of every solver
+    /// pass, the uniform block WaterFlowWindowUB. WaterFlowWindow is the generated struct's name.
     DESERT_SHADER_STRUCT( WaterFlowWindowData, "WaterFlowWindow", Std140, DESERT_WATER_FLOW_WINDOW_FIELDS );
 #undef DESERT_WATER_FLOW_WINDOW_FIELDS
     static_assert( kFlowLevels == 2, "WaterFlowWindowData carries one Level row per level" );

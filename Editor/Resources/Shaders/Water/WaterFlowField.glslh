@@ -4,8 +4,8 @@
 // windows around the view. This header reads it: WaterFlowSample (surface, floes, the solver's own advection).
 //
 // Bindings: by default set 1 WATER_FLOW_TEXTURE_BINDING (WaterFlowTexture) and WATER_FLOW_WINDOW_BINDING
-// (WaterFlowWindowUB), the surface draw's. A solver pass defines WATER_FLOW_FIELD_NO_BINDINGS and declares both in its
-// own set 0 under the same names. WaterFlowSample reads the bed (WaterShoreAt): the includer declares the WaterTiles
+// (WaterFlowWindowBuffer), the surface draw's and the foam's. A solver pass defines WATER_FLOW_FIELD_NO_BINDINGS and
+// declares the atlas and its window (as the uniform block WaterFlowWindowUB) in its own set 0. WaterFlowSample reads the bed (WaterShoreAt): the includer declares the WaterTiles
 // block first (Water/WaterDepthField.glslh's requirement); a pass that never samples defines WATER_FLOW_NO_SAMPLE.
 // WATER_FLOW_SOLVER adds what only the solver passes share: the grid's layout, its fixed point, the obstacle test.
 #ifndef WATER_FLOW_FIELD_GLSLH
@@ -16,9 +16,11 @@
 #ifndef WATER_FLOW_FIELD_NO_BINDINGS
 // A texture2DArray with no sampler (the shader service refuses combined samplers), read with texelFetch.
 layout( set = 1, binding = WATER_FLOW_TEXTURE_BINDING ) uniform texture2DArray WaterFlowTexture;
-// The block is not named WaterFlowWindow: that is the generated struct's name (glslang refuses a block named like a
-// struct).
-layout( set = 1, binding = WATER_FLOW_WINDOW_BINDING, std140 ) uniform WaterFlowWindowUB
+// The window is the frame's, the flow pass's own: a read-only storage block, so a material reflecting this shader owns
+// no property of it and the pass alone binds it (a material owns every uniform block its shader declares). Not named
+// WaterFlowWindow: that is the generated struct's name (glslang refuses a block named like a struct). Its members are
+// all 16-byte rows, so std430 lays them out as the std140 WaterFlowWindowData.
+layout( set = 1, binding = WATER_FLOW_WINDOW_BINDING, std430 ) readonly buffer WaterFlowWindowBuffer
 {
     DESERT_WaterFlowWindow_MEMBERS
 };

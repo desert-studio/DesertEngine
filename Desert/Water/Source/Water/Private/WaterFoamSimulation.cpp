@@ -44,14 +44,14 @@ namespace
         DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture ); // this frame's field (its Energy source)
         // The flow's atlas and window (Water/WaterFlowField.glslh): where the solve churns, the foam is born.
         DESERT_SHADER_PARAMETER( Texture, WaterFlowTexture );
-        DESERT_SHADER_PARAMETER( UniformBuffer, WaterFlowWindowUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterFlowWindowBuffer );
         static constexpr std::array kAll{
              ::Desert::Graphic::RDG::Erase( WaterTiles ),         ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
              ::Desert::Graphic::RDG::Erase( WaterRiverTexture ),  ::Desert::Graphic::RDG::Erase( WaterWavesTexture ),
              ::Desert::Graphic::RDG::Erase( LinearRepeatSampler ), ::Desert::Graphic::RDG::Erase( FoamHistoryTexture ),
              ::Desert::Graphic::RDG::Erase( WaterFoamUB ),         ::Desert::Graphic::RDG::Erase( WaterFoamBodies ),
              ::Desert::Graphic::RDG::Erase( WaterInteractionTexture ), ::Desert::Graphic::RDG::Erase( WaterFlowTexture ),
-             ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ) };
+             ::Desert::Graphic::RDG::Erase( WaterFlowWindowBuffer ) };
     };
     // Programs/Water/WaterInteractionUpdate.shader. WaterFoamBodies is the foam's list; an impact's
     // PositionRadius.w indexes WaterIceRowsBuffer (the frame body index), never WaterFoamBodies. WaterTiles is the
@@ -565,7 +565,7 @@ namespace Desert::Graphic::System
                       .Uniform( P::WaterFoamUB, uniforms )
                       .Texture( P::WaterFlowTexture, m_FrameFlowAtlas, RDG::Access::SampledGraphics,
                                 RDG::SubresourceRange::All() )
-                      .Uniform( P::WaterFlowWindowUB, m_FrameFlowWindow );
+                      .Storage( P::WaterFlowWindowBuffer, m_FrameFlowWindow, RDG::Access::StorageRead );
              },
              [pipeline = m_FoamPipeline]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
