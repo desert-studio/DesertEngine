@@ -18,6 +18,9 @@
 // The bank clip and the FFT pixel frame the fragment below shares with Pass_SingleLayerWater (the vertex stage's
 // include of this header does not reach the fragment stage).
 #include <Mesh/Surface/WaterRiver.glslh>
+// The body's ice the single layer shades (WaterIceSample, WaterIceRowOf, kWaterIceRoughness): the trace leaves from
+// the same plate and matte top. Its bindings (set 1, 11 and 12) are the cell's (WaterRenderer::BindInteraction).
+#include <Mesh/Surface/WaterMeshInteraction.glslh>
 #endif
 
 DESERT_SURFACE_VARYINGS( in )
@@ -48,7 +51,7 @@ void main()
     if ( !WaterTileIsFall( i.VertexColor.b ) )
     {
         const float footprint = sqrt( length( dFdx( i.WorldPosition.xz ) ) * length( dFdy( i.WorldPosition.xz ) ) );
-        const WaterSurface field = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
+        WaterSurface field = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
         if ( WaterWaveSetOf( WaterFragmentTile( i.VertexColor ).Body.z ) >= 0 && field.Depth + field.Displacement.y < 0.0 )
             discard;
         // The ice as the single layer sees it (Pass_SingleLayerWater.glslh): the cover calms the waves under it, and
