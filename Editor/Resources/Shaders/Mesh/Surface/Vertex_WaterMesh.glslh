@@ -142,7 +142,8 @@ void main()
     // calms the body's waves as a whole: none under a closed sheet.
     const int         body    = int( t.Body.w + 0.5 );
     const WaterIceRow iceRow  = WaterIceRowOf( body );
-    const WaterIce    ice     = WaterIceSample( body, restXZ, water.ShoreDistance );
+    const WaterIce    ice     = WaterIceHeldBySurface( body, water.ShoreDistance ) > 0.0
+                                    ? WaterIceSample( body, restXZ, water.ShoreDistance ) : WaterIce( 0.0, 0.0, 0.0 );
     const float       iceCalm = 1.0 - clamp( iceRow.CoverageThicknessFloeBias.x, 0.0, 1.0 );
     offset *= iceCalm;
     before *= iceCalm;

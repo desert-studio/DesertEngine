@@ -163,7 +163,7 @@ WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
                 dB = d; cellB = c; siteB = s;
             }
         }
-    WaterIce ice = WaterIce( 0.0, 0.0, 0.0, siteA * size );
+    WaterIce ice = WaterIce( 0.0, 0.0, 0.0 );
     if ( coverage <= 0.0 )
         return ice;
     if ( coverage >= 1.0 || shoreDistanceCm < coverage * shoreBias * kWaterIceFastShare )
