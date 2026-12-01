@@ -15,14 +15,19 @@
 // --lag-ms is this process's one-way send lag: two processes at 75 make a 150 ms round trip.
 // Exit codes: 0 done, 1 failure (timeout, loss, disorder, p95 >= 400 ms, bad arguments), 2 refused by the server.
 //   --mesh-peer --mesh-ca DIR --store IP:P --as-sim N [--store-index I] [--seconds S]
-//            a HOSTILE MESH PEER (NET-HANDOVER-SCN-DUP-OFFER): links to the store with sim N's CA-signed
-//            certificate beside the real sim N, holds no pawn and speaks the handover wire (Net/HandoverWire.hpp)
-//            from console lines on stdin, as a defective or hostile sender would; the store must refuse each under
-//            the key (sim N, #0), which names no offer any sender holds:
+//            a HOSTILE MESH PEER (NET-HANDOVER-SCN-DUP-OFFER, NET-HANDOVER-REFUSE): links to the store with sim
+//            N's CA-signed certificate beside the real sim N, holds no pawn and speaks the handover wire
+//            (Net/HandoverWire.hpp) from console lines on stdin, as a defective or hostile sim would. An Offer:
 //              dup <serial> <to> <net id> <epoch> <step>    an Offer under the key (sim N, #serial), one the
-//                                                           store holds open
+//                                                           store holds open: the same pawn is AlreadyOffered,
+//                                                           another pawn SerialReused (refused under (sim N, #0))
 //              undecodable <serial> <to>                    an Offer whose header (key (sim N, #serial)) decodes
-//                                                           and whose pawn record is cut short
+//                                                           and whose pawn record is cut short (Malformed)
+//            A vote, spoken by sim N about the offer (sim <from>, #serial) naming pawn <net id> (Verdict.Id), at
+//            the speaker's mesh step <step>; a receiver's vote names the SENDER's key, so <from> is not N there:
+//              accept <from> <serial> <net id> <step>
+//              withdraw <from> <serial> <net id> <step>
+//              refuse <from> <serial> <net id> <step> <reason>   <reason> is an ERefusal name (RefusalName)
 //            Several commands may share one console line, separated by ';' (sent in the same poll).
 //            Every handover message the store sends this link is logged ("probe: received ..."): a refusal that
 //            reached the probe instead of the real sim N is visible. Exit 0 after S seconds (default 900), 1 when
@@ -44,6 +49,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +63,7 @@
 #include <set>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -68,6 +75,46 @@ using namespace Desert::Net;
 
 namespace
 {
+    // The bot's record of one remote pawn's sampled path (--bot): the last kSteps steps' sample and the teleport
+    // count it last sampled. A count change is a teleport cut, logged once with the sample's motion over the steps
+    // before it (UE LogNetPlayerMovement: one record per correction). Over those steps the drawn displacement and
+    // the sampled velocity must agree - a proxy held still while its velocity says it runs is the defect.
+    struct BotSampledStep
+    {
+        double  Time = 0.0; // seconds since the bot started
+        NetVec3 Position;   // the interpolated sample, cm
+        NetVec3 Velocity;   // the sample's velocity, cm/s
+    };
+    struct BotCutWatch
+    {
+        static constexpr std::size_t       kSteps = 12;
+        std::array<BotSampledStep, kSteps> Ring{};
+        std::size_t                        Count         = 0;
+        std::size_t                        Next          = 0;
+        std::uint8_t                       TeleportCount = 0;
+        // The newest received snapshot's teleport count, and the velocity of the first snapshot received with it:
+        // the server's landed velocity, which the cut line reports (the newest snapshot at the cut is about one
+        // interpolation delay later, when the pawn may be moving again).
+        bool                               NewestSeen      = false;
+        std::uint8_t                       NewestCount     = 0;
+        NetVec3                            FirstOfNewestVelocity;
+        void                               Push( const BotSampledStep& entry )
+        {
+            Ring[Next] = entry;
+            Next       = ( Next + 1 ) % kSteps;
+            Count      = std::min( Count + 1, kSteps );
+        }
+        // back = 0 is the newest entry; back < Count.
+        [[nodiscard]] const BotSampledStep& Back( std::size_t back ) const
+        {
+            return Ring[( Next + kSteps - 1 - back ) % kSteps];
+        }
+    };
+    // The cut line measures this many steps back from the last pre-cut sample (~100 ms at 60 Hz): shorter than the
+    // nearest band's send period, so the whole span lies inside one cut window.
+    constexpr std::size_t kCutSpanSteps = 6;
+    static_assert( kCutSpanSteps < BotCutWatch::kSteps );
+
     enum class ESessionMessage : std::uint8_t
     {
         Name = kFirstSessionMessage, // client -> server (Control): the client's display name
@@ -995,6 +1042,10 @@ namespace
         const auto distance = []( const NetVec3& a, const NetVec3& b )
         { return std::sqrt( ( a.X - b.X ) * ( a.X - b.X ) + ( a.Y - b.Y ) * ( a.Y - b.Y ) + ( a.Z - b.Z ) * ( a.Z - b.Z ) ); };
         std::map<NetId, NetVec3> firstSeen;
+        // Per remote pawn: what this client sampled over its last steps and the count it last sampled
+        // (BotCutWatch).
+        std::map<NetId, BotCutWatch> cutWatch;
+        const auto               planar = []( const NetVec3& v ) { return std::sqrt( v.X * v.X + v.Z * v.Z ); };
         bool                     walking      = walkCm > 0.0 || !waypoints.empty();
         const float              shuttleSpeed = std::sqrt( dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z );
         std::size_t              target       = 0;
@@ -1025,6 +1076,56 @@ namespace
                 if ( !firstSeen.contains( id ) )
                     if ( const auto sample = client.Sample( id ) )
                         firstSeen[id] = sample->Position;
+            std::erase_if( cutWatch,
+                           [&client]( const auto& entry ) { return !client.Pawns().contains( entry.first ); } );
+            for ( const auto& [id, pawn] : client.Pawns() )
+            {
+                if ( pawn.Owned )
+                    continue;
+                const auto sample = client.Sample( id );
+                if ( !sample )
+                    continue;
+                const BotSampledStep current{
+                     .Time = now, .Position = sample->Position, .Velocity = sample->Velocity };
+                BotCutWatch&    watch  = cutWatch[id];
+                const PawnState newest = pawn.History.Newest();
+                if ( !watch.NewestSeen || newest.TeleportCount != watch.NewestCount )
+                {
+                    watch.NewestSeen            = true;
+                    watch.NewestCount           = newest.TeleportCount;
+                    watch.FirstOfNewestVelocity = newest.Velocity;
+                }
+                if ( watch.Count > 0 && sample->TeleportCount != watch.TeleportCount )
+                {
+                    const BotSampledStep& last = watch.Back( 0 );
+                    const BotSampledStep& back = watch.Back( std::min( kCutSpanSteps, watch.Count - 1 ) );
+                    const double          span = last.Time - back.Time;
+                    const NetVec3 shift{ last.Position.X - back.Position.X, 0.f, last.Position.Z - back.Position.Z };
+                    const float   moved  = planar( shift );
+                    const float   speed  = planar( back.Velocity );
+                    // Two teleports within one interpolation delay: the first snapshot of this one is gone from
+                    // the record, and the line says so instead of reporting another teleport's velocity.
+                    const std::string landed =
+                         watch.NewestCount == sample->TeleportCount
+                              ? std::format( "the first snapshot of this teleport carried velocity ({:.0f}, {:.0f}, "
+                                             "{:.0f}) cm/s",
+                                             watch.FirstOfNewestVelocity.X, watch.FirstOfNewestVelocity.Y,
+                                             watch.FirstOfNewestVelocity.Z )
+                              : std::format( "the snapshots have moved on to teleport count {}",
+                                             watch.NewestCount );
+                    Log( "[{}] pawn {} teleport cut at t={:.1f}s: sampled ({:.0f}, {:.0f}, {:.0f}) -> "
+                         "({:.0f}, {:.0f}, {:.0f}) cm; over the {:.0f} ms before the cut the sample moved {:.0f} cm, "
+                         "its sampled velocity {:.0f} cm/s accounts for {:.0f} cm; {}; the newest snapshot's velocity "
+                         "({:.0f}, {:.0f}, {:.0f}) cm/s",
+                         name, id, now, last.Position.X, last.Position.Y, last.Position.Z, sample->Position.X,
+                         sample->Position.Y, sample->Position.Z, span * 1000.0, moved, speed, speed * span,
+                         landed, newest.Velocity.X, newest.Velocity.Y, newest.Velocity.Z );
+                    watch.Count = 0;
+                    watch.Next  = 0;
+                }
+                watch.TeleportCount = sample->TeleportCount;
+                watch.Push( current );
+            }
             // The SERVER's newest position of the own pawn (the snapshot, not the interpolated one) ends the walk.
             if ( walking && waypoints.empty() && client.OwnPawn() != kInvalidNetId &&
                  firstSeen.contains( client.OwnPawn() ) )
@@ -1166,6 +1267,15 @@ namespace
         return Handover::EncodeOffer( { { sim, serial }, epoch, to, step, 1 }, pawn );
     }
 
+    // The refusal code a console line names (RefusalName), over the whole wire range: no second list of names.
+    std::optional<Handover::ERefusal> RefusalByName( std::string_view name )
+    {
+        for ( std::uint8_t code = 0; code <= static_cast<std::uint8_t>( Handover::kLastRefusal ); ++code )
+            if ( Handover::RefusalName( static_cast<Handover::ERefusal>( code ) ) == name )
+                return static_cast<Handover::ERefusal>( code );
+        return std::nullopt;
+    }
+
     int RunMeshPeer( int argc, char** argv )
     {
         std::string   caDirectory, store;
@@ -1231,18 +1341,26 @@ namespace
                {
                    if ( !Handover::IsHandoverMessage( type ) )
                        return;
-                   const auto         message = static_cast<Handover::EMessage>( type );
-                   Handover::Decision decision;
-                   Handover::Refusal  refusal;
-                   const bool         refused = message == Handover::EMessage::Refused;
-                   if ( ( message == Handover::EMessage::Commit || message == Handover::EMessage::Committed ||
-                          refused ) &&
-                        Handover::DecodeDecision( body, decision, refused ? &refusal : nullptr ) )
+                   const auto message = static_cast<Handover::EMessage>( type );
+                   if ( Handover::IsSimMessage( message ) || message == Handover::EMessage::Offer )
+                   {
+                       // Only the store's decisions are addressed to a sim on this link; anything else is logged
+                       // by name, as received.
+                       Log( "probe: received {} ({} bytes)", Handover::MessageName( message ), body.size() );
+                       return;
+                   }
+                   Handover::Decision      decision;
+                   Handover::Refusal       refusal;
+                   const bool              refused = message == Handover::EMessage::Refused;
+                   const Handover::Decoded read =
+                        Handover::DecodeDecision( body, decision, refused ? &refusal : nullptr );
+                   if ( read )
                        Log( "probe: received {} of offer (sim {}, #{}) - pawn net id {}{}",
                             Handover::MessageName( message ), decision.Key.From, decision.Key.Serial, decision.Id,
                             refused ? " - " + Handover::Describe( refusal ) : std::string() );
                    else
-                       Log( "probe: received {} ({} bytes)", Handover::MessageName( message ), body.size() );
+                       Log( "probe: received {} that did not decode - {}", Handover::MessageName( message ),
+                            Handover::DescribeCut( read ) );
                } } );
         if ( !endpoint.ConnectTo( EMeshRole::Store, storeIndex, store, error ) )
         {
@@ -1276,9 +1394,47 @@ namespace
                     continue;
                 }
                 Handover::OfferSerial serial = 0;
-                std::uint32_t         to = 0, epoch = 0, step = 0;
+                std::uint32_t         to = 0, epoch = 0, step = 0, from = 0;
                 NetId                 id = kInvalidNetId;
-                if ( verb == "dup" && words >> serial >> to >> id >> epoch >> step )
+                std::string           reason;
+                const bool            vote = verb == "accept" || verb == "withdraw" || verb == "refuse";
+                if ( vote && words >> from >> serial >> id >> step && ( verb != "refuse" || words >> reason ) )
+                {
+                    const Handover::Verdict verdict{ { from, serial }, id, sim, step };
+                    std::vector<std::byte>  message;
+                    std::string             said;
+                    Handover::EMessage      kind = Handover::EMessage::Refuse;
+                    if ( verb == "accept" )
+                    {
+                        kind    = Handover::EMessage::Accept;
+                        message = Handover::EncodeAccept( verdict );
+                    }
+                    else if ( verb == "withdraw" )
+                    {
+                        kind    = Handover::EMessage::Withdraw;
+                        message = Handover::EncodeWithdraw( verdict );
+                    }
+                    else if ( const std::optional<Handover::ERefusal> code = RefusalByName( reason ) )
+                    {
+                        const Handover::Refusal refusal{ *code,
+                                                         std::format( "sent by DesertNetProbe --mesh-peer as "
+                                                                      "sim {}",
+                                                                      sim ) };
+                        message = Handover::EncodeRefuse( verdict, refusal );
+                        said    = " - " + Handover::Describe( refusal );
+                    }
+                    else
+                    {
+                        Log( "probe: '{}' not sent - '{}' is not a refusal code (Malformed, PawnMismatch, ...)",
+                             line, reason );
+                        continue;
+                    }
+                    endpoint.Send( *link, message );
+                    Log( "probe: sent {} of offer (sim {}, #{}) naming pawn net id {} as sim {} at step {}{} ({} "
+                         "bytes)",
+                         Handover::MessageName( kind ), from, serial, id, sim, step, said, message.size() );
+                }
+                else if ( verb == "dup" && words >> serial >> to >> id >> epoch >> step )
                 {
                     const std::vector<std::byte> offer = HostileOffer( sim, serial, to, id, epoch, step );
                     endpoint.Send( *link, offer );
@@ -1302,7 +1458,8 @@ namespace
                 }
                 else
                     Log( "probe: unknown console line '{}' (dup <serial> <to> <net id> <epoch> <step> | "
-                         "undecodable <serial> <to>)",
+                         "undecodable <serial> <to> | accept|withdraw <from> <serial> <net id> <step> | refuse "
+                         "<from> <serial> <net id> <step> <reason>)",
                          line );
             }
             std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );

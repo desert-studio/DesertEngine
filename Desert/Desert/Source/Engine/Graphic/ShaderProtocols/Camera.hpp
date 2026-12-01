@@ -58,7 +58,7 @@ namespace Desert::Graphic::ShaderProtocols
         ub.SunDirection              = frame.SunDirection;
         ub.PreExposure               = frame.PreExposure;
         ub.PrevPreExposure           = frame.PrevPreExposure;
-        ub.FrameIndexMod8            = static_cast<float>( frame.FrameIndex % 8u );
+        ub.FrameIndexMod8            = static_cast<float>( frame.NoiseIndex % 8u );
         ub.CasterWindOrigin          = frame.CasterWindOrigin;
         ub.CasterWindRing            = frame.CasterWindRing;
         ub.GrassLens                 = frame.GrassLens;

@@ -109,7 +109,7 @@ namespace Desert::Graphic::System
 
             const float          readable = in.SceneHistoryReadable ? 1.0f : 0.0f;
             const float          invPrev  = frame.PrevPreExposure > 0.0f ? 1.0f / frame.PrevPreExposure : 1.0f;
-            const float          seed     = static_cast<float>( frame.FrameIndex % 1024u );
+            const float          seed     = static_cast<float>( frame.NoiseIndex % 1024u );
             const SSGIUniforms   data{ .InvJitteredViewProjection = frame.InvJitteredViewProjection,
                                        .JitteredViewProjection    = frame.JitteredViewProjection,
                                        .Trace   = glm::vec4( static_cast<float>( settings.RaysPerPixel ),
