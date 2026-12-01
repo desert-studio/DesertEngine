@@ -74,7 +74,7 @@
 Когда advance 2.0
 Когда advance 2.0
 # The source stops: the river's inflow speed is written to 0 on the Pool's river (entity 4300000000000000400).
-Когда set 4300000000000000400 WaterBody.RiverFlowSpeed 0
+Когда set 4300000000000000400 WaterBodyData.RiverFlowSpeed 0
 Когда advance 2.0
 Когда advance 2.0
 Когда advance 2.0
