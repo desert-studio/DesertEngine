@@ -124,18 +124,11 @@ Shader "WaterFoamUpdate"
                 cover = max( cover, SpeedFoam( p.Landing.z ) * ( 1.0 - d / p.FootRadius.w ) );
                 plungeFlow += WaterPlungeAt( p.FootRadius, p.AcrossHalf, p.Landing, world );
             }
-            // The rings and wakes the bodies leave: white only where they break. A ring is a glint, not foam; a wave
-            // breaks at the Stokes limit of steepness (slope 0.443), its whitecap starts at half of it. The slope is
-            // the field's height difference across one texel of this window (its neighbours in the same window).
-            const int   lane   = level * side;
-            const float rightH = texelFetch( WaterInteractionTexture, ivec2( lane + ( ( slot.x + 1 ) & ( side - 1 ) ), slot.y ), 0 ).r;
-            const float leftH  = texelFetch( WaterInteractionTexture, ivec2( lane + ( ( slot.x - 1 ) & ( side - 1 ) ), slot.y ), 0 ).r;
-            const float upH    = texelFetch( WaterInteractionTexture, ivec2( pixel.x, ( slot.y + 1 ) & ( side - 1 ) ), 0 ).r;
-            const float downH  = texelFetch( WaterInteractionTexture, ivec2( pixel.x, ( slot.y - 1 ) & ( side - 1 ) ), 0 ).r;
-            const float steep  = length( vec2( rightH - leftH, upH - downH ) ) / ( 2.0 * texel );
-            const float kStokesSlope = 0.443;
-            const float energy = smoothstep( 0.5 * kStokesSlope, kStokesSlope, steep );
-            cover = max( cover, energy );
+            // The bodies' white water: only where the field's surface is thrown faster than a crown (FoamCrown.x, the
+            // crown's entry speed, cm/s) - the crown of an entry on its waterline and the bow of a wake. A running
+            // ring is a broken glint, never foam: its steepness puts none.
+            const float rate = texelFetch( WaterInteractionTexture, pixel, 0 ).g;
+            cover = max( cover, smoothstep( FoamCrown.x, 2.0 * FoamCrown.x, abs( rate ) ) );
             cover = clamp( cover, 0.0, 1.0 );
             const float wetNow = set >= 0 && s.Depth + s.RunUp > 0.0 ? 1.0 : 0.0;
 
