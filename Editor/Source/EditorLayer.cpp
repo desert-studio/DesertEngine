@@ -732,8 +732,10 @@ namespace Desert::Editor
         // THE LINEAR CAPTURE (SceneRenderer::RequestLinearCapture) is asked of view 0 for the frame about to be
         // recorded: under the measure (every counted frame, so a later shot reads the last one), for a
         // `shot.viewport --hdr`, and on a `--shot-hdr` capture's recorded frames (its last one is written).
+        // A held frame (MeasureHoldsFrame) renders nothing, so it asks for nothing: a request there would only clear
+        // the capture of the frame the count ended on, the one a shot between steps reads.
         if ( const auto& scene = m_Workspace.ActiveScene();
-             scene && scene->GetViewCount() > 0 &&
+             scene && scene->GetViewCount() > 0 && !m_Control.MeasureHoldsFrame() &&
              ( m_Control.WantsLinearCapture() ||
                ( !ShotOptions::Get().HdrOutput.empty() && m_Shots.RecordingThisFrame() ) ) )
         {
