@@ -1,0 +1,38 @@
+# GRASS-FLICKER: the FIELD_Barn meadow must be temporally stable - at rest, under a slow pan, and while flying and turning (owner 12-01: "я запустил FIELD Barn и тут трава тупо вся мерцает", "когда летаешь и вращаешь камеру все мерцает ужасно"). Default machine settings, the scene's own wind. Judged by S:/aftmp/GRASS-FLICKER/ko.py <frames>: d = mean |delta| between neighbouring shots of one pose, hf = detail, per block (still, pan, fly, stop).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано --subject viewport set Camera.Position 0,250,2500
+Дано --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 400
+Тогда-вид still_0 the meadow at rest: blades, flowers, barn; the sun's shadow on the blades as sharp as before; the barn's wide shadow on the ground without a fixed stipple
+Когда frames 1
+Тогда-вид still_1 the same view one frame later: no blade changed brightness; diff x6 with still_0 as dark as Albedo's
+Когда frames 1
+Тогда-вид still_2 the same view a moment later: the same grass
+Когда frames 1
+Тогда-вид still_3 the same view a moment later: the same grass; ko.py still d <= 0.95, hf >= 52.2
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 30
+Тогда-вид pan_0 slow pan (0.02 deg/frame): the grass is as sharp and as calm as at rest, shifted only
+Когда frames 1
+Тогда-вид pan_1 slow pan, a moment later: the same grass shifted, no sparkle
+Когда frames 1
+Тогда-вид pan_2 slow pan, a moment later: the same grass shifted, no sparkle
+Когда frames 1
+Тогда-вид pan_3 slow pan, a moment later: the same grass shifted, no sparkle; ko.py pan hf >= 22.2
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 45
+Тогда-вид fly_0 flying forward 10 cm/frame and turning 1 deg/frame: the grass is a meadow of blades, not noise, holes or blinking patches
+Когда frames 7
+Тогда-вид fly_1 flying and turning, later: blades, not noise; no missing or popping grass tile
+Когда frames 7
+Тогда-вид fly_2 flying and turning, later: blades, not noise; no missing or popping grass tile
+Когда frames 7
+Тогда-вид fly_3 flying and turning, later: blades, not noise; no missing or popping grass tile; ko.py fly hf >= 19.5
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид stop_0 right after the flight stopped: the grass already reads as at rest
+Когда frames 240
+Тогда-вид stop_1 240 frames after the stop: no worse than before, ko.py stop d <= 10.06 (convergence after motion is GRASS-MOTION, D8)

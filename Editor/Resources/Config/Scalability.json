@@ -111,6 +111,7 @@
                 "Effects.CloudStopTransmittanceMilli": 50,
                 "Effects.TranslucencyLightingVolumeDim": 32,
                 "Effects.CloudLightLocalSamples": 4,
+                "Effects.WaterInteraction": 0,
                 "Effects.WaterCaustics": 0,
                 "Effects.SkinCache": 0,
                 "Effects.SpawnCountScalePercent": 25,

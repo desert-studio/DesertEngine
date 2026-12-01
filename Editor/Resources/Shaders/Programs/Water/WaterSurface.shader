@@ -51,7 +51,6 @@ Shader "WaterSurface"
         Float       FallTearEndSpeed ("Fall Torn At (cm/s)", Range(0,5000), Category("Fall")) = 900
         Float       FallLipThickness ("Fall Lip Thickness (cm)", Range(1,200), Category("Fall")) = 25
         Float       FallEdgeFray ("Fall Edge Fray (cm)", Range(0,500), Category("Fall")) = 60
-        Float       DebugFoamMask ("Debug: Foam Mask Only", Range(0,1), Category("Debug")) = 0
     }
 
     ShadingModel SingleLayerWater
@@ -129,7 +128,9 @@ Shader "WaterSurface"
         }
 
         // The foam's structure at a still-water (X, Z), at two scales so it does not repeat: xy = the tangent normal's
-        // slope, z = the height (the large cells, the small bubbles broken into their walls).
+        // slope, z = the height. The height is the LOWER of the two tilings (b lifted by 0.15): the fine tiling a cuts
+        // the small holes, the coarse one b (0.37 of the frequency, turned) the large ones, so one threshold on it
+        // opens both hole sizes together; a.g breaks the walls into bubbles.
         vec3 WaterFoamSheet( vec2 stillXZ )
         {
             const vec2 uv  = vec2( stillXZ.x, -stillXZ.y ) / max( Material.FoamTileSize, 1.0 );
@@ -138,7 +139,7 @@ Shader "WaterSurface"
             const vec4 a = SurfaceSampleMaterial( Material.FoamHeight, uv );
             const vec4 b = SurfaceSampleMaterial( Material.FoamHeight, uv2 );
             const vec3 n = SurfaceSampleTangentNormal( Material.FoamNormal, uv );
-            return vec3( n.xy / max( n.z, 0.1 ), clamp( 0.5 * ( a.r + b.r ) + 0.3 * ( a.g - 0.5 ), 0.0, 1.0 ) );
+            return vec3( n.xy / max( n.z, 0.1 ), clamp( min( a.r, b.r + 0.15 ) + 0.3 * ( a.g - 0.5 ), 0.0, 1.0 ) );
         }
 
         SingleLayerWaterOutput EvaluateSingleLayerWater( SurfaceInput i )
@@ -164,7 +165,6 @@ Shader "WaterSurface"
             w.FoamNormal             = normalize( vec3( sheet.xy, 1.0 ) );
             w.FoamHeight             = sheet.z;
             w.FoamAlbedo             = Material.FoamAlbedo;
-            w.DebugFoamMask          = Material.DebugFoamMask;
             w.WindRippleMaxGain      = Material.WindRippleMaxGain;
             // A fall's strands (T_WaterFallStrands): the mask carried down the sheet by the falling water, two-phase
             // as the foam, read at the pixel and a 32nd of a tile across (its slope bends the sheet's normal).

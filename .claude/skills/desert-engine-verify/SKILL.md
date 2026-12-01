@@ -19,11 +19,13 @@ Who does what: an engineer writes the scenario and never runs the editor; the le
 Когда-файл touch <path>                     an edit made outside the editor (hot reload)
 Тогда      fall_ui   the Water panel shows the fall's foam row          whole editor, interface included
 Тогда-вид  fall_foot white foam at the foot, none on the calm pool      3D viewport only
+Порог      fall_foot mean > 0.18                                        frame, metric, operator, number
 ```
 
 - Played only by `python .claude/tools/play_scenario.py <TREE> <scenario.scn>`. No sleeps: every DesertCtl reply means the step finished and a frame with its result was presented. The first refused step stops the run and shoots `fail.png`.
 - Output: `<scratch>/<CODE>/frames/scn-latest/` with every frame, `index.txt` (frame → what it must show), `result.txt`, `editor.log`.
 - Every «Тогда [кадр]» of the design is a `Тогда` or `Тогда-вид` line with the same frame name; `studio.py merge` refuses a feature whose scenario lacks one.
+- `Порог` is judged by the player after the frames are shot, with the metrics of `scripts/Dev/frames_metric.py`; a red one writes `FAIL порог …` into `result.txt`. A scenario with a `Порог` is replayed on every batch build (`studio.py ratchet`).
 - `Тогда` and `Тогда-вид` never substitute for one another: an interface claim needs the whole window, a pixel comparison needs the viewport.
 - Take at least two frames per change: what it fixed and what it could have broken. They fail in opposite directions.
 - A change to anything temporal (TAA, reprojection, accumulation, streaming) needs a frame after camera motion: under a fixed camera reprojection is exact by construction and proves nothing.

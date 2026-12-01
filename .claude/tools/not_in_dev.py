@@ -9,6 +9,10 @@ a tree that has not updated its submodules and re-configured after one builds ag
 Run at SessionStart (hook) and before any fix. `--quiet-ok` prints nothing when all is landed. `--hook`: read the
 hook's JSON from stdin and print nothing inside an agent (an agent works in the tree its brief names; this list is
 the lead's). At session start the list is limits.NOT_IN_DEV_LINES branches, the ones past 24 h first; `--all` for all.
+
+`--count` prints ONE integer and nothing else: the branches whose oldest commit not in dev is older than
+limits.STALE_BRANCH_H, counted from the last fetch (it is asked at every launch). `--update` (the lead) fetches and
+writes that count to .claude/unlanded_baseline only when it is lower: the baseline is a ratchet, it never rises.
 """
 import json
 import os
@@ -43,8 +47,10 @@ def main():
     if not root:
         return 0
     os.chdir(root)
+    counting = "--count" in sys.argv
     try:
-        subprocess.run(["git", "fetch", "-q", "origin"], timeout=10, capture_output=True)
+        if not counting:
+            subprocess.run(["git", "fetch", "-q", "origin"], timeout=10, capture_output=True)
     except subprocess.TimeoutExpired:
         print("[not_in_dev] git fetch timed out - lists below are from the last fetch")
     now = time.time()
@@ -61,11 +67,29 @@ def main():
         oldest = int(commits[-1][0])
         age_h = (now - oldest) / 3600
         flag = "  > 24 h, LAND IT" if age_h > 24 else ""
-        lines.append((newest, f"  {ref[len('origin/'):]}: {len(commits)} commit(s), oldest {age_h:.0f} h - "
+        lines.append((newest, age_h, f"  {ref[len('origin/'):]}: {len(commits)} commit(s), oldest {age_h:.0f} h - "
                               f"{commits[0][1]} {commits[0][2][:60]}{flag}"))
+    if counting or "--update" in sys.argv:
+        count = sum(1 for _, age_h, _ in lines if age_h > limits.STALE_BRANCH_H)
+        if counting:
+            print(count)
+            return 0
+        path = os.path.join(root, ".claude", "unlanded_baseline")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                base = int(fh.read().strip())
+        except (OSError, ValueError):
+            base = None
+        if base is None or count < base:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(f"{count}\n")
+            print(f"[not_in_dev] unlanded baseline {base} -> {count} ({path})")
+        else:
+            print(f"[not_in_dev] unlanded {count}, baseline stays {base}: it only falls (land or `studio.py drop`)")
+        return 0
     if lines:
         print(f"[not_in_dev] pushed, NOT in dev ({len(lines)} branch(es)) - a fix may already be here:")
-        ordered = [l for _, l in sorted(lines, key=lambda x: ("LAND IT" in x[1], x[0]), reverse=True)]
+        ordered = [l for _, _, l in sorted(lines, key=lambda x: ("LAND IT" in x[2], x[0]), reverse=True)]
         cap = limits.NOT_IN_DEV_LINES
         for l in (ordered if "--all" in sys.argv else ordered[:cap]):
             print(l)

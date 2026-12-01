@@ -1,0 +1,74 @@
+# NEXTGEN-STABLE: the first frame is not noise, a still view does not flicker - GI on Bistro, water on the river (gates G1/G6 test).
+# f1 = first frame after the view is set, f64 = converged, f65 = one frame later. Realtime Off: the clock stands still.
+Проект ../BistroFoliageProj/Desert.deproj --scene Content/Scenes/B16_Bistro_Street.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering High"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing High"
+Дано run Quality "Quality: Foliage High"
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано run Quality "Quality: Resolution.Percent 100"
+Дано --subject viewport set Camera.Position -370,300,-861
+Дано --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Дано set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure false
+Дано run View "Realtime: Off"
+Когда frames 1
+Тогда-вид gi_f1 первый кадр GI: без шума и пятен, почти как сошедшийся
+Когда frames 63
+Тогда-вид gi_f64 сошедшийся GI
+Когда frames 1
+Тогда-вид gi_f65 следующий кадр неподвижного вида не отличается
+Порог gi_f1 flicker:gi_f64 < 3
+Порог gi_f65 flicker:gi_f64 < 0.5
+Порог gi_f64 mean > 2
+
+# Motion: the same five equal sideways steps are flown twice; a stable renderer repeats its picture at the same
+# place, flicker, crawl and noise do not. Pass 2 starts after a stop, so it also sees history re-convergence.
+Когда --subject viewport set Camera.Position -371.9,300,-857.5
+Когда frames 1
+Тогда-вид gi_m1 камера в движении, шаг 1: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -373.8,300,-854
+Когда frames 1
+Тогда-вид gi_m2 камера в движении, шаг 2: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -375.7,300,-850.5
+Когда frames 1
+Тогда-вид gi_m3 камера в движении, шаг 3: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -377.6,300,-847
+Когда frames 1
+Тогда-вид gi_m4 камера в движении, шаг 4: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -379.5,300,-843.5
+Когда frames 1
+Тогда-вид gi_m5 камера в движении, шаг 5: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -370,300,-861
+Когда frames 1
+Тогда-вид gi_back первый кадр после остановки на исходной точке: без шума раскрытия
+Когда --subject viewport set Camera.Position -371.9,300,-857.5
+Когда frames 1
+Тогда-вид gi_r1 камера в движении, повтор, шаг 1: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -373.8,300,-854
+Когда frames 1
+Тогда-вид gi_r2 камера в движении, повтор, шаг 2: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -375.7,300,-850.5
+Когда frames 1
+Тогда-вид gi_r3 камера в движении, повтор, шаг 3: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -377.6,300,-847
+Когда frames 1
+Тогда-вид gi_r4 камера в движении, повтор, шаг 4: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -379.5,300,-843.5
+Когда frames 1
+Тогда-вид gi_r5 камера в движении, повтор, шаг 5: без мерцания и ползущих краёв
+Порог gi_back flicker:gi_f64 < 1.5
+Порог gi_r1 flicker:gi_m1 < 1.5
+Порог gi_r2 flicker:gi_m2 < 1.5
+Порог gi_r3 flicker:gi_m3 < 1.5
+Порог gi_r4 flicker:gi_m4 < 1.5
+Порог gi_r5 flicker:gi_m5 < 1.5

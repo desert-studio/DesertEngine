@@ -5,7 +5,9 @@
 // its texels on the CPU: one bilinear, and past the grid the floor falls by the skirt's slope to the open sea's.
 // Needs WaterShoreFrame / WaterShoreShape of the WaterTiles block.
 
-// RGBA16F: the ground over the reference level, the signed shore distance (both cm), the shore direction.
+// RGBA16F: the ground over the reference level, the signed shore distance (both cm), the shore direction; a
+// texture2D with no sampler, read with textureSize/texelFetch.
+#extension GL_EXT_samplerless_texture_functions : require
 layout( binding = 25 ) uniform texture2D WaterShoreTexture;
 
 const float WATER_SHORE_FAR_CM = 60000.0;
