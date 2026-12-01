@@ -167,10 +167,15 @@ const float kWaterBubbleScatter = 4.0;
 const float kWaterFilmCm = 3.0;
 // THE ICE (design WATER-NEXTGEN «Лёд»): a white multiply-scattering slab over the water. Its single-bounce albedo, the
 // matte roughness of its frozen top, and what the light loses per metre of ice it crosses - pure ice's absorption
-// (650 / 550 / 450 nm) times the path the scattered light walks inside it, so a thick slab turns blue.
-const float kWaterIceAlbedo     = 0.75;
+// (650 / 550 / 450 nm) times the path the scattered light walks inside it, so a thick slab turns blue. The albedo is
+// bare lake ice's (0.5-0.6, not snow's 0.8), so a lit sheet stays under the tonemapper's shoulder that ate its tint
+// (design WATER-ICE-RETHINK D7: 0.75 * exp( -absorption * 0.2 m ) = (0.59, 0.70, 0.73), B/R 1.24, framed at white).
+const float kWaterIceAlbedo     = 0.6;
 const float kWaterIceRoughness  = 0.35;
 const vec3  kWaterIceAbsorption = vec3( 1.2, 0.35, 0.12 ); // 1/m
+// The light scattered inside the slab walks down and back and sideways before it leaves: about three thicknesses
+// (dimensionless). 20 cm of ice: 0.6 * exp( -absorption * 0.6 m ) = (0.29, 0.49, 0.56), B/R 1.9.
+const float kWaterIcePathPerThickness = 3.0;
 // THE LIQUID ON THE WIND'S RIPPLES (D12): the wind's first ripples sit at the capillary-gravity minimum, the shortest
 // wave both gravity and tension carry (1.7 cm), and it takes the wind about this long to raise one; a liquid whose
 // viscosity damps that wave faster than the wind builds it stays smooth (water keeps 97 %, oil about 10 %, honey none).
@@ -218,11 +223,15 @@ void main()
     }
     else
     {
+        // Under ice the edge is where this body's OPEN water would wet the beach (its un-calmed swell and run-up): the
+        // ice lies on the floor up to that line, so no bare wet band shows between the sheet and the dry sand (D6).
+        const float wetLevel =
+             ice.Mask > 0.0 ? max( field.Displacement.y, field.RunUp ) : field.Displacement.y * iceCalm;
         field.Displacement *= iceCalm;
         field.Variance     *= iceCalm * iceCalm;
         // The beach: the sheet lies under the sand the run-up does not reach (an ocean's; a river carrying its
         // mouth's waves has its banks for a beach, WaterBankClipped).
-        if ( waveSet >= 0 && i.VertexColor.b < 0.5 && field.Depth + field.Displacement.y < 0.0 )
+        if ( waveSet >= 0 && i.VertexColor.b < 0.5 && field.Depth + wetLevel < 0.0 )
             discard;
         // The rings and wakes the bodies left (the interaction field) tilt the same surface the waves do.
         field.Slope = field.Slope * iceCalm + WaterInteractionSample( i.UV1, footprint ).Slope;
@@ -370,9 +379,9 @@ void main()
     // the view angle weighs the result, as it weighs what the interface lets through below.
     const DesertSurface SR =
          DesertMakeSurface( i.WorldPosition, WaterMirrorNormal( N, V ), V, vec3( 0.0 ), 0.0, s.Roughness, s.Specular );
-    DesertAmbient A = DesertSampleViewAmbient( SR, vec3( 0.0 ), 1.0, gl_FragCoord.xy );
-    A.Prefiltered   = DesertComposeTracedReflection(
-         DesertFrontLayerTracedReflection( gl_FragCoord.xy, gl_FragCoord.z ), A.Prefiltered );
+    const vec4    frontTrace = DesertFrontLayerTracedReflection( gl_FragCoord.xy, gl_FragCoord.z );
+    DesertAmbient A          = DesertSampleViewAmbient( SR, vec3( 0.0 ), 1.0, gl_FragCoord.xy );
+    A.Prefiltered            = DesertComposeTracedReflection( frontTrace, A.Prefiltered );
     const vec3 reflected = DesertEvaluateShadingModelAmbient( DESERT_SHADING_MODEL_INDEX, A, SR, P );
 
     // What the interface does not reflect enters the eye from the volume (UE: 1 - EnvBRDF), the reflection being the
@@ -405,8 +414,9 @@ void main()
     // --- THE ICE (design WATER-NEXTGEN «Лёд»): an opaque slab over the water, tilted as its floe's plate. Its body
     // scatters white and absorbs red over its thickness; the frozen top is matte (a blurred reflection through the
     // same interface model). No refraction under it and no foam on it.
-    const float iceThickM = ice.ThicknessCm * 0.01;
-    const vec3  iceBody   = kWaterIceAlbedo * exp( -kWaterIceAbsorption * iceThickM );
+    // What the slab's scattered light keeps of each colour over the path it walks inside (kWaterIcePathPerThickness).
+    const vec3  iceKept = exp( -kWaterIceAbsorption * ( ice.ThicknessCm * 0.01 * kWaterIcePathPerThickness ) );
+    const vec3  iceBody = kWaterIceAlbedo * iceKept;
 
     // --- THE SURFACE SEEN FROM BELOW (WATER-UNDERWATER; UE SingleLayerWater's back face): the eye is in the water,
     // so the interface refracts the air above into Snell's window (the sky and the scene over the water, bent toward
@@ -461,7 +471,7 @@ void main()
         under = mix( under, foamLit * exposure, foam );
         // The ice overhead is opaque: what its slab lets through of the sun and sky (what it neither reflects back up
         // nor absorbs over its thickness).
-        const vec3 iceBelow = ( 1.0 - kWaterIceAlbedo ) * exp( -kWaterIceAbsorption * iceThickM ) *
+        const vec3 iceBelow = ( 1.0 - kWaterIceAlbedo ) * iceKept *
                               ( sun * max( L.y, 0.0 ) / kWaterPi + skyIrrW );
         under = mix( under, iceBelow * exposure, ice.Mask );
         // The medium from the eye up to the surface.
@@ -490,22 +500,25 @@ void main()
     const vec3  plain = texture( SceneColorTexture, uv ).rgb;
 
     // The ice seen from above: its body lit by the sun and sky under the interface's share, and the interface itself
-    // (ice's index, 1.31, is water's to the specular: the same F0) with the matte top's blurred reflection.
+    // (ice's index, 1.31, is water's to the specular: the same F0) with the matte top's blurred reflection - the view's
+    // environment with the front layer's trace over it, as the water composes its own (the shore, not the sky alone).
     vec3 iceColor = vec3( 0.0 );
     if ( ice.Mask > 0.0 )
     {
         const vec3          iceN = WaterFacingNormal( plateN, V );
         const DesertSurface SI   = DesertMakeSurface( i.WorldPosition, iceN, V, vec3( 0.0 ), 0.0, kWaterIceRoughness,
                                                     s.Specular );
-        const DesertAmbient AI   = DesertSampleViewAmbient( SI, vec3( 0.0 ), 1.0, gl_FragCoord.xy );
+        DesertAmbient       AI   = DesertSampleViewAmbient( SI, vec3( 0.0 ), 1.0, gl_FragCoord.xy );
+        AI.Prefiltered           = DesertComposeTracedReflection( frontTrace, AI.Prefiltered );
         const vec3 iceSpecular   = DesertEvaluateShadingModel( DESERT_SHADING_MODEL_INDEX, sunLight, SI, P ) +
                                  DesertEvaluateShadingModelAmbient( DESERT_SHADING_MODEL_INDEX, AI, SI, P );
         const vec3 iceThrough    = vec3( 1.0 ) - DesertAmbientSpecularAlbedo( DesertSpecularF0( SI ), AI.SpecularBRDF );
         const vec3 iceDiffuse    = iceBody * ( sun * max( dot( iceN, L ), 0.0 ) / kWaterPi + DesertAmbientIrradiance( iceN ) );
         iceColor                 = ( iceDiffuse * iceThrough + iceSpecular ) * exposure * fog.a + fog.rgb;
     }
-    const vec3 topColor = mix( mix( water, foamLit * exposure * fog.a + fog.rgb, foam ), iceColor, ice.Mask );
-    oColor = vec4( mix( plain, topColor, shore ), 1.0 );
+    // The film fades the water and its foam into the ground; the ice is opaque and lies on the floor (D6): no fade.
+    const vec3 waterTop = mix( water, foamLit * exposure * fog.a + fog.rgb, foam );
+    oColor = vec4( mix( mix( plain, waterTop, shore ), iceColor, ice.Mask ), 1.0 );
     // The view's Water Foam Mask (DeferredDebugMode::WaterFoamMask): the physics mask alone, white = foam, black = water.
     if ( WaterFoamShape.z > 0.5 )
         oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 );

@@ -116,29 +116,50 @@ WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
     const float       coverage  = row.CoverageThicknessFloeBias.x;
     const float       thickness = row.CoverageThicknessFloeBias.y;
     const float       size      = max( row.CoverageThicknessFloeBias.z, 1.0 );
-    const ivec2       cell      = ivec2( floor( worldXZ / size ) );
-    WaterIce          ice       = WaterIce( 0.0, 0.0, 0.0, ( vec2( cell ) + 0.5 ) * size );
+    const float       shoreBias = max( row.CoverageThicknessFloeBias.w, 1.0 );
+    const uint        seed      = uint( row.SeedDraftViscousPad.x + 0.5 );
+    const vec2        p         = worldXZ / size;
+    const ivec2       base      = ivec2( floor( p ) );
+    // The floes are the Voronoi cells of the jittered sites: A the nearest site, B the second (3 x 3, z outer, x
+    // inner; a tie keeps the earlier cell).
+    ivec2 cellA = base, cellB = base;
+    vec2  siteA = vec2( 0.0 ), siteB = vec2( 0.0 );
+    float dA = 1e30, dB = 1e30;
+    for ( int dz = -1; dz <= 1; ++dz )
+        for ( int dx = -1; dx <= 1; ++dx )
+        {
+            const ivec2 c = base + ivec2( dx, dz );
+            const vec2  s = WaterIceCellSite( c, seed );
+            const float d = length( s - p );
+            if ( d < dA )
+            {
+                dB = dA; cellB = cellA; siteB = siteA;
+                dA = d;  cellA = c;     siteA = s;
+            }
+            else if ( d < dB )
+            {
+                dB = d; cellB = c; siteB = s;
+            }
+        }
+    WaterIce ice = WaterIce( 0.0, 0.0, 0.0, siteA * size );
     if ( coverage <= 0.0 )
         return ice;
-    if ( coverage >= 1.0 )
+    if ( coverage >= 1.0 || shoreDistanceCm < coverage * shoreBias * kWaterIceFastShare )
     {
-        ice.Mask        = 1.0;
+        ice.Mask        = 1.0; // the whole sheet, or the shore-fast ice: no leads
         ice.ThicknessCm = thickness;
         return ice;
     }
-    const float bias  = ( 1.0 - coverage ) * clamp( 1.0 - shoreDistanceCm / max( row.CoverageThicknessFloeBias.w, 1.0 ), 0.0, 1.0 );
+    const float bias  = ( 1.0 - coverage ) * clamp( 1.0 - shoreDistanceCm / shoreBias, 0.0, 1.0 );
     const float limit = coverage + bias;
-    const uint  seed  = uint( row.SeedDraftViscousPad.x + 0.5 );
-    if ( WaterIceCellUnit( cell, seed ) >= limit )
+    if ( WaterIceCellUnit( cellA, seed ) >= limit )
         return ice;
-    // An ice cell: a 4 % crack (2 % on each side) along every side whose neighbour is ice too.
-    const vec2 f     = worldXZ / size - vec2( cell );
-    const bool crack = ( f.x < 0.02 && WaterIceCellUnit( cell + ivec2( -1, 0 ), seed ) < limit ) ||
-                       ( f.x > 0.98 && WaterIceCellUnit( cell + ivec2( 1, 0 ), seed ) < limit ) ||
-                       ( f.y < 0.02 && WaterIceCellUnit( cell + ivec2( 0, -1 ), seed ) < limit ) ||
-                       ( f.y > 0.98 && WaterIceCellUnit( cell + ivec2( 0, 1 ), seed ) < limit );
-    ice.Mask        = crack ? 0.0 : 1.0;
-    ice.Crack       = crack ? 1.0 : 0.0;
+    // A floe: a lead of open water along the bisector with B when B is a floe too, wider the less the cover.
+    const float edge = ( dB * dB - dA * dA ) / ( 2.0 * max( length( siteB - siteA ), 1e-3 ) );
+    const float leadHalf = mix( kWaterIceLeadOpen, kWaterIceLeadClosed, coverage );
+    const bool  lead = WaterIceCellUnit( cellB, seed ) < limit && edge < leadHalf;
+    ice.Mask        = lead ? 0.0 : 1.0;
+    ice.Crack       = lead ? 1.0 : 0.0;
     ice.ThicknessCm = thickness * ice.Mask;
     return ice;
 }

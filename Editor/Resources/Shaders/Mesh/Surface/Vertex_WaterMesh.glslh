@@ -142,7 +142,7 @@ void main()
     const WaterIceRow iceRow  = WaterIceRowOf( body );
     const WaterIce    ice     = WaterIceSample( body, restXZ, water.ShoreDistance );
     const float       iceCalm = 1.0 - clamp( iceRow.CoverageThicknessFloeBias.x, 0.0, 1.0 );
-    // The plate is the whole ice cell, its crack band too (Mask is 0 there): the floe's edge never dents.
+    // The plate is the whole Voronoi cell, its side of a lead too (Mask is 0 there): the floe's edge never dents.
     const float plateShare = max( ice.Mask, ice.Crack );
     if ( plateShare > 0.0 && waveSet >= 0 )
     {
@@ -162,10 +162,13 @@ void main()
     const float stir = WaterInteractionSample( restXZ, quadSize ).HeightCm;
     offset.y += stir;
     before.y += stir;
+    // Ice grounds where the water is shallower than its slab: its top rests a thickness over the floor, up to the line
+    // the fragment keeps it to (the body's un-calmed run-up, Pass_SingleLayerWater.glslh), never in the sand's depth.
     if ( !riverTile && waveSet >= 0 )
     {
-        offset.y = max( offset.y, ground - restPos.y );
-        before.y = max( before.y, ground - restPos.y );
+        const float floorTop = ground + ice.ThicknessCm - restPos.y;
+        offset.y = max( offset.y, floorTop );
+        before.y = max( before.y, floorTop );
     }
     const vec4 worldPos = vec4( restPos.xyz + offset, 1.0 );
 
