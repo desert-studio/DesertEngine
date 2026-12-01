@@ -7,6 +7,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanContext.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanDevice.hpp>
 #include <Engine/Graphic/GpuTimestampLayout.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/ViewResources.hpp>
 
 #include <Common/Core/JobSystem.hpp>
@@ -479,8 +480,12 @@ namespace Desert::Graphic::API::Vulkan
         }
         if ( index < 0 )
             return -1;
-        // The scope's own slot (claimed above), below the capacity BeginFrame sized Stats to.
-        m_Recording->Stats[static_cast<size_t>( index )] = stat;
+        // The scope's own slot (claimed above), below the capacity BeginFrame sized Stats to. A scope with no stat
+        // of its own takes this thread's ambient one (RDG::GpuStatScope): inside a graph pass that is the pass's
+        // stat (Builder::Execute re-opens it while the pass records), outside the graph the system recording now.
+        // Still Unattributed, it falls back to its parent's at resolve (ResolveTimes).
+        m_Recording->Stats[static_cast<size_t>( index )] =
+             stat != Common::Profiling::kGpuStatUnattributed ? stat : static_cast<uint8_t>( RDG::CurrentGpuStat() );
 
         vkCmdWriteTimestamp( Target(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_Recording->Pool,
                              GpuScopeQueryBase( static_cast<uint32_t>( index ) ) );
