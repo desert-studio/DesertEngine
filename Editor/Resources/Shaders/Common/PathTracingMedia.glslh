@@ -1,0 +1,135 @@
+#ifndef DESERT_PATH_TRACING_MEDIA_GLSLH
+#define DESERT_PATH_TRACING_MEDIA_GLSLH
+
+// THE PATH TRACER'S MEDIA CONTRACT (NG-PT-REF rev 2). PathTracer.shader (package A) owns the path loop and calls the
+// functions declared here; their bodies live in one include per owner, included by PathTracer.shader after this file:
+//   Common/PathTracingWater.glslh       (A)  the medium behind a water surface, MNEE sun caustics, phase functions
+//   Common/PathTracingSubsurface.glslh  (A)  random-walk subsurface
+//   Common/PathTracingVolumes.glslh     (B)  height fog (two layers), heterogeneous volumes, the air loop
+//   Common/PathTracingClouds.glslh      (B)  the raster's cloud field (Common/CloudField.glslh), the same model
+//   Common/PathTracingSurfaceExt.glslh  (C)  decals at the hit
+// UE reference: PathTracingCore.ush 543-597 (medium inside a refractive interface), 715-770 (volume loop),
+// 1209-1382 (random walk), 427-441 (decals); Volume/PathTracingVolume.ush 17-37, 149-200, 292-340.
+// Units: centimetres for positions and distances, coefficients in 1/cm (PathTracingMedia.hpp converts 1/m once).
+// The cloud field works in kilometres (CloudField.glslh); PathTracingClouds.glslh converts at its boundary (1e-5).
+
+// ---- Binding slots of the media inputs in PathTracer.shader (PathTracer.hpp AddTracePass binds by these NAMES).
+#define DESERT_PT_MEDIA_SLOT_UNIFORMS      48 // Uniform(48) PathTracingMediaUB { DESERT_PT_MEDIA_UNIFORM_MEMBERS } - no instance name
+#define DESERT_PT_MEDIA_SLOT_VOLUMES       49 // ReadBuffer(49) PathTracingVolumesUB { PathTracingVolumeRecord ptVolumes[]; }
+#define DESERT_PT_MEDIA_SLOT_SPARSE_PAGES  50 // ReadBuffer(50) PathTracingSparsePagesUB: HeterogeneousVolumeRenderer page table
+#define DESERT_PT_MEDIA_SLOT_DECALS        51 // ReadBuffer(51) PathTracingDecalsUB { PathTracingDecalRecord ptDecals[]; }
+#define DESERT_PT_MEDIA_SLOT_DECAL_GRID    52 // ReadBuffer(52) PathTracingDecalGridUB { uint ptDecalGrid[]; } per cell [count, ids...]
+#define DESERT_PT_MEDIA_SLOT_WATER_BODIES  53 // ReadBuffer(53) PathTracingWaterBodiesUB { PathTracingWaterRecord ptWaterBodies[]; }
+#define DESERT_PT_MEDIA_SLOT_SSS_PROFILES  54 // ReadBuffer(54) SubsurfaceProfileAtlasUB (Common/SubsurfaceProfileLayout.glslh)
+#define DESERT_PT_MEDIA_SLOT_SPARSE_ATLAS  55 // Uniform(55) PathTracingSparseAtlasTexture: sampler3D, the resident brick atlas
+// The raster cloud set (CloudEnvironmentBake.hpp, bound by the bake at 4-16) at the path tracer's own slots. The names
+// are the parameter names PathTracer.hpp binds; PathTracingClouds.glslh defines the CLOUD_SAMPLE_* macros over them as
+// Programs/Compute/BakeProceduralSky.shader does. The cloud medium (CloudMedium variant) keeps its graph-owned 80-84.
+#define DESERT_PT_CLOUD_SLOT_PARAMS         56 // Uniform(56) PathTracingCloudParamsUB: CloudGpuPayload (CLOUD_PARAMS_BINDING)
+#define DESERT_PT_CLOUD_SLOT_AUTHORED       57 // ReadBuffer(57) PathTracingCloudAuthoredUB (CLOUD_AUTHORED_BUFFER_BINDING)
+#define DESERT_PT_CLOUD_SLOT_NOISE0         58 // Uniform(58..61) PathTracingCloudNoise0..3Texture: sampler3D
+#define DESERT_PT_CLOUD_SLOT_MODELLING      62 // Uniform(62) PathTracingCloudModellingTexture
+#define DESERT_PT_CLOUD_SLOT_AUTHORED_ATLAS 63 // Uniform(63) PathTracingCloudAuthoredAtlasTexture: sampler3D
+#define DESERT_PT_CLOUD_SLOT_FAR_WEATHER    64 // Uniform(64) PathTracingCloudFarWeatherTexture
+#define DESERT_PT_CLOUD_SLOT_LAYOUT_PATTERN 65 // Uniform(65) PathTracingCloudLayoutPatternTexture
+#define DESERT_PT_CLOUD_SLOT_LAYOUT_MASK    66 // Uniform(66) PathTracingCloudLayoutMaskTexture
+
+// ---- Ray mask of water surface instances (C++ RayTracing::kMaskWater, RayTracingScene.hpp), beside
+// kPathTracingMaskShadowCaster 0x02 and kPathTracingMaskTranslucentShadowCaster 0x08 in PathTracer.shader: camera and
+// bounce rays and MNEE see it, the straight-line light transmittance (PathTracingTransmittance) does not.
+// A water instance carries ONLY this bit and enters the TLAS only in a path-traced view (raster tracers trace 0xFF).
+#define kPathTracingMaskWater 0x10u
+
+// ---- Which water record a hit is: the TLAS custom index (DesertRayPayloadSceneRow( payload.Flags ),
+// RayTracingPayload.glslh:16-22) of a water instance is kPathTracingWaterRowFirst + its record index. GPU-scene rows
+// stay below it; C++ RayTracing::kNoGpuSceneRow = 0xFFFFFF is above. payload.InstanceIndex is NOT used: it is the
+// TLAS place, which the frame does not expose for external primitives.
+#define kPathTracingWaterRowFirst  0xFFF000u
+#define kPathTracingMaxWaterBodies 4095u
+
+struct PathTracingMedium
+{
+    vec3  SigmaA;     // absorption, 1/cm
+    vec3  SigmaS;     // scattering, 1/cm
+    float PhaseG;     // Henyey-Greenstein anisotropy of the first lobe
+    float PhaseG2;    // the second lobe (clouds: the backward g of CloudPhaseDualLobe); unused when PhaseBlend = 0
+    float PhaseBlend; // weight of the second lobe: 0 = single HG; clouds = the blend CloudPhaseDualLobe takes
+};
+
+struct PathTracingWaterRecord
+{
+    vec4  SigmaA_PhaseG; // xyz sigma_a (1/cm), w = phase g
+    vec4  SigmaS_Ior;    // xyz sigma_s (1/cm), w = IOR
+    uvec4 Instance;      // x = the instance custom index (kPathTracingWaterRowFirst + record index), yzw = 0
+};
+
+struct PathTracingVolumeRecord // one HeterogeneousVolumeComponent
+{
+    mat4  WorldToLocal;         // box local space, [-1,1]^3
+    vec4  Extinction_Coverage;  // x = extinction 1/cm at density 1, y = coverage, z = noise scale (cm), w = edge fade
+    vec4  Albedo_PhaseG;        // xyz albedo, w = phase g
+    vec4  Emissive_Temperature; // xyz emissive radiance, w = temperature K (0 = cold smoke)
+    vec4  Wind_Time;            // xyz wind drift of this frame (cm, Wind.xyz * Wind.w), w = blackbody intensity
+    uvec4 Sparse;               // x = 1: baked sparse volume, y = first page in PathTracingSparsePagesUB, z = page count
+    vec4  SparseScale;          // xyz = local [-1,1]^3 -> atlas voxel scale, w = density scale
+};
+
+struct PathTracingDecalRecord // one DecalComponent
+{
+    mat4  WorldToDecal; // decal box local space [-1,1]^3, z = the projection axis
+    uvec4 Material;     // x = material row, y = callable shader index, z = channel mask, w = sort order (biased)
+    vec4  Fade;         // x = fade start (cm), y = fade length (cm)
+};
+
+// std140 members of PathTracingMediaUB (mirror: PathTracingMediaUniforms in PathTracingMedia.hpp, 8 x 16 bytes).
+#define DESERT_PT_MEDIA_UNIFORM_MEMBERS                                                                              \
+    vec4  FogDensityFalloff;       /* x = density at FogHeight (1/cm), y = falloff (1/cm), z = FogHeight (cm), w = 1: on */ \
+    vec4  FogSecondDensityFalloff; /* the second fog layer, same layout */                                          \
+    vec4  FogAlbedoPhaseG;         /* xyz albedo, w = phase g */                                                    \
+    vec4  FogEmissive;             /* xyz emitted radiance per unit extinction, w = 0 */                            \
+    uvec4 Clouds;                  /* x = 1: the cloud field is bound and traced, yzw = 0 */                         \
+    uvec4 Counts;                  /* x = volumes, y = decals, z = water bodies, w = 1: subsurface on (scene switch) */ \
+    vec4  DecalGrid;               /* xyz min corner (cm), w = cell side (cm) */                                    \
+    uvec4 DecalGridSize;           /* xyz cells, w = slots per cell */
+
+// ---- Functions: prototypes here, bodies in the owners' includes.
+
+// B: free flight through the air media (fog, clouds, volumes) on [0, tMax) by delta tracking against the summed
+// majorant (UE VolumeSampleDistance). true: the ray scatters at t (< tMax) in `medium`, `weight` = the analogue
+// throughput; false: it reached tMax.
+bool PathTracingSampleAirMedium( vec3 origin, vec3 dir, float tMax, inout uint rng, out float t,
+                                 out PathTracingMedium medium, out vec3 weight );
+// B: transmittance of the air media between origin and origin + dir * tMax (ratio tracking; fog analytic).
+vec3 PathTracingAirTransmittance( vec3 origin, vec3 dir, float tMax, inout uint rng );
+// B: radiance the air media emit at a point (a fire's blackbody, FogEmissive, the clouds' emissive).
+vec3 PathTracingAirEmission( vec3 position );
+// B (PathTracingClouds.glslh): the cloud field at a world point (cm): extinction 1/cm, albedo, emissive - the same
+// CloudSampleDensity / CloudSampleExtinctionFactor / CloudSampleAlbedo / CloudSampleEmissive the raster marches.
+void PathTracingCloudSample( vec3 position, out float extinction, out vec3 albedo, out vec3 emissive );
+// B: the cloud shell on the ray: [t0, t1) inside it and the majorant (1/cm); false = the ray misses it or Clouds.x = 0.
+bool PathTracingCloudInterval( vec3 origin, vec3 dir, float tMax, out float t0, out float t1, out float majorant );
+
+// A (PathTracingWater.glslh): phase function of a medium (HG; CloudPhaseDualLobe when PhaseBlend > 0) and its sampling.
+float PathTracingMediumPhase( PathTracingMedium medium, float cosTheta );
+vec3  PathTracingSampleMediumPhase( PathTracingMedium medium, vec3 dir, vec2 u );
+
+// A: the medium behind a water surface hit; `sceneRow` = DesertRayPayloadSceneRow( payload.Flags ).
+// false = the hit is not water (row outside [kPathTracingWaterRowFirst, + Counts.z)).
+bool PathTracingWaterMedium( uint sceneRow, out PathTracingMedium medium, out float ior );
+// A: MNEE (Hanika 2015) sun connection from a vertex under water through the one water interface. true: `lightDir`
+// leaves the vertex toward the refraction point, `weight` = Fresnel transmittance x the generalized geometry term x the
+// medium transmittance along the refracted segment.
+bool PathTracingWaterCausticSun( vec3 position, vec3 sunDirection, uint waterRow, inout uint rng,
+                                 out vec3 lightDir, out vec3 weight );
+
+// A (PathTracingSubsurface.glslh): random-walk subsurface (UE ProcessSubsurfaceRandomWalk) from a subsurface hit; walk
+// rays accept only hits of the same sceneRow. true: the walk left the surface at exitPosition with exitNormal and
+// throughput weight; false: absorbed.
+bool PathTracingSubsurfaceWalk( vec3 position, vec3 normal, vec3 dir, vec3 albedo, vec3 meanFreePathCm,
+                                uint sceneRow, inout uint rng, out vec3 exitPosition, out vec3 exitNormal,
+                                out vec3 weight );
+// C: the decals over a hit (UE EvaluateDecals + ApplyDecal), blended in sort order through the decal grid.
+void PathTracingApplyDecals( vec3 position, inout vec3 baseColor, inout vec3 normal, inout float roughness,
+                             inout float metallic, inout vec3 emissive );
+
+#endif
