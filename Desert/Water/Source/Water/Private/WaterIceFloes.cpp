@@ -150,6 +150,7 @@ namespace Desert::Water
                 scene.DestroyEntityAtFence( ECS::Entity( floe.Entity, registry ) );
         body.Floes.clear();
         body.Spent.clear();
+        body.CutAt.reset();
     }
 
     void WaterIceFloes::Tick( Core::Scene& scene, entt::registry& registry, double )
@@ -227,7 +228,11 @@ namespace Desert::Water
                 body.Key = key;
             }
 
-            // The floes that left the water go; their cells stay spent.
+            // The floes that left the water go and their cells stay spent; the floes one floe size beyond the
+            // window go and give their cells back (the window may cut them again when it returns).
+            const float     size    = std::max( data.Ice.FloeSizeCm, 1.0f );
+            const glm::vec2 keepMin = windowMin - glm::vec2( size );
+            const glm::vec2 keepMax = windowMax + glm::vec2( size );
             std::erase_if( body.Floes,
                            [&]( const Floe& floe )
                            {
@@ -235,11 +240,23 @@ namespace Desert::Water
                                    return true;
                                const glm::vec3 p = glm::vec3(
                                     registry.get<ECS::TransformComponent>( floe.Entity ).GetWorldTransform()[3] );
-                               if ( water.Covers( glm::vec2( p.x, p.z ) ) )
+                               const glm::vec2 xz( p.x, p.z );
+                               const bool      inWindow =
+                                    xz.x >= keepMin.x && xz.y >= keepMin.y && xz.x < keepMax.x && xz.y < keepMax.y;
+                               if ( inWindow && water.Covers( xz ) )
                                    return false;
+                               if ( !inWindow )
+                                   body.Spent.erase( std::tuple( floe.CellX, floe.CellZ ) );
                                scene.DestroyEntityAtFence( ECS::Entity( floe.Entity, registry ) );
                                return true;
                            } );
+
+            // Derived from the window's origin cell and the generation key: cut again only when one changes.
+            const glm::ivec2 windowCell( static_cast<std::int32_t>( std::floor( windowMin.x / size ) ),
+                                         static_cast<std::int32_t>( std::floor( windowMin.y / size ) ) );
+            if ( body.CutAt == windowCell )
+                continue;
+            body.CutAt = windowCell;
 
             if ( !shoreAsked )
             {
@@ -274,6 +291,8 @@ namespace Desert::Water
                 const glm::vec3 halfExtent( cut.HalfExtentXZ.x, 0.5f * want.ThicknessCm, cut.HalfExtentXZ.y );
 
                 Floe floe;
+                floe.CellX  = cut.CellX;
+                floe.CellZ  = cut.CellZ;
                 floe.Id     = Common::UUID::Generate();
                 floe.Entity = scene.CreateEntityWithUUID( floe.Id, "WaterIceFloe" ).GetHandle();
                 registry.emplace<ECS::TransientComponent>( floe.Entity );

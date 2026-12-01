@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <tuple>
@@ -79,7 +80,10 @@ namespace Desert::Water
      * finest flow window around the active camera is cut once per generation (CutIceFloes) into a transient root
      * entity - RigidBody (dynamic, mass = the liquid's IceDensityKgM3 x volume), Collider (Box), Buoyancy
      * (Collider pontoons) - with a child drawing a Cube scaled to the box. A floe that left its body's water goes,
-     * and its cell stays spent: the water carried it away. Reset (Play begins or ends) starts every body afresh.
+     * and its cell stays spent: the water carried it away. A floe farther than one floe size outside the window
+     * goes and gives its cell back, so the bodies alive stay bounded by one window. The window is cut again only
+     * when its origin cell (floor( windowMin / FloeSizeCm )) or the generation key changes. Reset (Play begins or
+     * ends) starts every body afresh.
      */
     class WaterIceFloes final : public Core::ISceneModuleState
     {
@@ -93,10 +97,13 @@ namespace Desert::Water
         {
             entt::entity Entity = entt::null;
             Common::UUID Id;
+            std::int32_t CellX = 0; // the cell it was cut from: given back to Spent when the window leaves it
+            std::int32_t CellZ = 0;
         };
         struct Body
         {
             std::uint64_t                                    Key = 0u;
+            std::optional<glm::ivec2>                        CutAt; // window origin cell of the last cut
             std::set<std::tuple<std::int32_t, std::int32_t>> Spent; // cells cut this generation
             std::vector<Floe>                                Floes;
             std::uint64_t                                    SeenTick = 0u;
