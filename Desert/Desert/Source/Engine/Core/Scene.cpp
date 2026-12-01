@@ -1274,6 +1274,8 @@ namespace Desert::Core
                     firstError = begun.GetError();
                     continue; // do NOT record into a renderer that refused to open
                 }
+                if ( &view == &m_Views.All().front() )
+                    ++m_FinalImageDraws;
 
                 // THE HALF THAT NO LONGER READS THE WORLD goes to the render task (RENDER-TASK-1; UE: the game
                 // thread enqueues the view family and goes on to the interface). BeginScene reads the registry
