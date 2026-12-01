@@ -13,8 +13,9 @@ BUILDPOOL_HOME="$(cd "$(dirname "$0")" && python3 -c "import limits; print(limit
 [ -n "$BUILDPOOL_HOME" ] || { echo "build_land: limits.BUILD_POOL_HOME is not readable"; exit 2; }
 export BUILDPOOL_HOME
 # play_scenario.py needs Editor and DesertCtl in build/Bin, and a network scenario also DesertServer and DesertNetProbe
-# (11-26: a stale server spoke protocol 7 to an Editor on 8, and WP-FAR-15 never joined).
-if [ "$(uname)" = Darwin ]; then bash ~/.claude/tools/build_quiet.sh "$1" "$2" Editor DesertCtl DesertServer DesertNetProbe
+# (11-26: a stale server spoke protocol 7 to an Editor on 8, and WP-FAR-15 never joined), and its `Мир` step WorldCook
+# (scripts/Dev/net_scenario.py cooks the scene before the first role; 12-01 Mac: both NET scenarios FAILed on it).
+if [ "$(uname)" = Darwin ]; then bash ~/.claude/tools/build_quiet.sh "$1" "$2" Editor DesertCtl DesertServer DesertNetProbe WorldCook
 else bash "$(dirname "$0")/build_win.sh" "$@"; fi
 rc=$?
 echo "$rc" > "$2.rc"

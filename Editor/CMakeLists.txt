@@ -1,7 +1,7 @@
-# The five editor libraries (cmake/DesertEditorLibs.cmake), EditorObjC on macOS, and the
+# The five editor libraries (cmake/DesertEditorLibs.cmake) and the
 # Editor executable, which is nothing but the entry point linked against them.
 
-# The settings every editor library, EditorObjC and the Editor executable compile with (EditorCompileSettings).
+# The settings every editor library and the Editor executable compile with (EditorCompileSettings).
 function(_desert_editor_compile_settings target)
     desert_engine_includes(${target})
     target_include_directories(${target} PRIVATE "${DESERT_ROOT}/Editor/Source/")
@@ -63,6 +63,12 @@ foreach(layer IN LISTS DESERT_EDITOR_LAYERS)
         desert_platform_foreign_sources(${_foreign})
         list(FILTER _files EXCLUDE REGEX "/Source/Editor/(Splash|Platform)/Windows/")
     endif()
+    if(NOT DESERT_IS_MACOS)
+        set(_foreign ${_files})
+        list(FILTER _foreign INCLUDE REGEX "/Source/Editor/(Splash|Platform)/MacOS/")
+        desert_platform_foreign_sources(${_foreign})
+        list(FILTER _files EXCLUDE REGEX "/Source/Editor/(Splash|Platform)/MacOS/")
+    endif()
     desert_module_library(${layer} SOURCES "Source/EditorPCH.cpp" "Source/EditorPCH.hpp" ${_files})
     if(_first_layer)
         target_sources(${layer} PRIVATE "ThirdParty/ImGuizmo/ImGuizmo.cpp")
@@ -98,6 +104,10 @@ foreach(layer IN LISTS DESERT_EDITOR_LAYERS)
     _desert_editor_compile_settings(${layer})
     # A layer calls the layers below it, never above (DESERT_EDITOR_LAYERS is bottom first).
     target_link_libraries(${layer} PRIVATE ${_lower_layers} ${_editor_thirdparty})
+    # A layer's Objective-C++ (Platform/MacOS, Splash/MacOS) calls AppKit and Core Animation; its DLL resolves it at its own link.
+    if(DESERT_IS_MACOS AND _files MATCHES "\\.mm(;|$)")
+        target_link_libraries(${layer} PRIVATE "-framework Cocoa" "-framework QuartzCore")
+    endif()
     desert_link_engine(${layer})
     list(APPEND _lower_layers ${layer})
 endforeach()
@@ -111,11 +121,6 @@ if(DESERT_IS_WINDOWS)
     target_link_libraries(EditorCore PUBLIC ws2_32 advapi32 comdlg32 shell32 ole32)
 endif()
 
-if(DESERT_IS_MACOS)
-    desert_add_library(${DESERT_EDITOR_OBJC_LIB} SOURCES ${DESERT_EDITOR_OBJC_FILES})
-    desert_depend_on_codegen(${DESERT_EDITOR_OBJC_LIB})
-    _desert_editor_compile_settings(${DESERT_EDITOR_OBJC_LIB})
-endif()
 
 desert_add_executable(Editor WINDOWED SOURCES "Source/Sandbox.cpp" "Source/Sandbox.hpp")
 set_target_properties(Editor PROPERTIES

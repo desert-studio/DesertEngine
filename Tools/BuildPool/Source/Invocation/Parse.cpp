@@ -254,7 +254,18 @@ namespace buildpool
                 if ( depth >= kMaxResponseDepth )
                     return Fail( "response files nested deeper than " + std::to_string( kMaxResponseDepth ) +
                                  " at " + word );
-                auto text = ReadResponseFile( std::string_view( word ).substr( 1 ) );
+                // GCC/clang rule: an @word that names no readable file is an ordinary argument (Apple's
+                // `-install_name @rpath/libX.dylib`); MSVC has no such rule, a missing response file is an error.
+                const std::string_view fileName = std::string_view( word ).substr( 1 );
+                std::error_code        statError;
+                const bool             isFile = std::filesystem::is_regular_file(
+                     std::filesystem::path( std::u8string( fileName.begin(), fileName.end() ) ), statError );
+                if ( !windowsRules && !isFile )
+                {
+                    out.push_back( word );
+                    continue;
+                }
+                auto text = ReadResponseFile( fileName );
                 if ( !text )
                     return text.error();
                 const std::vector<std::string> inner =

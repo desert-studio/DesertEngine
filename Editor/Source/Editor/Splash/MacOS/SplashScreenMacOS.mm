@@ -357,12 +357,16 @@ namespace Desert::Editor::Splash
             // HOW EARLY, measured from the kernel's own record of when this process began — the one clock
             // that includes the loader and the static initialisers (Editor/Core/StartupRecord.hpp, one copy).
             if ( const auto started = ProcessStartTime() )
+            {
                 LOG_INFO( "[Splash] on screen {:.0f} ms after the process started",
                           std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
                                                                      started.GetValue() )
                                .count() );
+            }
             else
+            {
                 LOG_WARN( "[Splash] on screen; the process start could not be read ({})", started.GetError() );
+            }
 
             OpenCapture();
             m_WindowId = static_cast<CGWindowID>( m_Window.windowNumber );

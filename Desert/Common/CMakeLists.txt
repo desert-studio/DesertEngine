@@ -53,4 +53,7 @@ if(DESERT_IS_WINDOWS)
 elseif(DESERT_IS_MACOS)
     desert_sources(_mac "Source/Common" MATCHING "^Platform/MacOS/.*\\.mm$")
     target_sources(Common PRIVATE ${_mac})
+    # A module DLL links what it calls: the camera capture (Platform/MacOS/MacOSCamera.mm).
+    target_link_libraries(Common PRIVATE "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+                                         "-framework Foundation")
 endif()
