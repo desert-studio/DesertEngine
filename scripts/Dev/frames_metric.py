@@ -9,6 +9,9 @@ the printed number itself. METRIC is one of:
   refmax:<path>               max |delta| against the same reference
   flicker:<frame>             mean |delta| between FRAME.png and <frame>.png of the same run (two shots of a still view)
   flickermax:<frame>          max |delta| between the two
+  stripes                     mean |dL/dx| / mean |dL/dy| of FRAME.png, L the mean of R, G, B: under 1 the frame
+                              varies more down than across; vertical stripes (columns of spikes) lift it over 1
+                              (whole water 0.33-0.40, a spiked flow 1.09-4.04, WATER-Z0 D5)
   flickerblock:<first>        mean of flicker over the consecutive pairs of a block, <first> to FRAME (<name>_<i> to
                               <name>_<j>, i < j: the j - i pairs <name>_<k> against <name>_<k-1>); one pair's flicker
                               is not a measure of a resolve, a block of them is
@@ -29,6 +32,9 @@ the printed number itself. METRIC is one of:
   profile:frame-ms            wall ms of a frame in the `profile-dump` taken before FRAME was shot
   profile:gpu-frame-ms        GPU ms of a frame in that dump
   profile:device-local-mb     device-local memory in that dump, MB
+  profile:water-spike-ratio   the water surface's worst height outlier over 2 x its amplitude in that dump (GOALS 1,
+                              Water/Public/WaterFlowSurfaceMeasure.hpp); <= 1 is whole. A dump that says
+                              `Water surface: none (...)` has nothing to measure: refused with its reason, never 0
   profile:<column>:<scope>    a cell of that dump's per-pass table: <column> is the header name with dashes for spaces
                               (cpu-ms, gpu-ms, gpu-self, cpu-self, cpu-wait, cpu-max, cpu-p99, x = calls), <scope> the
                               row name as editor.log prints it; the first row of that name; a scope that did not run
@@ -51,6 +57,11 @@ FRAME_LEVEL = {
     "frame-ms": re.compile(r"Frame \(wall\) ([0-9.]+) ms"),
     "gpu-frame-ms": re.compile(r"GPU frame ([0-9.]+) ms"),
     "device-local-mb": re.compile(r"device-local ([0-9.]+) MB"),
+    "water-spike-ratio": re.compile(r"Water surface: spike ratio ([0-9.]+)"),
+}
+# A frame-level line that says the value has nothing to measure, and why: the metric refuses with it.
+FRAME_LEVEL_NONE = {
+    "water-spike-ratio": re.compile(r"Water surface: none \(.*\)"),
 }
 
 
@@ -70,6 +81,13 @@ def image_metric(run, frame, kind, arg, root):
     img = png(os.path.join(run, frame + ".png"))
     if kind == "mean":
         return float(img.mean())
+    if kind == "stripes":
+        lum = img.mean(axis=2)
+        across = float(abs(lum[:, 1:] - lum[:, :-1]).mean())
+        down = float(abs(lum[1:, :] - lum[:-1, :]).mean())
+        if down == 0.0:
+            raise Refused(f"{frame}.png does not vary down its rows (a flat capture): stripes is undefined")
+        return across / down
     if kind == "max":
         return float(img.max())
     if not arg:
@@ -213,10 +231,13 @@ def profile_metric(run, arg, k):
         if rx is None:
             raise Refused(f"profile:{column} is not a frame-level value ({', '.join(FRAME_LEVEL)}); a table cell is "
                           "profile:<column>:<scope>")
+        none = FRAME_LEVEL_NONE.get(column)
         for line in lines:
             m = rx.search(line)
             if m:
                 return float(m.group(1))
+            if none is not None and none.search(line):
+                raise Refused(f"dump {k}: {none.search(line).group(0)}")
         raise Refused(f"dump {k} has no «{column}» line")
     header = next((i for i, l in enumerate(lines) if l.split()[:1] == ["scope"]), None)
     if header is None:
@@ -272,13 +293,13 @@ def measure(run, frame, metric, k, root):
         return block_metric(run, frame, arg, root, kind)
     if kind == "flickerexcess":
         return excess_metric(run, frame, arg, root)
-    if kind in ("mean", "max", "ref", "refmax", "flicker", "flickermax"):
-        if kind in ("mean", "max") and arg:
+    if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
+        if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
 
 
