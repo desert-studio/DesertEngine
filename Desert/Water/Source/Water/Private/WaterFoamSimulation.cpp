@@ -87,10 +87,14 @@ namespace
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterTiles );
         DESERT_SHADER_PARAMETER( Texture, WaterShoreTexture );
         static constexpr std::array kInject{
-             ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ), ::Desert::Graphic::RDG::Erase( WaterFlowParticles ),
-             ::Desert::Graphic::RDG::Erase( WaterFlowAlive ),    ::Desert::Graphic::RDG::Erase( WaterFlowSources ),
-             ::Desert::Graphic::RDG::Erase( WaterTiles ),        ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
-             ::Desert::Graphic::RDG::Erase( WaterFlowTexture ) }; // the previous step's atlas (a river seed's fill)
+             ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowParticles ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowAlive ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowSources ),
+             ::Desert::Graphic::RDG::Erase( WaterTiles ),
+             ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowTexture ) }; // the held particles' atlas (a river seed's
+                                                                  // fill)
         static constexpr std::array kSplat{ ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ),
                                             ::Desert::Graphic::RDG::Erase( WaterFlowParticles ),
                                             ::Desert::Graphic::RDG::Erase( WaterFlowGrid ) };
