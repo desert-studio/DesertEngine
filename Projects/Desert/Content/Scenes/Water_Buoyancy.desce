@@ -10,7 +10,7 @@
             "UNIT": 1,
             "WPAR": 14
         },
-        "Dependencies": ["04f3bb576e64e248daad7640edbe91c5", "07d47b430fcb4f73ad47488a19c6b5b8", "c41f7a92e6d84b0f9a3c5d2e8b7016f4", "d73a046d0e3147928403692c8ea26f73", "df51ca6ed9cb71779a9b5634db0863bc"]
+        "Dependencies": ["04f3bb576e64e248daad7640edbe91c5", "07d47b430fcb4f73ad47488a19c6b5b8", "431bf91b5caf4ac2898aaa39437a357e", "c41f7a92e6d84b0f9a3c5d2e8b7016f4", "d73a046d0e3147928403692c8ea26f73", "df51ca6ed9cb71779a9b5634db0863bc"]
     },
     "SceneName": "Water_Buoyancy",
     "Entities": [
@@ -51,11 +51,20 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 1000.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "431bf91b5caf4ac2898aaa39437a357e",
+                    "Path": "assets:Liquids/Water.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {

@@ -1,0 +1,190 @@
+#ifndef DESERT_WATER_INTERACTION_FIELD_GLSLH
+#define DESERT_WATER_INTERACTION_FIELD_GLSLH
+
+// THE INTERACTION FIELD AND THE ICE (design WATER-NEXTGEN): what Water/WaterInteractionContract.glslh declares, for
+// the surface's vertex and fragment stages and the update programs alike.
+// - The field: the rings and wakes the bodies leave, RG16F (R height cm, G its rate cm/s) in the foam's three windows
+//   (Water/WaterFoamField.glslh: level l in columns [l Size, (l + 1) Size), grid texel ij at ij mod Size), in the plane
+//   of the STILL water. The includer states the windows as for the foam: WATER_FOAM_ORIGIN( l ) and WATER_FOAM_SIDE.
+// - The ice: one WaterIceRow per drawn body, and the mask as a pure function of the point - the rule written above
+//   Water::WaterIceAt (Water/Public/WaterIce.hpp), line for line, through the one cell draw WaterIceCellUnit.
+// The bindings (set 1, 11 and 12) are declared here unless WATER_INTERACTION_FIELD_NO_BINDINGS is defined first (the
+// update programs declare WaterIceRows themselves). The field is read through WATER_INTERACTION_FETCH( ivec2 texel )
+// (its .rg is R height, G rate), as the foam through WATER_FOAM_FETCH: with the bindings it is the texture here; an
+// update program defines it over its own input first, or leaves it out and has the ice alone (WaterIceRowOf,
+// WaterIceSample), never a second copy of the rule. An includer that binds no ice rows (the foam's step) defines
+// WATER_INTERACTION_FIELD_NO_ICE first: the ice is absent there, WaterIceRowOf and WaterIceSample are not compiled,
+// and the contract's declarations of them stay uncalled.
+#include <Water/WaterInteractionContract.glslh>
+
+#if !defined( WATER_FOAM_ORIGIN ) || !defined( WATER_FOAM_SIDE )
+#error "Water/WaterInteractionField.glslh: define WATER_FOAM_ORIGIN( l ) and WATER_FOAM_SIDE (the foam's windows) first"
+#endif
+#include <Water/WaterFoamField.glslh> // the windows (WaterFoamWindowWeight)
+
+#ifndef WATER_INTERACTION_FIELD_NO_BINDINGS
+// A texture2D with no sampler (the shader service refuses combined samplers), read with texelFetch.
+#extension GL_EXT_samplerless_texture_functions : require
+layout( set = 1, binding = WATER_INTERACTION_TEXTURE_BINDING ) uniform texture2D WaterInteractionTexture;
+layout( set = 1, binding = WATER_ICE_ROWS_BINDING, std430 ) readonly buffer WaterIceRowsBuffer
+{
+    WaterIceRow WaterIceRows[];
+};
+#ifndef WATER_INTERACTION_FETCH
+#define WATER_INTERACTION_FETCH( texel ) texelFetch( WaterInteractionTexture, texel, 0 )
+#endif
+#endif
+
+// The rate (cm/s) a ring reads as full energy: the crown's threshold (WaterInteractionUB.Wave.y).
+const float kWaterInteractionFullRateCmS = 150.0;
+
+#ifndef WATER_INTERACTION_FIELD_NO_ICE
+WaterIceRow WaterIceRowOf( int body )
+{
+    return WaterIceRows[body];
+}
+#endif
+
+#ifdef WATER_INTERACTION_FETCH
+// One grid texel of a window (R height, G rate); texels off the window are its edge's.
+vec2 WaterInteractionTexel( int level, ivec2 ij, ivec2 lower, int side )
+{
+    const ivec2 c = clamp( ij, lower, lower + side - 1 );
+    return WATER_INTERACTION_FETCH( ( c & ( side - 1 ) ) + ivec2( level * side, 0 ) ).rg;
+}
+
+// One window's field (R height, G rate), bilinear over its grid, and the central difference of the height across one
+// texel of it (@p slope, cm per cm). One fetch per texel: the 2x2 core and one texel past it on each side (12).
+vec2 WaterInteractionLevel( int level, vec2 planeXZ, out vec2 slope )
+{
+    const vec3  window = WATER_FOAM_ORIGIN( level );
+    const int   side   = int( WATER_FOAM_SIDE + 0.5 );
+    const vec2  p      = planeXZ * window.z - 0.5;
+    const ivec2 i0     = ivec2( floor( p ) );
+    const vec2  f      = p - floor( p );
+    const ivec2 lower  = ivec2( window.xy );
+    const vec2  c00    = WaterInteractionTexel( level, i0 + ivec2( 0, 0 ), lower, side );
+    const vec2  c10    = WaterInteractionTexel( level, i0 + ivec2( 1, 0 ), lower, side );
+    const vec2  c01    = WaterInteractionTexel( level, i0 + ivec2( 0, 1 ), lower, side );
+    const vec2  c11    = WaterInteractionTexel( level, i0 + ivec2( 1, 1 ), lower, side );
+    const float xm0    = WaterInteractionTexel( level, i0 + ivec2( -1, 0 ), lower, side ).r;
+    const float xm1    = WaterInteractionTexel( level, i0 + ivec2( -1, 1 ), lower, side ).r;
+    const float xp0    = WaterInteractionTexel( level, i0 + ivec2( 2, 0 ), lower, side ).r;
+    const float xp1    = WaterInteractionTexel( level, i0 + ivec2( 2, 1 ), lower, side ).r;
+    const float ym0    = WaterInteractionTexel( level, i0 + ivec2( 0, -1 ), lower, side ).r;
+    const float ym1    = WaterInteractionTexel( level, i0 + ivec2( 1, -1 ), lower, side ).r;
+    const float yp0    = WaterInteractionTexel( level, i0 + ivec2( 0, 2 ), lower, side ).r;
+    const float yp1    = WaterInteractionTexel( level, i0 + ivec2( 1, 2 ), lower, side ).r;
+    // The bilinear height one texel to each side: the same weights over the core shifted by one.
+    const float east  = mix( mix( c10.r, xp0, f.x ), mix( c11.r, xp1, f.x ), f.y );
+    const float west  = mix( mix( xm0, c00.r, f.x ), mix( xm1, c01.r, f.x ), f.y );
+    const float north = mix( mix( c01.r, yp0, f.y ), mix( c11.r, yp1, f.y ), f.x );
+    const float south = mix( mix( ym0, c00.r, f.y ), mix( ym1, c10.r, f.y ), f.x );
+    slope             = vec2( east - west, north - south ) * ( 0.5 * window.z );
+    return mix( mix( c00, c10, f.x ), mix( c01, c11, f.x ), f.y );
+}
+
+// THE ONE CHOICE OF WINDOW: the share of window @p level in the field at a point of the still plane - the finest
+// window that holds the point, faded across its edge into the next (WaterFoamWindowWeight); nothing past the last. A
+// function of the point alone: the vertex that displaces the surface and the pixel that shades it read one window,
+// so one ring stands in the height and in the slope (Programs/Water/WaterInteractionUpdate.shader draws the same
+// world stamp in every window).
+float WaterInteractionWindowShare( int level, vec2 worldXZ )
+{
+    float left = 1.0;
+    for ( int l = 0; l < level; ++l )
+        left *= 1.0 - WaterFoamWindowWeight( l, worldXZ );
+    return left * WaterFoamWindowWeight( level, worldXZ );
+}
+
+// The field at a point of the still plane, through the one choice of window: x height (cm), y its rate (cm/s), and
+// the height's slope (@p slope, cm per cm). The windows hold one band-limited field (the finest stamp is two fine
+// texels wide in every window), so no footprint chooses a window: a window chosen by the footprint gave the vertex
+// (its quad) and the pixel (its derivatives) two windows and two rings.
+vec2 WaterInteractionAt( vec2 worldXZ, out vec2 slope )
+{
+    vec2 field = vec2( 0.0 );
+    slope      = vec2( 0.0 );
+    for ( int level = 0; level < 3; ++level )
+    {
+        const float share = WaterInteractionWindowShare( level, worldXZ );
+        if ( share <= 0.0 )
+            continue;
+        vec2       levelSlope;
+        const vec2 c = WaterInteractionLevel( level, worldXZ, levelSlope );
+        field += share * c;
+        slope += share * levelSlope;
+    }
+    return field;
+}
+
+// The contract's sample: WaterInteractionAt, its rate read as energy; no footprint chooses a window (above).
+WaterInteraction WaterInteractionSample( vec2 worldXZ )
+{
+    vec2       slope;
+    const vec2 field = WaterInteractionAt( worldXZ, slope );
+    return WaterInteraction( slope, field.x, clamp( abs( field.y ) / kWaterInteractionFullRateCmS, 0.0, 1.0 ) );
+}
+#endif // WATER_INTERACTION_FETCH
+
+// The matte roughness of the ice's frozen top: the single layer's reflection lobe and the front layer's GBuffer.
+const float kWaterIceRoughness = 0.35;
+
+#ifndef WATER_INTERACTION_FIELD_NO_ICE
+// The body's ice at a world point (Water::WaterIceAt, the same lines in the same order).
+WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
+{
+    const WaterIceRow row       = WaterIceRowOf( body );
+    const float       coverage  = row.CoverageThicknessFloeBias.x;
+    const float       thickness = row.CoverageThicknessFloeBias.y;
+    const float       size      = max( row.CoverageThicknessFloeBias.z, 1.0 );
+    const float       shoreBias = max( row.CoverageThicknessFloeBias.w, 1.0 );
+    const uint        seed      = uint( row.SeedDraftViscousPad.x + 0.5 );
+    const vec2        p         = worldXZ / size;
+    const ivec2       base      = ivec2( floor( p ) );
+    // The floes are the Voronoi cells of the jittered sites: A the nearest site, B the second (3 x 3, z outer, x
+    // inner; a tie keeps the earlier cell).
+    ivec2 cellA = base, cellB = base;
+    vec2  siteA = vec2( 0.0 ), siteB = vec2( 0.0 );
+    float dA = 1e30, dB = 1e30;
+    for ( int dz = -1; dz <= 1; ++dz )
+        for ( int dx = -1; dx <= 1; ++dx )
+        {
+            const ivec2 c = base + ivec2( dx, dz );
+            const vec2  s = WaterIceCellSite( c, seed );
+            const float d = length( s - p );
+            if ( d < dA )
+            {
+                dB = dA; cellB = cellA; siteB = siteA;
+                dA = d;  cellA = c;     siteA = s;
+            }
+            else if ( d < dB )
+            {
+                dB = d; cellB = c; siteB = s;
+            }
+        }
+    WaterIce ice = WaterIce( 0.0, 0.0, 0.0, siteA * size );
+    if ( coverage <= 0.0 )
+        return ice;
+    if ( coverage >= 1.0 || shoreDistanceCm < coverage * shoreBias * kWaterIceFastShare )
+    {
+        ice.Mask        = 1.0; // the whole sheet, or the shore-fast ice: no leads
+        ice.ThicknessCm = thickness;
+        return ice;
+    }
+    const float bias  = ( 1.0 - coverage ) * clamp( 1.0 - shoreDistanceCm / shoreBias, 0.0, 1.0 );
+    const float limit = coverage + bias;
+    if ( WaterIceCellUnit( cellA, seed ) >= limit )
+        return ice;
+    // A floe: a lead of open water along the bisector with B when B is a floe too, wider the less the cover.
+    const float edge = ( dB * dB - dA * dA ) / ( 2.0 * max( length( siteB - siteA ), 1e-3 ) );
+    const float leadHalf = mix( kWaterIceLeadOpen, kWaterIceLeadClosed, coverage );
+    const bool  lead = WaterIceCellUnit( cellB, seed ) < limit && edge < leadHalf;
+    ice.Mask        = lead ? 0.0 : 1.0;
+    ice.Crack       = lead ? 1.0 : 0.0;
+    ice.ThicknessCm = thickness * ice.Mask;
+    return ice;
+}
+#endif // WATER_INTERACTION_FIELD_NO_ICE
+
+#endif

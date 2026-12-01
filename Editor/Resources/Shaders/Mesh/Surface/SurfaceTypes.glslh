@@ -232,7 +232,6 @@ struct SingleLayerWaterOutput
     vec3  FoamNormal;             // tangent space
     float FoamHeight;             // 0..1 the foam's structure at this point: a little foam shows its tallest walls
     float FoamAlbedo;
-    float DebugFoamMask;          // 1 = draw only the foam mask (white foam, black water) - a debug material
     float WindRippleMaxGain;      // the ripple tilt's factor under a local wind source at the frame's reference
                                   // speed and above (1 = the local air leaves the ripples as they are)
     // THE FALL'S LOOK (the material's, read by WaterFallSheet.glslh on a fall's rows only):

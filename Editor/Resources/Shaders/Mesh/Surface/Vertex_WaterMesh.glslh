@@ -9,6 +9,8 @@
 #include <Common/Velocity.glslh>
 #include <Common/MaterialTransport.glslh>
 #include <Mesh/Surface/WaterRiver.glslh>
+// The rings and wakes the bodies leave and the body's ice (Water/WaterInteractionContract.glslh).
+#include <Mesh/Surface/WaterMeshInteraction.glslh>
 
 DESERT_SURFACE_VARYINGS( out )
 
@@ -129,18 +131,49 @@ void main()
     const float ground   = restPos.y - water.Depth;
     vec3        offset   = water.Displacement * waveShare;
     vec3        before   = water.Previous * waveShare;
+    vec2        slope    = water.Slope;
+    // THE ICE (design WATER-NEXTGEN «Лёд»): a floe heaves and tilts as one plate - every vertex of it takes the waves
+    // at the floe's centre (seen over the floe's size, so a plate rides the swell, not the ripples shorter than
+    // itself), tilted by their slope there. The cover calms the body's waves as a whole: none under a closed sheet.
+    const int         body    = int( t.Body.w + 0.5 );
+    const WaterIceRow iceRow  = WaterIceRowOf( body );
+    const WaterIce    ice     = WaterIceSample( body, restXZ, water.ShoreDistance );
+    const float       iceCalm = 1.0 - clamp( iceRow.CoverageThicknessFloeBias.x, 0.0, 1.0 );
+    // The plate is the whole Voronoi cell, its side of a lead too (Mask is 0 there): the floe's edge never dents.
+    const float plateShare = max( ice.Mask, ice.Crack );
+    if ( plateShare > 0.0 && waveSet >= 0 )
+    {
+        const WaterSurface plate = WaterSurfaceAt( waveSet, ice.FloeCentre, restPos.y, cameraUB.Time, cameraUB.PrevTime,
+                                                   max( quadSize, iceRow.CoverageThicknessFloeBias.z ),
+                                                   riverTile ? 0.0 : WaterShoreShape.y );
+        const vec3 tilt = vec3( 0.0, dot( plate.Slope, restXZ - ice.FloeCentre ), 0.0 );
+        offset = mix( offset, ( plate.Displacement + tilt ) * waveShare, plateShare );
+        before = mix( before, ( plate.Previous + tilt ) * waveShare, plateShare );
+        slope  = mix( slope, plate.Slope, plateShare );
+    }
+    offset *= iceCalm;
+    before *= iceCalm;
+    slope *= iceCalm;
+    // The rings and wakes on top (the field is already still under the ice): the window the point chooses
+    // (WaterInteractionWindowShare), the one the pixel's slope reads, so the height and the shading are one ring.
+    const float stir = WaterInteractionSample( restXZ ).HeightCm;
+    offset.y += stir;
+    before.y += stir;
+    // Ice grounds where the water is shallower than its slab: its top rests a thickness over the floor, up to the line
+    // the fragment keeps it to (the body's un-calmed run-up, Pass_SingleLayerWater.glslh), never in the sand's depth.
     if ( !riverTile && waveSet >= 0 )
     {
-        offset.y = max( offset.y, ground - restPos.y );
-        before.y = max( before.y, ground - restPos.y );
+        const float floorTop = ground + ice.ThicknessCm - restPos.y;
+        offset.y = max( offset.y, floorTop );
+        before.y = max( before.y, floorTop );
     }
     const vec4 worldPos = vec4( restPos.xyz + offset, 1.0 );
 
     // The still surface's own normal: up, or a river's slope (WaterRiverSurfaceNormal, the CPU's PlaneNormal).
     const vec3 stillN = riverTile ? WaterRiverSurfaceNormal( restXZ ) : vec3( 0.0, 1.0, 0.0 );
     const vec3 N      = waveSet < 0     ? stillN
-                        : riverTile     ? normalize( mix( stillN, WaterSurfaceNormal( water.Slope ), waveShare ) )
-                                        : WaterSurfaceNormal( water.Slope );
+                        : riverTile     ? normalize( mix( stillN, WaterSurfaceNormal( slope ), waveShare ) )
+                                        : WaterSurfaceNormal( slope );
     const mat3 frame  = WaterSurfaceFrame( N );
     v_Surface.WorldPosition = worldPos.xyz;
     v_Surface.Normal        = N;
