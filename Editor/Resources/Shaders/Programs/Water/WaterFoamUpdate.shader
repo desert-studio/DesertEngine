@@ -14,7 +14,7 @@ Shader "WaterFoamUpdate"
         Out(0) vec4 o_Foam;
 
         // The block and the rows: Water/Private/WaterLayout.hpp WaterFoamUBData, Water/Public/WaterLayout.hpp
-        // WaterFoamBody / WaterFoamPlunge.
+        // WaterFoamBody.
         #include <Generated/Water/WaterFoamUpdate.glslh>
         #include <Generated/Water/WaterFoamRows.glslh>
         Uniform(0) WaterFoamUB { DESERT_WaterFoamUniforms_MEMBERS };
@@ -24,20 +24,40 @@ Shader "WaterFoamUpdate"
         {
             WaterFoamBody FoamBodies[];
         };
-        layout( std430, binding = 3 ) readonly buffer WaterFoamPlunges
-        {
-            WaterFoamPlunge FoamPlunges[];
-        };
 
         #define WATER_FOAM_FETCH( t ) texelFetch( FoamHistoryTexture, t, 0 )
         #define WATER_FOAM_ORIGIN( l ) vec3( FoamPrevious[l].xy, WaterFoamOrigin[l].z )
         #define WATER_FOAM_SIDE WaterFoamShape.x
         #include <Water/WaterFoamField.glslh>
 
-        // White water by speed: a river's own, from clear at 2 m/s to white at 5 m/s.
+        // White water by speed: a river's own, from clear at 2 m/s to white at 5 m/s (the baked flow outside the
+        // flow windows, which knows no turbulence).
         float SpeedFoam( float speed )
         {
             return smoothstep( 200.0, 500.0, speed );
+        }
+
+        // WHITE WATER FROM THE FLOW (WATER-SUPREME): the solver's turbulence (the jet torn on a ledge, the boil where
+        // a fall lands, the wake behind a rock) and the hydraulic jump - a shooting column (Froude above 1, the C++
+        // twin Water::FlowFroude) next to a subcritical one breaks white where the flow drops back. 0 outside every
+        // window: the caller keeps its baked sources.
+        float FlowFroude( vec2 velocityCmS, float depthCm )
+        {
+            return length( velocityCmS ) / sqrt( GERSTNER_GRAVITY * max( depthCm, 1.0e-3 ) );
+        }
+        float FlowFoam( vec2 world, float texel )
+        {
+            const WaterFlow here = WaterFlowSample( world );
+            if ( !( here.Simulated > 0.5 ) || WaterFlowWet( here ) < WATER_RIVER_BANK_CLIP )
+                return 0.0;
+            // The jump: the column upstream shoots, this one no longer does.
+            const vec2      dir  = length( here.VelocityCmS ) > 1.0 ? normalize( here.VelocityCmS ) : vec2( 0.0 );
+            const WaterFlow up   = WaterFlowSample( world - dir * max( texel, 25.0 ) );
+            const float     jump = up.Simulated > 0.5
+                                       ? smoothstep( 1.0, 2.0, FlowFroude( up.VelocityCmS, up.DepthCm ) ) *
+                                              ( 1.0 - smoothstep( 0.6, 1.0, FlowFroude( here.VelocityCmS, here.DepthCm ) ) )
+                                       : 0.0;
+            return clamp( max( here.Turbulence, jump ), 0.0, 1.0 );
         }
 
         // The body whose water stands at a texel: the river the drawn bank clip gives it, else the highest still level
@@ -83,7 +103,10 @@ Shader "WaterFoamUpdate"
                 return;
             }
             const WaterFoamBody body = FoamBodies[owner];
-            const vec3  flow    = onRiver ? WaterFlowAt( world ) : vec3( 0.0 );
+            // The current: the flow's inside a window (WaterFlowAt), whichever body stands here - the river's pool,
+            // the surf on the beach, the outflow from a fall's foot; the river's bake outside it.
+            const vec3  flowHere = WaterFlowAt( world );
+            const vec3  flow     = onRiver || flowHere.z > 0.0 ? flowHere : vec3( 0.0 );
             const float stillY  = onRiver ? riverY : body.Level.x;
             const int   set     = int( floor( body.Level.y + 0.5 ) );
             const float time    = FoamTime.x;
@@ -97,22 +120,13 @@ Shader "WaterFoamUpdate"
             if ( set >= 0 && s.Depth > 0.0 )
                 cover = body.Source.z * smoothstep( 0.0, body.Source.y, body.Source.x - s.Jacobian );
             cover = max( cover, s.Front );
-            cover = max( cover, SpeedFoam( length( flow.xy ) ) );
+            const WaterFlow simulated = WaterFlowSample( world );
+            if ( simulated.Simulated > 0.5 )
+                cover = max( cover, FlowFoam( world, texel ) );
+            else
+                cover = max( cover, SpeedFoam( length( flow.xy ) ) );
             if ( onRiver )
                 cover = max( cover, 0.7 * WaterRiverBankBand( world, 1.0 ) * smoothstep( 30.0, 120.0, length( flow.xy ) ) );
-            // The boils: white under every fall that lands here, as the water lands fast, thinning to its rim; their
-            // outflow carries it away (below). Whichever body is under it - a river's pool or the ocean.
-            const int plungeCount = int( FoamPlungeCount.x );
-            vec2      plungeFlow  = vec2( 0.0 );
-            for ( int k = 0; k < plungeCount; ++k )
-            {
-                const WaterFoamPlunge p = FoamPlunges[k];
-                const float           d = distance( world, p.FootRadius.xz );
-                if ( d >= p.FootRadius.w )
-                    continue;
-                cover = max( cover, SpeedFoam( p.Landing.z ) * ( 1.0 - d / p.FootRadius.w ) );
-                plungeFlow += WaterPlungeAt( p.FootRadius, p.AcrossHalf, p.Landing, world );
-            }
             cover = clamp( cover, 0.0, 1.0 );
             const float wetNow = set >= 0 && s.Depth + s.RunUp > 0.0 ? 1.0 : 0.0;
 
@@ -126,7 +140,7 @@ Shader "WaterFoamUpdate"
             // The current that carries the foam: the wind's drift, the river, the breaking front's bore.
             const WaterShoreSample shore = WaterShoreAt( world );
             const vec2 bore     = s.Front * sqrt( GERSTNER_GRAVITY * max( s.Depth, 10.0 ) ) * shore.ShoreDirection;
-            const vec2 velocity = ( onRiver ? flow.xy : body.Drift.xy ) + bore + plungeFlow;
+            const vec2 velocity = ( flow.z > 0.0 ? flow.xy : body.Drift.xy ) + bore;
             const vec2 from     = world - velocity * dt;
             const vec2 at       = from * WaterFoamOrigin[level].z - FoamPrevious[level].xy;
             const bool  moved = all( greaterThanEqual( world, FoamChanged.xy ) ) && all( lessThanEqual( world, FoamChanged.zw ) );

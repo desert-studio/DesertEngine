@@ -73,11 +73,6 @@ namespace Desert::Water
     /// The samples of one fall's flight from its lip to its plunge (the sheet's rows), plus one flat sample of
     /// overlap on the river above the lip.
     inline constexpr uint32_t kRiverFallSheetSamples = 16u;
-    /// THE PLUNGE (the white boil where the fall lands): its radius past the sheet's half width per cm of drop, and
-    /// the share of the landing speed the surface current leaves the landing line with, decaying to 0 at the radius
-    /// (calibrated on the reference frame: Seljalandsfoss, 60 m drop, boil ~25-30 m across).
-    inline constexpr float kPlungeRadiusPerDrop = 0.5f;
-    inline constexpr float kPlungeOutflowShare  = 0.3f;
     /// A river sample this close above an ocean's level (cm) inside its footprint is the river's mouth (it covers
     /// the spline's Catmull-Rom overshoot, ~11 cm on Water_Falls).
     inline constexpr float kRiverMouthToleranceCm = 20.0f;
@@ -93,16 +88,16 @@ namespace Desert::Water
         float     Speed    = 0.0f;   // the water's speed here, cm/s: sqrt(v0^2 + 2 g Drop), baked once
     };
 
-    /// Where a fall lands (the boil): the foam source and the surface current away from the landing line.
+    /// Where a fall's baked flight lands: the landing line the spray and the mist stand on (WaterFallEffects). The
+    /// boil, its foam and the current away from it are the flow's (WaterFlowField.hpp: the solver's turbulence and
+    /// velocity where the jet lands), not a baked circle.
     struct FallPlunge
     {
         glm::vec3 Foot{ 0.0f };             // the landing line's centre on the receiving level, world cm
         glm::vec3 Across{ 1.0f, 0.0f, 0.0f };
         glm::vec2 Downstream{ 1.0f, 0.0f }; // unit XZ: the flight's horizontal direction
         float     HalfWidth    = 0.0f;      // cm
-        float     Radius       = 0.0f;      // HalfWidth + kPlungeRadiusPerDrop * Height, cm
         float     LandingSpeed = 0.0f;      // cm/s
-        float     OutflowSpeed = 0.0f;      // kPlungeOutflowShare * LandingSpeed, cm/s at the landing line
     };
 
     /// One waterfall, world space. THE FLIGHT: the water leaves the lip horizontally at FlowSpeed and falls under
@@ -194,7 +189,8 @@ namespace Desert::Water
     /// WaterOutsideBank, `WATER_RIVER_BANK_CLIP`) and for every CPU query (WaterBodyCovers) alike.
     inline constexpr float kRiverBankClip = 0.5f;
 
-    /// The flow at @p xz (world XZ, cm) exactly as the water surface reads it (WaterRiver.glslh WaterFlowAt):
+    /// The baked flow at @p xz (world XZ, cm) exactly as the water surface reads it outside every flow window
+    /// (WaterRiver.glslh WaterRiverBakedFlow; inside a window the flow's WaterFlowSample answers):
     /// xy = the surface velocity (cm/s), z = the bank mask, bilinear between the texel centres, a neighbour off
     /// the field counting as zero. Zero for an empty field.
     [[nodiscard]] glm::vec3 SampleRiverFlowBilinear( const RiverFlowField& field, glm::vec2 xz ) noexcept;
@@ -212,11 +208,6 @@ namespace Desert::Water
     /// RiverFallSample::Speed; nullopt elsewhere.
     [[nodiscard]] std::optional<RiverFallHit> RiverFallAt( const RiverFlowField& field,
                                                            const glm::vec3&      point ) noexcept;
-
-    /// The surface current a plunge drives at @p xz (world XZ cm): away from the landing line,
-    /// OutflowSpeed * (1 - d / Radius)^2 with d the distance to Foot; 0 past Radius. The GPU twin is
-    /// WaterRiver.glslh WaterPlungeAt.
-    [[nodiscard]] glm::vec2 PlungeVelocityAt( const FallPlunge& plunge, glm::vec2 xz ) noexcept;
 
     /// The share (0..1) of the receiver's waves a river carries at @p xz: 1 - |xz - Mouth.Point| / Mouth.Radius,
     /// clamped; 0 with no mouth or a zero radius. The GPU twin is WaterRiver.glslh WaterMouthWeight.
