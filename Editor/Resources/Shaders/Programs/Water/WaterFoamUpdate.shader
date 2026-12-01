@@ -50,7 +50,7 @@ Shader "WaterFoamUpdate"
         // WHITE WATER FROM THE FLOW (WATER-SUPREME): the solver's turbulence (the jet torn on a ledge, the boil where
         // a fall lands, the wake behind a rock) and the hydraulic jump - a shooting column (Froude above 1, the C++
         // twin Water::FlowFroude) next to a subcritical one breaks white where the flow drops back. 0 outside every
-        // window: the caller keeps its baked sources. The solver's own numbers (WaterFlowWindow, set 1
+        // window: the caller keeps its baked sources. The solver's own numbers (WaterFlowWindowUB, set 1
         // WATER_FLOW_WINDOW_BINDING): its gravity (FlowStep.z) and its finest texel (FlowLevel0.w).
         float FlowFroude( vec2 velocityCmS, float depthCm )
         {
