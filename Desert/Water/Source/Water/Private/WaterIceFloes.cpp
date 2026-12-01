@@ -99,7 +99,6 @@ namespace Desert::Water
             return floes;
         const float size     = ice.FloeSizeCm;
         const float halfLead = kWaterIceLeadOpen + ( kWaterIceLeadClosed - kWaterIceLeadOpen ) * ice.Coverage;
-        const float fastCm   = ice.Coverage * std::max( ice.ShoreBiasCm, 1.0f ) * kWaterIceFastShare;
 
         const auto x0 = static_cast<std::int32_t>( std::floor( minXZ.x / size ) );
         const auto z0 = static_cast<std::int32_t>( std::floor( minXZ.y / size ) );
@@ -114,7 +113,7 @@ namespace Desert::Water
                 if ( worldXZ.x < minXZ.x || worldXZ.y < minXZ.y || worldXZ.x >= maxXZ.x || worldXZ.y >= maxXZ.y )
                     continue;
                 const IceFloeWater water = waterAt( context, worldXZ );
-                if ( !water.Covered || water.ShoreDistanceCm < fastCm )
+                if ( !water.Covered || WaterIceHeldBySurface( ice, water.ShoreDistanceCm ) )
                     continue; // off the water, or shore-fast ice the surface keeps
                 if ( WaterIceAt( ice, worldXZ, water.ShoreDistanceCm ).Mask <= 0.0f )
                     continue;

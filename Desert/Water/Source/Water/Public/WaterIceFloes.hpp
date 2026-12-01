@@ -8,9 +8,9 @@
 #include <Engine/Core/ModuleHooks.hpp>
 
 #include <Common/Core/UUID.hpp>
+#include <Common/Core/Entt.hpp>
 #include <Water/Public/WaterIce.hpp>
 
-#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cstdint>
