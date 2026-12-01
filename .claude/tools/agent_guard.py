@@ -367,6 +367,20 @@ def free_gb():
         return float(limits.MIN_FREE_DISK_GB)
 
 
+GOAL_LINES = (("Цель:", r"Цель:\s*\S"), ("Сцена:", r"Сцена:[^\n]*\.scn\b"), ("Число:", r"Число:[^\n]*\d"),
+              ("Не входит:", r"Не входит:\s*\S"))
+
+
+def goal_refusal(prompt):
+    """Owner 12-01: no design without a measurable goal; a vague task is asked back, not guessed (audit П1)."""
+    missing = [name for name, rx in GOAL_LINES if not re.search(rx, prompt)]
+    if not missing:
+        return None
+    return ("архитектор без цели: в промпте нет " + ", ".join(missing) + ". Блок «Цель:» (что видно), «Сцена:» (.scn и "
+            "проход камеры), «Число:» (метрика и порог), «Не входит:». Чего не знаешь — спроси владельца через "
+            "AskUserQuestion (что именно, как должно выглядеть, сцена, число), не угадывай.")
+
+
 GATED_AGENTS = ("fixer", "engineer", "architect")  # launches that open a try on a subject
 
 
@@ -405,6 +419,10 @@ def lead_launch_refusal(tin, s, disk_gb=None):
                 'Agent(subagent_type: "fixer", …).')
     if not code:
         return "в промпте нет кода: первая строка «You are agent <КОД>» (для пакета фичи — <КОД>-<A..D>)."
+    if kind == "architect":
+        why = goal_refusal(prompt)
+        if why:
+            return why
     gb = free_gb() if disk_gb is None else disk_gb
     if gb < limits.MIN_FREE_DISK_GB:
         return (f"на диске деревьев ({limits.WORKTREE_ROOT}) свободно {gb:.1f} ГБ < limits.MIN_FREE_DISK_GB "
@@ -839,6 +857,7 @@ def self_check():
         "long sleep": bash("sleep 600"),
         "agent spawns a worker": sub("Agent", subagent_type="general-purpose", prompt="x"),
         "explore not on haiku": sub("Agent", subagent_type="Explore", prompt="x"),
+        "architect without a goal": sub("Agent", subagent_type="architect", prompt="You are agent GOAL-X\nсделай лучше."),
         "agent removes assets": bash("rm Projects/Desert/Content/Materials/a.demat"),
         "agent removes the build tree": bash("rm -rf build"),
         "edit .claude": sub("Edit", file_path="/x/.claude/tools/agent_guard.py"),
@@ -923,7 +942,7 @@ def self_check():
             over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
             if "unlanded_baseline" not in (lead_launch_refusal(over, s) or ""):
                 failed.append("launch above the unlanded baseline")
-            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign."}
+            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign.\nЦель: x\nСцена: a.scn\nЧисло: d < 1\nНе входит: y"}
             if "unlanded_baseline" not in (lead_launch_refusal(redesign, s) or ""):
                 failed.append("architect above the unlanded baseline")
             if lead_launch_refusal(dict(over, prompt="ПОСАДКА: merge fixes\n" + over["prompt"]), s):
