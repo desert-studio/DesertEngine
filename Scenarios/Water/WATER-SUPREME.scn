@@ -85,4 +85,10 @@
 Порог 2_river ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-104015 >= 1.9
 Порог 2_river profile:gpu-frame-ms <= 8.828
 Порог 7_floes_drift flicker:7_floes_drift_t0 >= 2.0
-Порог 2_river profile:gpu-ms:Water: Flow <= 3.80
+# The flow's 3.80 ms (the particle system's budget) over its five passes, 0.76 ms each, read in the ocean's dump:
+# its frames step the flow clock (Realtime Off + frames 64); a Simulate + advance dump is taken on a stopped clock.
+Порог 1_ocean profile:gpu-ms:Water: Flow Inject <= 0.76
+Порог 1_ocean profile:gpu-ms:Water: Flow Splat <= 0.76
+Порог 1_ocean profile:gpu-ms:Water: Flow Resolve <= 0.76
+Порог 1_ocean profile:gpu-ms:Water: Flow Advect <= 0.76
+Порог 1_ocean profile:gpu-ms:Water: Flow Readback <= 0.76

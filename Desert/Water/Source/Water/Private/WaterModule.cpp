@@ -37,6 +37,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <filesystem>
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -93,7 +94,10 @@ namespace Desert::Water
                 m_Water.SetWorld( m_Gather.Gather( registry, **sources ), ShoreField( registry ) );
                 // The rivers answer from the world's newest solved flow inside its windows (WaterFlowSim).
                 const auto* const flow = registry.try_ctx<std::shared_ptr<WaterFlowWorld>>();
-                m_Water.SetFlow( flow != nullptr ? ( *flow )->Sink()->Latest() : nullptr );
+                m_FlowSeen             = flow != nullptr ? ( *flow )->Sink()->Latest() : nullptr;
+                m_Water.SetFlow( m_FlowSeen );
+                const std::shared_ptr<const WaterFlowFrame> frame = flow != nullptr ? ( *flow )->Frame() : nullptr;
+                m_FlowFrameSources = frame != nullptr ? static_cast<int64_t>( frame->Sources.size() ) : -1;
                 SyncBuoyant( registry );
             }
 
@@ -117,6 +121,53 @@ namespace Desert::Water
                          ApplyBuoyancy( m_World, buoyant.Body,
                                         pontoons.subspan( buoyant.FirstPontoon, buoyant.PontoonCount ),
                                         holds.subspan( buoyant.FirstPontoon, buoyant.PontoonCount ), m_Water );
+                m_ProbeSeconds += dt;
+                if ( m_ProbeSeconds >= kProbePeriodSeconds && !m_Buoyant.empty() )
+                {
+                    m_ProbeSeconds = 0.0f;
+                    LogFlowProbe( 0u );
+                }
+            }
+
+            // WATER-SUPREME-FIX2 measurement, one line a second: does the solved flow reach the first buoyant
+            // body? Its velocity, the flow's state (a readback landed, its step time - it advances only while the
+            // solver steps -, the frame's inflow rows and the rows the solve held), and per pontoon the current
+            // the buoyancy pushed with (its hold) beside the solved texel under the pontoon (depth cm, velocity
+            // cm/s).
+            void LogFlowProbe( const std::size_t index ) const
+            {
+                const Buoyant&  buoyant  = m_Buoyant[index];
+                const glm::vec3 position = m_World.GetPosition( buoyant.Body );
+                const glm::quat rotation = m_World.GetRotation( buoyant.Body );
+                const glm::vec3 velocity = m_World.GetLinearVelocity( buoyant.Body );
+                std::string     line =
+                     std::format( "[Water] flow probe: body {} at ({:.0f}, {:.0f}, {:.0f}) v ({:.1f}, {:.1f}, "
+                                  "{:.1f}) cm/s; flow "
+                                  "on {} t {:.3f} sources {} solved {} L0 ({:.0f}, {:.0f}) {:.1f} cm; pontoons",
+                                  static_cast<uint32_t>( buoyant.Entity ), position.x, position.y, position.z,
+                                  velocity.x, velocity.y, velocity.z, m_FlowSeen != nullptr ? 1 : 0,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Step.x : 0.0f, m_FlowFrameSources,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Counts.w : 0u,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.x : 0.0f,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.y : 0.0f,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.w : 0.0f );
+                for ( std::size_t i = 0; i < buoyant.PontoonCount; ++i )
+                {
+                    const glm::vec4&   pontoon = m_Pontoons[buoyant.FirstPontoon + i];
+                    const PontoonHold& hold    = m_Holds[buoyant.FirstPontoon + i];
+                    const glm::vec3    centre  = position + rotation * glm::vec3( pontoon );
+                    const float        bottomY = centre.y - pontoon.w;
+                    line += hold.Valid ? std::format( " [{} hold v ({:.0f}, {:.0f}) imm {:.0f}", i,
+                                                      hold.Velocity.x, hold.Velocity.z, hold.SurfaceY - bottomY )
+                                       : std::format( " [{} no hold", i );
+                    const WaterFlowSample s =
+                         m_FlowSeen != nullptr ? SampleFlow( *m_FlowSeen, glm::vec2( centre.x, centre.z ), 0.0f )
+                                               : WaterFlowSample{};
+                    line += s.Simulated ? std::format( " | d {:.0f} v ({:.0f}, {:.0f})]", s.DepthCm,
+                                                       s.VelocityCmS.x, s.VelocityCmS.y )
+                                        : std::string( " | unsolved]" );
+                }
+                LOG_INFO( "{}", line );
             }
 
             void AfterStep( entt::registry& registry ) override
@@ -306,6 +357,12 @@ namespace Desert::Water
             std::vector<PontoonHold> m_Holds; // one per pontoon
             std::vector<Buoyant>     m_LastBuoyant; // the last frame's, for KeepHolds
             std::vector<PontoonHold> m_LastHolds;
+            // The flow probe (LogFlowProbe): the readback the queries answer from, the newest frame's inflow rows
+            // (-1: no flow world), the simulated seconds since the last line.
+            static constexpr float                   kProbePeriodSeconds = 1.0f;
+            std::shared_ptr<const WaterFlowReadback> m_FlowSeen;
+            int64_t                                  m_FlowFrameSources = -1;
+            float                                    m_ProbeSeconds     = 0.0f;
             // Buoyant bodies whose collider cannot be cut into pontoons, refused once per entity per Play.
             std::unordered_set<entt::entity> m_Refused;
         };
