@@ -508,21 +508,24 @@ namespace Desert::Graphic::System
         // THE FLOW SOLVE (WATER-SUPREME D2, Water/WaterFlowContract.glslh): the particle shallow-water step of the
         // world's WaterFlowFrame (WaterZoneDraw::Flow, the first zone of the frame), recorded once a frame first
         // inside AddFoamPass (Inject, Splat, Resolve, Advect, Readback). The particles and their alive counter
-        // persist and are zeroed when the desc changes; the grid is the graph's (rebuilt every step); the atlas is
+        // persist and are zeroed when the desc or the epoch changes; the grid is the graph's (rebuilt every step); the atlas is
         // extracted, so a second view of the same frame binds it without stepping again.
         // The five pipelines, built once (a failure is logged once and leaves the flow off).
         [[nodiscard]] bool EnsureFlowPipelines();
-        // Compares the desc with the one the buffers were made for; a change drops them (zeroed on the next step).
-        // False when the desc is unusable (logged on the change only).
-        [[nodiscard]] bool EnsureFlow( const Water::WaterFlowDesc& desc );
+        // Compares the desc and the flow life (WaterFlowFrame::Epoch) with the ones the buffers were made for; a
+        // change of either drops them (zeroed on the next step). False when the desc is unusable (logged on the
+        // desc's change only).
+        [[nodiscard]] bool EnsureFlow( const Water::WaterFlowDesc& desc, std::uint64_t epoch );
         // Records the step (or registers this frame's atlas); sets m_FrameFlowAtlas / m_FrameFlowWindow first. An
         // invalid tiles buffer (no waves block this frame) or no flow frame binds the zero window and a zero atlas.
         void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore );
-        // Reads the slot this frame reuses and publishes it to its sink (before the slot is extracted into).
+        // Reads the slot this frame reuses and publishes it to its sink (before the slot is extracted into); a slot
+        // of another epoch than this frame's flow is dropped unread.
         void PublishFlowReadback( uint32_t slot );
         std::shared_ptr<const Water::WaterFlowFrame>  m_FlowFrame; // PrepareFrame: the first zone's, or null
         std::shared_ptr<Water::WaterFlowReadbackSink> m_FlowSink;
         std::optional<Water::WaterFlowDesc>           m_FlowDesc; // what the buffers below were made for
+        std::uint64_t                                 m_FlowEpoch = 0; // the flow life they belong to (0: none yet)
         RDG::ExternalBuffer                           m_FlowParticles;
         RDG::ExternalBuffer                           m_FlowAlive;
         RDG::ExternalTexture                          m_FlowAtlas;
@@ -548,6 +551,7 @@ namespace Desert::Graphic::System
             Water::WaterFlowWindowData                    Window; // the readback's (rows scaled to its side)
             uint32_t                                      Side  = 0;
             uint64_t                                      Frame = 0; // absolute frame of the extract (not read in it)
+            std::uint64_t                                 Epoch = 0; // the flow life of the frame extracted into it
         };
         std::vector<FlowReadbackSlot> m_FlowReadback;
         // Published readbacks, reused once no reader holds one (a steady frame allocates nothing).

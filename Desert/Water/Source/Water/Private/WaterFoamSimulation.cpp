@@ -593,17 +593,22 @@ namespace Desert::Graphic::System
         return std::ranges::all_of( m_FlowPasses, []( const FlowPass& pass ) { return pass.Pipeline != nullptr; } );
     }
 
-    bool WaterRenderer::EnsureFlow( const Water::WaterFlowDesc& desc )
+    bool WaterRenderer::EnsureFlow( const Water::WaterFlowDesc& desc, const std::uint64_t epoch )
     {
-        if ( m_FlowDesc && *m_FlowDesc == desc )
+        const bool sameDesc = m_FlowDesc && *m_FlowDesc == desc;
+        if ( sameDesc && m_FlowEpoch == epoch )
             return m_FlowDescValid;
-        // Another grid: the particles, their counter and the atlas belong to the old one.
-        m_FlowDesc      = desc;
+        // Another grid or another life of the flow (another world, or its Reset / Clear): the particles, their
+        // counter and the atlas belong to the old one.
+        m_FlowEpoch     = epoch;
         m_FlowParticles = {};
         m_FlowAlive     = {};
         m_FlowAtlas     = {};
         m_FlowFresh     = true;
         m_FlowSteppedTime.reset();
+        if ( sameDesc )
+            return m_FlowDescValid; // the desc was checked (and its refusal logged) when it came
+        m_FlowDesc = desc;
         // Size a power of two from one texel tile up (the readback's side divides it), at least one particle.
         m_FlowDescValid = desc.Size >= kFlowTile && std::has_single_bit( desc.Size ) && desc.MaxParticles > 0;
         if ( !m_FlowDescValid )
@@ -637,7 +642,7 @@ namespace Desert::Graphic::System
         };
         const bool pipelines = EnsureFlowPipelines();
         const bool on        = pipelines && m_FlowFrame != nullptr && tiles.IsValid() && shore.IsValid() &&
-                        EnsureFlow( m_FlowFrame->Desc );
+                        EnsureFlow( m_FlowFrame->Desc, m_FlowFrame->Epoch );
         if ( !on )
         {
             // OFF: the zero window (every level's texel 0 = unsimulated) and a zero atlas, written by Resolve from a
@@ -686,7 +691,8 @@ namespace Desert::Graphic::System
             return;
         }
 
-        // The particles and their alive counter persist across steps; zeroed when made (EnsureFlow dropped them).
+        // The particles and their alive counter persist across the steps of one epoch; zeroed when made (EnsureFlow
+        // dropped them for a new desc or epoch).
         const bool fresh = m_FlowFresh || m_FlowParticles.Physical == nullptr || m_FlowAlive.Physical == nullptr;
         RDG::BufferRef particles, alive;
         if ( fresh )
@@ -827,6 +833,7 @@ namespace Desert::Graphic::System
             read.Sink  = m_FlowSink;
             read.Side  = side;
             read.Frame = frameNo;
+            read.Epoch = frame.Epoch;
         }
         graph.Extract( particles, m_FlowParticles, RDG::Access::StorageWrite );
         graph.Extract( alive, m_FlowAlive, RDG::Access::StorageWrite );
@@ -842,6 +849,12 @@ namespace Desert::Graphic::System
         const auto        sink = std::exchange( read.Sink, nullptr );
         if ( sink == nullptr || !read.Buffer.Physical )
             return; // nothing extracted into this slot yet, or its graph faulted before the extract
+        if ( m_FlowFrame == nullptr || m_FlowFrame->Epoch != read.Epoch )
+        {
+            // Solved for another life of the flow (another world, or before its Reset / Clear): never published.
+            read.Buffer.Physical.reset();
+            return;
+        }
         const std::span<const std::byte> bytes  = read.Buffer.Physical->ReadForHost();
         const size_t                     texels = size_t( read.Side ) * read.Side * Water::kFlowLevels;
         if ( bytes.size() < texels * sizeof( glm::vec4 ) )
@@ -870,6 +883,7 @@ namespace Desert::Graphic::System
         }
         out->Window = read.Window;
         out->Size   = read.Side;
+        out->Epoch  = read.Epoch;
         out->Texels.resize( texels );
         std::memcpy( out->Texels.data(), bytes.data(), texels * sizeof( glm::vec4 ) );
         read.Buffer.Physical.reset();
