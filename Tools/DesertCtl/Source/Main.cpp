@@ -298,6 +298,7 @@ namespace
     /// the request, or false having said what was wrong. The burst's field names and bounds are FrameBurst's
     /// (Common/Core/FrameBurst.hpp, the editor parses the same header); its Invalid() is asked HERE before
     /// anything is sent, so a scenario's typo is refused with the editor's own reason without a round trip.
+    /// "value" goes as a one-number array, the shape the editor reads every request's "value" in (ReadFloatArray).
     bool FramesRequest( std::vector<std::string> rest, std::string& request )
     {
         using Desert::Common::FrameBurst;
@@ -339,7 +340,7 @@ namespace
                                       "with --series <path/stem>.\n" );
                 return false;
             }
-            request = std::format( R"({{"id":1,"op":"frames","value":{}}})", *count );
+            request = std::format( R"({{"id":1,"op":"frames","value":[{}]}})", *count );
             return true;
         }
 
@@ -385,7 +386,7 @@ namespace
                           invalid.data() );
             return false;
         }
-        request = std::format( R"({{"id":1,"op":"frames","value":{},"{}":"{}","{}":{},"{}":{}}})", burst.Poses,
+        request = std::format( R"({{"id":1,"op":"frames","value":[{}],"{}":"{}","{}":{},"{}":{}}})", burst.Poses,
                                FrameBurst::kSeriesField, Escape( burst.Series ), FrameBurst::kHoldField,
                                burst.Hold, FrameBurst::kWarmupField, burst.Warmup );
         return true;
