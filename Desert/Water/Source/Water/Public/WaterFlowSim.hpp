@@ -30,6 +30,12 @@ namespace Desert::Water
         WaterFlowWindowData               Window;    // Counts.x stays 0: the alive count is the GPU's
         std::vector<WaterFlowObstacleRow> Obstacles; // Window.Counts.z rows
         std::vector<WaterFlowSource>      Sources;   // Window.Counts.w rows
+        /// WATER-Z0 D1: the life of the world's flow this frame belongs to - unique per WaterFlowSim, renewed by its
+        /// Reset and Clear (WaterFlowSim::NextEpoch). The renderer's particles, alive counter and atlas belong to one
+        /// epoch: a frame of another drops them (another world, or play began or ended) and its readbacks with them.
+        std::uint64_t Epoch = 0u;
+        /// The shore field the frame was gathered over (the bed of every column; MeasureFlowSurface reads it).
+        std::shared_ptr<const WaterShoreField> Shore;
     };
 
     /// The solved atlas read back to the CPU, with the window it was solved in (a readback lags the frame).
@@ -40,6 +46,9 @@ namespace Desert::Water
         /// Size * Size * kFlowLevels texels, index (level * Size + row) * Size + column; a row runs along world
         /// X, the rows along world Z. x = depth cm, y, z = velocity cm/s (world X, Z), w = turbulence 0..1.
         std::vector<glm::vec4> Texels;
+        /// The epoch of the frame the step solved (WaterFlowFrame::Epoch): a readback of another epoch is never
+        /// published to the world's sink.
+        std::uint64_t Epoch = 0u;
     };
 
     /// The slot the renderer publishes each landed readback into and the queries read the newest from.
@@ -130,11 +139,14 @@ namespace Desert::Water
         [[nodiscard]] static std::optional<float> StillLevelAt( const std::vector<StillWater>& waters, glm::vec2 xz );
 
         [[nodiscard]] std::shared_ptr<WaterFlowFrame> NextFrame();
+        /// A process-wide counter (std::atomic, from 1): the epoch of a new flow life, never repeated.
+        [[nodiscard]] static std::uint64_t NextEpoch() noexcept;
         void GatherObstacles( entt::registry& registry, WaterFlowFrame& frame, float seconds );
         void GatherSources( entt::registry& registry, WaterFlowFrame& frame );
         void BuildSeaEdge( const WaterFlowFrame& frame );
 
         std::shared_ptr<WaterFlowWorld>                m_World;
+        std::uint64_t                                  m_Epoch = NextEpoch(); // renewed by Reset and Clear
         WaterFlowDesc                                  m_Desc;
         double                                         m_Time = 0.0;
         std::array<std::shared_ptr<WaterFlowFrame>, 3> m_Frames; // reused once no reader holds one
