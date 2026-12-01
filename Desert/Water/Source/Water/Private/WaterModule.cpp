@@ -10,6 +10,7 @@
 #include <Water/Public/WaterImpactEffects.hpp>
 #include <Water/Public/WaterLiquidAsset.hpp>
 #include <Water/Public/WaterRenderer.hpp>
+#include <Water/Public/WaterRiver.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
 #include <Water/Public/WaterShoreFieldSource.hpp>
 #include <Water/Public/WaterWaveSources.hpp>
@@ -39,6 +40,7 @@
 #include <filesystem>
 #include <format>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -98,6 +100,8 @@ namespace Desert::Water
                 m_Water.SetFlow( m_FlowSeen );
                 const std::shared_ptr<const WaterFlowFrame> frame = flow != nullptr ? ( *flow )->Frame() : nullptr;
                 m_FlowFrameSources = frame != nullptr ? static_cast<int64_t>( frame->Sources.size() ) : -1;
+                m_FlowFirstSource  = frame != nullptr && !frame->Sources.empty() ? frame->Sources.front()
+                                                                                  : WaterFlowSource{};
                 SyncBuoyant( registry );
             }
 
@@ -151,6 +155,38 @@ namespace Desert::Water
                                   m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.x : 0.0f,
                                   m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.y : 0.0f,
                                   m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.w : 0.0f );
+                // WATER-SUPREME-FIX3: is the solve wet anywhere? The first inflow row (where, how deep) and the
+                // readback's wet texels per level (FlowColumnIsWater), the deepest and where it lies.
+                line += std::format( " src ({:.0f}, {:.0f}, {:.0f}) depth {:.0f} v ({:.0f}, {:.0f});",
+                                     m_FlowFirstSource.Place.x, m_FlowFirstSource.Place.y, m_FlowFirstSource.Place.z,
+                                     m_FlowFirstSource.Flow.y, m_FlowFirstSource.Flow.x, m_FlowFirstSource.Flow.z );
+                if ( m_FlowSeen != nullptr && m_FlowSeen->Size > 0u &&
+                     m_FlowSeen->Texels.size() == std::size_t( m_FlowSeen->Size ) * m_FlowSeen->Size * kFlowLevels )
+                {
+                    const std::size_t                        size = m_FlowSeen->Size;
+                    const std::array<glm::vec4, kFlowLevels> rows{ m_FlowSeen->Window.Level0,
+                                                                   m_FlowSeen->Window.Level1 };
+                    for ( std::size_t level = 0; level < kFlowLevels; ++level )
+                    {
+                        std::size_t wet = 0, deepest = 0;
+                        float       maxDepth = 0.0f;
+                        for ( std::size_t t = 0; t < size * size; ++t )
+                        {
+                            const float depth = m_FlowSeen->Texels[level * size * size + t].x;
+                            wet += FlowColumnIsWater( depth ) ? 1u : 0u;
+                            if ( depth > maxDepth )
+                            {
+                                maxDepth = depth;
+                                deepest  = t;
+                            }
+                        }
+                        line += std::format( " L{} wet {} max {:.1f} at ({:.0f}, {:.0f});", level, wet, maxDepth,
+                                             rows[level].x + ( float( deepest % size ) + 0.5f ) * rows[level].w,
+                                             rows[level].y + ( float( deepest / size ) + 0.5f ) * rows[level].w );
+                    }
+                }
+                else
+                    line += " readback none;";
                 for ( std::size_t i = 0; i < buoyant.PontoonCount; ++i )
                 {
                     const glm::vec4&   pontoon = m_Pontoons[buoyant.FirstPontoon + i];
@@ -362,6 +398,7 @@ namespace Desert::Water
             static constexpr float                   kProbePeriodSeconds = 1.0f;
             std::shared_ptr<const WaterFlowReadback> m_FlowSeen;
             int64_t                                  m_FlowFrameSources = -1;
+            WaterFlowSource                          m_FlowFirstSource; // the newest frame's first inflow row
             float                                    m_ProbeSeconds     = 0.0f;
             // Buoyant bodies whose collider cannot be cut into pontoons, refused once per entity per Play.
             std::unordered_set<entt::entity> m_Refused;
