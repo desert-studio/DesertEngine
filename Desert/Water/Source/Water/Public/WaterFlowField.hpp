@@ -117,10 +117,10 @@ namespace Desert::Water
     DESERT_SHADER_STRUCT( WaterFlowSource, "WaterFlowSource", Std430, DESERT_WATER_FLOW_SOURCE_FIELDS );
 #undef DESERT_WATER_FLOW_SOURCE_FIELDS
 
-    inline constexpr const ShaderProtocols::ShaderStructDecl* kWaterFlowFieldStructs[] = {
+    inline constexpr const Graphic::ShaderProtocols::ShaderStructDecl* kWaterFlowFieldStructs[] = {
          &kWaterFlowWindowDataStruct, &kWaterFlowParticleStruct, &kWaterFlowObstacleRowStruct,
          &kWaterFlowSourceStruct };
-    inline constexpr ShaderProtocols::ShaderIncludeDecl kWaterFlowFieldShaderInclude{
+    inline constexpr Graphic::ShaderProtocols::ShaderIncludeDecl kWaterFlowFieldShaderInclude{
          .Path         = "Generated/Water/WaterFlowField.glslh",
          .SourceHeader = "Desert/Water/Source/Water/Public/WaterFlowField.hpp",
          .Structs      = kWaterFlowFieldStructs,
