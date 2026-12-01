@@ -450,6 +450,7 @@ namespace Desert::Graphic::System
         if ( m_FoamChanged )
             data.Changed = *m_FoamChanged;
         data.PlungeCount = glm::vec4( static_cast<float>( frame.Plunges.size() ), 0.0f, 0.0f, 0.0f );
+        data.Crown       = glm::vec4( kCrownEntrySpeedCmS, 0.0f, 0.0f, 0.0f );
 
         const RDG::BufferRef uniforms = graph.CreateBuffer( RDG::BufferDesc{ sizeof( data ) }, "Water.FoamUB" );
         graph.QueueBufferUpload( uniforms, std::as_bytes( std::span<const WaterFoamUBData>( &data, 1 ) ) );
