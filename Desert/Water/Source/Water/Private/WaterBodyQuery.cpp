@@ -246,6 +246,8 @@ namespace Desert::Water
             at = SampleWaterShoreField( *shore, glm::vec2( point.x, point.z ) );
         result.PlaneDepth   = result.PlaneLocation.y - at.GroundCm;
         result.SurfaceDepth = result.PlaneDepth;
+        // The ice: the one mask rule (WaterIceAt) at the same shore distance the renderer samples.
+        result.IceThicknessCm = WaterIceAt( body.Ice, glm::vec2( point.x, point.z ), at.ShoreDistanceCm ).ThicknessCm;
 
         Waves waves = WavesOver( body, glm::vec2( point.x, point.z ), result.PlaneLocation.y, time, shore,
                                  shore != nullptr && body.Type != WaterBodyType::River ? shore->BeachSlope : 0.0f );

@@ -1,0 +1,63 @@
+#ifndef EMISSIVE_CARD_LIGHTING_GLSLH
+#define EMISSIVE_CARD_LIGHTING_GLSLH
+
+// THE CONTRACT OF THE SURFACE CACHE'S EMISSIVE LIGHTING PASS (GI-TEMPORAL). Written by the architect; no package
+// edits it. C++ twin: Engine/Graphic/GlobalIllumination/SurfaceCacheEmissiveLighting.hpp (the same numbers).
+//
+// The emissive triangles' light on a card texel is a Monte Carlo estimate. It is no longer taken inside the direct
+// lighting and written as the texel's value; it is taken by its own pass ("SurfaceCache.EmissiveLighting", programs
+// SurfaceCacheEmissiveLighting / SurfaceCacheEmissiveLightingAsync) into its own atlas layer, blended with the
+// layer's history, and the direct lighting only READS the layer.
+//
+//   layer     AtlasEmissiveLightingTexture, RGBA16F, the surface cache atlas' size. rgb = the diffuse radiance the
+//             texel leaves from the emissive triangles: albedo / PI x front irradiance + subsurface / PI x back
+//             irradiance (the units of DirectLighting, so the reader adds it as it is). a is not read.
+//   pass      runs over SceneFrame::LightingPages, ahead of the direct lighting of the same frame.
+//             raster: one colour target, blend SrcAlpha / OneMinusSrcAlpha, the fragment returns
+//                     vec4( estimate, weight );
+//             async:  the layer as a storage image AtlasEmissiveLightingImage (rgba16f),
+//                     stored = mix( loaded, estimate, weight ).
+//   weight    1 where the page was captured this frame (SurfaceCardPage.card.z != 0) or EmissiveFrame.y != 0;
+//             EmissiveWeights.x otherwise.
+//   samples   kEmissiveSamplesFirstPass where weight == 1 (the first estimate stands alone), kEmissiveSamplesPerTexel
+//             otherwise. One sample is one resampled pick (RIS, Talbot et al. 2005): kEmissiveCandidatesPerSample
+//             candidates from the selection grid's cell (Common/EmissiveLightsSampling.glslh, EmissiveGridPick) of
+//             the texel's position jittered by up to half a cell, weighted by their unshadowed contribution over
+//             their exact density (EmissiveGridPickPdf of that cell, EmissiveLightsSolidAnglePdf); one visibility ray
+//             to the chosen one. The radiance is EmissiveLightsRadiance. No sample is clamped: every triangle with
+//             power has a positive density in every cell, so the estimate is unbiased and keeps its energy.
+//             The random stream is seeded by ( atlas texel, EmissiveFrame.x ).
+//   reader    SurfaceCacheDirectLightingTexel.glslh: direct = albedo / PI x irradiance + subsurface / PI x back
+//             + texelFetch( AtlasEmissiveLightingTexture, atlasTexel, 0 ).rgb. It declares the texture unnumbered
+//             ("Uniform texture2D AtlasEmissiveLightingTexture;"), read through PointClampSampler. The direct
+//             lighting keeps no emissive buffer, count or seed: bindings 40..47 and LightingFlags.y leave it.
+
+// Resampled picks (= visibility rays) of one relight of a texel with history, and of a texel without one.
+const uint  kEmissiveSamplesPerTexel     = 2u;
+const uint  kEmissiveSamplesFirstPass    = 8u;
+// The grid candidates one resampled pick chooses from.
+const uint  kEmissiveCandidatesPerSample = 8u;
+// The ceiling of one radiosity ray's luminance, in the cache's radiance units (UE
+// r.LumenScene.Radiosity.MaxRayIntensity; SurfaceCacheRadiosityTraceTexel.glslh).
+const float kRadiosityMaxRayIntensity    = 40.0;
+
+// The pass's push block, declared by both programs exactly so (the C++ side fills ShaderPush of this name):
+//
+//   PushConstant SurfaceEmissiveLightingPush
+//   {
+//       uvec4 EmissiveFrame;         // x = frame index (the seed), y = 1: no history (weight 1 everywhere)
+//       vec4  EmissiveWeights;       // x = the new estimate's weight against the history
+//       uvec4 EmissiveCounts;        // RayTracing::EmissiveLightsFrame::StaticParams()
+//       uvec4 EmissiveDynamicCounts; // RayTracing::EmissiveLightsFrame::DynamicParams()
+//   };
+//
+// The pass's resources, by name (numbers as the direct lighting has them today, SurfaceCacheDirectLightingTexel.glslh):
+// SurfaceCardBuffer, SurfaceCardPageBuffer, SurfaceLightingPages, the atlas layers Depth / Albedo / Opacity /
+// Normal / Subsurface, the tracer's resources at GI_TRACER_BINDING 29 (29..39), the emissive buffers at 40..46
+// (EmissiveSegmentsUB, EmissiveLookupUB, EmissiveTrianglesUB, EmissivePowerUB, EmissiveDynamicSegmentsUB,
+// EmissiveDynamicTrianglesUB, EmissiveDynamicPowerUB) and the list's selection grid at 47 (EmissiveGridUB,
+// RayTracing::EmissiveLightsFrame::Grid; EMISSIVE_LIGHTS_GRID); the async program adds the lighting tile buffers of
+// Common/SurfaceCacheLightingTiles.glslh and the storage image above. Both programs are compiled per tracer
+// (GlobalIllumination::TracerVariant), as the direct lighting is.
+
+#endif // EMISSIVE_CARD_LIGHTING_GLSLH

@@ -19,6 +19,9 @@ Shader "WaterFoamUpdate"
         #include <Generated/Water/WaterFoamRows.glslh>
         Uniform(0) WaterFoamUB { DESERT_WaterFoamUniforms_MEMBERS };
         Uniform(1) texture2D FoamHistoryTexture;
+        // This frame's interaction field ("Water: Interaction", Programs/Water/WaterInteractionUpdate.shader): RG16F,
+        // R height (cm), G its rate (cm/s), in this frame's three windows (WaterFoamOrigin).
+        Uniform(4) texture2D WaterInteractionTexture;
 
         layout( std430, binding = 2 ) readonly buffer WaterFoamBodies
         {
@@ -29,6 +32,13 @@ Shader "WaterFoamUpdate"
         #define WATER_FOAM_ORIGIN( l ) vec3( FoamPrevious[l].xy, WaterFoamOrigin[l].z )
         #define WATER_FOAM_SIDE WaterFoamShape.x
         #include <Water/WaterFoamField.glslh>
+        // The field read as the surface reads it (Water/WaterInteractionField.glslh: one choice of window by the
+        // point). This program binds no ice rows: the ice is absent here. Its windows are the ones stated above - the
+        // history's - see FieldInHistoryWindows.
+        #define WATER_INTERACTION_FIELD_NO_BINDINGS
+        #define WATER_INTERACTION_FIELD_NO_ICE
+        #define WATER_INTERACTION_FETCH( t ) texelFetch( WaterInteractionTexture, t, 0 )
+        #include <Water/WaterInteractionField.glslh>
 
         // White water by speed: a river's own, from clear at 2 m/s to white at 5 m/s (the baked flow outside the
         // flow windows, which knows no turbulence).
@@ -40,19 +50,21 @@ Shader "WaterFoamUpdate"
         // WHITE WATER FROM THE FLOW (WATER-SUPREME): the solver's turbulence (the jet torn on a ledge, the boil where
         // a fall lands, the wake behind a rock) and the hydraulic jump - a shooting column (Froude above 1, the C++
         // twin Water::FlowFroude) next to a subcritical one breaks white where the flow drops back. 0 outside every
-        // window: the caller keeps its baked sources.
+        // window: the caller keeps its baked sources. The solver's own numbers (WaterFlowWindow, set 1
+        // WATER_FLOW_WINDOW_BINDING): its gravity (FlowStep.z) and its finest texel (FlowLevel0.w).
         float FlowFroude( vec2 velocityCmS, float depthCm )
         {
-            return length( velocityCmS ) / sqrt( GERSTNER_GRAVITY * max( depthCm, 1.0e-3 ) );
+            return length( velocityCmS ) / sqrt( FlowStep.z * max( depthCm, 1.0e-3 ) );
         }
         float FlowFoam( vec2 world, float texel )
         {
             const WaterFlow here = WaterFlowSample( world );
             if ( !( here.Simulated > 0.5 ) || WaterFlowWet( here ) < WATER_RIVER_BANK_CLIP )
                 return 0.0;
-            // The jump: the column upstream shoots, this one no longer does.
+            // The jump: the column upstream (one texel of this foam window or of the solve, the coarser) shoots, this
+            // one no longer does.
             const vec2      dir  = length( here.VelocityCmS ) > 1.0 ? normalize( here.VelocityCmS ) : vec2( 0.0 );
-            const WaterFlow up   = WaterFlowSample( world - dir * max( texel, 25.0 ) );
+            const WaterFlow up   = WaterFlowSample( world - dir * max( texel, FlowLevel0.w ) );
             const float     jump = up.Simulated > 0.5
                                        ? smoothstep( 1.0, 2.0, FlowFroude( up.VelocityCmS, up.DepthCm ) ) *
                                               ( 1.0 - smoothstep( 0.6, 1.0, FlowFroude( here.VelocityCmS, here.DepthCm ) ) )
@@ -78,6 +90,25 @@ Shader "WaterFoamUpdate"
                     found = b;
             }
             return found;
+        }
+
+        // Whether the field, written in this frame's windows, reads true through the history's windows stated above
+        // (WATER_FOAM_ORIGIN: Water/WaterFoamField.glslh expands it once, for the history). The two differ by the
+        // windows' scroll since the history, d texels. A window's share (WaterFoamWindowWeight) is 0 within 2 % of
+        // its side from its edge; the field's taps (WaterInteractionLevel) reach 2.5 texels from the point. So with
+        // d <= 0.02 Side - 3 every tap of a window with a share lies in both windows, its slot holds this frame's
+        // texel of the same grid point, and the two readings differ only in how the shares fade across the 2-10 %
+        // edge band - one band-limited field in both windows. A jump past that (a teleport) reads no field for the
+        // frame. The 0.02 is WaterFoamWindowWeight's own edge; a weight of (window, side, point) would remove it.
+        bool FieldInHistoryWindows()
+        {
+            float shift = 0.0;
+            for ( int l = 0; l < 3; ++l )
+            {
+                const vec2 d = abs( FoamPrevious[l].xy - WaterFoamOrigin[l].xy );
+                shift        = max( shift, max( d.x, d.y ) );
+            }
+            return shift <= 0.02 * WaterFoamShape.x - 3.0;
         }
 
         void main()
@@ -112,10 +143,17 @@ Shader "WaterFoamUpdate"
             const float time    = FoamTime.x;
             const float dt      = FoamTime.y;
             const float slope   = body.Level.w;
-            const WaterSurface s = WaterSurfaceAt( set, world, stillY, time, time, texel, slope );
+            // The jacobian is taken at no coarser a step than 50 cm: a whitecap is a crest of a few metres, and a
+            // far window's texel (up to several metres) filtered at its own size would smooth every crest away.
+            const float jacobianStep = min( texel, 50.0 );
+            const WaterSurface s = WaterSurfaceAt( set, world, stillY, time, time, jacobianStep, slope );
             const vec4  swell    = set >= 0 ? WaterWaveSets[set].Swell : vec4( 0.0 );
 
-            // What breaks here now. A coarse texel holds crests it does not resolve: its mean is softer, and lower.
+            // What breaks here now: one water, one share of foam in every window. The jacobian is the same 50 cm one
+            // in every window, and a coarse texel's sample of it is a point of the same water as a fine texel's, so
+            // the same edge - from the threshold Source.x over one softness Source.y - is its share too. A coarse
+            // window that widened the edge painted where J lies above the threshold, where no fine texel of the same
+            // water breaks: far strokes over a near sea without foam.
             float cover = 0.0;
             if ( set >= 0 && s.Depth > 0.0 )
                 cover = body.Source.z * smoothstep( 0.0, body.Source.y, body.Source.x - s.Jacobian );
@@ -127,6 +165,17 @@ Shader "WaterFoamUpdate"
                 cover = max( cover, SpeedFoam( length( flow.xy ) ) );
             if ( onRiver )
                 cover = max( cover, 0.7 * WaterRiverBankBand( world, 1.0 ) * smoothstep( 30.0, 120.0, length( flow.xy ) ) );
+            // The bodies' white water: only the bow of a wake, where the field's surface is thrown faster than a
+            // crown (FoamCrown.x, the crown's entry speed, cm/s). An entry paints none: its crown is the liquid's
+            // EntrySplash VFX, and its rings rise slower than the crown (WaterInteractionUpdate.shader holds them
+            // under it) - a running ring is a broken glint, never foam. The field is read at this texel's world point
+            // through the one choice of window the surface uses, filtered, never by this atlas pixel.
+            if ( FieldInHistoryWindows() )
+            {
+                vec2        fieldSlope;
+                const float rate = WaterInteractionAt( world, fieldSlope ).y;
+                cover = max( cover, smoothstep( FoamCrown.x, 2.0 * FoamCrown.x, abs( rate ) ) );
+            }
             cover = clamp( cover, 0.0, 1.0 );
             const float wetNow = set >= 0 && s.Depth + s.RunUp > 0.0 ? 1.0 : 0.0;
 
