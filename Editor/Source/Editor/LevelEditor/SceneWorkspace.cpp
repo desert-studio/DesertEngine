@@ -665,7 +665,8 @@ namespace Desert::Editor
         else if ( controlCounting )
         {
             // The control channel's `frames N` wait (ControlService::DrivenPreviewCounting): fixed steps, so a frame
-            // shot N frames after a change shows exactly N steps of it.
+            // shot N frames after a change shows exactly N steps of it. Under the measure the counted frames are the
+            // only ones built (ControlService::MeasureHoldsFrame), so the clock and the picture step together.
             scene.GetWorldTime().SetFixedStep( ShotOptions::PlayStepSeconds );
             scene.SetPreviewRealtime( *controlCounting && realtime.value_or( true ) );
         }

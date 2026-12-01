@@ -83,6 +83,13 @@ namespace Desert::Editor
         // listening or in Play (the caller keeps the preferences' Realtime and the measured step).
         [[nodiscard]] std::optional<bool> DrivenPreviewCounting() const;
 
+        // UNDER THE MEASURE (`measure on`), a frame outside `frames N` of a settled editor is not built: the layer
+        // skips TickWorlds and the viewport keeps the last counted frame. False outside the measure and in Play.
+        [[nodiscard]] bool MeasureHoldsFrame() const;
+        // View 0 must make its linear capture (SceneRenderer::RequestLinearCapture) this frame: under the measure,
+        // or while a `shot.viewport` with `hdr` is in flight.
+        [[nodiscard]] bool WantsLinearCapture() const;
+
         // Drained at the TOP of OnUpdate: accept, read one request, execute it. Everything it can run is
         // a palette entry.
         void ServiceChannel();
@@ -169,6 +176,14 @@ namespace Desert::Editor
         // one is held (the channel reads nothing else meanwhile, like ServiceNnCheck).
         bool                            ServiceShotWrite();
         [[nodiscard]] Control::Response CompleteNnCheck();
+        // ServiceChannel's halves: the driven camera's step (Camera.Spin/Glide/Tilt), and reading and running
+        // this frame's request.
+        void AdvanceDrivenCamera();
+        void ServiceRequest();
+        // `measure on|off` (see the definition).
+        [[nodiscard]] Control::Response SetMeasure( const Control::Request& request );
+        // `shot.viewport --hdr`: writes the linear PFM beside the PNG; false with the reason logged.
+        bool WriteViewportPfmBeside( const std::string& pngPath );
         // The palette's dictionary, built from the CommandRegistry the palette reads (one list, two readers).
         [[nodiscard]] std::vector<PaletteCommand> BuildDictionary() const;
         // The `set` for the channel's second subject — the editor's own view. See
@@ -284,6 +299,14 @@ namespace Desert::Editor
         // A `frames`'s mark on m_FrameIndex: the id of the frame after the last one it waits for. The reply is
         // held (PendingWork::FrameCount) while the frame being built is before the last one.
         std::optional<uint64_t> m_FramesUntil;
+
+        // `measure on` (SetMeasure). m_MeasureCounted: this frame is inside `frames N` (decided in ServiceChannel).
+        // m_MeasureSettling: uncounted frames render because the editor is not settled (logged once per stretch).
+        // m_MeasureGpuBefore: GpuEnabled / GpuPassScopes as they were, restored by `measure off`.
+        bool                  m_Measure          = false;
+        bool                  m_MeasureCounted   = false;
+        bool                  m_MeasureSettling  = false;
+        std::pair<bool, bool> m_MeasureGpuBefore = { false, false };
 
         // The playing scene's simulated seconds; empty outside Play or without a physics world.
         [[nodiscard]] std::optional<double> PlaySimulatedSeconds() const;

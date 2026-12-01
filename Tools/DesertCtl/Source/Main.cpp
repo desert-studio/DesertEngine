@@ -72,8 +72,12 @@ namespace
              "  shot-window <file.png>        capture the WHOLE editor, interface included, in\n"
              "                                FRAMEBUFFER pixels (2 per point on Retina; the reply's\n"
              "                                pixelsPerPoint says): divide by it to get points\n"
-             "  shot-viewport <file.png>      capture the 3D viewport only, no interface; its\n"
-             "                                pixels ARE points (pixelsPerPoint 1)\n"
+             "  shot-viewport <file.png> [--hdr]\n"
+             "                                capture the 3D viewport only, no interface; its\n"
+             "                                pixels ARE points (pixelsPerPoint 1); --hdr also writes\n"
+             "                                <file>.pfm, the linear radiance (pre-exposure divided out)\n"
+             "  measure on|off                the measuring mode: frozen per-frame noise, world and\n"
+             "                                camera step only inside `frames N`, GPU timing on\n"
              "  drag <x,y> <x,y> [steps]      press, move and release the left mouse over the\n"
              "                                subject's image, in POINTS from its top-left -- for\n"
              "                                the viewport, read straight off a shot-viewport\n"
@@ -624,13 +628,16 @@ static int RunTool( int argc, char** argv )
     }
     else if ( operation == "shot-window" || operation == "shot-viewport" )
     {
-        if ( rest.size() < 2 )
+        const bool hdr = rest.size() == 3 && rest[2] == "--hdr" && operation == "shot-viewport";
+        if ( rest.size() < 2 || ( rest.size() > 2 && !hdr ) )
         {
-            std::fprintf( stderr, "desertctl: %s needs a file to write.\n", operation.c_str() );
+            std::fprintf( stderr, "desertctl: %s needs a file to write%s.\n", operation.c_str(),
+                          operation == "shot-viewport" ? " (and optionally --hdr)" : "" );
             return kNoEditor;
         }
         const char* op = ( operation == "shot-window" ) ? "shot.window" : "shot.viewport";
-        request        = std::string( R"({"id":1,"op":")" ) + op + R"(","path":")" + Escape( rest[1] ) + R"("})";
+        request        = std::string( R"({"id":1,"op":")" ) + op + R"(","path":")" + Escape( rest[1] ) + R"(")" +
+                  ( hdr ? R"(,"hdr":true})" : "}" );
     }
     else if ( operation == "drag" )
     {
@@ -724,6 +731,15 @@ static int RunTool( int argc, char** argv )
         if ( !NumberArray( rest[1], count ) )
             return kNoEditor;
         request = R"({"id":1,"op":"frames","value":)" + count + "}";
+    }
+    else if ( operation == "measure" )
+    {
+        if ( rest.size() != 2 || ( rest[1] != "on" && rest[1] != "off" ) )
+        {
+            std::fprintf( stderr, "desertctl: measure needs on or off.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"measure","value":")" + rest[1] + R"("})";
     }
     else if ( operation == "profile-dump" )
     {
