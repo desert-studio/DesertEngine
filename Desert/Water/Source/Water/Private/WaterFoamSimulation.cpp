@@ -86,10 +86,15 @@ namespace
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterFlowReadbackBuffer );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterTiles );
         DESERT_SHADER_PARAMETER( Texture, WaterShoreTexture );
+        // WaterFlowTexture: the held particles' atlas, a river seed's fill.
         static constexpr std::array kInject{
-             ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ), ::Desert::Graphic::RDG::Erase( WaterFlowParticles ),
-             ::Desert::Graphic::RDG::Erase( WaterFlowAlive ),    ::Desert::Graphic::RDG::Erase( WaterFlowSources ),
-             ::Desert::Graphic::RDG::Erase( WaterTiles ),        ::Desert::Graphic::RDG::Erase( WaterShoreTexture ) };
+             ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowParticles ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowAlive ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowSources ),
+             ::Desert::Graphic::RDG::Erase( WaterTiles ),
+             ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
+             ::Desert::Graphic::RDG::Erase( WaterFlowTexture ) };
         static constexpr std::array kSplat{ ::Desert::Graphic::RDG::Erase( WaterFlowWindowUB ),
                                             ::Desert::Graphic::RDG::Erase( WaterFlowParticles ),
                                             ::Desert::Graphic::RDG::Erase( WaterFlowGrid ) };
@@ -147,12 +152,8 @@ namespace Desert::Graphic::System
         };
         constexpr std::array<const char*, kFlowPassCount> kFlowShaderNames{
              "WaterFlowInject", "WaterFlowSplat", "WaterFlowResolve", "WaterFlowAdvect", "WaterFlowReadback" };
-        // WATER_FLOW_GROUP (particle passes) and LocalSize(8, 8, 1) (texel passes).
-        constexpr uint32_t kFlowGroup = 64;
-        constexpr uint32_t kFlowTile  = 8;
-        // Particle slots one source's lane owns per step: WaterFlowInject.shader's kFlowSpawnPerLane (4) x
-        // kFlowProbes (8). Its slots stay distinct only while sources x this x kFlowGroup <= MaxParticles.
-        constexpr uint32_t kFlowSlotsPerSourceLane = 4u * 8u;
+        // LocalSize(8, 8, 1) (texel passes); the particle passes' group is Water::kFlowSourceLanes (WATER_FLOW_GROUP).
+        constexpr uint32_t kFlowTile = 8;
 
         // One compute pass of the flow: @p fill declares its bindings on the pass's block, @p groups its dispatch.
         template <typename Fill>
@@ -703,25 +704,46 @@ namespace Desert::Graphic::System
             alive     = graph.RegisterExternal( m_FlowAlive, "Water.FlowAlive" );
         }
         m_FlowFresh = false;
+        const bool            atlasFresh = m_FlowAtlas.Physical == nullptr;
         const RDG::TextureRef atlas =
-             m_FlowAtlas.Physical != nullptr
-                  ? graph.RegisterExternal( m_FlowAtlas, "Water.FlowAtlas" )
-                  : graph.CreateTexture( RDG::TextureDesc{ .Size   = { desc.Size, desc.Size, 1 },
-                                                           .Format = Core::Formats::ImageFormat::RGBA16F,
-                                                           .Layers = Water::kFlowLevels,
-                                                           .Dim    = RDG::TextureDim::Tex2DArray },
-                                         "Water.FlowAtlas" );
-        // The grid is rebuilt from the particles every step (the window moves freely).
-        const RDG::BufferRef grid =
-             graph.CreateBuffer( RDG::BufferDesc{ Water::FlowGridBytes( desc ) }, "Water.FlowGrid" );
-        graph.QueueBufferClear( grid, 0u );
+             !atlasFresh ? graph.RegisterExternal( m_FlowAtlas, "Water.FlowAtlas" )
+                         : graph.CreateTexture( RDG::TextureDesc{ .Size   = { desc.Size, desc.Size, 1 },
+                                                                  .Format = Core::Formats::ImageFormat::RGBA16F,
+                                                                  .Layers = Water::kFlowLevels,
+                                                                  .Dim    = RDG::TextureDim::Tex2DArray },
+                                                "Water.FlowAtlas" );
         const RDG::BufferRef obstacles = UploadRows(
              graph, std::span<const Water::WaterFlowObstacleRow>( frame.Obstacles ), "Water.FlowObstacles" );
-        const uint32_t particleGroups = ( desc.MaxParticles + kFlowGroup - 1 ) / kFlowGroup;
         const uint32_t tileGroups     = desc.Size / kFlowTile;
+        const uint32_t particleGroups = ( desc.MaxParticles + Water::kFlowSourceLanes - 1 ) / Water::kFlowSourceLanes;
+        // Splat: the particles into a cleared fixed-point grid (rebuilt every step: the window moves freely);
+        // Resolve: that grid into the atlas the world reads, in this step's window.
+        FlowPass&  splat           = m_FlowPasses[kFlowSplat];
+        FlowPass&  resolve         = m_FlowPasses[kFlowResolve];
+        const auto addSplatResolve = [&]( const char* splatName, const char* resolveName, const char* gridName )
+        {
+            const RDG::BufferRef grid = graph.CreateBuffer( RDG::BufferDesc{ Water::FlowGridBytes( desc ) }, gridName );
+            graph.QueueBufferClear( grid, 0u );
+            AddFlowCompute( graph, splatName, splat.Pipeline, splat.Layout, glm::uvec3( particleGroups, 1u, 1u ),
+                            [&]( RDG::BindingBlockBuilder& b )
+                            {
+                                b.Uniform( P::WaterFlowWindowUB, win )
+                                     .Storage( P::WaterFlowParticles, particles, RDG::Access::StorageRead )
+                                     .Storage( P::WaterFlowGrid, grid, RDG::Access::StorageWrite );
+                            } );
+            AddFlowCompute( graph, resolveName, resolve.Pipeline, resolve.Layout,
+                            glm::uvec3( tileGroups, tileGroups, Water::kFlowLevels ),
+                            [&]( RDG::BindingBlockBuilder& b )
+                            {
+                                b.Uniform( P::WaterFlowWindowUB, win )
+                                     .Storage( P::WaterFlowGrid, grid, RDG::Access::StorageRead )
+                                     .Storage( P::WaterFlowAtlasTarget, atlas, RDG::Access::StorageWrite, 0 )
+                                     .Storage( P::WaterFlowObstacles, obstacles, RDG::Access::StorageRead );
+                            } );
+        };
 
         // 1. Inject: one group per source row (none: no pass), as many as own distinct particle slots.
-        const size_t sourceCap   = desc.MaxParticles / ( kFlowSlotsPerSourceLane * kFlowGroup );
+        const size_t sourceCap   = Water::FlowSourceCap( desc );
         const size_t sourceCount = std::min( frame.Sources.size(), sourceCap );
         if ( sourceCount < frame.Sources.size() )
             WarnOnce( Assets::AssetHandle::Null(), WaterWarning::FlowSourcesOverCap,
@@ -730,10 +752,18 @@ namespace Desert::Graphic::System
                                    frame.Sources.size(), desc.MaxParticles, sourceCap, sourceCap ) );
         if ( sourceCount > 0 )
         {
-            const RDG::BufferRef sources = UploadRows(
-                 graph, std::span<const Water::WaterFlowSource>( frame.Sources ).first( sourceCount ),
-                 "Water.FlowSources" );
-            FlowPass& inject = m_FlowPasses[kFlowInject];
+            const std::span<const Water::WaterFlowSource> rows =
+                 std::span<const Water::WaterFlowSource>( frame.Sources ).first( sourceCount );
+            // A river seed fills its block to the surface from what the block holds now: the atlas is addressed from
+            // the window's corner and the window follows the eye every frame, so the previous step's atlas would be
+            // read shifted. A seeding step (and the first step of a new atlas, which Inject must never read
+            // unwritten) first splats and resolves the current particles in this step's window.
+            const bool seeding = std::ranges::any_of( rows, []( const Water::WaterFlowSource& row )
+                                                      { return row.Flow.w == Water::kFlowSourceRiverSeed; } );
+            if ( seeding || atlasFresh )
+                addSplatResolve( "Water: Flow Splat Held", "Water: Flow Resolve Held", "Water.FlowGridHeld" );
+            const RDG::BufferRef sources = UploadRows( graph, rows, "Water.FlowSources" );
+            FlowPass&            inject  = m_FlowPasses[kFlowInject];
             AddFlowCompute( graph, "Water: Flow Inject", inject.Pipeline, inject.Layout,
                             glm::uvec3( static_cast<uint32_t>( sourceCount ), 1u, 1u ),
                             [&]( RDG::BindingBlockBuilder& b )
@@ -744,29 +774,13 @@ namespace Desert::Graphic::System
                                      .Storage( P::WaterFlowSources, sources, RDG::Access::StorageRead )
                                      .Storage( P::WaterTiles, tiles, RDG::Access::StorageRead )
                                      .Texture( P::WaterShoreTexture, shore, RDG::Access::SampledCompute,
+                                               RDG::SubresourceRange::All() )
+                                     .Texture( P::WaterFlowTexture, atlas, RDG::Access::SampledCompute,
                                                RDG::SubresourceRange::All() );
                             } );
         }
-        // 2. Splat: the particles into the fixed-point grid.
-        FlowPass& splat = m_FlowPasses[kFlowSplat];
-        AddFlowCompute( graph, "Water: Flow Splat", splat.Pipeline, splat.Layout, glm::uvec3( particleGroups, 1u, 1u ),
-                        [&]( RDG::BindingBlockBuilder& b )
-                        {
-                            b.Uniform( P::WaterFlowWindowUB, win )
-                                 .Storage( P::WaterFlowParticles, particles, RDG::Access::StorageRead )
-                                 .Storage( P::WaterFlowGrid, grid, RDG::Access::StorageWrite );
-                        } );
-        // 3. Resolve: the grid into the atlas the world reads.
-        FlowPass& resolve = m_FlowPasses[kFlowResolve];
-        AddFlowCompute( graph, "Water: Flow Resolve", resolve.Pipeline, resolve.Layout,
-                        glm::uvec3( tileGroups, tileGroups, Water::kFlowLevels ),
-                        [&]( RDG::BindingBlockBuilder& b )
-                        {
-                            b.Uniform( P::WaterFlowWindowUB, win )
-                                 .Storage( P::WaterFlowGrid, grid, RDG::Access::StorageRead )
-                                 .Storage( P::WaterFlowAtlasTarget, atlas, RDG::Access::StorageWrite, 0 )
-                                 .Storage( P::WaterFlowObstacles, obstacles, RDG::Access::StorageRead );
-                        } );
+        // 2-3. Splat and Resolve: the particles, injected ones included, into the atlas the world reads.
+        addSplatResolve( "Water: Flow Splat", "Water: Flow Resolve", "Water.FlowGrid" );
         // 4. Advect: the particles through the atlas over the bed, around the obstacles.
         FlowPass& advect = m_FlowPasses[kFlowAdvect];
         AddFlowCompute( graph, "Water: Flow Advect", advect.Pipeline, advect.Layout,

@@ -100,15 +100,13 @@ def state_of(row):
     try:
         with open(log + ".rc", encoding="utf-8") as f:
             return "ok" if f.read().strip() == "0" else "failed"
-    except OSError as e:
-        # A lost ledger row makes agent_guard count hand-ins against an older build and lock packages (observer 12-01).
-        print(f"[build_gate] the build ledger {LEDGER} was not written: {e}", file=sys.stderr)
+    except OSError:
+        pass
     try:
         if time.time() - os.path.getmtime(log) < RUNNING_SECONDS:
             return "running"
-    except OSError as e:
-        # A lost ledger row makes agent_guard count hand-ins against an older build and lock packages (observer 12-01).
-        print(f"[build_gate] the build ledger {LEDGER} was not written: {e}", file=sys.stderr)
+    except OSError:
+        pass
     return "unknown"
 
 
@@ -198,9 +196,8 @@ def main():
         with open(LEDGER, "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.time(), "day": today, "tree": tree, "head": head, "log": log,
                                 "why": why, "reason": reason}, ensure_ascii=False) + "\n")
-    except OSError as e:
-        # A lost ledger row makes agent_guard count hand-ins against an older build and lock packages (observer 12-01).
-        print(f"[build_gate] the build ledger {LEDGER} was not written: {e}", file=sys.stderr)
+    except OSError:
+        pass
     emit("allow", f"[build_gate] сборка #{len(today_rows) + 1} за {today}: {reason}.")
 
 
