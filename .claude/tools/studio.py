@@ -250,9 +250,24 @@ def frame_lines(frames):
     return out
 
 
+def latest_run(code):
+    """The scenario's latest run directory: the `scn-latest` symlink, or on Windows without symlink rights the
+    `scn-latest.txt` pointer play_scenario.py writes instead (12-01: reading only the symlink made every Windows
+    ratchet line «no result.txt»); "" when it never ran."""
+    frames = f"{limits.SCRATCH}/{code}/frames"
+    if os.path.isdir(f"{frames}/scn-latest"):
+        return f"{frames}/scn-latest"
+    try:
+        with open(f"{frames}/scn-latest.txt", encoding="utf-8") as f:
+            run = f.readline().strip()
+    except OSError:
+        return ""
+    return run if os.path.isdir(run) else ""
+
+
 def scenario_lines(code):
-    scn = f"{limits.SCRATCH}/{code}/frames/scn-latest"
-    if not os.path.isdir(scn):
+    scn = latest_run(code)
+    if not scn:
         return [f"scenario: НЕТ прогона play_scenario.py для {code} — видимое не доказано"]
     out = []
     try:
@@ -349,8 +364,11 @@ def build_stamp(land):
 
 def result_of(scn):
     """(first line of result.txt, its mtime) of the scenario's latest run; ("", 0) when it never ran."""
-    path = f"{limits.SCRATCH}/{os.path.splitext(os.path.basename(scn))[0]}/frames/scn-latest/result.txt"
+    run = latest_run(os.path.splitext(os.path.basename(scn))[0])
+    path = f"{run}/result.txt"
     try:
+        if not run:
+            return "", 0
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.readline().strip(), os.path.getmtime(path)
     except OSError:
