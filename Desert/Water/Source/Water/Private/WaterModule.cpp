@@ -4,10 +4,13 @@
 #include <Water/Public/WaterBodyGather.hpp>
 #include <Water/Public/WaterBodyQuery.hpp>
 #include <Water/Public/WaterFallEffects.hpp>
+#include <Water/Public/WaterFlowSim.hpp>
+#include <Water/Public/WaterIceFloes.hpp>
 #include <Water/Public/WaterImpact.hpp>
 #include <Water/Public/WaterImpactEffects.hpp>
 #include <Water/Public/WaterLiquidAsset.hpp>
 #include <Water/Public/WaterRenderer.hpp>
+#include <Water/Public/WaterRiver.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
 #include <Water/Public/WaterShoreFieldSource.hpp>
 #include <Water/Public/WaterWaveSources.hpp>
@@ -35,7 +38,9 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <filesystem>
+#include <format>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -89,6 +94,14 @@ namespace Desert::Water
                 if ( sources == nullptr )
                     return; // a world never prepared has no water
                 m_Water.SetWorld( m_Gather.Gather( registry, **sources ), ShoreField( registry ) );
+                // The rivers answer from the world's newest solved flow inside its windows (WaterFlowSim).
+                const auto* const flow = registry.try_ctx<std::shared_ptr<WaterFlowWorld>>();
+                m_FlowSeen             = flow != nullptr ? ( *flow )->Sink()->Latest() : nullptr;
+                m_Water.SetFlow( m_FlowSeen );
+                const std::shared_ptr<const WaterFlowFrame> frame = flow != nullptr ? ( *flow )->Frame() : nullptr;
+                m_FlowFrameSources = frame != nullptr ? static_cast<int64_t>( frame->Sources.size() ) : -1;
+                m_FlowFirstSource  = frame != nullptr && !frame->Sources.empty() ? frame->Sources.front()
+                                                                                  : WaterFlowSource{};
                 SyncBuoyant( registry );
             }
 
@@ -112,6 +125,85 @@ namespace Desert::Water
                          ApplyBuoyancy( m_World, buoyant.Body,
                                         pontoons.subspan( buoyant.FirstPontoon, buoyant.PontoonCount ),
                                         holds.subspan( buoyant.FirstPontoon, buoyant.PontoonCount ), m_Water );
+                m_ProbeSeconds += dt;
+                if ( m_ProbeSeconds >= kProbePeriodSeconds && !m_Buoyant.empty() )
+                {
+                    m_ProbeSeconds = 0.0f;
+                    LogFlowProbe( 0u );
+                }
+            }
+
+            // WATER-SUPREME-FIX2 measurement, one line a second: does the solved flow reach the first buoyant
+            // body? Its velocity, the flow's state (a readback landed, its step time - it advances only while the
+            // solver steps -, the frame's inflow rows and the rows the solve held), and per pontoon the current
+            // the buoyancy pushed with (its hold) beside the solved texel under the pontoon (depth cm, velocity
+            // cm/s).
+            void LogFlowProbe( const std::size_t index ) const
+            {
+                const Buoyant&  buoyant  = m_Buoyant[index];
+                const glm::vec3 position = m_World.GetPosition( buoyant.Body );
+                const glm::quat rotation = m_World.GetRotation( buoyant.Body );
+                const glm::vec3 velocity = m_World.GetLinearVelocity( buoyant.Body );
+                std::string     line =
+                     std::format( "[Water] flow probe: body {} at ({:.0f}, {:.0f}, {:.0f}) v ({:.1f}, {:.1f}, "
+                                  "{:.1f}) cm/s; flow "
+                                  "on {} t {:.3f} sources {} solved {} L0 ({:.0f}, {:.0f}) {:.1f} cm; pontoons",
+                                  static_cast<uint32_t>( buoyant.Entity ), position.x, position.y, position.z,
+                                  velocity.x, velocity.y, velocity.z, m_FlowSeen != nullptr ? 1 : 0,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Step.x : 0.0f, m_FlowFrameSources,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Counts.w : 0u,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.x : 0.0f,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.y : 0.0f,
+                                  m_FlowSeen != nullptr ? m_FlowSeen->Window.Level0.w : 0.0f );
+                // WATER-SUPREME-FIX3: is the solve wet anywhere? The first inflow row (where, how deep) and the
+                // readback's wet texels per level (FlowColumnIsWater), the deepest and where it lies.
+                line += std::format( " src ({:.0f}, {:.0f}, {:.0f}) depth {:.0f} v ({:.0f}, {:.0f});",
+                                     m_FlowFirstSource.Place.x, m_FlowFirstSource.Place.y, m_FlowFirstSource.Place.z,
+                                     m_FlowFirstSource.Flow.y, m_FlowFirstSource.Flow.x, m_FlowFirstSource.Flow.z );
+                if ( m_FlowSeen != nullptr && m_FlowSeen->Size > 0u &&
+                     m_FlowSeen->Texels.size() == std::size_t( m_FlowSeen->Size ) * m_FlowSeen->Size * kFlowLevels )
+                {
+                    const std::size_t                        size = m_FlowSeen->Size;
+                    const std::array<glm::vec4, kFlowLevels> rows{ m_FlowSeen->Window.Level0,
+                                                                   m_FlowSeen->Window.Level1 };
+                    for ( std::size_t level = 0; level < kFlowLevels; ++level )
+                    {
+                        std::size_t wet = 0, deepest = 0;
+                        float       maxDepth = 0.0f;
+                        for ( std::size_t t = 0; t < size * size; ++t )
+                        {
+                            const float depth = m_FlowSeen->Texels[level * size * size + t].x;
+                            wet += FlowColumnIsWater( depth ) ? 1u : 0u;
+                            if ( depth > maxDepth )
+                            {
+                                maxDepth = depth;
+                                deepest  = t;
+                            }
+                        }
+                        line += std::format( " L{} wet {} max {:.1f} at ({:.0f}, {:.0f});", level, wet, maxDepth,
+                                             rows[level].x + ( float( deepest % size ) + 0.5f ) * rows[level].w,
+                                             rows[level].y + ( float( deepest / size ) + 0.5f ) * rows[level].w );
+                    }
+                }
+                else
+                    line += " readback none;";
+                for ( std::size_t i = 0; i < buoyant.PontoonCount; ++i )
+                {
+                    const glm::vec4&   pontoon = m_Pontoons[buoyant.FirstPontoon + i];
+                    const PontoonHold& hold    = m_Holds[buoyant.FirstPontoon + i];
+                    const glm::vec3    centre  = position + rotation * glm::vec3( pontoon );
+                    const float        bottomY = centre.y - pontoon.w;
+                    line += hold.Valid ? std::format( " [{} hold v ({:.0f}, {:.0f}) imm {:.0f}", i,
+                                                      hold.Velocity.x, hold.Velocity.z, hold.SurfaceY - bottomY )
+                                       : std::format( " [{} no hold", i );
+                    const WaterFlowSample s =
+                         m_FlowSeen != nullptr ? SampleFlow( *m_FlowSeen, glm::vec2( centre.x, centre.z ), 0.0f )
+                                               : WaterFlowSample{};
+                    line += s.Simulated ? std::format( " | d {:.0f} v ({:.0f}, {:.0f})]", s.DepthCm,
+                                                       s.VelocityCmS.x, s.VelocityCmS.y )
+                                        : std::string( " | unsolved]" );
+                }
+                LOG_INFO( "{}", line );
             }
 
             void AfterStep( entt::registry& registry ) override
@@ -301,6 +393,13 @@ namespace Desert::Water
             std::vector<PontoonHold> m_Holds; // one per pontoon
             std::vector<Buoyant>     m_LastBuoyant; // the last frame's, for KeepHolds
             std::vector<PontoonHold> m_LastHolds;
+            // The flow probe (LogFlowProbe): the readback the queries answer from, the newest frame's inflow rows
+            // (-1: no flow world), the simulated seconds since the last line.
+            static constexpr float                   kProbePeriodSeconds = 1.0f;
+            std::shared_ptr<const WaterFlowReadback> m_FlowSeen;
+            int64_t                                  m_FlowFrameSources = -1;
+            WaterFlowSource                          m_FlowFirstSource; // the newest frame's first inflow row
+            float                                    m_ProbeSeconds     = 0.0f;
             // Buoyant bodies whose collider cannot be cut into pontoons, refused once per entity per Play.
             std::unordered_set<entt::entity> m_Refused;
         };
@@ -489,6 +588,13 @@ namespace Desert::Water
                                      { return std::make_unique<WaterWaveSceneState>( registry ); } );
         hooks.SceneStates.push_back( []( entt::registry& registry ) -> std::unique_ptr<Core::ISceneModuleState>
                                      { return std::make_unique<WaterRiverBakesSceneState>( registry ); } );
+        // The world's flow near its view (WATER-SUPREME D1): the windows, obstacles and inflows the renderer
+        // solves, and the readback slot the queries answer from (WaterFlowWorld, registry context).
+        hooks.SceneStates.push_back( []( entt::registry& registry ) -> std::unique_ptr<Core::ISceneModuleState>
+                                     { return std::make_unique<WaterFlowSim>( registry ); } );
+        // The floes cut from each frozen body's ice: rigid bodies the water carries (WaterIceFloes).
+        hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
+                                     { return std::make_unique<WaterIceFloes>(); } );
         // The spray, mist and sound of every river's falls.
         hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
                                      { return std::make_unique<WaterFallEffects>(); } );

@@ -619,10 +619,7 @@ namespace Desert::Editor
             return;
         }
 
-        m_ControlInFlight       = request;
-        m_ControlPendingReply   = std::move( response );
-        m_ControlInFlightClient = m_ControlSocket.ClientGeneration();
-        m_ControlGate.ArmAfterExecution( m_FrameIndex, Control::FrameGate::Clock::now() );
+        HoldForEffect( request, std::move( response ) );
     }
 
     /**
@@ -1013,7 +1010,8 @@ namespace Desert::Editor
                     return std::nullopt;
                 }
             }
-            const bool written = !window && m_Capture.WriteViewportPng( m_ControlInFlight->Path );
+            const bool written =
+                 !window && m_Capture.WriteViewportPng( m_ControlInFlight->Path, built.ViewportCopy.get() );
 
             if ( written )
             {

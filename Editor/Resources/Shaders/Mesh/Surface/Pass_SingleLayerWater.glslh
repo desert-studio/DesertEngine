@@ -209,10 +209,12 @@ void main()
     const int   body      = int( WaterFragmentTile( i.VertexColor ).Body.w + 0.5 ); // the frame body: its ice row
     const float facing    = gl_FrontFacing ? 1.0 : -1.0; // DesertSurfaceInput's two-sided turn
     WaterSurface   field  = WaterPixelSurface( i.UV1, i.VertexColor, i.Time, i.Time, footprint );
-    // The body's ice at this particle (a pure function of the point, the CPU's WaterIceAt), and the plate's normal the
-    // vertex stage tilted the whole floe by (Vertex_WaterMesh.glslh: every vertex of a floe carries the same one).
-    const WaterIce ice    = fall ? WaterIce( 0.0, 0.0, 0.0, i.UV1 )
-                                 : WaterIceSample( body, i.UV1, field.ShoreDistance );
+    // The body's ice at this particle (a pure function of the point, the CPU's WaterIceAt), where the surface keeps it:
+    // the closed sheet and the shore-fast band (WaterIceHeldBySurface). A floe is a rigid body the water carries
+    // (Water/Public/WaterIceFloes.hpp) and draws itself; the surface under it is open water. The plate's normal is
+    // the one the vertex stage tilted the held ice by (Vertex_WaterMesh.glslh).
+    const bool     iceHeld = !fall && WaterIceHeldBySurface( body, field.ShoreDistance ) > 0.0;
+    const WaterIce ice     = iceHeld ? WaterIceSample( body, i.UV1, field.ShoreDistance ) : WaterIce( 0.0, 0.0, 0.0 );
     // The ice cover calms the waves under it as the vertex stage does (Vertex_WaterMesh.glslh): one factor for the
     // whole body, so the open water between the floes moves as the floes do.
     const float iceCalm   = 1.0 - clamp( WaterIceRowOf( body ).CoverageThicknessFloeBias.x, 0.0, 1.0 );

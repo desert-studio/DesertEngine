@@ -66,7 +66,6 @@ namespace Desert::Water
         }
 
         WaterIceSample sample;
-        sample.FloeCentreXZ = siteA * size;
         if ( ice.Coverage <= 0.0f )
             return sample; // open water: no shore ice at 0
         if ( ice.Coverage >= 1.0f )

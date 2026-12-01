@@ -122,6 +122,7 @@ namespace Desert::Water
                 {
                     if ( assets[kind] == Assets::AssetHandle::Null() )
                         continue;
+                    // Spray and mist reach as far downstream of the landing line as it is half wide.
                     wanted.push_back( Wanted{ .River     = entity,
                                               .Fall      = i,
                                               .Kind      = kind,
@@ -130,7 +131,7 @@ namespace Desert::Water
                                                                 ? NearestSheetPoint( fall, *listener )
                                                                 : plunge.Foot,
                                               .Yaw       = yaw,
-                                              .Extent    = glm::vec4( fall.Width, 0.0f, plunge.Radius, 0.0f ),
+                                              .Extent    = glm::vec4( fall.Width, 0.0f, plunge.HalfWidth, 0.0f ),
                                               .Intensity = intensity } );
                 }
             }

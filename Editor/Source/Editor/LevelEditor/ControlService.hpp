@@ -117,14 +117,25 @@ namespace Desert::Editor
         // quiescence sampled while it was built, taken by value when the frame ends (EditorLayer::
         // CaptureFramePresented). A frame presented on the render task is announced after the NEXT update has
         // served the channel and sampled its own census, so neither is read at the announcement.
+        // ViewportCopy: THIS frame's final image, copied in its own submission while a `shot.viewport` waits for
+        // its effect (UE FScreenshotRequest: the picture is the judged frame's, never the live image the next
+        // frame is already drawing into). Recorded by the layer (EditorLayer::CaptureFramePresented); null when
+        // no viewport shot was held at the frame's end.
         struct BuiltFrame
         {
-            uint64_t                  Serial = 0;
-            Control::EditorQuiescence Quiescence;
+            uint64_t                                       Serial = 0;
+            Control::EditorQuiescence                      Quiescence;
+            std::shared_ptr<const ShotDirector::FrameCopy> ViewportCopy;
         };
         [[nodiscard]] BuiltFrame CaptureBuiltFrame() const
         {
-            return BuiltFrame{ m_FrameIndex, m_FrameQuiescence };
+            return BuiltFrame{ m_FrameIndex, m_FrameQuiescence, nullptr };
+        }
+        // A `shot.viewport` waits for its effect: the frame ending now copies its final image for it.
+        [[nodiscard]] bool ViewportShotPending() const
+        {
+            return m_ControlInFlight && m_ControlInFlight->Operation == Control::Op::ShotViewport &&
+                   m_ControlGate.Holding() == Control::GateSubject::Effect;
         }
         // The frame is out: judge it, take a `shot.*`, release the reply. Returns the exit status of a `quit`
         // whose reply has gone out — the layer closes the application with it.
@@ -246,6 +257,14 @@ namespace Desert::Editor
             ViewportCapture::WindowPngWrite Write;
         };
         std::optional<PendingShotWrite> m_ShotWrite;
+        // @p request has run on this frame: its @p reply (a shot: its capture) waits for a frame that shows it.
+        void HoldForEffect( const Control::Request& request, Control::Response reply )
+        {
+            m_ControlInFlight       = request;
+            m_ControlPendingReply   = std::move( reply );
+            m_ControlInFlightClient = m_ControlSocket.ClientGeneration();
+            m_ControlGate.ArmAfterExecution( m_FrameIndex, Control::FrameGate::Clock::now() );
+        }
         // The last present's time: a frame over kLongFrameMs since it is named in editor.log ([Control] long
         // frame).
         std::optional<std::chrono::steady_clock::time_point> m_LastPresent;

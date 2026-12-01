@@ -104,26 +104,6 @@ namespace Desert::ECS
                 Water::SetWaveLane( body, table.Lanes[static_cast<size_t>( index )], *table.Surface );
             m_Bodies.push_back( std::move( body ) );
         }
-
-        // Every fall's plunge belongs to the body it lands in: of those covering its foot, the one of the highest
-        // WaterBodyPriority (the river where it still flows there, else the ocean it pours into), as the surface
-        // drawn there is. A plunge no body covers lands in no water.
-        for ( const Water::WaterBodyState& river : m_Bodies )
-        {
-            if ( river.Type != Water::WaterBodyType::River )
-                continue;
-            for ( const Water::RiverFall& fall : river.Flow->Falls )
-            {
-                Water::WaterBodyState* into = nullptr;
-                for ( Water::WaterBodyState& candidate : m_Bodies )
-                    if ( Water::WaterBodyCovers( candidate, fall.Plunge.Foot ) &&
-                         ( into == nullptr ||
-                           Water::WaterBodyPriority( candidate.Type ) > Water::WaterBodyPriority( into->Type ) ) )
-                        into = &candidate;
-                if ( into != nullptr )
-                    into->Plunges.push_back( fall.Plunge );
-            }
-        }
         return m_Bodies;
     }
 

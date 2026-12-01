@@ -1,0 +1,197 @@
+// THE SIMULATED FLOW (WATER-SUPREME, the contract Water/WaterFlowContract.glslh; C++ twin
+// Water/Public/WaterFlowField.hpp): a particle solve of the shallow water equations over the bed, resolved every step
+// into an RGBA16F atlas (layer = level; R depth cm, GB velocity cm/s world XZ, A turbulence 0..1) inside two nested
+// windows around the view. This header reads it: WaterFlowSample (surface, floes, the solver's own advection).
+//
+// Bindings: by default set 1 WATER_FLOW_TEXTURE_BINDING (WaterFlowTexture) and WATER_FLOW_WINDOW_BINDING
+// (WaterFlowWindowBuffer), the surface draw's and the foam's. A solver pass defines WATER_FLOW_FIELD_NO_BINDINGS
+// and declares the atlas and its window (as the uniform block WaterFlowWindowUB) in its own set 0.
+// WaterFlowSample reads the bed (WaterShoreAt): the includer declares the WaterTiles
+// block first (Water/WaterDepthField.glslh's requirement); a pass that never samples defines WATER_FLOW_NO_SAMPLE.
+// WATER_FLOW_SOLVER adds what only the solver passes share: the grid's layout, its fixed point, the obstacle test.
+#ifndef WATER_FLOW_FIELD_GLSLH
+#define WATER_FLOW_FIELD_GLSLH
+
+#include <Water/WaterFlowContract.glslh>
+
+#ifndef WATER_FLOW_FIELD_NO_BINDINGS
+// A texture2DArray with no sampler (the shader service refuses combined samplers), read with texelFetch.
+layout( set = 1, binding = WATER_FLOW_TEXTURE_BINDING ) uniform texture2DArray WaterFlowTexture;
+// The window is the frame's, the flow pass's own: a read-only storage block, so a material reflecting this shader owns
+// no property of it and the pass alone binds it (a material owns every uniform block its shader declares). Not named
+// WaterFlowWindow: that is the generated struct's name (glslang refuses a block named like a struct). Its members are
+// all 16-byte rows, so std430 lays them out as the std140 WaterFlowWindowData.
+layout( set = 1, binding = WATER_FLOW_WINDOW_BINDING, std430 ) readonly buffer WaterFlowWindowBuffer
+{
+    DESERT_WaterFlowWindow_MEMBERS
+};
+#endif
+#ifndef WATER_FLOW_FETCH
+#define WATER_FLOW_FETCH( ij, level ) texelFetch( WaterFlowTexture, ivec3( ( ij ), ( level ) ), 0 )
+#endif
+
+// A level's texels this close to its window's edge are not trusted: the particles there feel no neighbour outside.
+const float kFlowEdgeTexels = 2.0;
+// Over this many texels inside the edge a level blends in (level 0 over level 1, level 1 over the body's baked flow).
+#define WATER_FLOW_BLEND_TEXELS 16.0
+// A column thinner than this is dry (cm).
+const float kFlowDryCm = 0.5;
+
+vec4 FlowLevel( int level )
+{
+    return level == 0 ? FlowLevel0 : FlowLevel1;
+}
+
+int FlowSize()
+{
+    return int( FlowStep.w );
+}
+
+// The continuous texel coordinate of a world point in a level (texel centres at integer + 0.5).
+vec2 FlowTexelCoord( int level, vec2 worldXZ )
+{
+    const vec4 w = FlowLevel( level );
+    return ( worldXZ - w.xy ) * w.z;
+}
+
+// How many texels a world point lies inside a level's window (negative outside).
+float FlowInsideTexels( int level, vec2 worldXZ )
+{
+    const vec2  t = FlowTexelCoord( level, worldXZ );
+    const float n = FlowStep.w;
+    return min( min( t.x, t.y ), min( n - t.x, n - t.y ) );
+}
+
+// The weight a level holds at a world point: 0 at its trusted edge, 1 WATER_FLOW_BLEND_TEXELS further in.
+float FlowLevelWeight( int level, vec2 worldXZ )
+{
+    return clamp( ( FlowInsideTexels( level, worldXZ ) - kFlowEdgeTexels ) / WATER_FLOW_BLEND_TEXELS, 0.0, 1.0 );
+}
+
+// The texel of the finest level that holds a world point (cm): the solver's differencing step there.
+float FlowTexelAt( vec2 worldXZ )
+{
+    return FlowLevelWeight( 0, worldXZ ) > 0.0 ? FlowLevel0.w : FlowLevel1.w;
+}
+
+#ifndef WATER_FLOW_NO_SAMPLE
+#extension GL_EXT_samplerless_texture_functions : require
+#include <Water/WaterDepthField.glslh> // WaterShoreAt: the bed under the column
+
+// One level's atlas, bilinear between texel centres, in conserved form: (depth, depth * velocity, turbulence), so a
+// dry texel beside a wet one thins the column without dragging its velocity to 0.
+vec4 FlowAtlasBilinear( int level, vec2 worldXZ )
+{
+    const vec2  t  = FlowTexelCoord( level, worldXZ ) - 0.5;
+    const vec2  i  = floor( t );
+    const vec2  f  = t - i;
+    const int   n  = FlowSize();
+    const ivec2 a  = clamp( ivec2( i ), ivec2( 0 ), ivec2( n - 1 ) );
+    const ivec2 b  = clamp( ivec2( i ) + 1, ivec2( 0 ), ivec2( n - 1 ) );
+    vec4        s00 = WATER_FLOW_FETCH( ivec2( a.x, a.y ), level );
+    vec4        s10 = WATER_FLOW_FETCH( ivec2( b.x, a.y ), level );
+    vec4        s01 = WATER_FLOW_FETCH( ivec2( a.x, b.y ), level );
+    vec4        s11 = WATER_FLOW_FETCH( ivec2( b.x, b.y ), level );
+    s00.yz *= s00.x;
+    s10.yz *= s10.x;
+    s01.yz *= s01.x;
+    s11.yz *= s11.x;
+    return mix( mix( s00, s10, f.x ), mix( s01, s11, f.x ), f.y );
+}
+
+// Both levels blended in conserved form; simulated = the weight of the simulation at the point (0 outside every window).
+vec4 FlowAtlasBlended( vec2 worldXZ, out float simulated )
+{
+    simulated = FlowLevelWeight( 1, worldXZ );
+    if ( simulated <= 0.0 )
+        return vec4( 0.0 );
+    vec4        c  = FlowAtlasBilinear( 1, worldXZ );
+    const float w0 = FlowLevelWeight( 0, worldXZ );
+    if ( w0 > 0.0 )
+        c = mix( c, FlowAtlasBilinear( 0, worldXZ ), w0 );
+    return c;
+}
+
+// Simulated is the weight of the simulation (1 deep inside the windows, falling to 0 over their blend band): the
+// caller mixes its baked answer in by 1 - Simulated.
+WaterFlow WaterFlowSample( vec2 worldXZ )
+{
+    WaterFlow r;
+    float     simulated;
+    const vec4 c = FlowAtlasBlended( worldXZ, simulated );
+    r.DepthCm     = c.x >= kFlowDryCm ? c.x : 0.0;
+    r.VelocityCmS = r.DepthCm > 0.0 ? c.yz / c.x : vec2( 0.0 );
+    r.Turbulence  = r.DepthCm > 0.0 ? clamp( c.w, 0.0, 1.0 ) : 0.0;
+    r.SurfaceY    = WaterShoreAt( worldXZ ).GroundCm + r.DepthCm;
+    r.Simulated   = simulated;
+    return r;
+}
+#endif
+
+#ifdef WATER_FLOW_SOLVER
+// The accumulation grid: per level Size^2 texels of four uints - column depth cm (particle volume / texel area),
+// its x and z momentum (depth * velocity, cm^2/s) and its turbulence (depth * turbulence), each x
+// WATER_FLOW_FIXED_SCALE as two's complement, summed by atomicAdd. Depth per texel area, not volume, keeps the
+// coarse level inside int32 (a 50 cm texel 1 m deep at 3 m/s holds 7.7e6).
+uint FlowGridIndex( int level, ivec2 ij, int channel )
+{
+    const int n = FlowSize();
+    return uint( ( ( level * n + ij.y ) * n + ij.x ) * 4 + channel );
+}
+
+uint FlowFixed( float x )
+{
+    return uint( int( round( x * WATER_FLOW_FIXED_SCALE ) ) );
+}
+
+float FlowUnfixed( uint u )
+{
+    return float( int( u ) ) / WATER_FLOW_FIXED_SCALE;
+}
+
+vec3 FlowRotate( vec4 q, vec3 v )
+{
+    return v + 2.0 * cross( q.xyz, cross( q.xyz, v ) + q.w * v );
+}
+
+vec3 FlowRotateInverse( vec4 q, vec3 v )
+{
+    return FlowRotate( vec4( -q.xyz, q.w ), v );
+}
+
+// Whether a water column whose top is at p.y meets an obstacle box (its local X/Z footprint, the column's top inside
+// the box's Y). On a hit: the world XZ normal out of the nearer side face and how deep inside it the point lies (cm).
+bool FlowObstacleHit( vec3 centre, vec3 halfExtent, vec4 rotation, vec3 p, out vec2 normalXZ, out float depthCm )
+{
+    const vec3 local = FlowRotateInverse( rotation, p - centre );
+    normalXZ         = vec2( 0.0 );
+    depthCm          = 0.0;
+    if ( any( greaterThan( abs( local ), halfExtent ) ) )
+        return false;
+    const float px = halfExtent.x - abs( local.x );
+    const float pz = halfExtent.z - abs( local.z );
+    vec3        n  = px < pz ? vec3( sign( local.x ), 0.0, 0.0 ) : vec3( 0.0, 0.0, sign( local.z ) );
+    if ( n == vec3( 0.0 ) )
+        n = vec3( 1.0, 0.0, 0.0 );
+    const vec3 world = FlowRotate( rotation, n );
+    const float len  = length( world.xz );
+    normalXZ         = len > 1.0e-4 ? world.xz / len : vec2( 1.0, 0.0 );
+    depthCm          = min( px, pz );
+    return true;
+}
+
+// PCG (Jarzynski & Olano 2020): one well-mixed uint from one uint.
+uint FlowHash( uint v )
+{
+    const uint s = v * 747796405u + 2891336037u;
+    const uint w = ( ( s >> ( ( s >> 28u ) + 4u ) ) ^ s ) * 277803737u;
+    return ( w >> 22u ) ^ w;
+}
+
+float FlowHash01( uint v )
+{
+    return float( FlowHash( v ) >> 8u ) * ( 1.0 / 16777216.0 );
+}
+#endif
+
+#endif

@@ -276,6 +276,12 @@ namespace Desert::Water
             for ( size_t k = 1; k < fall.Samples.size(); ++k )
                 fall.Samples[k].Distance = fall.Samples[k - 1].Distance +
                                            glm::distance( fall.Samples[k - 1].Position, fall.Samples[k].Position );
+            // The run from the river above the lip, along the lip's direction (RiverFallSample::Run).
+            const glm::vec2 lipDownstream = glm::vec2( fall.Across.z, -fall.Across.x );
+            const glm::vec3 first         = fall.Samples.front().Position;
+            for ( RiverFallSample& sample : fall.Samples )
+                sample.Run = glm::dot( glm::vec2( sample.Position.x - first.x, sample.Position.z - first.z ),
+                                       lipDownstream );
 
             // THE PLUNGE: where the flight crosses the level below.
             FlightPoint landing = path.back();
@@ -293,9 +299,7 @@ namespace Desert::Water
             fall.Plunge.Across           = fall.Across;
             fall.Plunge.Downstream       = bed.DirectionAt( landing.S );
             fall.Plunge.HalfWidth        = 0.5f * width;
-            fall.Plunge.Radius           = fall.Plunge.HalfWidth + kPlungeRadiusPerDrop * fall.Height;
             fall.Plunge.LandingSpeed     = RiverFallSpeed( v0, fall.Height, gravity );
-            fall.Plunge.OutflowSpeed     = kPlungeOutflowShare * fall.Plunge.LandingSpeed;
             return fall;
         }
 
@@ -402,22 +406,6 @@ namespace Desert::Water
                                      .Immersion  = 0.5f * kRiverFallSheetThicknessCm - std::abs( off ) };
             }
         return best;
-    }
-
-    glm::vec2 PlungeVelocityAt( const FallPlunge& plunge, const glm::vec2 xz ) noexcept
-    {
-        const glm::vec2 foot = glm::vec2( plunge.Foot.x, plunge.Foot.z );
-        const float     d    = glm::distance( xz, foot );
-        if ( !( plunge.Radius > 0.0f ) || d >= plunge.Radius )
-            return glm::vec2( 0.0f );
-        // Away from the landing line (the segment Foot +- Across * HalfWidth); downstream on the line itself.
-        const glm::vec2 across = glm::vec2( plunge.Across.x, plunge.Across.z );
-        const float     along  = std::clamp( glm::dot( xz - foot, across ), -plunge.HalfWidth, plunge.HalfWidth );
-        const glm::vec2 away   = xz - ( foot + along * across );
-        const float     l      = glm::length( away );
-        const glm::vec2 dir    = l > 1e-3f ? away / l : plunge.Downstream;
-        const float     fade   = 1.0f - d / plunge.Radius;
-        return dir * ( plunge.OutflowSpeed * fade * fade );
     }
 
     float RiverMouthWeight( const RiverFlowField& field, const glm::vec2 xz ) noexcept
