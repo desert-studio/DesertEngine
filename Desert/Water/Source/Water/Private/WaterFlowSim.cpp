@@ -1,6 +1,7 @@
 #include <Water/Public/WaterFlowSim.hpp>
 
 #include <Common/Core/Logger.hpp>
+#include <Common/Core/UUID.hpp>
 #include <Engine/Core/Camera.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/ECS/EntityVisibility.hpp>
@@ -145,6 +146,14 @@ namespace Desert::Water
         return std::make_shared<WaterFlowFrame>();
     }
 
+    std::uint64_t WaterFlowSim::NextEpoch() noexcept
+    {
+        // A fresh identity from the engine's one generator of them (never 0, the frame of no life): two worlds
+        // (PIE server and client) and two lives of one world never share an epoch, so the renderer tells them
+        // apart by the number alone. No counter of this file's own: that would be a second process-wide state.
+        return static_cast<std::uint64_t>( Common::UUID::Generate() );
+    }
+
     void WaterFlowSim::Tick( Core::Scene& scene, entt::registry& registry, const double seconds )
     {
         const auto camera = scene.GetActiveCamera();
@@ -157,6 +166,7 @@ namespace Desert::Water
 
         const std::shared_ptr<WaterFlowFrame> frame = NextFrame();
         frame->Desc                                 = m_Desc;
+        frame->Epoch                                = m_Epoch;
         const glm::vec3 eye                         = camera->GetPosition();
         frame->Window.Level0                        = LevelRow( m_Desc, 0u, glm::vec2( eye.x, eye.z ) );
         frame->Window.Level1                        = LevelRow( m_Desc, 1u, glm::vec2( eye.x, eye.z ) );
@@ -318,6 +328,7 @@ namespace Desert::Water
         const auto* const shoreLink = registry.try_ctx<std::shared_ptr<ECS::WaterShoreFieldSource>>();
         const std::shared_ptr<const WaterShoreField> shore =
              shoreLink != nullptr ? ( *shoreLink )->Update( registry ) : nullptr;
+        frame.Shore = shore; // a reused frame drops the field of its previous fill here, a missing one included
         if ( shore == nullptr )
             return; // no bed baked yet: the solver has none either, the first bake's frame brings the inflows
         const auto* const bakesLink = registry.try_ctx<std::shared_ptr<ECS::WaterRiverBakes>>();
@@ -566,14 +577,14 @@ namespace Desert::Water
         // Rows a later step solved are done. Strictly later, not the same time: a readback can carry the flow time
         // of the frame that first published a row while it was solved from the frame before (one step per flow
         // time), so an equal stamp does not prove the row was injected; a kept row is idempotent and costs one
-        // more step at most. The flow time restarts at a reset: a readback stamped past this frame's time was
-        // solved before it and says nothing about the queue.
-        if ( const std::shared_ptr<const WaterFlowReadback> solved = m_World->Sink()->Latest() )
+        // more step at most. Only a readback of this life counts: one solved before a reset or in another world
+        // says nothing about the queue (its flow time is of another life).
+        const std::shared_ptr<const WaterFlowReadback> solved = m_World->Sink()->Latest();
+        if ( solved != nullptr && solved->Epoch == m_Epoch )
         {
             const float stepTime = solved->Window.Step.x;
-            if ( stepTime <= static_cast<float>( m_Time ) )
-                std::erase_if( m_Seed, [stepTime]( const SeedRow& seed )
-                               { return seed.FirstPublished && *seed.FirstPublished < stepTime; } );
+            std::erase_if( m_Seed, [stepTime]( const SeedRow& seed )
+                           { return seed.FirstPublished && *seed.FirstPublished < stepTime; } );
         }
         if ( m_Seed.empty() )
             return;
@@ -645,7 +656,9 @@ namespace Desert::Water
     void WaterFlowSim::Reset()
     {
         // Play began or ended: the bodies jump to their saved places, no velocity is carried over the jump.
-        // The channel is filled again from the reset world: the seed queue and its key go with it.
+        // The channel is filled again from the reset world: the seed queue and its key go with it. A new epoch
+        // begins a new flow life: the renderer drops the particles of the old one, the seed ignores its readbacks.
+        m_Epoch = NextEpoch();
         m_Tracked.clear();
         m_Seed.clear();
         m_SeedShore.reset();
@@ -655,6 +668,7 @@ namespace Desert::Water
 
     void WaterFlowSim::Clear()
     {
+        m_Epoch = NextEpoch();
         m_Tracked.clear();
         m_Refused.clear();
         m_Seed.clear();
