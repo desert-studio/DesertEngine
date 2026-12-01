@@ -195,8 +195,10 @@ namespace Desert::Water
             }
 
             // This frame's buoyant bodies, read from their components here (on the frame, before the steps) so
-            // the pre-step reads no registry. A dynamic body only: a static or kinematic one ignores forces. The
-            // storage is reused, so a steady frame allocates nothing.
+            // the pre-step reads no registry. A dynamic or kinematic body: a kinematic one ignores the forces (Jolt
+            // adds a force to a dynamic body only) but its submerged share and the rings and wakes it leaves are
+            // measured as a dynamic one's. A static body never moves through the water. The storage is reused, so a
+            // steady frame allocates nothing.
             void SyncBuoyant( entt::registry& registry )
             {
                 std::swap( m_Buoyant, m_LastBuoyant );
@@ -210,7 +212,7 @@ namespace Desert::Water
                     const ECS::BuoyancyComponent&  buoyancy  = buoyants.get<ECS::BuoyancyComponent>( entity );
                     const ECS::RigidBodyComponent& rigidBody = buoyants.get<ECS::RigidBodyComponent>( entity );
                     if ( rigidBody.RuntimeBody == Physics::kInvalidBody ||
-                         rigidBody.Data.Type != Physics::BodyType::Dynamic || m_Refused.contains( entity ) )
+                         rigidBody.Data.Type == Physics::BodyType::Static || m_Refused.contains( entity ) )
                         continue;
                     const std::size_t first = m_Pontoons.size();
                     if ( buoyancy.Data.PontoonSource == ECS::BuoyancyPontoonSource::Manual )

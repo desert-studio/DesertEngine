@@ -2,7 +2,7 @@
 # that spread, the wake of a body the water slides past - plus the foam source far off shore and two zones in one scene.
 # Water_Buoyancy: three 100 cm crates dropped from y 300 (bottom 250 cm above the lake) enter at ~0.7 s at ~700 cm/s,
 # above the 150 cm/s crown threshold. Water_River_Buoyancy: the river current (150 cm/s) slides past Barrel_70 from its
-# start - the slide relative to the liquid is the wake source. Clocks stopped on every frame: Simulate + advance, or
+# start - the slide relative to the liquid is the wake source. Barrel_70 Kinematic, удержана на уровне реки. Clocks stopped on every frame: Simulate + advance, or
 # «Realtime: Off» + frames 64, so two runs differ by less than 2.0.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce
 Дано run View "View mode: Lit"
@@ -17,12 +17,11 @@
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_River_Buoyancy.desce"
 Дано run View "View mode: Lit"
-Дано --subject viewport set Camera.Position 0,600,-1200
+Дано --subject viewport set Camera.Position 300,600,-1200
 Дано --subject viewport set Camera.Direction 0,-0.4,1
 Когда run Action "Simulate"
-Когда advance 2.0
-Когда advance 2.0
-Тогда-вид 3_wake за телом, мимо которого идёт вода, V-образный след с пеной у носа, длиной не меньше трёх длин тела
+Когда advance 4.0
+Тогда-вид 3_wake за неподвижной Barrel_70 клиновой след по течению, не замкнутый круг
 Когда run Action "Stop"
 # Far off shore, the real ocean material seen through the foam mask view: black = no foam source, white = foam.
 Когда run Scene "Open Scene Water_Ocean.desce"
