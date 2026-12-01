@@ -50,7 +50,7 @@ namespace Desert::Graphic::PathTracing
     inline constexpr uint32_t kPathTracingNoDecalCallable = std::numeric_limits<uint32_t>::max();
 
     // One decal's material as the path tracer's pipeline compiled it: its index in the callable region (the
-    // material's `RayTracing.Decal` cell, Mesh/Surface/Pass_RayDecal.glslh), its material row and the channels its
+    // material's decal cell - not emitted yet, the engine has no callable stage), its material row and the channels its
     // shader writes (the material's DecalChannels, Core::Formats::DecalChannel bits).
     struct PathTracingDecalCallable
     {

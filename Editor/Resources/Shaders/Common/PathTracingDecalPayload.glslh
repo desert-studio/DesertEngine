@@ -3,7 +3,7 @@
 
 // THE CALLABLE PAYLOAD OF A DECAL (UE FDecalShaderPayload, PathTracingDecals.ush): what the path tracer's decal loop
 // (Common/PathTracingSurfaceExt.glslh PathTracingApplyDecals) hands a decal material's callable cell
-// (Mesh/Surface/Pass_RayDecal.glslh) through executeCallableEXT, and what the cell returns.
+// (not emitted yet: the engine has no callable stage, D11) through executeCallableEXT, and what the cell returns.
 //
 //   in   Local: the hit in the decal's box, [-1, 1]^3 (z = the projection axis); AxisX/Y/Z: the box's world axes,
 //        unit; Facing: +1 when the surface faces the box's +z, -1 when it faces -z (the side the decal is seen

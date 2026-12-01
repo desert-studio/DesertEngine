@@ -9,7 +9,7 @@
 // (PathTracingSurfaceGather.hpp) into a world grid of the light grid's layout (PathTracingLightGridCell): each cell
 // holds [count, record ids...] in DecalGridSize.w + 1 words, its ids in ascending sort order, so the walk below meets
 // them in the order the raster's DBuffer stacks them (DecalRenderer: SortOrder, then entity id). Each record's
-// material is a callable shader (its `RayTracing.Decal` cell, Mesh/Surface/Pass_RayDecal.glslh) at the callable
+// material is a callable shader (its decal cell; the callable stage is not emitted yet, D11) at the callable
 // region's index Material.y; the callable answers the decal premultiplied (Common/PathTracingDecalPayload.glslh) and
 // the blend is UE's ApplyDecal: value = value x (1 - opacity) + decal, the normal renormalised, emissive added.
 
