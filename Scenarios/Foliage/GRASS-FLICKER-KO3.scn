@@ -1,0 +1,116 @@
+# GRASS-FLICKER-KO3: the KO2 knock-out blocks played under TAA (wind off, camera still) - which term keeps the meadow flickering at rest once the noise frame is owned (design D6). Four shots one frame apart per block. Judged by S:/aftmp/GRASS-FLICKER/ko.py <frames>: d per block against tlit. Writes machine.json: restore it after the play.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 200
+Когда frames 200
+Тогда-вид wlit_0 TAA, Lit, the scene's wind: at rest, shot 0
+Когда frames 1
+Тогда-вид wlit_1 TAA, Lit, the scene's wind: at rest, shot 1
+Когда frames 1
+Тогда-вид wlit_2 TAA, Lit, the scene's wind: at rest, shot 2
+Когда frames 1
+Тогда-вид wlit_3 TAA, Lit, the scene's wind: at rest, shot 3
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда frames 200
+Тогда-вид tlit_0 TAA, Lit, wind off: at rest, shot 0
+Когда frames 1
+Тогда-вид tlit_1 TAA, Lit, wind off: at rest, shot 1
+Когда frames 1
+Тогда-вид tlit_2 TAA, Lit, wind off: at rest, shot 2
+Когда frames 1
+Тогда-вид tlit_3 TAA, Lit, wind off: at rest, shot 3
+Когда run View "View mode: Albedo"
+Когда frames 200
+Тогда-вид talb_0 TAA, Albedo: at rest, shot 0
+Когда frames 1
+Тогда-вид talb_1 TAA, Albedo: at rest, shot 1
+Когда frames 1
+Тогда-вид talb_2 TAA, Albedo: at rest, shot 2
+Когда frames 1
+Тогда-вид talb_3 TAA, Albedo: at rest, shot 3
+Когда run View "View mode: Shadow Factor"
+Когда frames 200
+Тогда-вид tshf_0 TAA, Shadow Factor: at rest, shot 0
+Когда frames 1
+Тогда-вид tshf_1 TAA, Shadow Factor: at rest, shot 1
+Когда frames 1
+Тогда-вид tshf_2 TAA, Shadow Factor: at rest, shot 2
+Когда frames 1
+Тогда-вид tshf_3 TAA, Shadow Factor: at rest, shot 3
+Когда run View "View mode: Lit"
+Когда run View "View mode: Ambient Occlusion"
+Когда frames 200
+Тогда-вид tao_0 TAA, Ambient Occlusion: at rest, shot 0
+Когда frames 1
+Тогда-вид tao_1 TAA, Ambient Occlusion: at rest, shot 1
+Когда frames 1
+Тогда-вид tao_2 TAA, Ambient Occlusion: at rest, shot 2
+Когда frames 1
+Тогда-вид tao_3 TAA, Ambient Occlusion: at rest, shot 3
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: Shadows.ContactShadowSteps 0"
+Когда frames 200
+Тогда-вид tc0_0 TAA, Lit, contact shadow steps 0: at rest, shot 0
+Когда frames 1
+Тогда-вид tc0_1 TAA, Lit, contact shadow steps 0: at rest, shot 1
+Когда frames 1
+Тогда-вид tc0_2 TAA, Lit, contact shadow steps 0: at rest, shot 2
+Когда frames 1
+Тогда-вид tc0_3 TAA, Lit, contact shadow steps 0: at rest, shot 3
+Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид t100lit_0 TAA, Lit at 100 % render: at rest, shot 0
+Когда frames 1
+Тогда-вид t100lit_1 TAA, Lit at 100 % render: at rest, shot 1
+Когда frames 1
+Тогда-вид t100lit_2 TAA, Lit at 100 % render: at rest, shot 2
+Когда frames 1
+Тогда-вид t100lit_3 TAA, Lit at 100 % render: at rest, shot 3
+Когда run View "View mode: Shadow Factor"
+Когда frames 200
+Тогда-вид t100shf_0 TAA, Shadow Factor at 100 % render: at rest, shot 0
+Когда frames 1
+Тогда-вид t100shf_1 TAA, Shadow Factor at 100 % render: at rest, shot 1
+Когда frames 1
+Тогда-вид t100shf_2 TAA, Shadow Factor at 100 % render: at rest, shot 2
+Когда frames 1
+Тогда-вид t100shf_3 TAA, Shadow Factor at 100 % render: at rest, shot 3
+Когда run View "View mode: Albedo"
+Когда frames 200
+Тогда-вид t100alb_0 TAA, Albedo at 100 % render: at rest, shot 0
+Когда frames 1
+Тогда-вид t100alb_1 TAA, Albedo at 100 % render: at rest, shot 1
+Когда frames 1
+Тогда-вид t100alb_2 TAA, Albedo at 100 % render: at rest, shot 2
+Когда frames 1
+Тогда-вид t100alb_3 TAA, Albedo at 100 % render: at rest, shot 3
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Quality "Quality: Shadows Low"
+Когда frames 200
+Тогда-вид tslo_0 TAA, Lit, Shadows Low: at rest, shot 0
+Когда frames 1
+Тогда-вид tslo_1 TAA, Lit, Shadows Low: at rest, shot 1
+Когда frames 1
+Тогда-вид tslo_2 TAA, Lit, Shadows Low: at rest, shot 2
+Когда frames 1
+Тогда-вид tslo_3 TAA, Lit, Shadows Low: at rest, shot 3
+Когда run Quality "Quality: Shadows High"
+Когда run Quality "Quality: AntiAliasing Low"
+Когда frames 200
+Тогда-вид tqlo_0 TAA, Lit, AntiAliasing Low: at rest, shot 0
+Когда frames 1
+Тогда-вид tqlo_1 TAA, Lit, AntiAliasing Low: at rest, shot 1
+Когда frames 1
+Тогда-вид tqlo_2 TAA, Lit, AntiAliasing Low: at rest, shot 2
+Когда frames 1
+Тогда-вид tqlo_3 TAA, Lit, AntiAliasing Low: at rest, shot 3
+Когда run Quality "Quality: AntiAliasing High"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
