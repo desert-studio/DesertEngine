@@ -278,14 +278,6 @@ namespace Desert::Water
         // No water stands where the surface is under the ground (the beach between two run-ups).
         result.ImmersionDepth =
              result.SurfaceDepth > 0.0f ? result.SurfaceLocation.y - point.y : -std::abs( result.SurfaceDepth );
-
-        // The boil under every fall that lands in this body pushes its water outward (PlungeVelocityAt, the foam
-        // field's WaterPlungeAt): what carries a floating body away from the foot of a fall, river or ocean.
-        for ( const FallPlunge& plunge : body.Plunges )
-        {
-            const glm::vec2 push = PlungeVelocityAt( plunge, glm::vec2( point.x, point.z ) );
-            result.Velocity += glm::vec3( push.x, 0.0f, push.y );
-        }
         return result;
     }
 

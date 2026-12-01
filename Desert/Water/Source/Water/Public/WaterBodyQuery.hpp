@@ -64,9 +64,6 @@ namespace Desert::Water
         WaterLiquid Liquid;
         /// The body's ice (WaterBodyData::Ice): WaterIceAt answers the mask at a point.
         WaterIceData Ice;
-        /// The plunges that land in this body (WaterBodyGather: the highest-priority body covering each foot): their
-        /// boil adds to the body's current (PlungeVelocityAt).
-        std::vector<FallPlunge> Plunges;
     };
 
     /// Gives the body its lane's waves: what the renderer draws it with.
@@ -94,7 +91,7 @@ namespace Desert::Water
         /// How far below the surface the point is; negative above it.
         float ImmersionDepth = 0.0f;
         /// The water's current at the point, cm/s (UE FWaterQueryResult::Velocity): a river's baked flow on the
-        /// (X, Z) plane, plus the outward push of every fall's plunge landing in the body (WaterBodyState::Plunges).
+        /// (X, Z) plane.
         glm::vec3 Velocity{ 0.0f };
         /// The ice over the point (WaterIceAt of the body's Ice at the point's shore distance); 0 = open water.
         float IceThicknessCm = 0.0f;
