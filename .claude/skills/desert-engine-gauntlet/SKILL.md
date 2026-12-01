@@ -8,7 +8,7 @@ description: The long polish loop of DesertEngine — one artifact, one standard
 - **Building** — a seam, a panel, a migration, a new capability: parallel packages over disjoint files, skill `desert-engine-feature`.
 - **Polishing** — one artifact, one standard, many small rounds: this skill.
 
-Deciding wrongly is the one setup error later rounds cannot repair: a loop applied to something not yet built polishes whatever happens to exist; fan-out applied to a polish problem gives four people improving four things against no common standard. A look complaint whose causes are known is a FEATURE (one design over all of them); the loop is for what remains when every named difference is closed and the frame still loses to the reference.
+Deciding wrongly is the one setup error later rounds cannot repair: a loop applied to something not yet built polishes whatever happens to exist; fan-out applied to a polish problem gives four people improving four things against no common standard. A look complaint whose causes are known is a FEATURE (one design over all of them); the loop is for what remains when every named difference is closed and the frame still loses to the reference. The entry is counted, not chosen: after `limits.TOPIC_TRIES` tries on one scenario `pipeline.topic_refusal` refuses the next plan or fix brief until it names this loop's `BAR.md`.
 
 ## The bar
 A bar must be openable and subject-matched. A reference frame of a different subject (a distant thin sheet against a near deck) cannot decide anything about shape; a loop against it industrialises a comparison already known to be wrong. Before round 1, write in `BAR.md` what the bar can and cannot decide. The reference comes from the skill `desert-engine-look`.

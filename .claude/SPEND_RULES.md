@@ -6,9 +6,9 @@ The lead decides the cheapest path before every launch. A hook enforces the rule
 |---|---|---|
 | Branch reconcile, mass conflicts | lead: merge commit + one build alone, then fix per real compile error | fan agents out over a conflict table |
 | Mechanical work (merge, sources_sync, setup, census update) | lead runs a script | an agent |
-| Engineer package | estimated read volume <= 250k chars of owned files; the brief names files and lines [hook] | a package over budget |
+| Engineer package | owned files within limits.PACKAGE_READ_CHARS and limits.PACKAGE_STEPS (pipeline.size_errors); the brief names files and lines [hook] | a package over budget |
 | Run hit its context limit (100k) | the hook leaves 8 calls: commit, push, REMAINDER.md; a fresh agent continues from REMAINDER.md alone [hook] | working on past 100k; a second remainder of the same package without splitting it |
-| Build | alone on the machine, -j8, no agents running [hook] | build beside agents or a second build |
+| Build | alone on the machine with build_land.sh flags, no agents running [hook] | build beside agents or a second build |
 | Waiting | one background notification | polling, idle wakes, sleep loops |
 | Search | haiku Explore or grep digest (<= 60 lines) | whole-file reads into the lead |
 | Agent count | 2 by default; more only for small disjoint packages | filling slots because they are free |
