@@ -4,7 +4,7 @@
 // written; MoviePipelineDeferredPasses / UMoviePipelineAntiAliasingSetting::TemporalSampleCount for the hold).
 //
 // The wire shape is the `frames` request of the control channel plus the fields below:
-//   {"id":1,"op":"frames","value":K,"series":"<dir>/<stem>","hold":S,"warmup":W}
+//   {"id":1,"op":"frames","value":[K],"series":"<dir>/<stem>","hold":S,"warmup":W}
 // A request without "series" is the plain wait it always was (value = frames to wait for). With "series":
 //   1. the viewport's views are cut (history reset, jitter index 0 - the same cut a placed pose makes);
 //   2. W warm-up frames render at the start pose; nothing moves, nothing is written;
@@ -22,7 +22,7 @@
 #include <string>
 #include <string_view>
 
-namespace Desert::Common
+namespace Common
 {
     struct FrameBurst
     {
@@ -79,4 +79,4 @@ namespace Desert::Common
             return {};
         }
     };
-} // namespace Desert::Common
+} // namespace Common

@@ -748,7 +748,7 @@ namespace Desert::Graphic::System
         // PlanVariety - pure (const), on a TaskGroup task: the params and the tile build's inputs into the plan,
         // and its own entry's shadow LOD and cascade rings. ApplyVariety - serial, in variety order: the params'
         // upload, UpdateTiles (the pool budget spans varieties) and the frame's keys; false: not drawn this frame.
-        struct VarietyPlan; // GrassRenderer.cpp
+        struct VarietyPlan; // GrassRendererDetail.hpp
         [[nodiscard]] VarietyGpu* PrepareVariety( const GrassVarietyDraw& variety, class Desert::Mesh& mesh,
                                                   const ViewFrame& frame, const ViewVolumes& volumes,
                                                   const MeshRenderer& meshes, uint64_t fieldRevision,

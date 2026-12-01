@@ -65,6 +65,7 @@ set(DESERT_SOURCES
     "Core/Events/MouseEvents.hpp"
     "Core/Events/RoutedEvents.hpp"
     "Core/Events/WindowEvents.hpp"
+    "Core/FrameBurst.hpp"
     "Core/GlslAsCpp.hpp"
     "Core/GpuQueue.hpp"
     "Core/Handle.hpp"

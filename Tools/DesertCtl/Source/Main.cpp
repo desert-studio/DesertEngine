@@ -301,7 +301,7 @@ namespace
     /// "value" goes as a one-number array, the shape the editor reads every request's "value" in (ReadFloatArray).
     bool FramesRequest( std::vector<std::string> rest, std::string& request )
     {
-        using Desert::Common::FrameBurst;
+        using ::Common::FrameBurst;
         std::optional<std::string> series;
         std::optional<std::string> hold;
         std::optional<std::string> warmup;
