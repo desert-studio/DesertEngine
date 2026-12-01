@@ -14,6 +14,8 @@
 #include <Engine/Core/FrameManager.hpp>
 #include <Common/Settings/Scalability.hpp>
 
+#include <glm/gtc/constants.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -34,12 +36,32 @@ namespace
         DESERT_SHADER_PARAMETER( Sampler, LinearRepeatSampler );
         DESERT_SHADER_PARAMETER( Texture, FoamHistoryTexture );
         DESERT_SHADER_PARAMETER( UniformBuffer, WaterFoamUB );
+        DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture ); // this frame's field (its Energy source)
         static constexpr std::array kAll{
              ::Desert::Graphic::RDG::Erase( WaterTiles ),         ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
              ::Desert::Graphic::RDG::Erase( WaterRiverTexture ),  ::Desert::Graphic::RDG::Erase( WaterWavesTexture ),
              ::Desert::Graphic::RDG::Erase( LinearRepeatSampler ), ::Desert::Graphic::RDG::Erase( FoamHistoryTexture ),
              ::Desert::Graphic::RDG::Erase( WaterFoamUB ),         ::Desert::Graphic::RDG::Erase( WaterFoamBodies ),
-             ::Desert::Graphic::RDG::Erase( WaterFoamPlunges ) };
+             ::Desert::Graphic::RDG::Erase( WaterFoamPlunges ),
+             ::Desert::Graphic::RDG::Erase( WaterInteractionTexture ) };
+    };
+    // Programs/Water/WaterInteractionUpdate.shader. WaterFoamBodies is the foam's list; an impact's
+    // PositionRadius.w indexes WaterIceRowsBuffer (the frame body index), never WaterFoamBodies. WaterTiles is the
+    // foam's wave block: its WaterFoamOrigin / WaterFoamShape place this frame's windows.
+    struct WaterInteractionShaderParameters
+    {
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterTiles );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterFoamBodies );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterFoamImpacts );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer );
+        DESERT_SHADER_PARAMETER( Texture, WaterShoreTexture ); // the shore's extra ice (Water/WaterDepthField.glslh)
+        DESERT_SHADER_PARAMETER( Texture, WaterInteractionHistory );
+        DESERT_SHADER_PARAMETER( UniformBuffer, WaterInteractionUB );
+        static constexpr std::array kAll{
+             ::Desert::Graphic::RDG::Erase( WaterTiles ),         ::Desert::Graphic::RDG::Erase( WaterShoreTexture ),
+             ::Desert::Graphic::RDG::Erase( WaterFoamBodies ),    ::Desert::Graphic::RDG::Erase( WaterFoamImpacts ),
+             ::Desert::Graphic::RDG::Erase( WaterIceRowsBuffer ), ::Desert::Graphic::RDG::Erase( WaterInteractionHistory ),
+             ::Desert::Graphic::RDG::Erase( WaterInteractionUB ) };
     };
 } // namespace
 
@@ -52,6 +74,26 @@ namespace Desert::Graphic::System
         constexpr float kFoamHistoryMaxAgeSeconds = 2.0f;
         // The wind drags the surface at 3 % of its speed (the classic Ekman surface drift).
         constexpr float kSurfaceDriftOfWind = 0.03f;
+        constexpr Core::Formats::ImageFormat kInteractionFormat = Core::Formats::ImageFormat::RG16F;
+        constexpr float                      kGravityCmS2       = 981.0f;
+        // A crown rises where the body enters faster than this (cm/s).
+        constexpr float kCrownEntrySpeedCmS = 150.0f;
+
+        // The fullscreen raster both updates draw with (one colour target, no depth, no blend).
+        GraphicsPipelineSpecification FullscreenUpdateSpec( const char* name, decltype( GraphicsPipelineSpecification::Shader ) shader,
+                                                            const Core::Formats::ImageFormat format )
+        {
+            GraphicsPipelineSpecification spec;
+            spec.DebugName         = name;
+            spec.Shader            = std::move( shader );
+            spec.TargetLayout      = RenderTargetLayout{ { format }, {}, 1 };
+            spec.DepthTestEnabled  = false;
+            spec.DepthWriteEnabled = false;
+            spec.CullMode          = CullMode::None;
+            spec.Topology          = PrimitiveTopology::Triangles;
+            spec.BlendEnable       = false;
+            return spec;
+        }
     } // namespace
 
     void WaterRenderer::RetireImage( std::shared_ptr<Image2D> image )
@@ -88,22 +130,16 @@ namespace Desert::Graphic::System
             m_FoamWritten     = 0;
             m_FoamState.Valid = false;
             m_FoamRecorded.reset();
+            m_InteractionHeld     = false; // another grid
+            m_InteractionRecorded = false;
         }
         if ( !m_FoamTried )
         {
             m_FoamTried = true;
             if ( const auto shader = Runtime::ResourceRegistry::GetShaderService()->GetByName( "WaterFoamUpdate" ) )
             {
-                GraphicsPipelineSpecification spec;
-                spec.DebugName         = "WaterFoamUpdate";
-                spec.Shader            = shader;
-                spec.TargetLayout      = RenderTargetLayout{ { kFoamFormat }, {}, 1 };
-                spec.DepthTestEnabled  = false;
-                spec.DepthWriteEnabled = false;
-                spec.CullMode          = CullMode::None;
-                spec.Topology          = PrimitiveTopology::Triangles;
-                spec.BlendEnable       = false;
-                const auto pipeline    = m_SceneRenderer->GetPipelineCache().GetOrCreate( spec );
+                const auto pipeline = m_SceneRenderer->GetPipelineCache().GetOrCreate(
+                     FullscreenUpdateSpec( "WaterFoamUpdate", shader, kFoamFormat ) );
                 const auto valid       = m_FoamLayout.Validate( shader, WaterFoamShaderParameters::kAll );
                 if ( !pipeline )
                 {
@@ -122,6 +158,113 @@ namespace Desert::Graphic::System
                 LOG_ERROR( "[Water] the foam's shader 'WaterFoamUpdate' is missing: no foam" );
         }
         return m_Foam[0] != nullptr && m_Foam[1] != nullptr && m_FoamPipeline != nullptr;
+    }
+
+    bool WaterRenderer::EnsureInteraction()
+    {
+        if ( !m_InteractionTried )
+        {
+            m_InteractionTried = true; // a refusal is said once, not retried every frame
+            if ( const auto shader =
+                      Runtime::ResourceRegistry::GetShaderService()->GetByName( "WaterInteractionUpdate" ) )
+            {
+                const auto pipeline = m_SceneRenderer->GetPipelineCache().GetOrCreate(
+                     FullscreenUpdateSpec( "WaterInteractionUpdate", shader, kInteractionFormat ) );
+                const auto valid = m_InteractionLayout.Validate( shader, WaterInteractionShaderParameters::kAll );
+                if ( !pipeline )
+                {
+                    LOG_ERROR( "[Water] WaterInteractionUpdate does not build: {}", pipeline.GetError() );
+                }
+                else if ( !valid )
+                {
+                    LOG_ERROR( "[Water] WaterInteractionUpdate: {}", valid.GetError() );
+                }
+                else
+                {
+                    m_InteractionPipeline = pipeline.GetValue();
+                }
+            }
+            else
+                LOG_ERROR( "[Water] the interaction shader WaterInteractionUpdate is missing: no rings or wakes" );
+        }
+        return m_InteractionPipeline != nullptr;
+    }
+
+    RDG::TextureRef WaterRenderer::AddInteractionPass( RDG::Builder& graph, const RDG::BufferRef tiles,
+                                                       const RDG::BufferRef bodies, const RDG::TextureRef shore,
+                                                       const WaterFrameImports& imports, const float timeSeconds )
+    {
+        const bool enabled = Common::Scalability::QualityState::Resolved().As<uint32_t>(
+                                  Common::Scalability::Parameter::EffectsWaterInteraction ) != 0;
+        if ( !enabled || !m_FoamFrame || !EnsureInteraction() )
+            return imports.Black; // the scalability group drops the pass; the surface and the foam read black
+        const Water::WaterFoamClipmapDesc desc{ .Size = m_FoamSide };
+        const RDG::TextureDesc            target{ .Size   = { m_FoamSide * Water::kFoamLevels, m_FoamSide, 1 },
+                                                  .Format = kInteractionFormat };
+        RDG::ExternalTexture& written = m_Interaction[m_InteractionWritten ^ 1u];
+        RDG::ExternalTexture& history = m_Interaction[m_InteractionWritten];
+        const float           age     = timeSeconds - m_FoamTime;
+        const bool held = m_InteractionHeld && m_FoamState.Valid && history.Physical != nullptr &&
+                          history.Desc.Size == target.Size && age >= 0.0f && age <= kFoamHistoryMaxAgeSeconds;
+        const RDG::TextureRef field = written.Physical != nullptr && written.Desc.Size == target.Size
+                                           ? graph.RegisterExternal( written, "Water.Interaction" )
+                                           : graph.CreateTexture( target, "Water.Interaction" );
+        const RDG::TextureRef previous =
+             held ? graph.RegisterExternal( history, "Water.InteractionHistory" ) : imports.Black;
+
+        // The ring speed: deep-water gravity waves of the shortest ring the finest window resolves (four texels),
+        // held under the step's stability limit (c * dt below half a texel).
+        const float texel = desc.TexelCm( 0 );
+        const float dt    = held ? age : 0.0f;
+        float       speed = std::sqrt( kGravityCmS2 * 4.0f * texel / ( 2.0f * glm::pi<float>() ) );
+        if ( dt > 0.0f )
+            speed = std::min( speed, 0.5f * texel / dt );
+
+        WaterInteractionUBData data;
+        for ( uint32_t l = 0; l < Water::kFoamLevels; ++l )
+            data.Previous[l] = glm::vec4( glm::vec2( m_FoamState.Origin[l] ), 0.0f, 0.0f );
+        data.Time = glm::vec4( timeSeconds, dt, held ? 1.0f : 0.0f, static_cast<float>( m_FrameImpacts.size() ) );
+        data.Wave = glm::vec4( speed, kCrownEntrySpeedCmS, 0.0f, 0.0f );
+        const RDG::BufferRef uniforms =
+             graph.CreateBuffer( RDG::BufferDesc{ sizeof( data ) }, "Water.InteractionUB" );
+        graph.QueueBufferUpload( uniforms, std::as_bytes( std::span<const WaterInteractionUBData>( &data, 1 ) ) );
+        // A frame with no impact binds one zero row; Time.w says 0.
+        static constexpr WaterFoamImpact kNoImpact{};
+        const std::span<const std::byte> impactBytes =
+             m_FrameImpacts.empty() ? std::as_bytes( std::span<const WaterFoamImpact>( &kNoImpact, 1 ) )
+                                    : std::as_bytes( std::span( m_FrameImpacts ) );
+        const RDG::BufferRef impacts =
+             graph.CreateBuffer( RDG::BufferDesc{ impactBytes.size_bytes() }, "Water.InteractionImpacts" );
+        graph.QueueBufferUpload( impacts, impactBytes );
+
+        using P = WaterInteractionShaderParameters;
+        graph.AddPass(
+             "Water: Interaction", RDG::PassFlags::Raster,
+             [&]( RDG::PassBuilder& pass )
+             {
+                 pass.ColorTarget( 0, field, RDG::LoadOp::DontCare() );
+                 pass.Bindings( m_InteractionLayout.Get( m_InteractionPipeline->GetSpecification().Shader ),
+                                RDG::NoOtherRouteFill() )
+                      .Storage( P::WaterTiles, tiles, RDG::Access::StorageRead )
+                      .Storage( P::WaterFoamBodies, bodies, RDG::Access::StorageRead )
+                      .Storage( P::WaterFoamImpacts, impacts, RDG::Access::StorageRead )
+                      .Storage( P::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead )
+                      .Texture( P::WaterShoreTexture, shore, RDG::Access::SampledGraphics,
+                                RDG::SubresourceRange::All() )
+                      .Texture( P::WaterInteractionHistory, previous, RDG::Access::SampledGraphics,
+                                RDG::SubresourceRange::All() )
+                      .Uniform( P::WaterInteractionUB, uniforms );
+             },
+             [pipeline = m_InteractionPipeline]( RDG::PassContext& context ) -> Common::BoolResultStr
+             {
+                 const RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
+                 return Renderer::GetInstance().DrawFullscreen( bindings, *pipeline, nullptr );
+             } );
+        graph.Extract( field, written, RDG::Access::SampledGraphics,
+                       { RDG::Access::ColorTarget, RDG::Access::SampledGraphics } );
+        m_InteractionRecorded = true;
+        m_FrameInteraction    = field;
+        return field;
     }
 
     const WaterRenderer::BodyMaterialValues& WaterRenderer::MaterialValuesOf( const Assets::AssetHandle& material,
@@ -185,6 +328,11 @@ namespace Desert::Graphic::System
             m_FoamTime         = m_FoamRecordedTime;
             m_FoamRecorded.reset();
             m_FoamChanged.reset();
+            // The field flips with the foam: written in the same frame, on the same windows.
+            m_InteractionHeld = m_InteractionRecorded;
+            if ( m_InteractionRecorded )
+                m_InteractionWritten ^= 1u;
+            m_InteractionRecorded = false;
         }
         if ( const uint64_t floor = shore != nullptr ? shore->Revision : 0; m_FoamShore != floor )
         {
@@ -233,7 +381,8 @@ namespace Desert::Graphic::System
                  .Footprint = glm::vec4( body.FootprintMin, body.FootprintMax ),
                  .Level     = glm::vec4( body.SurfaceY, static_cast<float>( set ), static_cast<float>( look.River + 1 ),
                                          look.River >= 0 ? 0.0f : slope ),
-                 .Source    = glm::vec4( params.JacobianThreshold, params.JacobianSoftness, params.WhitecapGain, 0.0f ),
+                 .Source    = glm::vec4( params.JacobianThreshold, params.JacobianSoftness, params.WhitecapGain,
+                                         static_cast<float>( b ) ), // w = the frame body index (its WaterIceRows row)
                  .Decay = glm::vec4( params.FoamDecaySeconds, params.BubbleDecaySeconds, params.WetDrySeconds, 0.0f ),
                  .Drift = set >= 0 && set == fftSet ? glm::vec4( drift, 0.0f, 0.0f ) : glm::vec4( 0.0f ) } );
         }
@@ -276,6 +425,15 @@ namespace Desert::Graphic::System
     RDG::TextureRef WaterRenderer::AddFoamPass( RDG::Builder& graph, const WaterFrameRefs& water,
                                                 const WaterFrameImports& imports, const float timeSeconds )
     {
+        // The frame bodies' ice rows (one zero row with none: a storage buffer is never empty) and the field the
+        // surface reads, the graph's black until the interaction pass records; both before any early return.
+        static constexpr WaterIceRow     kNoIce{};
+        const std::span<const std::byte> iceBytes =
+             m_FrameIceRows.empty() ? std::as_bytes( std::span<const WaterIceRow>( &kNoIce, 1 ) )
+                                    : std::as_bytes( std::span( m_FrameIceRows ) );
+        m_FrameIceRowsBuffer = graph.CreateBuffer( RDG::BufferDesc{ iceBytes.size_bytes() }, "Water.IceRows" );
+        graph.QueueBufferUpload( m_FrameIceRowsBuffer, iceBytes );
+        m_FrameInteraction = imports.Black;
         const std::span<const std::byte> waves = GetFrameWavesBlock();
         if ( !m_FoamFrame || m_FoamPipeline == nullptr || waves.empty() || !imports.FoamTarget.IsValid() ||
              !imports.FoamHistory.IsValid() )
@@ -292,6 +450,7 @@ namespace Desert::Graphic::System
         if ( m_FoamChanged )
             data.Changed = *m_FoamChanged;
         data.PlungeCount = glm::vec4( static_cast<float>( frame.Plunges.size() ), 0.0f, 0.0f, 0.0f );
+        data.Crown       = glm::vec4( kCrownEntrySpeedCmS, 0.0f, 0.0f, 0.0f );
 
         const RDG::BufferRef uniforms = graph.CreateBuffer( RDG::BufferDesc{ sizeof( data ) }, "Water.FoamUB" );
         graph.QueueBufferUpload( uniforms, std::as_bytes( std::span<const WaterFoamUBData>( &data, 1 ) ) );
@@ -309,6 +468,8 @@ namespace Desert::Graphic::System
         const RDG::BufferRef plunges =
              graph.CreateBuffer( RDG::BufferDesc{ plungeBytes.size_bytes() }, "Water.FoamPlunges" );
         graph.QueueBufferUpload( plunges, plungeBytes );
+        // The field first: the foam reads its energy, the surface its rings (BindInteraction).
+        const RDG::TextureRef interaction = AddInteractionPass( graph, tiles, bodies, water.Shore, imports, timeSeconds );
 
         using P = WaterFoamShaderParameters;
         graph.AddPass(
@@ -328,6 +489,8 @@ namespace Desert::Graphic::System
                                 RDG::SubresourceRange::All() )
                       .Sampler( P::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() )
                       .Texture( P::FoamHistoryTexture, imports.FoamHistory, RDG::Access::SampledGraphics,
+                                RDG::SubresourceRange::All() )
+                      .Texture( P::WaterInteractionTexture, interaction, RDG::Access::SampledGraphics,
                                 RDG::SubresourceRange::All() )
                       .Uniform( P::WaterFoamUB, uniforms );
              },

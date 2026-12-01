@@ -206,7 +206,7 @@ def main():
                 fail = f"line {n} ({kw} {rest}): {msg[-1]}"
                 continue
             # a reply the Тогда lines read (state, profile-dump) is kept in the run folder: line_NNN_<op>.txt
-            if len(msg) > 1 or args[0] in ("state", "profile-dump"):
+            if len(msg) > 1 or args[0] in ("state", "profile-dump", "properties"):
                 with open(os.path.join(out, f"line_{n:03d}_{args[0].lstrip('-')}.txt"), "w", encoding="utf-8") as f:
                     f.write("\n".join(msg) + "\n")
         elif key in THEN:

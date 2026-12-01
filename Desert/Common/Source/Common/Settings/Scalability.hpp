@@ -611,6 +611,9 @@ namespace Common::Scalability
         // The side of one level of the water's foam map, texels (System::WaterRenderer::PrepareFoam, three levels
         // of 128 m / 512 m / 2 km). Key "Effects.WaterFoamSize": 512 below Epic's 1024.
         EffectsWaterFoamSize,
+        // The water interaction field (WaterFoamSimulation: impacts and wakes stamped into the surface). 0 = no
+        // pass. Key "Effects.WaterInteraction": off at Low.
+        EffectsWaterInteraction,
         // The impact decal pool's capacity (NG-DECALS-MESH; UE: the spawned decals SpawnDecalAtLocation keeps,
         // r.Decal.FadeDurationScale's quality twin): the ring of records World.spawnDecal writes; a spawn into a
         // full ring replaces the oldest record. Read by ECS::DecalECSSystem::Update -> World::DecalImpactPool::

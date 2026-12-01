@@ -1169,13 +1169,16 @@ namespace Desert::Graphic
             return {};
         if ( !sceneCopy.IsValid() )
             return refuse( "a hit the view sees is lit from this frame's scene copy, which this frame did not make" );
+        // One hit lighting path on every tier: hits lit in place, whatever Reflections.HitLighting says. The pass
+        // traces a ray tracing pipeline over the hit group table.
+        const GlobalIllumination::Pipeline tracer = System::RayTracedTranslucencyTracer();
         if ( const Common::BoolResultStr built = BuildReflectionHitGroups(); !built )
             return refuse( built.GetError() );
         if ( const Common::BoolResultStr made =
-                  m_RayTracedTranslucency.EnsurePipeline( m_ReflectionHitGroups.Templates );
+                  m_RayTracedTranslucency.EnsurePipeline( tracer, m_ReflectionHitGroups.Templates );
              !made )
             return refuse( made.GetError() );
-        auto reads = MakeHitLitReads( graph, textures, System::kRayTracedTranslucencyTracer, gbuffer, frame );
+        auto reads = MakeHitLitReads( graph, textures, tracer, true, gbuffer, frame );
         if ( !reads )
             return refuse( reads.GetError() );
         const auto desc = graph.GetTextureDesc( gbuffer[0] ); // MakeHitLitReads checked the G-buffer's size

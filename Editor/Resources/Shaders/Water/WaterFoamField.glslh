@@ -5,9 +5,20 @@
 // columns [l Size, (l + 1) Size), grid texel ij of a level at ij mod Size. R coverage, G bubbles, B wetness, A age.
 // Programs/Water/WaterFoamUpdate.shader writes it in the plane of the STILL water (a particle keeps its foam as the
 // waves move it); Mesh/Surface/Pass_SingleLayerWater.glslh and the ground read it.
-// The includer defines WATER_FOAM_FETCH( ivec2 texel ) and states the windows: WATER_FOAM_ORIGIN( l ) (xy = the
-// window's lower grid texel, z = 1 / texel, 1/cm) and WATER_FOAM_SIDE.
+// The includer states the windows: WATER_FOAM_ORIGIN( l ) (xy = the window's lower grid texel, z = 1 / texel, 1/cm)
+// and WATER_FOAM_SIDE; one that reads the foam also defines WATER_FOAM_FETCH( ivec2 texel ) first (the windows alone
+// serve Water/WaterInteractionField.glslh, whose field lies in the same windows).
 
+// 1 well inside the window, 0 at its edge.
+float WaterFoamWindowWeight( int level, vec2 planeXZ )
+{
+    const vec3 window = WATER_FOAM_ORIGIN( level );
+    const vec2 uv     = ( planeXZ * window.z - window.xy ) / WATER_FOAM_SIDE;
+    const vec2 edge   = min( uv, 1.0 - uv );
+    return smoothstep( 0.02, 0.10, min( edge.x, edge.y ) );
+}
+
+#ifdef WATER_FOAM_FETCH
 // Bilinear over the grid; texels off the window are its edge's.
 vec4 WaterFoamLevel( int level, vec2 planeXZ )
 {
@@ -26,15 +37,6 @@ vec4 WaterFoamLevel( int level, vec2 planeXZ )
         sum += w * WATER_FOAM_FETCH( ( ij & ( side - 1 ) ) + ivec2( level * side, 0 ) );
     }
     return sum;
-}
-
-// 1 well inside the window, 0 at its edge.
-float WaterFoamWindowWeight( int level, vec2 planeXZ )
-{
-    const vec3 window = WATER_FOAM_ORIGIN( level );
-    const vec2 uv     = ( planeXZ * window.z - window.xy ) / WATER_FOAM_SIDE;
-    const vec2 edge   = min( uv, 1.0 - uv );
-    return smoothstep( 0.02, 0.10, min( edge.x, edge.y ) );
 }
 
 // The foam at a point of the still plane, for a sample that stands for @p footprintCm of it: the finest window that
@@ -56,5 +58,6 @@ vec4 WaterFoamSample( vec2 planeXZ, float footprintCm )
     }
     return foam;
 }
+#endif // WATER_FOAM_FETCH
 
 #endif
