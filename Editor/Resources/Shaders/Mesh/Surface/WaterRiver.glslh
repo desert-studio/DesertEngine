@@ -9,8 +9,8 @@
 #include <Water/WaterFlowContract.glslh>
 #include <Water/WaterFlowField.glslh>
 
-// A flow column at least this deep (cm) is fully wet; the drawn water ends where the wet share drops below
-// WATER_RIVER_BANK_CLIP (half of it), the same line the CPU queries answer by (Water::WaterBodyQuery).
+// A flow column at least this deep (cm) is fully wet (Water::kFlowWetCm, its C++ twin); the drawn water ends where
+// the wet share drops below WATER_RIVER_BANK_CLIP, the same line the CPU queries answer by (Water::WaterBodyQuery).
 #define WATER_FLOW_WET_CM 2.0
 // The drawn bank clip (Water::kRiverBankClip): the wet share at and above which a river column is drawn.
 #define WATER_RIVER_BANK_CLIP 0.5

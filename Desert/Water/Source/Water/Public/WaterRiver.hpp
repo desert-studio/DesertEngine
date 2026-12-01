@@ -195,6 +195,11 @@ namespace Desert::Water
     /// WaterOutsideBank, `WATER_RIVER_BANK_CLIP`) and for every CPU query (WaterBodyCovers) alike.
     inline constexpr float kRiverBankClip = 0.5f;
 
+    /// THE WET DEPTH: a flow-solve column (WaterFlowField) at least this deep is fully wet; its wet share is
+    /// clamp(Depth / kFlowWetCm, 0, 1), and a column is water where that share is >= kRiverBankClip - for the drawn
+    /// surface (WaterRiver.glslh WaterFlowWet, `WATER_FLOW_WET_CM`) and for every CPU query inside a flow window, cm.
+    inline constexpr float kFlowWetCm = 2.0f;
+
     /// The baked flow at @p xz (world XZ, cm) exactly as the water surface reads it outside every flow window
     /// (WaterRiver.glslh WaterRiverBakedFlow; inside a window the flow's WaterFlowSample answers):
     /// xy = the surface velocity (cm/s), z = the bank mask, bilinear between the texel centres, a neighbour off
