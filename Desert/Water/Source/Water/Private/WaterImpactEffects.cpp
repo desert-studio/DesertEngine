@@ -66,7 +66,7 @@ namespace Desert::Water
 
     namespace
     {
-        bool IsAlive( entt::registry& registry, entt::entity entity, const Common::UUID& id )
+        bool IsCrownAlive( entt::registry& registry, entt::entity entity, const Common::UUID& id )
         {
             if ( !registry.valid( entity ) )
                 return false;
@@ -83,7 +83,7 @@ namespace Desert::Water
         std::erase_if( m_Crowns,
                        [&]( const Crown& crown )
                        {
-                           const bool alive = IsAlive( registry, crown.Entity, crown.Id );
+                           const bool alive = IsCrownAlive( registry, crown.Entity, crown.Id );
                            if ( alive && m_Clock < crown.EndsAt )
                                return false;
                            if ( alive )

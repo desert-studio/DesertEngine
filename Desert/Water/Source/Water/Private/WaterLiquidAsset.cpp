@@ -13,6 +13,7 @@
 #include <Common/Content/AssetGuid.hpp>
 #include <Common/Content/CanonicalText.hpp>
 #include <Common/Core/Logger.hpp>
+#include <Common/Core/Serialization/GlmReflection.hpp>
 #include <Common/Json/Json.hpp>
 #include <Common/Json/ReadWrite.hpp>
 #include <Common/Utilities/FileSystem.hpp>

@@ -223,7 +223,7 @@ namespace Desert::Graphic::System
         for ( uint32_t l = 0; l < Water::kFoamLevels; ++l )
             data.Previous[l] = glm::vec4( glm::vec2( m_FoamState.Origin[l] ), 0.0f, 0.0f );
         data.Time = glm::vec4( timeSeconds, dt, held ? 1.0f : 0.0f, static_cast<float>( m_FrameImpacts.size() ) );
-        data.Wave = glm::vec4( speed, kCrownEntrySpeedCmS, 0.0f, 0.0f );
+        data.Wave = glm::vec4( speed, Water::kCrownEntrySpeedCmS, 0.0f, 0.0f );
         const RDG::BufferRef uniforms =
              graph.CreateBuffer( RDG::BufferDesc{ sizeof( data ) }, "Water.InteractionUB" );
         graph.QueueBufferUpload( uniforms, std::as_bytes( std::span<const WaterInteractionUBData>( &data, 1 ) ) );
@@ -449,7 +449,7 @@ namespace Desert::Graphic::System
         if ( m_FoamChanged )
             data.Changed = *m_FoamChanged;
         data.PlungeCount = glm::vec4( static_cast<float>( frame.Plunges.size() ), 0.0f, 0.0f, 0.0f );
-        data.Crown       = glm::vec4( kCrownEntrySpeedCmS, 0.0f, 0.0f, 0.0f );
+        data.Crown       = glm::vec4( Water::kCrownEntrySpeedCmS, 0.0f, 0.0f, 0.0f );
 
         const RDG::BufferRef uniforms = graph.CreateBuffer( RDG::BufferDesc{ sizeof( data ) }, "Water.FoamUB" );
         graph.QueueBufferUpload( uniforms, std::as_bytes( std::span<const WaterFoamUBData>( &data, 1 ) ) );
