@@ -12,7 +12,7 @@ The unit of work is the feature, never the fix and never the pass. Measured 2026
 | code | `engineer` × packages, all at once | `studio.py plan CODE DESIGN.md`, then its launch lines | agent_guard: planned package only, no file overlap with a live run |
 | review | `reviewer` × packages, all at once | `studio.py accept CODE-A` per hand-in | ownership proof against the design; one fix run per `RETURN` |
 | build | lead, all features of the batch | `studio.py merge CODE…`, `build_land.sh`, `studio.py built ok` | the scenario shoots every «Тогда [кадр]»; build_gate, arch_census |
-| accept | `acceptance`, one editor session | `studio.py passed CODE` | every «Тогда [кадр]» PASS, every `Порог` green |
+| accept | `acceptance`, one editor session | `studio.py passed CODE` | every «Тогда [кадр]» PASS |
 | land | lead, the same day | `land_dev.sh`, `studio.py landed CODE` | fast-forward, commit in dev; the design is archived and queued for the Wiki |
 
 ## A feature too big for one run
@@ -27,7 +27,8 @@ Still too big for `limits.MAX_PACKAGES` packages: two features, two designs, one
 
 ## Rules
 - The owner's complaint is the scope. "Water looks bad" is one design over everything that makes water look bad.
-- Red scenario before code, a proven cause before a retry, done = green, the retry limit: `.claude/LEAD_PROTOCOL.md`, «Как мы работаем». The gates are `pipeline.red_errors` and `pipeline.topic_refusal`.
+- An unproven cause goes to an experiment BEFORE code (view mode, knock-out, number), not to a package.
+- `-2` means the design was wrong: reopen the design, find the missing difference, run again with all of it. A third run goes to the owner with the reason.
 - Owner 11-27: a package whose scenario passes and whose review names only cases outside the scenario is merged after the FIRST review; the rest becomes a card, not another fix pass (a third pass on NET-TELEPORT-ENCROACH-A cost ~2M units and changed nothing landed).
 - One-defect fixes (`limits.FIX_BRIEF`) skip design and review: `fixer` with a fix brief (it runs its own reviewer and accept).
 - At most `limits.RUNS_BEFORE_BUILD` hand-ins of one code before a build has seen it; `ACCEPT` with MINORs is closed by the author in one run and not reviewed again.

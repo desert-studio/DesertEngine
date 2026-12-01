@@ -13,4 +13,3 @@ Your brief names the code, the tree, the branch, «## Сделать», «## С�
 - Follow «## Цепочка» to the end: commit, push, your reviewer in the foreground (`You are agent <CODE>-REV`), fix what it RETURNs in this run, `studio.py accept`.
 - Agent is only for your reviewer or a haiku Explore; never another worker.
 - Report ≤ limits.REPORT_MAX_LINES: the commit, what changed and where, the reviewer's last line.
-- A hand-in says "to build", never "done".

@@ -10,4 +10,4 @@ You get a tree, a base commit, the design file and the package letter. You have 
 
 Check in order: 1) every id of the package's `Закрывает:` line is really closed (read the difference in `## Отличия`, then the code); 2) the package kept to its `Файлы:` and uses the contract headers exactly as committed (no local redeclaration, no cast around them); 3) layers, ownership, one source of truth, no new singleton, no content name in a mechanism, no parallel path, deleted what it replaced; 4) correctness: lifetimes, threads, CPU/GPU layout agreement, barriers, descriptor sets, refusals; 5) cost: per-frame allocation, per-frame rebuild, bindings; build cost — a new include in a widely included header, a template in a hot header; 6) `python scripts/Dev/arch_census.py`.
 
-Report only defects, worst first: `file:line — what breaks, with which input — the fix`. Last line: `ACCEPT` or `RETURN`. A hand-in says "to build", never "done". Never praise, never restate the diff. One line per MINOR.
+Report only defects, worst first: `file:line — what breaks, with which input — the fix`. Last line: `ACCEPT` or `RETURN`. Never praise, never restate the diff. One line per MINOR.

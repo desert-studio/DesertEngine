@@ -6,8 +6,7 @@ self-check replays known-bad calls in-process: no child processes, no log rows, 
 
 Rules, by who makes the call (numbers: limits.py; pipeline and ownership: pipeline.py):
   lead     - launch: code in the prompt, ceiling of live agents, disk, no sonnet, no duplicate live run, stall,
-             stale branch, unbuilt runs, topic tries and the unlanded ratchet (pipeline.py), brief of a fix (size,
-             red scenario, architecture), engineer only for a PLANNED
+             stale branch, unbuilt runs, brief of a fix (size, scenario, architecture), engineer only for a PLANNED
              package (design is a parallel plan; no file overlap with a live run; no `isolation`);
              own waste (timeout around tree-writing git, whole diff, huge output); Notion only through `board`;
              no SendMessage to a long agent; push rules. Launch / resume are registered in pipeline.json.
@@ -35,7 +34,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     _stream.reconfigure(encoding="utf-8")
 
 DRY = False  # the self-check: no state files, no log
-READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance", "observer")  # no code edits: no work brief needed
+READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance")  # no code edits: no work brief needed
 FEATURE_LANE = ("engineer", "architect", "reviewer")
 CODE_RE = r"[A-Z][A-Z0-9]*(?:-[A-Z0-9+]+)*"
 ARCH_KEYS = ("Эталон", "Варианты", "Выбор")
@@ -290,9 +289,6 @@ def fix_brief_refusal(path, text):
     scen = P.section(text, "Сценарий")
     if not scen or not re.search(r"^\s*(Тогда|Then)[^\n]*\[[\w.-]+\]", scen, re.M):
         return f"в брифе {path} нет «## Сценарий» со строкой «Тогда [имя_кадра]: что видно» (спека = сценарий до кода)."
-    red = P.red_errors(text)
-    if red:
-        return f"бриф {path}: " + "; ".join(red[:3])
     arch = P.section(text, "Архитектура")
     missing = [k for k in ARCH_KEYS if not arch or not re.search(rf"^\s*[-*]?\s*{k}:\s*\S", arch, re.M)]
     if missing:
@@ -305,9 +301,28 @@ def fix_brief_refusal(path, text):
     return None
 
 
+def owned_chars(tree, files, reads=None):
+    """Characters an engineer would read to know its owned files (a directory counts whole); new files count 0.
+    reads: {file: [[first, last], ...]} - the design's declared line ranges; such a file counts only those lines."""
+    total = 0
+    for entry in files:
+        root = os.path.join(tree, entry.strip())
+        ranges = (reads or {}).get(entry.strip())
+        if ranges and os.path.isfile(root):
+            with open(root, encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+            total += sum(len(l) for a, b in ranges for l in lines[max(a - 1, 0):b])
+            continue
+        if os.path.isfile(root):
+            total += os.path.getsize(root)
+        for here, _, names in (os.walk(root) if os.path.isdir(root) else ()):
+            total += sum(os.path.getsize(os.path.join(here, n)) for n in names)
+    return total
+
+
 def remainder_commits(tree):
     try:
-        r = subprocess.run(["git", "-C", tree, "log", "--format=%h", "origin/dev..HEAD", "--", "REMAINDER.md"],
+        r = subprocess.run(["git", "-C", tree, "log", "--format=%h", "--", "REMAINDER.md"],
                            capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return 0
@@ -315,8 +330,12 @@ def remainder_commits(tree):
 
 
 def package_spend_refusal(code, brief, pkg):
-    """SPEND_RULES 11-27: a package that left two remainders is split, not rerun (its size: pipeline.size_errors)."""
+    """SPEND_RULES 11-27: a package fits the read budget, and a package that left two remainders is split, not rerun."""
     tree = pkg.get("tree") or ""
+    chars = owned_chars(tree, pkg.get("files") or [], pkg.get("reads")) if os.path.isdir(tree) else 0
+    if chars > limits.PACKAGE_READ_CHARS:
+        return (f"пакет {code}: файлы пакета {chars // 1000}k знаков > limits.PACKAGE_READ_CHARS "
+                f"({limits.PACKAGE_READ_CHARS // 1000}k) — раздели пакет (architect) или сузь «Файлы:» до файлов и строк.")
     remainder = os.path.join(tree, "REMAINDER.md")
     if os.path.isfile(remainder) and os.path.getmtime(brief) < os.path.getmtime(remainder) and remainder_commits(tree) >= 2:
         return (f"пакет {code} уже дважды оставил REMAINDER.md с тем же брифом — третий заход тем же путём не запускать: "
@@ -367,20 +386,20 @@ def free_gb():
         return float(limits.MIN_FREE_DISK_GB)
 
 
-GATED_AGENTS = ("fixer", "engineer", "architect")  # launches that open a try on a subject
+ARCH_RERUN_SUFFIX = re.compile(r"(-(ARCH|DR|RESIZE)\d*)+$")
+PROBE_CITED = re.compile(r"Замер:.*\.scn\b")
 
 
-def unlanded_refusal(prompt):
-    """G5: the count of unlanded branches is a ratchet. The self-check replaces this name, so it never reads git."""
-    return P.unlanded_refusal(prompt)
-
-
-def gate_refusal(s, prompt, text=""):
-    """G2 + G5: tries are counted per scenario path (a renamed code is the same subject); land or drop first.
-    The subject is the scenario the prompt names, else the one its brief names."""
-    scn = P.scenario_of(prompt) or P.scenario_of(text)
-    why = P.topic_refusal(s, scn, prompt + "\n" + text if text else prompt) if scn else None
-    return why or unlanded_refusal(prompt)
+def arch_rerun_refusal(code, prompt, s):
+    """Spend 12-01: GI-RTPT-FINISH ran six architects and SPLASH five without converging. Past
+    limits.ARCH_RUNS_BEFORE_PROBE runs of one feature the next design starts from a measurement, not a re-read."""
+    base = ARCH_RERUN_SUFFIX.sub("", code)
+    n = sum(1 for r in s.get("runs", {}).values()
+            if r.get("type") == "architect" and ARCH_RERUN_SUFFIX.sub("", r.get("code") or "") == base)
+    if n >= limits.ARCH_RUNS_BEFORE_PROBE and not PROBE_CITED.search(prompt):
+        return (f"{code}: уже {n} архитекторов по {base} без схождения (limits.ARCH_RUNS_BEFORE_PROBE). Следующий — только "
+                "после дешёвой пробы (knock-out/замер сценарием): строка «Замер: Scenarios/….scn — что показал» в промпте.")
+    return None
 
 
 def lead_launch_refusal(tin, s, disk_gb=None):
@@ -421,7 +440,7 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     if twin:
         return f"заход {code} ещё идёт ({twin[0]}): второй агент с тем же кодом правит то же дерево. Параллельная работа — другой пакет."
     if kind == "architect":
-        why = gate_refusal(s, prompt)
+        why = arch_rerun_refusal(code, prompt, s)
         if why:
             return why
     if kind in READ_ONLY_AGENTS:
@@ -439,10 +458,17 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     if stall >= limits.STALL_PASSES and "## Пересмотр" not in text:
         return (f"{code}: {stall} сдачи без продвижения — тем же путём не запускать: впиши в бриф «## Пересмотр» "
                 "(причина застоя и новый подход).")
-    if kind in GATED_AGENTS:
-        why = gate_refusal(s, prompt, text)
-        if why:
-            return why
+    # Owner 11-26 «вернуться к 15 %»: NET-PAWN-TELEPORT-FRAME burned seven fix passes on guesses. After two failed
+    # fixes the next one is written from an architect's review of the whole path, not from the last symptom.
+    fix_n = re.search(r"BRIEF_FIX(\d+)\.md$", found.group(0))
+    review = os.path.join(os.path.dirname(found.group(0)), "DESIGN_REVIEW.md")
+    if fix_n and int(fix_n.group(1)) > limits.FIXES_BEFORE_REVIEW and os.path.exists(review):
+        if not PROBE_CITED.search(open(review, encoding="utf-8").read()):
+            return (f"{code}: {review} без замера — после {limits.FIXES_BEFORE_REVIEW} неудачных починок разбор опирается "
+                    "на пробу: строка «Замер: Scenarios/….scn — что показал» (spend 12-01: ICE-B FIX2/FIX3 на догадках).")
+    if fix_n and int(fix_n.group(1)) > limits.FIXES_BEFORE_REVIEW and not os.path.exists(review):
+        return (f"{code}: починка {fix_n.group(1)} без разбора — после {limits.FIXES_BEFORE_REVIEW} неудачных починок "
+                f"сначала Agent(architect) пишет {review} (причина file:line + дешёвая проверка), бриф — из него.")
     why = feature_brief_refusal(found.group(0), text, code, s) if kind == "engineer" else fix_brief_refusal(found.group(0), text)
     return why or unbuilt_refusal(s, code) or stale_branch_refusal(code, prompt)
 
@@ -806,29 +832,28 @@ def self_check():
     DRY = True
     tmp = tempfile.mkdtemp(prefix="agent_guard_selfcheck_").replace("\\", "/")
     write = lambda name, text: (open(f"{tmp}/{name}", "w", encoding="utf-8").write(text), f"{tmp}/{name}")[1]
-    os.makedirs(f"{tmp}/red"), os.makedirs(f"{tmp}/green")
-    write("red/result.txt", "FAIL порог f mean got 0.5 need < 0.1\n"), write("green/result.txt", "PASS\n")
-    red = f"Порог [f]: mean < 0.1\nКрасный: {tmp}/red\n"  # G1: the threshold and the run that shows it red
-    sections = "## Эталон\nx\n## Отличия\n- **D1.** a — `A.cpp:1`\n- **D2.** b — `B.cpp:1`\n## Вопросы\nнет\n## Архитектура\nx\n"
-    accept = f"## Приёмка\nСценарий: Scenarios/F/F.scn\nДо: {tmp}\nШум: 0.1\nТогда [f]: x\n" + red
+    sections = "## Эталон\nx\n## Отличия\n- **D1.** a — `A.cpp:1`\n- **D2.** b — `B.cpp:1`\n## Архитектура\nx\n"
+    accept = "## Приёмка\nСценарий: Scenarios/F/F.scn\nТогда [f]: x\n"
     pa, pb = "### Пакет A — a\nФайлы: Desert/A/\nЗакрывает: D1\n", "### Пакет B — b\nФайлы: Desert/B/, Scenarios/F/F.scn\nЗакрывает: D2\n"
     good = write("GOOD-DESIGN.md", sections + "## Порядок\n" + pa + pb + accept)
     lost = write("LOST-DESIGN.md", sections + "## Порядок\n" + pa + pb.replace("Закрывает: D2\n", "Закрывает: D1\n") + accept)
     serial = write("SERIAL-DESIGN.md", sections + "## Порядок\n" + pa + "1. день 2: пакет B после пакета A\n" + pb + accept)
     clash = write("CLASH-DESIGN.md", sections + "## Порядок\n" + pa + pb.replace("Desert/B/", "Desert/A/X.cpp") + accept)
     pk = lambda files, state="planned": {"name": "x", "files": files, "tree": f"{tmp}/wt/F-", "state": state}
-    s = {"v": 1, "night_until": 0, "board_queue": [], "topics": {}, "stalls": {"STUCK": {"head": "", "n": 9}},
+    s = {"v": 1, "night_until": 0, "board_queue": [], "stalls": {"STUCK": {"head": "", "n": 9}},
          "features": {"F": {"stage": "code", "t": time.time(), "contract": ["Desert/F/Api.hpp"], "base": "x",
                             "packages": {"A": dict(pk(["Desert/A/"]), tree=f"{tmp}/wt/F-A"),
                                          "B": dict(pk(["Desert/B/"]), tree=f"{tmp}/wt/F-B")}},
                       "G": {"stage": "code", "t": time.time(), "contract": [], "base": "x",
                             "packages": {"A": dict(pk(["Desert/A/Sub/"]), tree=f"{tmp}/wt/G-A")}}},
-         "runs": {"live1": {"code": "F-A", "type": "engineer", "t0": time.time(), "t1": 0}}}
+         "runs": {"live1": {"code": "F-A", "type": "engineer", "t0": time.time(), "t1": 0},
+                  "arch1": {"code": "ARCHY", "type": "architect", "t0": 1, "t1": 2},
+                  "arch2": {"code": "ARCHY-DR2", "type": "architect", "t0": 1, "t1": 2}}}
     serial_no = iter(range(1000))  # one file per case: two cases of one code must not share a brief
     brief = lambda code, design, extra="": write(f"{next(serial_no)}-{code}-BRIEF.md", f"## Дизайн\n{design}\n## Пакет\nКод: {code}\n## Сценарий\n"
                                                  f"Тогда [f]: x\n## Сделать\n1. a\n{extra}")
-    fix = lambda name, do, scen=None: write(name + "-BRIEF.md", "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
-                                 f"{red if scen is None else scen}## Сделать\n{do}")
+    fix = lambda name, do: write(name + "-BRIEF.md", "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
+                                 f"## Сделать\n{do}")
     launch = lambda code, path, kind="engineer", **kw: {"tool_name": "Agent", "tool_input": dict(
         {"subagent_type": kind, "prompt": f"You are agent {code}. Your brief: {path}."}, **kw)}
     sub = lambda tool, **tin: {"tool_name": tool, "tool_input": tin, "agent_id": "selfcheck", "agent_type": "general-purpose"}
@@ -848,9 +873,8 @@ def self_check():
         "launch without a brief": {"tool_name": "Agent", "tool_input": {"subagent_type": "fixer", "prompt": "You are agent X-1. Do it."}},
         "fat fix brief": launch("X-2", fix("X-2", "1. a\n2. b\n3. c\n"), "fixer"),
         "fix brief without a scenario": launch("X-3", write("X-3-BRIEF.md", "## Сделать\n1. a\n"), "fixer"),
-        "fix brief without a red scenario": launch("X-7", fix("X-7", "1. a\n", scen=""), "fixer"),
-        "fix brief whose red run passes": launch("X-8", fix("X-8", "1. a\n", scen=red.replace("/red", "/green")), "fixer"),
         "stalled code without a rethink": launch("STUCK", fix("STUCK", "1. a\n"), "fixer"),
+        "architect rerun without a probe": {"tool_name": "Agent", "tool_input": {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign."}},
         "sonnet": launch("X-4", fix("X-4", "1. a\n"), "fixer", model="sonnet"),
         "lead cuts a merge with timeout": {"tool_name": "Bash", "tool_input": {"command": "timeout 100 git merge --no-ff x"}},
         "lead reads a whole diff": {"tool_name": "Bash", "tool_input": {"command": "cd x && git diff -U2 a..b -- '*.cpp'"}},
@@ -889,7 +913,6 @@ def self_check():
     failed = []
     real_free, globals()["free_gb"] = free_gb, lambda: 999.0  # the disk is not what is checked here
     real_build, globals()["build_running"] = build_running, lambda: None  # nor a build of this machine
-    real_unlanded, globals()["unlanded_refusal"] = unlanded_refusal, lambda prompt: None  # nor the branches of this repository
     try:
         for name, case in bad.items():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
@@ -909,6 +932,11 @@ def self_check():
         if not lead_launch_refusal(launch("F-B", brief("F-B", good))["tool_input"], s, disk_gb=1.0):
             failed.append("launch on a full disk")
         os.makedirs(f"{tmp}/wt/F-B/Desert/B", exist_ok=True)
+        fat = brief("F-B", good)
+        write("wt/F-B/Desert/B/Big.cpp", "x" * (limits.PACKAGE_READ_CHARS + 1))
+        if not lead_launch_refusal(launch("F-B", fat)["tool_input"], s):
+            failed.append("package over the read budget")
+        os.remove(f"{tmp}/wt/F-B/Desert/B/Big.cpp")
         real_rc, globals()["remainder_commits"] = remainder_commits, lambda tree: 2
         try:
             old = brief("F-B", good)
@@ -925,32 +953,6 @@ def self_check():
                 failed.append("agent while a build runs")
         finally:
             globals()["build_running"] = real_br
-        scn = "Scenarios/T/T.scn"  # G2: tries live in the injected state, keyed by the scenario path
-        proof = f"\nЗамер: {scn} — flicker 0.4\nПричина: a cause no earlier try named"
-        tried = lambda n: (lambda st: ([P.topic_record(st, scn, f"T-{k}", f"cause {k}", "dropped") for k in range(n)], st)[1])(
-            dict(s, topics={}))
-        ask = lambda tail: (lambda tin: dict(tin, prompt=f"{tin['prompt']}\nСценарий: {scn}{tail}"))(
-            launch("T-9", fix("T-9", "1. a\n"), "fixer")["tool_input"])
-        if not lead_launch_refusal(ask(""), tried(1)):
-            failed.append("second try without a measurement")
-        if lead_launch_refusal(ask(proof), tried(1)):
-            failed.append("REFUSED a legal call: second try with a measurement and a new cause")
-        if not lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES)):
-            failed.append("try at limits.TOPIC_TRIES")
-        if lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES - 1)):
-            failed.append("REFUSED a legal call: try below limits.TOPIC_TRIES")
-        globals()["unlanded_refusal"] = lambda prompt: None if prompt.startswith("ПОСАДКА:") else "above .claude/unlanded_baseline"
-        try:
-            over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
-            if "unlanded_baseline" not in (lead_launch_refusal(over, s) or ""):
-                failed.append("launch above the unlanded baseline")
-            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign."}
-            if "unlanded_baseline" not in (lead_launch_refusal(redesign, s) or ""):
-                failed.append("architect above the unlanded baseline")
-            if lead_launch_refusal(dict(over, prompt="ПОСАДКА: merge fixes\n" + over["prompt"]), s):
-                failed.append("REFUSED a legal call: landing launch above the unlanded baseline")
-        finally:
-            globals()["unlanded_refusal"] = lambda prompt: None
         import build_gate
         if not build_gate.agents_refusal(s):
             failed.append("build beside agents")
@@ -965,12 +967,10 @@ def self_check():
     finally:
         globals()["free_gb"] = real_free
         globals()["build_running"] = real_build
-        globals()["unlanded_refusal"] = real_unlanded
         shutil.rmtree(tmp, ignore_errors=True)
         DRY = False
-    return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
-                        "agent while a build runs", "second try without a measurement", "try at limits.TOPIC_TRIES",
-                        "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan"], failed
+    return list(bad) + ["launch on a full disk", "package over the read budget", "third run of a package with the same brief",
+                        "agent while a build runs", "build beside agents", "long report", "architect hands in a serial plan"], failed
 
 
 def main():

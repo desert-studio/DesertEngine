@@ -42,12 +42,6 @@ STALE = [(re.compile(p, re.I), why) for p, why in (
 # Exempt: the history file, and the programs whose job is to name these things (the guards quote what they refuse,
 # studio.py migrate deletes the old scripts, format_on_edit.py owns the formatter's paths).
 STALE_EXEMPT = ("LESSONS.md", "wrapper_lint.py", "agent_guard.py", "build_gate.py", "studio.py", "format_on_edit.py")
-# What a DOCUMENT may no longer say (PROCESS-GATES 12-01); case-sensitive, programs are not read against it.
-DOC_STALE = [(re.compile(p), why) for p, why in (
-    (r"\b(?:ARCH_RUNS_BEFORE_PROBE|FIXES_BEFORE_REVIEW)\b",
-     "deleted constant; tries of one subject are counted once, by limits.TOPIC_TRIES"),
-    (r"(?<!\w)Ожидать(?!\w)", "not a scenario step; a number the run must hold is the `Порог` step of play_scenario.py"),
-)]
 REF_LIMIT = re.compile(r"\blimits\.([A-Z][A-Z0-9_]+)\b")
 REF_SKILL = re.compile(r"\bdesert-engine-[a-z]+\b")
 REF_PATH = re.compile(r"(?<![\w/.~-])((?:\.claude/tools|scripts/(?:Dev|CI|MacOS))/[A-Za-z0-9_]+\.(?:py|sh))\b")
@@ -136,10 +130,6 @@ def main():
                     if m:
                         bad.append(f"{r}:{i}: stale «{m.group(0)}» — {why}")
             if p.endswith(".md") and base != "LESSONS.md":
-                for rx, why in DOC_STALE:
-                    m = rx.search(line)
-                    if m:
-                        bad.append(f"{r}:{i}: stale «{m.group(0)}» — {why}")
                 key = norm(line)
                 if len(key) >= limits.DUP_LINE_CHARS and not line.lstrip().startswith(("name:", "description:", "tools:")):
                     first = owner.setdefault(key, (r, i))

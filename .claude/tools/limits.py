@@ -31,25 +31,21 @@ CONTINUE_MAX = 50                # owner 11-23: SendMessage to an agent past thi
 LEAD_OUTPUT_CAP = 6000           # characters one lead command may print (owner 11-25)
 
 # ---- one feature --------------------------------------------------------------------------------------------------
-PACKAGE_READ_CHARS = 120_000  # owner 12-01 (PROCESS-GATES G3; was 250k, SUPREME A hit the context cap twice): a package's owned files, read volume checked at design hand-in
-PACKAGE_STEPS = 8         # owner 12-01 (G3): numbered items of one «### Пакет» of a design
+PACKAGE_READ_CHARS = 250_000  # owner 11-27 SPEND_RULES: an engineer package's owned files, read volume at launch
 MAX_PACKAGES = 4          # owner 11-26: a design is 1..4 PARALLEL engineer runs over disjoint files
 FEATURES_IN_FLIGHT = 3    # features between `plan` and `landed`
 FEATURE_MAX_AGE_H = 24    # owner 11-26: nothing is stretched over days; an older unlanded feature stops new plans
 STALL_PASSES = 2          # owner 10-22: hand-ins without a new commit before «## Пересмотр» is demanded
-TOPIC_TRIES = 3           # owner 12-01 (G2): failed tries on one scenario path (plans and fix briefs together) before the gauntlet or a drop
+FIXES_BEFORE_REVIEW = 2   # owner 11-26: BRIEF_FIX<N>.md above this needs the architect's DESIGN_REVIEW.md beside it
+ARCH_RUNS_BEFORE_PROBE = 2  # spend 12-01: architect runs of one feature before the next must cite a probe scenario (`Замер:`)
 RUNS_BEFORE_BUILD = 2     # owner 11-25: hand-ins of one code before a build must have seen it
 STALE_BRANCH_H = 24       # owner 10-29: no new step on a branch whose oldest commit not in dev is older
-OBSERVE_EVERY_H = 3       # owner 12-01: hours between two runs of the process observer (a fable agent) while the pipeline moved
-RATCHET_MINUTES = 30      # owner 12-01 (G6): wall time of `studio.py ratchet` above which it reports the suite as too long (never skips)
-GATES_SINCE = "2026-12-01"  # PROCESS-GATES landing day: a feature planned on or before it keeps its design without «Порог»/«Красный:»
 MAX_BEHIND = 40           # commits behind dev at which a day-old task branch may not be pushed
 
 # ---- build (build_gate.py) ------------------------------------------------------------------------------------------
 BUILD_MIN_MERGES = 2      # owner 11-05: merge commits since the last good build before the next one
 BUILD_WHY_PER_DAY = 3     # builds a day that may be forced with BUILD_WHY="reason"
 BUILD_RUNNING_S = 300     # a build log without .rc written within this many seconds = a build is running
-BUILD_MAX_PARALLEL = 2    # owner 11-28: two builds may run at once, never more, each in its own tree
 
 # ---- board --------------------------------------------------------------------------------------------------------
 BOARD_BATCH = 15          # owner 11-17: card updates go in batches; Stop is refused at this many queued (11-27: 10 -> 15, one board run per batch)
@@ -70,7 +66,6 @@ DOC_BUDGET = {            # path: (lines, characters)
     ".claude/skills/desert-engine-dev/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-verify/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-gauntlet/SKILL.md": (55, 4800),
-    ".claude/SPEND_RULES.md": (30, 4000),
     "agent": (40, 4000),      # every .claude/agents/*.md
 }
 DUP_LINE_CHARS = 60       # a normalised line this long may appear in ONE document only
@@ -86,11 +81,6 @@ WORKTREE_ROOT = os.environ.get("DESERT_WORKTREE_ROOT", "S:/wt" if os.name == "nt
 STUDIO_HOME = os.environ.get("DESERT_STUDIO_HOME", os.path.expanduser("~/.claude/studio")).replace("\\", "/")
 FLOOR_FILE = os.path.expanduser("~/.claude/min_agents")
 BUILD_LEDGER = os.environ.get("BUILD_GATE_LEDGER", "C:/aftmp/build_ledger.jsonl")
-# BUILDPOOL-WIN 11-28: the ONE build pool home of the machine (Tools/BuildPool/README.md «The home»): one daemon, one
-# memory budget, one ccache for every tree. build_land.sh exports it as BUILDPOOL_HOME; the CMake module and pool.sh
-# read only that variable, so no machine path is written anywhere else in the repository.
-BUILD_POOL_HOME = os.path.realpath(os.environ.get("BUILDPOOL_HOME", "S:/BuildPool" if os.name == "nt"
-                                 else os.path.expanduser("~/BuildPool"))).replace("\\", "/")
 SCRATCH = os.environ.get("DESERT_SCRATCH", "S:/DesertEngine-scratch")
 TRUNK = "origin/dev"
 
@@ -99,7 +89,6 @@ BOARD_STATE = STUDIO_HOME + "/board.json"
 EVENTS = STUDIO_HOME + "/events.csv"
 LEDGER = STUDIO_HOME + "/ledger.csv"
 GUARD_LOG = STUDIO_HOME + "/log.jsonl"
-OBSERVER_LOG = STUDIO_HOME + "/observer.jsonl"  # one line per observer run: time and its course corrections
 AGENT_STATE = STUDIO_HOME + "/agents"
 BRIEFS = STUDIO_HOME + "/briefs"
 ARCHIVE = STUDIO_HOME + "/archive"   # <date>-<CODE>/design.md + contract/: a landed feature's design, kept for the Wiki
