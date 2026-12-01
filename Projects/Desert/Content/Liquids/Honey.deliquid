@@ -3,7 +3,7 @@
         "Kind": "WaterLiquid",
         "Guid": "5c00f1bdd5ef499dafbefe57c2d38cfb",
         "Versions": {
-            "LIQD": 1
+            "LIQD": 2
         },
         "Dependencies": []
     },
@@ -12,6 +12,7 @@
         "ViscosityMPaS": 10000.0,
         "DragPerSecond": 6.0,
         "FreezeCelsius": -40.0,
-        "IceDensityKgM3": 1450.0
+        "IceDensityKgM3": 1450.0,
+        "EntrySplash": 0
     }
 }

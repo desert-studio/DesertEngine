@@ -7,6 +7,8 @@
 //   vec4 PositionRadius : xy = PositionXZ (world cm), z = RadiusCm, w = frame body index
 //   vec4 SpeedSlide     : x = SpeedCmS, y = SubmergedNow - SubmergedWas, zw = SlideXZ (cm/s, world X and Z)
 //   vec4 FlowPad        : xy = FlowXZ (cm/s, the liquid's own velocity at the body), zw = 0
+#include <Common/Core/AssetHandle.hpp>
+
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -28,6 +30,8 @@ namespace Desert::Water
         float         SubmergedWas = 0.0f; // the same one step earlier: Now - Was > 0 is an entry
         float         SurfaceY     = 0.0f; // the water's surface height at the body, world cm (waves included);
                                            // CPU only: the GPU row above does not carry it
+        Common::AssetHandle EntrySplash;   // the water's liquid's entry VFX system (WaterLiquid::EntrySplash), null =
+                                           // none; CPU only, read by WaterImpactEffects
     };
 
     // Lives in the world's registry context (one per world; a PIE server and client never share it).

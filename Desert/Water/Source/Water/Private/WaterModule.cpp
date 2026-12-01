@@ -190,7 +190,8 @@ namespace Desert::Water
                                           .Body         = deepest->Body,
                                           .SubmergedNow = buoyant.SubmergedShare,
                                           .SubmergedWas = buoyant.SubmergedWas,
-                                          .SurfaceY     = deepest->SurfaceY };
+                                          .SurfaceY     = deepest->SurfaceY,
+                                          .EntrySplash  = deepest->Liquid.EntrySplash };
                 // A floating body jitters by float noise every step: below these it is at rest, not a disturbance.
                 constexpr float kStillShare = 1.0e-3f; // of the body's volume
                 constexpr float kStillSlide = 1.0f;    // cm/s

@@ -9,6 +9,8 @@
 #include <Engine/Assets/TextAssetHeaderCheck.hpp>
 #include <Engine/Assets/TextAssetHeaderIdentity.hpp>
 
+#include <Common/Content/AssetEnvelope.hpp>
+#include <Common/Content/AssetGuid.hpp>
 #include <Common/Content/CanonicalText.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Common/Json/Json.hpp>
@@ -82,11 +84,34 @@ namespace Desert::Assets::Serialization
         if ( auto valid = ValidateWaterLiquid( file.Liquid ); !valid )
             return Common::MakeFormattedError<WaterLiquidFile>( "{}", valid.GetError() );
 
-        // A liquid references no other asset: a stated Dependency is an edge to something the file never names.
-        if ( file.Header && !file.Header->Dependencies.empty() )
-            return Common::MakeFormattedError<WaterLiquidFile>(
-                 "the header states {} Dependencies; a liquid references no asset",
-                 file.Header->Dependencies.size() );
+        // The one asset a liquid references is its EntrySplash: the header states exactly its GUID, or nothing
+        // when the slot is empty. Any other Dependency is an edge to something the file never names.
+        const std::size_t stated = file.Header ? file.Header->Dependencies.size() : 0u;
+        if ( file.Liquid.EntrySplash.IsNull() )
+        {
+            if ( stated != 0u )
+                return Common::MakeFormattedError<WaterLiquidFile>(
+                     "the header states {} Dependencies; a liquid without an EntrySplash references no asset",
+                     stated );
+        }
+        else
+        {
+            if ( stated != 1u )
+                return Common::MakeFormattedError<WaterLiquidFile>(
+                     "the header states {} Dependencies; a liquid with an EntrySplash states exactly its GUID",
+                     stated );
+            const std::string& text = file.Header->Dependencies.front();
+            const auto         guid = Common::Content::AssetGuidFromText( text );
+            if ( !guid )
+                return Common::MakeFormattedError<WaterLiquidFile>( "the header's Dependency '{}': {}", text,
+                                                                    guid.GetError() );
+            const auto handle = static_cast<std::uint64_t>( Common::Content::HandleForGuid( guid.GetValue() ) );
+            if ( handle != static_cast<std::uint64_t>( file.Liquid.EntrySplash ) )
+                return Common::MakeFormattedError<WaterLiquidFile>(
+                     "Liquid.EntrySplash is {} but the header's Dependency '{}' is the asset {}; they must name the "
+                     "same VFX system",
+                     static_cast<std::uint64_t>( file.Liquid.EntrySplash ), text, handle );
+        }
 
         return Common::MakeSuccess( std::move( file ) );
     }
@@ -106,6 +131,15 @@ namespace Desert::Assets::Serialization
         out.Header          = Assets::StampTextHeader( file.Header, Common::Content::ContentKind::WaterLiquid,
                                                        WaterLiquidTextSubsystems() );
         out.Header->Dependencies.clear();
+        if ( !file.Liquid.EntrySplash.IsNull() )
+        {
+            const auto guid = ContentRegistry::GuidForHandle( static_cast<std::uint64_t>( file.Liquid.EntrySplash ) );
+            if ( !guid )
+                return Common::MakeFormattedError<bool>(
+                     "refusing to write water liquid '{}': its EntrySplash {} names no asset of the registry",
+                     path.string(), static_cast<std::uint64_t>( file.Liquid.EntrySplash ) );
+            out.Header->Dependencies.push_back( Common::Content::AssetGuidToText( *guid ) );
+        }
         return Common::Content::WriteCanonicalJsonFileAtomic( path, Common::Json::Write( out ) );
     }
 } // namespace Desert::Assets::Serialization
