@@ -102,7 +102,7 @@ def CHAIN(code, branch, tree, brief):
             'ACCEPT or RETURN with at most 2 defects.") — на переднем плане, не run_in_background (limits.CHAIN_REVIEWS).',
             "3. RETURN или MINOR — чини в этом же заходе, коммит, push; второго ревью нет (владелец 11-27).",
             f"4. python .claude/tools/studio.py accept {code} done|stuck",
-            "5. Отчёт: вердикт последнего ревью, коммит, что докажет только сборка пачки или кадр.", ""]
+            f"5. Отчёт — не больше {limits.REPORT_MAX_LINES} непустых строк (limits.REPORT_MAX_LINES): вердикт последнего ревью, коммит, что докажет только сборка пачки или кадр; одна строка на отличие, остальное в файл.", ""]
 
 
 def launch_line(code, letter, pk):
@@ -578,7 +578,7 @@ def cmd_failed(args):
         event("failed", code, "", scn)
     print(f"[studio] {code}: неудачная попытка по теме {scn} — {tries} из limits.TOPIC_TRIES ({limits.TOPIC_TRIES}). " +
           ("Дальше только gauntlet (BAR.md в тексте) или studio.py drop." if tries >= limits.TOPIC_TRIES else
-           "Следующей нужны «Замер: Scenarios/….scn — …» и новая «Причина: …»."))
+           "Следующей нужны «Замер: Scenarios/….scn — …», «Шум: a < порог b» и новая «Причина: …»."))
 
 
 def cmd_topic(args):

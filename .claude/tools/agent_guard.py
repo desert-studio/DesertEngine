@@ -927,7 +927,9 @@ def self_check():
             globals()["build_running"] = real_br
         scn = "Scenarios/T/T.scn"  # G2: tries live in the injected state, keyed by the scenario path
         proof = f"\nЗамер: {scn} — flicker 0.4\nПричина: a cause no earlier try named"
-        tried = lambda n: (lambda st: ([P.topic_record(st, scn, f"T-{k}", f"cause {k}", "dropped") for k in range(n)], st)[1])(
+        noisy = proof + "\nШум: 0.9 < порог 0.88"
+        proof += "\nШум: 0.04 < порог 0.88"
+        tried =lambda n: (lambda st: ([P.topic_record(st, scn, f"T-{k}", f"cause {k}", "dropped") for k in range(n)], st)[1])(
             dict(s, topics={}))
         ask = lambda tail: (lambda tin: dict(tin, prompt=f"{tin['prompt']}\nСценарий: {scn}{tail}"))(
             launch("T-9", fix("T-9", "1. a\n"), "fixer")["tool_input"])
@@ -935,6 +937,8 @@ def self_check():
             failed.append("second try without a measurement")
         if lead_launch_refusal(ask(proof), tried(1)):
             failed.append("REFUSED a legal call: second try with a measurement and a new cause")
+        if not lead_launch_refusal(ask(noisy), tried(1)):
+            failed.append("second try judged on noise")
         if not lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES)):
             failed.append("try at limits.TOPIC_TRIES")
         if lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES - 1)):
@@ -969,7 +973,7 @@ def self_check():
         shutil.rmtree(tmp, ignore_errors=True)
         DRY = False
     return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
-                        "agent while a build runs", "second try without a measurement", "try at limits.TOPIC_TRIES",
+                        "agent while a build runs", "second try without a measurement", "second try judged on noise","try at limits.TOPIC_TRIES",
                         "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan"], failed
 
 
