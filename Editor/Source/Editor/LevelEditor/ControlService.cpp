@@ -619,10 +619,7 @@ namespace Desert::Editor
             return;
         }
 
-        m_ControlInFlight       = request;
-        m_ControlPendingReply   = std::move( response );
-        m_ControlInFlightClient = m_ControlSocket.ClientGeneration();
-        m_ControlGate.ArmAfterExecution( m_FrameIndex, Control::FrameGate::Clock::now() );
+        HoldForEffect( request, std::move( response ) );
     }
 
     /**
@@ -901,6 +898,7 @@ namespace Desert::Editor
                                      m_ControlGate.Holding() == Control::GateSubject::Effect;
         judged.Set( Control::PendingWork::WindowCapture,
                     windowShotWaits && !m_Capture.WindowCaptureRecordedFor( built.Serial ) );
+        judged.Set( Control::PendingWork::ViewportRedraw, ShotWaitsForRedraw( built.ViewportDraw ) ); // after the request
         // A copy this frame recorded and nobody collected (judged unsettled, timed out, abandoned) holds the one
         // capture slot: released once the judgement is over, so a later frame can record its own.
         struct DiscardUncollected

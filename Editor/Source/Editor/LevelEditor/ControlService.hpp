@@ -22,6 +22,7 @@
 #include "Editor/Core/Control/ControlProtocol.hpp"
 #include "Editor/Core/Control/ControlSocket.hpp"
 #include "Editor/Core/Control/ControlState.hpp"
+#include "Editor/LevelEditor/SceneWorkspace.hpp" // SceneWorkspace::ViewportDraw (BuiltFrame)
 #include "Editor/LevelEditor/ViewportCapture.hpp"
 #include "Editor/Core/Selection/SelectionTransformProperties.hpp"
 
@@ -117,14 +118,17 @@ namespace Desert::Editor
         // quiescence sampled while it was built, taken by value when the frame ends (EditorLayer::
         // CaptureFramePresented). A frame presented on the render task is announced after the NEXT update has
         // served the channel and sampled its own census, so neither is read at the announcement.
+        // ViewportDraw: the active scene's view-0 draw index at the frame's end, the picture a `shot.*` judged on
+        // this frame reads.
         struct BuiltFrame
         {
-            uint64_t                  Serial = 0;
-            Control::EditorQuiescence Quiescence;
+            uint64_t                     Serial = 0;
+            Control::EditorQuiescence    Quiescence;
+            SceneWorkspace::ViewportDraw ViewportDraw;
         };
         [[nodiscard]] BuiltFrame CaptureBuiltFrame() const
         {
-            return BuiltFrame{ m_FrameIndex, m_FrameQuiescence };
+            return BuiltFrame{ m_FrameIndex, m_FrameQuiescence, m_Workspace.ActiveViewportDraw() };
         }
         // The frame is out: judge it, take a `shot.*`, release the reply. Returns the exit status of a `quit`
         // whose reply has gone out — the layer closes the application with it.
@@ -246,6 +250,32 @@ namespace Desert::Editor
             ViewportCapture::WindowPngWrite Write;
         };
         std::optional<PendingShotWrite> m_ShotWrite;
+        // THE SHOT'S REQUEST MARK (UE FScreenshotRequest: the picture is the frame drawn AFTER the request): the
+        // viewport's draw index when the `shot.*` in flight ran. A frame whose viewport has not drawn past it holds
+        // the picture an earlier request already saw (two shots one `frames 1` apart came back identical, KO3).
+        std::optional<SceneWorkspace::ViewportDraw> m_ShotAfterDraw;
+        // @p request has run on this frame: its @p reply (a shot: its capture) waits for a frame that shows it.
+        void HoldForEffect( const Control::Request& request, Control::Response reply )
+        {
+            m_ControlInFlight       = request;
+            m_ControlPendingReply   = std::move( reply );
+            m_ControlInFlightClient = m_ControlSocket.ClientGeneration();
+            m_ShotAfterDraw = Control::IsShot( request.Operation ) ? std::optional( m_Workspace.ActiveViewportDraw() )
+                                                                   : std::nullopt;
+            m_ControlGate.ArmAfterExecution( m_FrameIndex, Control::FrameGate::Clock::now() );
+        }
+        // PendingWork::ViewportRedraw of a presented frame (judged only, like WindowCapture): a `shot.*` waits for its
+        // effect and @p built's viewport has not drawn past m_ShotAfterDraw. Another scene's view is a picture the
+        // request never saw; with no scene the capture itself refuses ("no scene to capture").
+        [[nodiscard]] bool ShotWaitsForRedraw( const SceneWorkspace::ViewportDraw& built ) const
+        {
+            if ( !m_ShotAfterDraw || !m_ControlInFlight || !Control::IsShot( m_ControlInFlight->Operation ) ||
+                 m_ControlGate.Holding() != Control::GateSubject::Effect )
+                return false;
+            const auto requested = m_ShotAfterDraw->Scene.lock();
+            const auto drawn     = built.Scene.lock();
+            return requested && requested == drawn && built.Draws <= m_ShotAfterDraw->Draws;
+        }
         // The last present's time: a frame over kLongFrameMs since it is named in editor.log ([Control] long
         // frame).
         std::optional<std::chrono::steady_clock::time_point> m_LastPresent;

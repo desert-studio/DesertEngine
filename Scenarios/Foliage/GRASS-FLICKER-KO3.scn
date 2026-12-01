@@ -40,7 +40,8 @@
 Тогда-вид tlit_14 TAA, Lit, wind off: at rest, shot 14
 Когда frames 1
 Тогда-вид tlit_15 TAA, Lit, wind off: at rest, shot 15
-Порог tlit_3 flicker:tlit_2 < 1.13
+Порог tlit_3 flicker:tlit_2 > 0.2
+Порог tlit_15 flickerblock:tlit_1 < 1.59
 Когда run View "View mode: Albedo"
 Когда frames 200
 Тогда-вид talb_0 TAA, Albedo: at rest, shot 0

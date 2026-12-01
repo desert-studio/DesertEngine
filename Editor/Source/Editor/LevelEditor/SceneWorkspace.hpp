@@ -103,6 +103,14 @@ namespace Desert::Editor
         {
             return m_ActiveScene;
         }
+        // The active scene's view-0 draw index (Core::Scene::FinalImageDrawCount) and the scene it counts in: the
+        // picture a viewport capture reads, named so two marks say whether a newer frame was drawn between them.
+        struct ViewportDraw
+        {
+            std::weak_ptr<const Desert::Core::Scene> Scene;
+            uint64_t                                 Draws = 0;
+        };
+        [[nodiscard]] ViewportDraw ActiveViewportDraw() const;
         // The active view IF it is the editor's fly camera; null in Play, where the scene's own
         // CameraComponent drives (the channel's `viewport` subject, `--camera`/`--look`, the entity palette).
         [[nodiscard]] Desert::Core::EditorCamera*                 ActiveEditorCamera() const;
