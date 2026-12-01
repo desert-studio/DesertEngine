@@ -3,6 +3,7 @@
 // THE VIEW'S INTERFACE (UE: ISceneRenderer / FSceneInterface, forward-declared to the editor and the engine). The
 // API takes and returns its types by reference or pointer where it can, so this header carries the types it NAMES
 // (forward-declared below) and not the passes that produce them; the members live in SceneRendererImpl.hpp.
+#include <Engine/Graphic/View/FrameDeterminism.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Engine/Animation/AnimationUpdateRate.hpp>
 #include <Engine/Animation/Modular/LeaderPoseLink.hpp>
@@ -382,6 +383,15 @@ namespace Desert::Graphic
         // The view's HDR scene colour as its last frame left it (the resolved image at MSAA > 1): what a
         // reflection capture resamples into its cube. Null before the targets exist.
         [[nodiscard]] virtual std::shared_ptr<Image2D> GetSceneColorImage() const = 0;
+        // THE MEASURE'S LINEAR IMAGE (NG-MEASURE): the post chain's input of the last frame - after the temporal
+        // resolve (or the path tracer's output), before tonemap and every overlay - in RGBA16F at output resolution,
+        // copied only on a frame that asked for it (RequestLinearCapture before BeginScene). Null otherwise.
+        virtual void RequestLinearCapture() = 0;
+        [[nodiscard]] virtual std::shared_ptr<Image2D> GetLinearCaptureImage() const = 0;
+        // The pre-exposure the captured pixels carry: absolute radiance = pixel / this. 1 before a capture.
+        [[nodiscard]] virtual float GetLinearCapturePreExposure() const = 0;
+        // Between recordings, like SetDebugView: the measure's freeze of every stochastic sequence of this view.
+        virtual void SetFrameDeterminism( const FrameDeterminism& determinism ) = 0;
         // HDR-OUTPUT p3: the tonemap's HDR rendition of its last capture frame
         // (TonemapRenderer::GetHdrRenditionImage); null before the first window capture of an HDR output.
         [[nodiscard]] virtual std::shared_ptr<Image2D> GetHdrRenditionImage() const = 0;
