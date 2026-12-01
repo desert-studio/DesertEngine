@@ -8,6 +8,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanFormat.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRdgTransient.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRenderPassDependencies.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 
 #include <Common/Core/Logger.hpp>
 #include <Common/Core/Profiler.hpp>
@@ -2850,7 +2851,7 @@ namespace Desert::Graphic::API::Vulkan
         if ( m_Device.Profiler == nullptr )
             return -1;
         const std::string name = std::format( "RDG Barriers: {} | {}", m_GraphName, what );
-        return m_Device.Profiler->BeginScope( name.c_str() );
+        return m_Device.Profiler->BeginScope( name.c_str(), Common::Profiling::kGpuStatUnattributed );
     }
 
     void VulkanRdgBackend::EndGraphCommandsScope( int32_t handle )
@@ -2889,8 +2890,12 @@ namespace Desert::Graphic::API::Vulkan
         // The plan's interned row (CompiledPass::PassRow): no name lookup and no allocation per pass.
         ( chunk != nullptr ? chunk->CpuScope : m_CpuScope ).emplace( pass.PassRow );
 #endif
-        ProfilerScopesState().push_back(
-             m_Device.Profiler != nullptr ? m_Device.Profiler->BeginScope( pass.Name.c_str() ) : -1 );
+        // GPU PER SYSTEM: the stat the pass was added under. Builder::Execute holds the pass's own
+        // RDG::GpuStatScope (PassRecord::Stat) on this thread while it records the pass, chunk worker or not.
+        ProfilerScopesState().push_back( m_Device.Profiler != nullptr
+                                              ? m_Device.Profiler->BeginScope(
+                                                     pass.Name.c_str(), static_cast<uint8_t>( RDG::CurrentGpuStat() ) )
+                                              : -1 );
     }
 
     void VulkanRdgBackend::EndPass( const RDG::CompiledPass& )
@@ -3742,7 +3747,8 @@ namespace Desert::Graphic::API::Vulkan
                                  m_Result->Passes[segment.FirstPosition].Name + " .. " +
                                  m_Result->Passes[segment.LastPosition].Name + " (" +
                                  std::to_string( segment.LastPosition - segment.FirstPosition + 1 ) + " passes)";
-            m_SegmentScope     = m_Device.Profiler->BeginScope( m_SegmentScopeName.c_str() );
+            m_SegmentScope     = m_Device.Profiler->BeginScope( m_SegmentScopeName.c_str(),
+                                                                Common::Profiling::kGpuStatUnattributed );
         }
         return Common::MakeSuccess( true );
     }
@@ -3777,7 +3783,8 @@ namespace Desert::Graphic::API::Vulkan
         else
             m_QueueBoundaryScopeName =
                  std::format( "RDG Resubmit: graphics queue after '{}'", passName( ending.LastPosition ) );
-        m_QueueBoundaryScope = m_Device.Profiler->BeginScope( m_QueueBoundaryScopeName.c_str() );
+        m_QueueBoundaryScope =
+             m_Device.Profiler->BeginScope( m_QueueBoundaryScopeName.c_str(), Common::Profiling::kGpuStatUnattributed );
     }
 
     void VulkanRdgBackend::RecordJoinWaitBarrier( const RDG::PipeSegment& segment,
