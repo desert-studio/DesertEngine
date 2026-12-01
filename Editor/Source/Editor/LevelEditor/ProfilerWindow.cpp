@@ -161,7 +161,7 @@ namespace Desert::Editor
         // flow's newest readback over the bed of its frame, against the highest wave preset of the world's bodies.
         // One line, read by scripts/Dev/frames_metric.py profile:water-spike-ratio; `Water surface: none (...)`
         // says why there is nothing to measure, and the gate refuses it rather than reading a zero.
-        void LogFlowSurface( Core::Scene* const scene )
+        void LogFlowSurface( ::Desert::Core::Scene* const scene )
         {
             if ( scene == nullptr )
             {
@@ -228,7 +228,7 @@ namespace Desert::Editor
         }
     } // namespace
 
-    void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, Core::Scene* const scene )
+    void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, ::Desert::Core::Scene* const scene )
     {
         auto& prof = ::Common::Profiling::Profiler::Get();
 
