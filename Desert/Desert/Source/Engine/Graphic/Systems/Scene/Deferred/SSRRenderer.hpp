@@ -15,6 +15,7 @@
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/Systems/Scene/Deferred/ScreenSpaceDenoiser.hpp>
+#include <Engine/Graphic/View/ViewFrame.hpp>
 #include <Engine/Graphic/DistanceField/GlobalDistanceField.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
 #include <Engine/Graphic/GlobalIllumination/WorldRadianceCache.hpp>
@@ -429,12 +430,10 @@ namespace Desert::Graphic::System
             m_Denoiser.InvalidateHistory();
         }
 
-        // Camera cut — see IRenderSystem::OnTemporalHistoryReset. The frame index is the jitter/noise seed
-        // and the history ping-pong parity, so it restarts with the history rather than carrying the count
-        // of whatever frames came before the cut.
+        // Camera cut — see IRenderSystem::OnTemporalHistoryReset. The trace seed is the view's noise frame
+        // (TraceSeed), not a count of this system's, so only the denoiser's history is dropped here.
         void OnTemporalHistoryReset() override
         {
-            m_FrameIndex = 0;
             m_Denoiser.InvalidateHistory();
         }
 
@@ -946,11 +945,12 @@ namespace Desert::Graphic::System
                                         TraceExtent( Height(), settings.DownsampleFactor ) );
         }
 
-        // GRAPH BUILD: this frame's trace seed (the ray sequence and, at factor 2, the 2x2 block rotation), advancing the frame
-        // count. Taken once per frame, before the trace and the denoiser's reconstruction are added.
-        [[nodiscard]] uint32_t NextTraceSeed()
+        // GRAPH BUILD: this frame's trace seed (the ray sequence and, at factor 2, the 2x2 block rotation): the view's
+        // noise frame (ViewFrame::NoiseIndex; frozen by the measure, FrameDeterminism.hpp). The reflections converge
+        // in this system's own denoiser history, so the seed cycles under every temporal method.
+        [[nodiscard]] static uint32_t TraceSeed( const ViewFrame& frame )
         {
-            return m_FrameIndex++ % 1024u;
+            return static_cast<uint32_t>( frame.NoiseIndex % 1024u );
         }
 
         // The view's temporal upscaler takes this signal raw this frame (ITemporalUpscaler::
@@ -1165,7 +1165,5 @@ namespace Desert::Graphic::System
         uint64_t                              m_HitLightingFor = 0;
         ScreenSpaceDenoiser                   m_Denoiser{ DenoiserSignal::Reflections };
         ReflectingSurface                     m_Surface = ReflectingSurface::Opaque;
-
-        uint32_t m_FrameIndex = 0;
     };
 } // namespace Desert::Graphic::System

@@ -538,7 +538,7 @@ namespace Desert::Graphic::System
         const uint32_t halfH        = ( height + 1u ) / 2u;
 
         HeterogeneousVolumeMarchGpu march{};
-        march.Counts  = glm::uvec4( m_ShadowInput.Count, static_cast<uint32_t>( frame.FrameIndex & 0xffffffffu ),
+        march.Counts  = glm::uvec4( m_ShadowInput.Count, static_cast<uint32_t>( frame.NoiseIndex & 0xffffffffu ),
                                    historyValid ? 1u : 0u, kMaxStepsPerVolume );
         march.Target  = glm::vec4( static_cast<float>( halfW ), static_cast<float>( halfH ),
                                    static_cast<float>( width ), static_cast<float>( height ) );

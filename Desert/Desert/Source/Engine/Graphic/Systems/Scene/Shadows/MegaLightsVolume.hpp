@@ -175,7 +175,7 @@ namespace Desert::Graphic::System
                  .ZParams            = zParams,
                  .PrevZParams        = prevZParams,
                  .Size =
-                      glm::uvec4( size.Width, size.Height, size.Depth, static_cast<uint32_t>( frame.FrameIndex ) ),
+                      glm::uvec4( size.Width, size.Height, size.Depth, static_cast<uint32_t>( frame.NoiseIndex ) ),
                  .Counts = glm::uvec4( in.PointLights, in.SpotLights,
                                        std::clamp( quality.Samples, 1u, kMegaLightsVolumeMaxSamples ),
                                        readable ? 1u : 0u ),

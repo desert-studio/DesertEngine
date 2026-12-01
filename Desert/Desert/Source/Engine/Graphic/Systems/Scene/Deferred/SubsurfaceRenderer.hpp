@@ -230,7 +230,7 @@ namespace Desert::Graphic::System
             view.WorldToClip     = frame.JitteredViewProjection;
             view.ClipToWorld     = frame.InvJitteredViewProjection;
             view.Params          = glm::vec4( settings.Scale, static_cast<float>( kBurleySamples ),
-                                              static_cast<float>( frame.FrameIndex % 1024u ),
+                                              static_cast<float>( frame.NoiseIndex % 1024u ), // the noise frame
                                               static_cast<float>( kBurleyFewestSamples ) );
             view.PrevWorldToClip = frame.PrevJitteredViewProjection;
             view.PrevClipToWorld = glm::inverse( frame.PrevJitteredViewProjection );
