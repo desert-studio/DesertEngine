@@ -15,6 +15,7 @@
 #include <Engine/Graphic/GpuDriven/DrawCommandCache.hpp>
 #include <Engine/Graphic/GpuDriven/CullPhaseCounts.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
 #include <ImGui/imgui.h>
@@ -301,6 +302,29 @@ namespace Desert::Editor
                 LOG_INFO( "[Profiler] {:<60} {:>10.3f} {:>10.3f} {:>6} {:>8}", s->Name, s->GpuSelfMs, s->GpuMs,
                           s->GpuCalls, queue );
             }
+        }
+
+        // GPU PER SYSTEM (UE "stat gpu" by DECLARE_GPU_STAT): the self time of every pass billed to the system
+        // whose RDG::GpuStatScope added it, one "<system> <ms>" line each, largest first; Unattributed (passes
+        // added outside every scope, the graph's own barrier rows) is its own last line, never folded into a
+        // system. Self times, so the lines add up with no pass counted twice; async compute passes are in them.
+        {
+            using Desert::Graphic::RDG::GpuStat;
+            const auto& statMs = prof.LastGpuStatSelfMs();
+            std::vector<GpuStat> billed;
+            for ( auto stat = static_cast<std::size_t>( GpuStat::Unattributed ) + 1;
+                  stat < static_cast<std::size_t>( GpuStat::Count ); ++stat )
+                if ( statMs[stat] > 0.0 )
+                    billed.push_back( static_cast<GpuStat>( stat ) );
+            std::sort( billed.begin(), billed.end(), [&statMs]( GpuStat a, GpuStat b )
+                       { return statMs[static_cast<std::size_t>( a )] > statMs[static_cast<std::size_t>( b )]; } );
+            LOG_INFO( "[Profiler] ---- GPU per system | ms ({} system(s), gpu self largest first) ----",
+                      billed.size() );
+            for ( const GpuStat stat : billed )
+                LOG_INFO( "[Profiler] {} {:.3f}", Desert::Graphic::RDG::GpuStatName( stat ),
+                          statMs[static_cast<std::size_t>( stat )] );
+            LOG_INFO( "[Profiler] {} {:.3f}", Desert::Graphic::RDG::GpuStatName( GpuStat::Unattributed ),
+                      statMs[static_cast<std::size_t>( GpuStat::Unattributed )] );
         }
 
         // [Hitch]: each frame of the window over kHitchFactor x its median wall time (slowest first, at most

@@ -120,6 +120,8 @@ namespace Common::Profiling
                 std::vector<std::unique_ptr<Page>> Pages;
                 std::vector<uint32_t>              Touched;           // ids added to in this half, for the merge
                 double                             OutermostMs = 0.0; // see Profiler::LastFrameNamedMs
+                // GPU self ms billed to each stat (Profiler::LastGpuStatSelfMs), by stat value.
+                std::array<double, kMaxGpuStats> GpuStatSelfMs{};
 
                 [[nodiscard]] bool Reserved( const uint32_t id ) const noexcept
                 {
@@ -165,6 +167,14 @@ namespace Common::Profiling
                         row = ScopeAccum{};
                     }
                     Touched.clear();
+                }
+
+                // Adds this half's per-stat GPU self ms into @p sums and leaves them zero.
+                void DrainGpuStatsInto( std::array<double, kMaxGpuStats>& sums ) noexcept
+                {
+                    for ( std::size_t stat = 0; stat < kMaxGpuStats; ++stat )
+                        sums[stat] += GpuStatSelfMs[stat];
+                    GpuStatSelfMs.fill( 0.0 );
                 }
             };
 
@@ -252,6 +262,7 @@ namespace Common::Profiling
             std::vector<double>                            FrameMsScratch;
             std::vector<uint32_t>                          HitchScratch;
             double                                         NamedMs = 0.0; // the frame thread's outermost ms
+            std::array<double, kMaxGpuStats>               GpuStatSelfMs{}; // the window's sums, by stat
             std::chrono::high_resolution_clock::time_point LastFrameAt{};
             bool                                           HaveLastFrame = false;
         };
@@ -410,12 +421,16 @@ namespace Common::Profiling
                 if ( retired )
                 {
                     for ( Detail::ThreadStats::Half& half : stats.Halves )
+                    {
                         half.DrainInto( window.Frame, window.FrameTouched );
+                        half.DrainGpuStatsInto( window.GpuStatSelfMs );
+                    }
                     it = m_Threads.erase( it );
                     continue;
                 }
                 Detail::ThreadStats::Half& half = stats.Flip();
                 half.DrainInto( window.Frame, window.FrameTouched );
+                half.DrainGpuStatsInto( window.GpuStatSelfMs );
                 if ( &stats == frameStats )
                     window.NamedMs += half.OutermostMs;
                 half.OutermostMs = 0.0;
@@ -553,6 +568,9 @@ namespace Common::Profiling
         m_WindowFrees           = 0;
         m_WindowAllocationsMax  = 0;
         window.NamedMs        = 0.0;
+        for ( std::size_t stat = 0; stat < kMaxGpuStats; ++stat )
+            m_DisplayGpuStatSelfMs[stat] = window.GpuStatSelfMs[stat] * inv;
+        window.GpuStatSelfMs.fill( 0.0 );
 
         // The mesh draw split's groups, averaged over the same frames (empty when the split was off all window).
         {
@@ -722,22 +740,25 @@ namespace Common::Profiling
         // lands in a LATER window than the CPU sample of the same scope. Over a window of hundreds of
         // frames that shifts the average by the lag divided by the window — well under a per cent — and it
         // keeps the read off the GPU's critical path, which is the whole point.
-        AddGpuSample( LocalScopeName( {}, name ).Id, inclusiveMs, selfMs, GpuQueue::Graphics );
+        AddGpuSample( LocalScopeName( {}, name ).Id, inclusiveMs, selfMs, GpuQueue::Graphics, kGpuStatNone );
     }
 
     void Profiler::AddGpuSample( const uint32_t nameId, const double inclusiveMs, const double selfMs,
-                                 const GpuQueue queue )
+                                 const GpuQueue queue, const uint8_t stat )
     {
         if ( !ReserveSample( nameId ) )
             return;
         const double asyncSelfMs = queue == GpuQueue::AsyncCompute ? selfMs : 0.0;
         (void)t_Stats->Write( nameId,
-                              [&]( Detail::ThreadStats::Half&, Detail::ScopeAccum& row )
+                              [&]( Detail::ThreadStats::Half& half, Detail::ScopeAccum& row )
                               {
                                   row.GpuMs += inclusiveMs;
                                   row.GpuSelfMs += selfMs;
                                   row.GpuAsyncSelfMs += asyncSelfMs;
                                   row.GpuCalls += 1;
+                                  // kGpuStatNone (and nothing else) is past the table: no system is billed.
+                                  if ( stat < kMaxGpuStats )
+                                      half.GpuStatSelfMs[stat] += selfMs;
                               } );
     }
 
