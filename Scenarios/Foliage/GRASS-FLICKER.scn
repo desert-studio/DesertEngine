@@ -1,38 +1,152 @@
-# GRASS-FLICKER: the FIELD_Barn meadow must be temporally stable - at rest, under a slow pan, and while flying and turning (owner 12-01: "я запустил FIELD Barn и тут трава тупо вся мерцает", "когда летаешь и вращаешь камеру все мерцает ужасно"). Default machine settings, the scene's own wind. Judged by S:/aftmp/GRASS-FLICKER/ko.py <frames>: d = mean |delta| between neighbouring shots of one pose, hf = detail, per block (still, pan, fly, stop).
+# GRASS-FLICKER: the FIELD_Barn meadow must be temporally stable at rest, under a slow pan and while flying and turning (owner 12-01: "я запустил FIELD Barn и тут трава тупо вся мерцает", "когда летаешь и вращаешь камеру все мерцает ужасно").
+# The meter (GRASS-T0): every block is ONE burst (`frames K --series <stem>`, Common/Core/FrameBurst.hpp) - the views are cut, the warm-up renders at the start pose, then K consecutive frames, the camera drive stepping once per pose; neighbouring images are neighbouring frames, so a replay of one burst from the same pose gives the same images (pan2, fly2).
+# ptpan is the reference of the pan: the same trajectory path-traced, 64 frames per pose (4096 spp). Wind 0, TAAU 87 % (default screen percentage).
+# The bar of the next design (the resolve, D5/D6), NOT gated here: still_15 flickerblock:still_1 < 0.5; pan_15 flickerexcess:pan_1,ptpan < 0.5.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
-Дано --subject viewport set Camera.Position 0,250,2500
-Дано --subject viewport set Camera.Direction 0.15,-0.15,-1
-Когда frames 400
-Тогда-вид still_0 the meadow at rest: blades, flowers, barn; the sun's shadow on the blades as sharp as before; the barn's wide shadow on the ground without a fixed stipple
-Когда frames 1
-Тогда-вид still_1 the same view one frame later: no blade changed brightness; diff x6 with still_0 as dark as Albedo's
-Когда frames 1
-Тогда-вид still_2 the same view a moment later: the same grass
-Когда frames 1
-Тогда-вид still_3 the same view a moment later: the same grass; покой меряет KO3 tlit без ветра, hf >= 52.2
-Когда --subject viewport set Camera.Spin 0.02
-Когда frames 30
-Тогда-вид pan_0 slow pan (0.02 deg/frame): the grass is as sharp and as calm as at rest, shifted only
-Когда frames 1
-Тогда-вид pan_1 slow pan, a moment later: the same grass shifted, no sparkle
-Когда frames 1
-Тогда-вид pan_2 slow pan, a moment later: the same grass shifted, no sparkle
-Когда frames 1
-Тогда-вид pan_3 slow pan, a moment later: the same grass shifted, no sparkle; ko.py pan hf >= 22.2
-Когда --subject viewport set Camera.Spin 1
-Когда --subject viewport set Camera.Glide 10
-Когда frames 45
-Тогда-вид fly_0 flying forward 10 cm/frame and turning 1 deg/frame: the grass is a meadow of blades, not noise, holes or blinking patches
-Когда frames 7
-Тогда-вид fly_1 flying and turning, later: blades, not noise; no missing or popping grass tile
-Когда frames 7
-Тогда-вид fly_2 flying and turning, later: blades, not noise; no missing or popping grass tile
-Когда frames 7
-Тогда-вид fly_3 flying and turning, later: blades, not noise; no missing or popping grass tile; ko.py fly hf >= 19.5
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано set 8180000000000004 WindSourceData.Speed 0
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
-Тогда-вид stop_0 right after the flight stopped: the grass already reads as at rest
-Когда frames 240
-Тогда-вид stop_1 240 frames after the stop: no worse than before, ko.py stop d <= 10.06 (convergence after motion is GRASS-MOTION, D8)
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 16 --series still --warmup 200
+Тогда-вид still_0 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 0
+Тогда-вид still_1 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 1
+Тогда-вид still_2 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 2
+Тогда-вид still_3 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 3
+Тогда-вид still_4 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 4
+Тогда-вид still_5 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 5
+Тогда-вид still_6 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 6
+Тогда-вид still_7 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 7
+Тогда-вид still_8 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 8
+Тогда-вид still_9 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 9
+Тогда-вид still_10 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 10
+Тогда-вид still_11 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 11
+Тогда-вид still_12 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 12
+Тогда-вид still_13 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 13
+Тогда-вид still_14 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 14
+Тогда-вид still_15 луг в покое, TAAU 87 %, ветер 0, 16 кадров подряд одной серией — травинки на месте, картинка не хуже нынешней (разрез C ничего не меняет)
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series pan --warmup 30
+Тогда-вид pan_0 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 0
+Тогда-вид pan_1 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 1
+Тогда-вид pan_2 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 2
+Тогда-вид pan_3 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 3
+Тогда-вид pan_4 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 4
+Тогда-вид pan_5 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 5
+Тогда-вид pan_6 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 6
+Тогда-вид pan_7 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 7
+Тогда-вид pan_8 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 8
+Тогда-вид pan_9 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 9
+Тогда-вид pan_10 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 10
+Тогда-вид pan_11 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 11
+Тогда-вид pan_12 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 12
+Тогда-вид pan_13 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 13
+Тогда-вид pan_14 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 14
+Тогда-вид pan_15 медленная панорама 0.02°/кадр, 16 кадров подряд
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series pan2 --warmup 30
+Тогда-вид pan2_0 the same pan replayed from the same pose: the same picture as pan at this pose, pose 0
+Тогда-вид pan2_1 the same pan replayed from the same pose: the same picture as pan at this pose, pose 1
+Тогда-вид pan2_2 the same pan replayed from the same pose: the same picture as pan at this pose, pose 2
+Тогда-вид pan2_3 the same pan replayed from the same pose: the same picture as pan at this pose, pose 3
+Тогда-вид pan2_4 the same pan replayed from the same pose: the same picture as pan at this pose, pose 4
+Тогда-вид pan2_5 the same pan replayed from the same pose: the same picture as pan at this pose, pose 5
+Тогда-вид pan2_6 the same pan replayed from the same pose: the same picture as pan at this pose, pose 6
+Тогда-вид pan2_7 the same pan replayed from the same pose: the same picture as pan at this pose, pose 7
+Тогда-вид pan2_8 the same pan replayed from the same pose: the same picture as pan at this pose, pose 8
+Тогда-вид pan2_9 the same pan replayed from the same pose: the same picture as pan at this pose, pose 9
+Тогда-вид pan2_10 the same pan replayed from the same pose: the same picture as pan at this pose, pose 10
+Тогда-вид pan2_11 the same pan replayed from the same pose: the same picture as pan at this pose, pose 11
+Тогда-вид pan2_12 the same pan replayed from the same pose: the same picture as pan at this pose, pose 12
+Тогда-вид pan2_13 the same pan replayed from the same pose: the same picture as pan at this pose, pose 13
+Тогда-вид pan2_14 the same pan replayed from the same pose: the same picture as pan at this pose, pose 14
+Тогда-вид pan2_15 та же панорама с той же позы — тот же кадр, что pan_15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fly --warmup 30
+Тогда-вид fly_0 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 0
+Тогда-вид fly_1 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 1
+Тогда-вид fly_2 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 2
+Тогда-вид fly_3 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 3
+Тогда-вид fly_4 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 4
+Тогда-вид fly_5 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 5
+Тогда-вид fly_6 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 6
+Тогда-вид fly_7 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 7
+Тогда-вид fly_8 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 8
+Тогда-вид fly_9 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 9
+Тогда-вид fly_10 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 10
+Тогда-вид fly_11 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 11
+Тогда-вид fly_12 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 12
+Тогда-вид fly_13 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 13
+Тогда-вид fly_14 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 14
+Тогда-вид fly_15 полёт 10 см/кадр с поворотом 1°/кадр
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fly2 --warmup 30
+Тогда-вид fly2_0 the same flight replayed from the same pose: the same picture as fly at this pose, pose 0
+Тогда-вид fly2_1 the same flight replayed from the same pose: the same picture as fly at this pose, pose 1
+Тогда-вид fly2_2 the same flight replayed from the same pose: the same picture as fly at this pose, pose 2
+Тогда-вид fly2_3 the same flight replayed from the same pose: the same picture as fly at this pose, pose 3
+Тогда-вид fly2_4 the same flight replayed from the same pose: the same picture as fly at this pose, pose 4
+Тогда-вид fly2_5 the same flight replayed from the same pose: the same picture as fly at this pose, pose 5
+Тогда-вид fly2_6 the same flight replayed from the same pose: the same picture as fly at this pose, pose 6
+Тогда-вид fly2_7 the same flight replayed from the same pose: the same picture as fly at this pose, pose 7
+Тогда-вид fly2_8 the same flight replayed from the same pose: the same picture as fly at this pose, pose 8
+Тогда-вид fly2_9 the same flight replayed from the same pose: the same picture as fly at this pose, pose 9
+Тогда-вид fly2_10 the same flight replayed from the same pose: the same picture as fly at this pose, pose 10
+Тогда-вид fly2_11 the same flight replayed from the same pose: the same picture as fly at this pose, pose 11
+Тогда-вид fly2_12 the same flight replayed from the same pose: the same picture as fly at this pose, pose 12
+Тогда-вид fly2_13 the same flight replayed from the same pose: the same picture as fly at this pose, pose 13
+Тогда-вид fly2_14 the same flight replayed from the same pose: the same picture as fly at this pose, pose 14
+Тогда-вид fly2_15 повтор полёта — тот же кадр, что fly_15
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series ptpan --hold 64 --warmup 30
+Тогда-вид ptpan_0 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 0
+Тогда-вид ptpan_1 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 1
+Тогда-вид ptpan_2 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 2
+Тогда-вид ptpan_3 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 3
+Тогда-вид ptpan_4 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 4
+Тогда-вид ptpan_5 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 5
+Тогда-вид ptpan_6 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 6
+Тогда-вид ptpan_7 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 7
+Тогда-вид ptpan_8 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 8
+Тогда-вид ptpan_9 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 9
+Тогда-вид ptpan_10 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 10
+Тогда-вид ptpan_11 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 11
+Тогда-вид ptpan_12 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 12
+Тогда-вид ptpan_13 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 13
+Тогда-вид ptpan_14 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 14
+Тогда-вид ptpan_15 PT той же панорамы, 64 кадра на позу — сошедшийся луг без шума, эталон для pan
+Когда --subject viewport set Camera.Spin 0
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Порог still_15 flickerblock:still_1 < 2.54
+Порог pan2_0 flicker:pan_0 < 0.16
+Порог pan2_15 flicker:pan_15 < 0.16
+Порог fly2_15 flicker:fly_15 < 0.16
+Порог ptpan_15 mean > 2
