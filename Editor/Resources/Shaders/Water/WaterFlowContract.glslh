@@ -1,0 +1,28 @@
+// CONTRACT (WATER-SUPREME): the shader twin of Desert/Water/Source/Water/Public/WaterFlowField.hpp. Package B
+// implements WaterFlowSample in Water/WaterFlowField.glslh; package C calls only what is declared here.
+#ifndef WATER_FLOW_CONTRACT_GLSLH
+#define WATER_FLOW_CONTRACT_GLSLH
+
+#define WATER_FLOW_LEVELS 2
+// set 1, the slot after WATER_ICE_ROWS_BINDING (12, Water/WaterInteractionContract.glslh).
+// RGBA16F atlas: R depth cm, GB velocity cm/s (world XZ), A turbulence.
+#define WATER_FLOW_TEXTURE_BINDING 13
+
+struct WaterFlow
+{
+    float SurfaceY;    // bed + depth, world cm
+    float DepthCm;     // 0 = dry
+    vec2  VelocityCmS; // depth-averaged, world XZ
+    float Turbulence;  // 0..1
+    float Simulated;   // 0 outside every window: the caller keeps the body's baked flow
+};
+
+WaterFlow WaterFlowSample( vec2 worldXZ );
+
+// g * h^2 / 2 (the C++ twin: Water::FlowPressure).
+float WaterFlowPressure( float depthCm, float gravityCmS2 )
+{
+    return 0.5 * gravityCmS2 * depthCm * depthCm;
+}
+
+#endif
