@@ -1,0 +1,15 @@
+# NEXTGEN-STABLE-WATER: the first water frame is not noise, a still river does not flicker (gates G1/G6 test).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_River_Buoyancy.desce
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано --subject viewport set Camera.Position 300,600,-1200
+Дано --subject viewport set Camera.Direction 0,-0.4,1
+Когда frames 1
+Тогда-вид w_f1 первый кадр воды: без шума
+Когда frames 63
+Тогда-вид w_f64 сошедшаяся вода
+Когда frames 1
+Тогда-вид w_f65 следующий кадр неподвижной воды не отличается
+Порог w_f1 flicker:w_f64 < 3
+Порог w_f65 flicker:w_f64 < 0.5
+Порог w_f64 mean > 2
