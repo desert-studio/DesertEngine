@@ -30,17 +30,24 @@
 // read through the JSON facade, whose one source this tool compiles in (Tools/DesertCtl/CMakeLists.txt).
 #include <Common/Core/LocalSocket.hpp>
 #include <Common/Json/Json.hpp>
+// The burst's wire fields and bounds: written by this tool, parsed by the editor, named once (header-only).
+#include <Common/Core/FrameBurst.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 #include <Common/Json/ReadWrite.hpp>
 
@@ -102,6 +109,13 @@ namespace
              "                                background run ended); refused when still busy after <seconds>\n"
              "  frames <N>                    answered once N more frames have been presented, in or\n"
              "                                out of Play, nothing sent to the editor (1 <= N <= 3600)\n"
+             "  frames <K> --series <path/stem> [--hold <S>] [--warmup <W>]\n"
+             "                                a burst of consecutive frames (Common/Core/FrameBurst.hpp):\n"
+             "                                the views are cut, W frames warm up at the start pose, then\n"
+             "                                K poses of S frames each; the camera drive and the preview\n"
+             "                                clock step once per pose, the pose's last frame is written\n"
+             "                                to <path/stem>_<i>.png, i = 0..K-1; answered when the last\n"
+             "                                is on disk. A relative path is taken from DESERT_SHOT_DIR\n"
              "  profile-dump                  write the profiler's per-pass table (cpu/gpu ms per scope,\n"
              "                                averaged over the last 0.5 s) to editor.log\n"
              "  quit [code]                   end the session with that exit status\n"
@@ -264,6 +278,117 @@ namespace
             start = comma + 1;
         }
         out += ']';
+        return true;
+    }
+
+    /// A whole number that fits uint32_t, or nothing: the digits-only check refuses "-1" and "1.5", from_chars'
+    /// range error refuses a count that would wrap.
+    std::optional<uint32_t> WholeNumber( const std::string& text )
+    {
+        uint32_t value = 0;
+        if ( text.empty() || text.find_first_not_of( "0123456789" ) != std::string::npos )
+            return std::nullopt;
+        const auto [end, error] = std::from_chars( text.data(), text.data() + text.size(), value );
+        if ( error != std::errc() || end != text.data() + text.size() )
+            return std::nullopt;
+        return value;
+    }
+
+    /// `frames <N>` (the plain wait) or `frames <K> --series <path/stem> [--hold <S>] [--warmup <W>]` (a burst) ->
+    /// the request, or false having said what was wrong. The burst's field names and bounds are FrameBurst's
+    /// (Common/Core/FrameBurst.hpp, the editor parses the same header); its Invalid() is asked HERE before
+    /// anything is sent, so a scenario's typo is refused with the editor's own reason without a round trip.
+    /// "value" goes as a one-number array, the shape the editor reads every request's "value" in (ReadFloatArray).
+    bool FramesRequest( std::vector<std::string> rest, std::string& request )
+    {
+        using Desert::Common::FrameBurst;
+        std::optional<std::string> series;
+        std::optional<std::string> hold;
+        std::optional<std::string> warmup;
+        for ( auto it = std::next( rest.begin() ); it != rest.end(); )
+        {
+            std::optional<std::string>* option = *it == "--series"   ? &series
+                                                 : *it == "--hold"   ? &hold
+                                                 : *it == "--warmup" ? &warmup
+                                                                     : nullptr;
+            if ( !option )
+            {
+                ++it;
+                continue;
+            }
+            if ( std::next( it ) == rest.end() || option->has_value() )
+            {
+                std::fprintf( stderr, "desertctl: frames: %s takes one value, given once.\n", it->c_str() );
+                return false;
+            }
+            *option = *std::next( it );
+            it      = rest.erase( it, std::next( it, 2 ) );
+        }
+
+        const std::optional<uint32_t> count = rest.size() == 2 ? WholeNumber( rest[1] ) : std::nullopt;
+        if ( !count )
+        {
+            std::fprintf( stderr, "desertctl: frames needs <N>, a whole number (and with --series: <K> --series "
+                                  "<path/stem> [--hold <S>] [--warmup <W>]).\n" );
+            return false;
+        }
+        if ( !series )
+        {
+            if ( hold || warmup )
+            {
+                std::fprintf( stderr, "desertctl: frames: --hold and --warmup belong to a burst; name its images "
+                                      "with --series <path/stem>.\n" );
+                return false;
+            }
+            request = std::format( R"({{"id":1,"op":"frames","value":[{}]}})", *count );
+            return true;
+        }
+
+        FrameBurst burst;
+        burst.Poses = *count;
+        for ( const auto& [option, name, field] :
+              { std::tuple{ &hold, "--hold", &burst.Hold }, std::tuple{ &warmup, "--warmup", &burst.Warmup } } )
+        {
+            if ( !option->has_value() )
+                continue;
+            const std::optional<uint32_t> value = WholeNumber( option->value() );
+            if ( !value )
+            {
+                std::fprintf( stderr, "desertctl: frames: %s needs a whole number, got '%s'.\n", name,
+                              option->value().c_str() );
+                return false;
+            }
+            *field = *value;
+        }
+
+        // A RELATIVE SERIES IS THE RUN'S: play_scenario sets DESERT_SHOT_DIR to the run's frame folder, so a
+        // scenario names a series as it names a `Тогда` frame. Without it a relative path would land beside the
+        // editor's working directory, where nobody looks -- refused, not guessed.
+        std::filesystem::path path( *series );
+        if ( !series->empty() && path.is_relative() )
+        {
+            const char* shotDir = std::getenv( "DESERT_SHOT_DIR" );
+            if ( !shotDir || !*shotDir )
+            {
+                std::fprintf( stderr,
+                              "desertctl: frames: --series '%s' is relative and DESERT_SHOT_DIR is not set; "
+                              "give an absolute <path/stem>.\n",
+                              series->c_str() );
+                return false;
+            }
+            path = std::filesystem::path( shotDir ) / path;
+        }
+        burst.Series = series->empty() ? std::string() : path.generic_string();
+
+        if ( const std::string_view invalid = burst.Invalid(); !invalid.empty() )
+        {
+            std::fprintf( stderr, "desertctl: frames: %.*s.\n", static_cast<int>( invalid.size() ),
+                          invalid.data() );
+            return false;
+        }
+        request = std::format( R"({{"id":1,"op":"frames","value":[{}],"{}":"{}","{}":{},"{}":{}}})", burst.Poses,
+                               FrameBurst::kSeriesField, Escape( burst.Series ), FrameBurst::kHoldField,
+                               burst.Hold, FrameBurst::kWarmupField, burst.Warmup );
         return true;
     }
 } // namespace
@@ -721,16 +846,9 @@ static int RunTool( int argc, char** argv )
     {
         // One whole number: the editor answers once that many frames have been presented -- a scenario's
         // wait for accumulation (a path tracer's samples, a denoiser's history) without a sleep or a click.
-        std::string count;
-        if ( rest.size() != 2 || rest[1].empty() ||
-             rest[1].find_first_not_of( "0123456789" ) != std::string::npos )
-        {
-            std::fprintf( stderr, "desertctl: frames needs <N>, a whole number.\n" );
+        // With --series: one burst of consecutive frames, each pose written by the editor (FrameBurst.hpp).
+        if ( !FramesRequest( rest, request ) )
             return kNoEditor;
-        }
-        if ( !NumberArray( rest[1], count ) )
-            return kNoEditor;
-        request = R"({"id":1,"op":"frames","value":)" + count + "}";
     }
     else if ( operation == "measure" )
     {

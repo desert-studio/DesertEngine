@@ -14,6 +14,9 @@ the printed number itself. METRIC is one of:
                               is not a measure of a resolve, a block of them is
   flickerblockmin:<first>     the smallest flicker over the same pairs: a duplicate shot anywhere in the block (a
                               capture of a frame an earlier shot already saw) reads near 0 and lowers flickerblock
+  flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
+                              indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
+                              path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -247,6 +250,18 @@ def block_metric(run, frame, first, root, kind):
     return min(pairs) if kind == "flickerblockmin" else sum(pairs) / len(pairs)
 
 
+def excess_metric(run, frame, arg, root):
+    first, _, ref = arg.partition(",")
+    if not first or not ref or "," in ref:
+        raise Refused("metric «flickerexcess» needs flickerexcess:<first>,<ref stem>")
+    stem, _, last = frame.rpartition("_")
+    _, _, start = first.rpartition("_")
+    if ref == stem:
+        raise Refused(f"flickerexcess of block {stem} against itself is always 0")
+    mine = block_metric(run, frame, first, root, "flickerblock")
+    return mine - block_metric(run, f"{ref}_{last}", f"{ref}_{start}", root, "flickerblock")
+
+
 def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
     if kind == "profile":
@@ -255,6 +270,8 @@ def measure(run, frame, metric, k, root):
         if not arg:
             raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
         return block_metric(run, frame, arg, root, kind)
+    if kind == "flickerexcess":
+        return excess_metric(run, frame, arg, root)
     if kind in ("mean", "max", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
@@ -262,7 +279,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
+                  "flickerexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
 
 
 def main(argv):
