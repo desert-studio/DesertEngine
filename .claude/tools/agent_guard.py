@@ -35,7 +35,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     _stream.reconfigure(encoding="utf-8")
 
 DRY = False  # the self-check: no state files, no log
-READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance")  # no code edits: no work brief needed
+READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance", "observer")  # no code edits: no work brief needed
 FEATURE_LANE = ("engineer", "architect", "reviewer")
 CODE_RE = r"[A-Z][A-Z0-9]*(?:-[A-Z0-9+]+)*"
 ARCH_KEYS = ("Эталон", "Варианты", "Выбор")

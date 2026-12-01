@@ -23,6 +23,7 @@
   studio.py night on [HH:MM] | off         night mode (ceiling and floor from limits)
   studio.py wait FILE [--marker TEXT]      block <= limits.WAIT_SLICE s on a background job's output file
   studio.py report                         spend and lead-time per tag
+  studio.py observe [record "<line>"]       the process observer's facts; record closes its run (owner 12-01)
   studio.py migrate [--dry-run]            one-time move of the old ~/.claude state files into limits.STUDIO_HOME
 
 Replaces ~/.claude/tools/accept.sh, ledger.py, process_event.py and .claude/tools/night_mode.sh.
@@ -32,6 +33,7 @@ import csv
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -752,6 +754,51 @@ def cmd_report(_args):
         print(f"plan -> dev: median {statistics.median(lead):.1f} h over {len(lead)} feature(s), max {max(lead):.1f} h")
 
 
+def cmd_observe(args):
+    """The observer's facts in one print, and its journal: `observe` reads, `observe record "<line>"` closes a run."""
+    if args[:1] == ["record"] and len(args) == 2 and args[1].strip():
+        os.makedirs(limits.STUDIO_HOME, exist_ok=True)
+        with open(limits.OBSERVER_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": int(time.time()), "note": args[1].strip()}, ensure_ascii=False) + "\n")
+        print("[studio] обзор записан")
+        return
+    if args:
+        refuse('studio.py observe [record "<итог обзора>"]')
+    day = time.time() - 86400
+    rows = lambda p: list(csv.DictReader(open(p, encoding="utf-8"))) if os.path.exists(p) else []
+    print("== конвейер"); cmd_digest([])
+    print("== расход и сроки по ролям"); cmd_report([])
+    print("== темы (попытки на путь сценария)"); cmd_topic([])
+    by = {}
+    for e in rows(limits.EVENTS):
+        if int(e["ts"]) > day and e["event"] != "stop":
+            by.setdefault(e["code"], []).append(e["event"])
+    print("== события за сутки по коду: " + str(len(by)))
+    for code, evs in sorted(by.items(), key=lambda kv: -len(kv[1]))[:25]:
+        print(f"  {code}: " + " ".join(f"{k}x{evs.count(k)}" for k in dict.fromkeys(evs)))
+    notes = {}
+    if os.path.exists(limits.GUARD_LOG):
+        for line in open(limits.GUARD_LOG, encoding="utf-8", errors="replace"):
+            try:
+                g = json.loads(line)
+            except ValueError:
+                continue
+            if g.get("t", 0) > day and g.get("decision") == "block":
+                key = re.sub(r"\d+", "N", str(g.get("note") or g.get("cmd") or "?"))[:70]
+                notes[key] = notes.get(key, 0) + 1
+    print("== отказы стражей за сутки: " + str(sum(notes.values())))
+    for k, n in sorted(notes.items(), key=lambda kv: -kv[1])[:12]:
+        print(f"  {n:4} {k}")
+    spend = rows(f"{limits.STUDIO_HOME}/lead-spend.csv")
+    if spend:
+        r = spend[-1]
+        print(f"== лид: {r['requests']} запросов, {int(r['units']) / 1e6:.2f}M, контекст {r['context']}, пустых пробуждений {r['idle_wakes']}")
+    past = [json.loads(l) for l in open(limits.OBSERVER_LOG, encoding="utf-8")] if os.path.exists(limits.OBSERVER_LOG) else []
+    print("== прошлые обзоры (проверь, сработали ли поправки)")
+    for p in past[-5:]:
+        print(f"  {time.strftime('%m-%d %H:%M', time.localtime(p['t']))} {p['note'][:300]}")
+
+
 def cmd_migrate(args):
     dry = "--dry-run" in args
     home = os.path.expanduser("~/.claude")
@@ -822,7 +869,7 @@ def cmd_digest(_args):
 COMMANDS = {"digest": cmd_digest, "plan": cmd_plan, "launch": cmd_launch, "accept": cmd_accept, "merge": cmd_merge,
             "built": cmd_built, "passed": cmd_passed, "landed": cmd_landed, "drop": cmd_drop, "board": cmd_board,
             "ratchet": cmd_ratchet, "failed": cmd_failed, "topic": cmd_topic,
-            "night": cmd_night, "wait": cmd_wait, "report": cmd_report, "migrate": cmd_migrate}
+            "night": cmd_night, "wait": cmd_wait, "report": cmd_report, "observe": cmd_observe, "migrate": cmd_migrate}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

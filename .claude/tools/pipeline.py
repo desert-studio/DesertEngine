@@ -47,7 +47,7 @@ NEXT = {"design": "studio.py plan {c} <design.md>",
         "build": "bash .claude/tools/build_land.sh <дерево> <лог>; затем studio.py built ok|fail",
         "accept": "агент acceptance по Scenarios; затем studio.py passed {c}",
         "land": "scripts/Dev/land_dev.sh; затем studio.py landed {c}"}
-NOT_COUNTED = ("explore", "board")
+NOT_COUNTED = ("explore", "board", "observer")  # observer: owner 12-01, one process watcher beside the slots
 WRITERS = ("engineer", "fixer", "general-purpose")  # their hand-in is accepted by `studio.py accept`
 
 _PKG = re.compile(r"^### Пакет ([A-Z])\b[ \t]*(?:[—:–-][ \t]*)?([^\n]*)\n(.*?)(?=^### |^## |\Z)", re.S | re.M)
@@ -873,4 +873,32 @@ def digest(s):
     other = sorted({r["code"] for r in live.values()} - {f"{c}-{l}" for c, f in flying.items() for l in f.get("packages", {})})
     if other:
         lines.append("  идут вне фич: " + " ".join(other[:10]))
+    due = observer_due()
+    if due:
+        lines.append(f"  наблюдатель: {due} → Agent(subagent_type: \"observer\", prompt: \"Observe.\") в фоне")
     return "\n".join(lines[:15])
+
+
+def observer_due():
+    """Why the process observer should run now, or "" (owner 12-01: an agent watches the process, not the owner).
+    Due when the pipeline moved since its last run and that run is limits.OBSERVE_EVERY_H old, or at once when a
+    scenario path has spent all but one of its tries (G2) - the moment a course correction is still cheap."""
+    last = 0.0
+    try:
+        with open(limits.OBSERVER_LOG, encoding="utf-8") as f:
+            for line in f:
+                last = max(last, json.loads(line).get("t", 0))
+    except (OSError, ValueError):
+        pass
+    worn = [scn for scn, t in load().get("topics", {}).items()
+            if t.get("tries", 0) >= limits.TOPIC_TRIES - 1 and any(e.get("t", 0) > last for e in t.get("log", []))]
+    if worn:
+        return f"попытки на исходе: {' '.join(os.path.basename(w) for w in worn[:3])}"
+    if time.time() - last < limits.OBSERVE_EVERY_H * 3600:
+        return ""
+    try:
+        with open(limits.EVENTS, encoding="utf-8") as f:
+            moved = sum(1 for row in csv.DictReader(f) if int(row["ts"]) > last)
+    except (OSError, ValueError, KeyError):
+        moved = 0
+    return f"{moved} событий конвейера с прошлого обзора" if moved else ""
