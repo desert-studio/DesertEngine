@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Engine/ECS/ExponentialHeightFogComponent.hpp>
+#include <Engine/Graphic/Fog/FogPayload.hpp>
 #include <Engine/Graphic/Fog/HeterogeneousVolumePayload.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracingMedia.hpp>
 
@@ -36,9 +37,9 @@ namespace Desert::Graphic::PathTracing
     // extinction coefficient is ln 2 x that density - the factor UE's path tracer approximates as 0.5.
     inline constexpr float kFogExp2ToExtinction = 0.69314718056f;
 
-    // UE authors FogDensity and FogHeightFalloff per 1000 cm (Graphic::kFogUEUnitsPerKm states the same relation
-    // per kilometre for the raster): per centimetre that is one thousandth.
-    inline constexpr float kFogUEUnitsPerCm = 0.001f;
+    // UE authors FogDensity and FogHeightFalloff per 1000 cm; the raster states that relation per kilometre
+    // (Graphic::kFogUEUnitsPerKm), and per centimetre it is the same number over the centimetres of a kilometre.
+    inline constexpr float kFogUEUnitsPerCm = kFogUEUnitsPerKm / kFogWorldUnitsPerKm;
 
     // What the scene renderer holds for this frame (SceneRenderer::SetHeightFog, AddHeterogeneousVolume).
     struct PathTracingAirSources
