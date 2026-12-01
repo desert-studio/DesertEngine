@@ -1891,6 +1891,11 @@ namespace Desert::Core::Preprocess
             bool LandscapeBlend = false; // `LandscapeBlend`: kSurfaceLandscapeBlendHeightParam / SharpnessParam
         };
 
+        // The ray tracing hit cell of a `Usage WaterMesh` template (Pass_RayHit.glslh): the closest hit writes the
+        // water interface's transmission and IOR, the dielectric the path tracer refracts through into the body's
+        // medium (Common/PathTracingMedia.glslh PathTracingWaterAtHit).
+        constexpr std::string_view kSurfaceRayHitWaterDefine = "DESERT_SURFACE_RAY_HIT_WATER";
+
         std::string AssembleSurfaceCellStage( ShaderStage stage, std::string_view path, std::string_view pass,
                                               const RawBlock& surface, const RawBlock& include,
                                               const std::string& autoDecls, const SurfaceBlendMode blend,
@@ -1898,7 +1903,7 @@ namespace Desert::Core::Preprocess
                                               const std::string& opacityMaskFunction, const bool parallax,
                                               const std::string&         heightFunctions,
                                               const SurfaceRowResponses& responses, const bool binned = false,
-                                              const bool virtualGeometry = false )
+                                              const bool virtualGeometry = false, const bool waterHit = false )
         {
             const bool        masked   = blend == SurfaceBlendMode::Masked;
             const bool        particle = path == kSurfaceParticleSpritePath || path == kSurfaceParticleRibbonPath;
@@ -1920,6 +1925,7 @@ namespace Desert::Core::Preprocess
                  ( binned ? std::format( "#define {} 1\n", kSurfaceBinnedDefine ) : std::string() ) +
                  ( virtualGeometry ? std::format( "#define {} 1\n", kSurfaceVirtualGeometryDefine )
                                    : std::string() ) +
+                 ( waterHit ? std::format( "#define {} 1\n", kSurfaceRayHitWaterDefine ) : std::string() ) +
                  // BOTH stages of every cell know the vertex path: the varyings between them are the path's
                  // (SurfaceTypes.glslh DESERT_SURFACE_VARYINGS: a grass blade's are not a mesh's), and the
                  // visibility cells' fragment stage rebuilds its path's triangle (Pass_VisibilityResolve.glslh), and
@@ -3314,8 +3320,9 @@ namespace Desert::Core::Preprocess
 
             // A SingleLayerWater template (`Usage WaterMesh`) is drawn by its own pass alone, as UE renders
             // MSM_SingleLayerWater in the single layer water pass and never through the base pass, the deferred
-            // lighting, the shadow depths or a ray tracing hit group: no mesh, hit or parallax cell, and no mesh
-            // path's front layer cell - its own front layer cell is the water mesh path's (below).
+            // lighting or the shadow depths: no mesh or parallax cell, and no mesh path's front layer cell - its own
+            // front layer cell is the water mesh path's (below). Its ray tracing hit cell it has (below), as UE's
+            // water material has hit shaders: the path tracer meets the water surface (WaterRayTracing's BLASes).
             const bool meshCells = !result.Surface.UsedWithWaterMesh;
 
             for ( const std::string_view path : kSurfaceVertexPaths )
@@ -3367,7 +3374,11 @@ namespace Desert::Core::Preprocess
             // only the path tracer's rays meet them (UE: the path tracer's translucent hit shaders). Additive has
             // no transmission to give and no cell. A template that binds a texture outside its row has nothing to
             // put in a shader record: no cell, and the reason is kept for the pipeline that asks for it.
-            if ( meshCells && result.Surface.Blend != SurfaceBlendMode::Additive )
+            // A `Usage WaterMesh` template's hit is the water interface (kSurfaceRayHitWaterDefine: transmission 1,
+            // the water's IOR): its surface function evaluated at the hit as for any mesh, its primitives carry the
+            // water mask alone (RayTracingScene.hpp kMaskWater, Common/PathTracingMedia.glslh) and the custom index
+            // of the body's row (Water/Public/WaterRayTracing.hpp), which DesertRayHitIdentify writes into Flags.
+            if ( result.Surface.Blend != SurfaceBlendMode::Additive )
             {
                 if ( result.Surface.Impostor )
                     result.Surface.RayHitRefusal =
@@ -3393,7 +3404,8 @@ namespace Desert::Core::Preprocess
                                                               *surfaceBlock, cellInclude, rayHitAutoDecls,
                                                               result.Surface.Blend, shadingModelDefine,
                                                               result.Surface.ResponsiveAA, opacityMaskFunction,
-                                                              false, heightFunctions, SurfaceRowResponses{} ) );
+                                                              false, heightFunctions, SurfaceRowResponses{}, false,
+                                                              false, result.Surface.UsedWithWaterMesh ) );
                     }
                     result.Meta.PassNames.push_back( cell.Name );
                     result.Meta.RayTracingPassNames.push_back( cell.Name );

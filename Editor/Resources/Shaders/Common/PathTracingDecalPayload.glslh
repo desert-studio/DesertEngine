@@ -1,0 +1,38 @@
+#ifndef DESERT_PATH_TRACING_DECAL_PAYLOAD_GLSLH
+#define DESERT_PATH_TRACING_DECAL_PAYLOAD_GLSLH
+
+// THE CALLABLE PAYLOAD OF A DECAL (UE FDecalShaderPayload, PathTracingDecals.ush): what the path tracer's decal loop
+// (Common/PathTracingSurfaceExt.glslh PathTracingApplyDecals) hands a decal material's callable cell
+// (Mesh/Surface/Pass_RayDecal.glslh) through executeCallableEXT, and what the cell returns.
+//
+//   in   Local: the hit in the decal's box, [-1, 1]^3 (z = the projection axis); AxisX/Y/Z: the box's world axes,
+//        unit; Facing: +1 when the surface faces the box's +z, -1 when it faces -z (the side the decal is seen
+//        from, as DefaultDecal.shader's `facing`); Opacity: the record's faded opacity (PathTracingDecalRecord.Fade.z:
+//        the distance fade and the source's own, folded on the CPU); EdgeFade: Fade.w, the share of z over which the
+//        box fades out;
+//        ChannelMask: Core::Formats::DecalChannel bits the component allows.
+//   out  the decal at the hit, premultiplied as the DBuffer stores it and UE's ApplyDecal blends it:
+//        rgb = value x opacity, a = 1 - opacity, per channel group (BaseColor; Normal, world space; the
+//        metallic / roughness group in MetallicRoughness.xy, its a in .w). A channel the mask or the material
+//        leaves out returns (0, 1): no change. Emissive is added as it is (UE adds the decal's emissive).
+struct PathTracingDecalPayload
+{
+    vec3  Local;
+    float Facing;
+    vec3  AxisX;
+    float Opacity;
+    vec3  AxisY;
+    float EdgeFade;
+    vec3  AxisZ;
+    uint  ChannelMask;
+    vec4  BaseColor;
+    vec4  Normal;
+    vec4  MetallicRoughness; // x metallic, y roughness, z unused, w = 1 - opacity of the group
+    vec3  Emissive;
+    float Pad0;
+};
+
+// The location of the caller's callableDataEXT and of the callee's callableDataInEXT.
+#define DESERT_PT_DECAL_PAYLOAD_LOCATION 0
+
+#endif // DESERT_PATH_TRACING_DECAL_PAYLOAD_GLSLH

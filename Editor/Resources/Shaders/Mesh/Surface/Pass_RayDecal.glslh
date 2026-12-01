@@ -1,0 +1,49 @@
+#ifndef DESERT_PASS_RAY_DECAL_GLSLH
+#define DESERT_PASS_RAY_DECAL_GLSLH
+
+// THE RAY-DECAL CELL (NG-PT-REF rev 2, package C; UE: a decal material's callable shader, RayTracingDecalMaterialShader
+// with FDecalShaderPayload): the callable stage of a `Domain DeferredDecal` shader in the path tracer's callable
+// region, at the index its PathTracingDecalRecord.Material.y names. Common/PathTracingSurfaceExt.glslh calls it for
+// a hit inside the decal's box with the box-local point, the box's axes, the facing, the faded opacity, the edge
+// fade and the channel mask (Common/PathTracingDecalPayload.glslh); it evaluates the material's look
+// (EvaluateDecal, Common/DecalSample.glslh - the function the raster's DBuffer writer draws) and answers each
+// channel group premultiplied: rgb = value x opacity, a = 1 - opacity, with the opacity the raster's
+// (DesertDecalBoxFade x the record's opacity x the material's own). A group the mask leaves out stays (0, 1).
+
+#include <Common/PathTracingDecalPayload.glslh>
+#include <Common/DecalSample.glslh>
+// The writer side of the DBuffer: the box fade, none of the receivers' reads.
+#define DESERT_DBUFFER_WRITER
+#include <Common/DBuffer.glslh>
+
+layout(location = DESERT_PT_DECAL_PAYLOAD_LOCATION) callableDataInEXT PathTracingDecalPayload decalPayload;
+
+void main()
+{
+    const float boxOpacity = DesertDecalBoxFade(decalPayload.Local, decalPayload.EdgeFade) * decalPayload.Opacity;
+    if (boxOpacity <= 0.0)
+        return;
+
+    DesertDecalInput i;
+    i.Local  = decalPayload.Local;
+    i.Facing = decalPayload.Facing;
+    i.AxisX  = decalPayload.AxisX;
+    i.AxisY  = decalPayload.AxisY;
+    i.AxisZ  = decalPayload.AxisZ;
+    const DesertDecalSample s       = EvaluateDecal(i);
+    const float             opacity = boxOpacity * clamp(s.Opacity, 0.0, 1.0);
+    if (opacity <= 0.0)
+        return;
+
+    // Core::Formats::DecalChannel: 1 base colour, 2 normal, 4 roughness (with metallic, the DBufferC group).
+    const uint mask = decalPayload.ChannelMask;
+    if ((mask & 1u) != 0u)
+        decalPayload.BaseColor = vec4(s.BaseColor * opacity, 1.0 - opacity);
+    if ((mask & 2u) != 0u)
+        decalPayload.Normal = vec4(normalize(s.Normal) * opacity, 1.0 - opacity);
+    if ((mask & 4u) != 0u)
+        decalPayload.MetallicRoughness = vec4(s.Metallic * opacity, s.Roughness * opacity, 0.0, 1.0 - opacity);
+    decalPayload.Emissive = s.Emissive * opacity;
+}
+
+#endif // DESERT_PASS_RAY_DECAL_GLSLH

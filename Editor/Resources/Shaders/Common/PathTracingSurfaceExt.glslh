@@ -1,0 +1,84 @@
+#ifndef DESERT_PATH_TRACING_SURFACE_EXT_GLSLH
+#define DESERT_PATH_TRACING_SURFACE_EXT_GLSLH
+
+// THE DECALS AT A PATH TRACER HIT (NG-PT-REF rev 2, package C; UE PathTracingDecals.ush EvaluateDecals 13-60 and
+// ApplyDecal 81-110). Body of the contract's PathTracingApplyDecals (Common/PathTracingMedia.glslh), included by
+// PathTracer.shader after the contract, Common/PathTracingLightGrid.glslh and the media uniforms (PathTracingMediaUB).
+//
+// UE finds the decals over a hit with a ray through a decal TLAS; here the decals' boxes are binned on the CPU
+// (PathTracingSurfaceGather.hpp) into a world grid of the light grid's layout (PathTracingLightGridCell): each cell
+// holds [count, record ids...] in DecalGridSize.w + 1 words, its ids in ascending sort order, so the walk below meets
+// them in the order the raster's DBuffer stacks them (DecalRenderer: SortOrder, then entity id). Each record's
+// material is a callable shader (its `RayTracing.Decal` cell, Mesh/Surface/Pass_RayDecal.glslh) at the callable
+// region's index Material.y; the callable answers the decal premultiplied (Common/PathTracingDecalPayload.glslh) and
+// the blend is UE's ApplyDecal: value = value x (1 - opacity) + decal, the normal renormalised, emissive added.
+
+#include <Common/PathTracingDecalPayload.glslh>
+
+layout(std430, binding = DESERT_PT_MEDIA_SLOT_DECALS) readonly buffer PathTracingDecalsUB
+{
+    PathTracingDecalRecord ptDecals[];
+};
+layout(std430, binding = DESERT_PT_MEDIA_SLOT_DECAL_GRID) readonly buffer PathTracingDecalGridUB
+{
+    uint ptDecalGrid[];
+};
+
+layout(location = DESERT_PT_DECAL_PAYLOAD_LOCATION) callableDataEXT PathTracingDecalPayload ptDecalPayload;
+
+void PathTracingApplyDecals(vec3 position, inout vec3 baseColor, inout vec3 normal, inout float roughness,
+                            inout float metallic, inout vec3 emissive)
+{
+    if (Counts.y == 0u)
+        return;
+    const uint cell = PathTracingLightGridCell(position, DecalGrid, DecalGridSize);
+    if (cell == kPathTracingLightGridNone)
+        return;
+    const uint first = cell * (DecalGridSize.w + 1u);
+    const uint count = min(ptDecalGrid[first], DecalGridSize.w);
+    for (uint k = 0u; k < count; ++k)
+    {
+        const PathTracingDecalRecord decal = ptDecals[ptDecalGrid[first + 1u + k]];
+        const vec3                   local = (decal.WorldToDecal * vec4(position, 1.0)).xyz;
+        if (any(greaterThan(abs(local), vec3(1.0))))
+            continue;
+        // The box's world axes, unit: the decal-to-world columns are the rows of the inverse's linear part, each
+        // scaled by 1 / its extent, so normalising a row gives the axis (DecalRenderer's UnitAxis).
+        const mat3 toDecal = mat3(decal.WorldToDecal);
+        const vec3 axisX   = normalize(vec3(toDecal[0][0], toDecal[1][0], toDecal[2][0]));
+        const vec3 axisY   = normalize(vec3(toDecal[0][1], toDecal[1][1], toDecal[2][1]));
+        const vec3 axisZ   = normalize(vec3(toDecal[0][2], toDecal[1][2], toDecal[2][2]));
+
+        ptDecalPayload.Local             = local;
+        ptDecalPayload.Facing            = dot(normal, axisZ) >= 0.0 ? 1.0 : -1.0;
+        ptDecalPayload.AxisX             = axisX;
+        ptDecalPayload.Opacity           = decal.Fade.z;
+        ptDecalPayload.AxisY             = axisY;
+        ptDecalPayload.EdgeFade          = decal.Fade.w;
+        ptDecalPayload.AxisZ             = axisZ;
+        ptDecalPayload.ChannelMask       = decal.Material.z;
+        ptDecalPayload.BaseColor         = vec4(0.0, 0.0, 0.0, 1.0);
+        ptDecalPayload.Normal            = vec4(0.0, 0.0, 0.0, 1.0);
+        ptDecalPayload.MetallicRoughness = vec4(0.0, 0.0, 0.0, 1.0);
+        ptDecalPayload.Emissive          = vec3(0.0);
+        executeCallableEXT(decal.Material.y, DESERT_PT_DECAL_PAYLOAD_LOCATION);
+
+        // UE ApplyDecal: a group whose opacity is 0 (a = 1) leaves the surface as it was.
+        emissive += ptDecalPayload.Emissive;
+        if (ptDecalPayload.BaseColor.a < 1.0)
+            baseColor = baseColor * ptDecalPayload.BaseColor.a + ptDecalPayload.BaseColor.rgb;
+        if (ptDecalPayload.Normal.a < 1.0)
+        {
+            const vec3 blended = normal * ptDecalPayload.Normal.a + ptDecalPayload.Normal.rgb;
+            if (dot(blended, blended) > 1.0e-12)
+                normal = normalize(blended);
+        }
+        if (ptDecalPayload.MetallicRoughness.w < 1.0)
+        {
+            metallic  = metallic * ptDecalPayload.MetallicRoughness.w + ptDecalPayload.MetallicRoughness.x;
+            roughness = roughness * ptDecalPayload.MetallicRoughness.w + ptDecalPayload.MetallicRoughness.y;
+        }
+    }
+}
+
+#endif // DESERT_PATH_TRACING_SURFACE_EXT_GLSLH
