@@ -3,6 +3,7 @@
 #include <Engine/Reflection/ReflectionTypes.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Desert::Assets
@@ -73,8 +74,19 @@ namespace Desert::Editor
                                    const Reflection::FieldInfo& field, const Assets::AssetManager* assetMgr,
                                    UI::UIHelper* uiHelper );
 
-        // Stable identity of a reflected field for preferences ("TypeName.FieldName").
+        // Stable identity of a row for preferences ("Owner.Row"): a reflected field is keyed by its type and
+        // field names, a hand-written widget's row by its component and row names.
         static std::string FieldKey( const Reflection::TypeInfo& type, const Reflection::FieldInfo& field );
+        static std::string FieldKey( std::string_view owner, std::string_view row );
+
+        // THE buttons of a Details row's label cell (UE: every row, Transform included, has them), for the
+        // reflected grid and hand-written rows alike: the Pin star in its fixed slot when the row has an
+        // `owner` to key it by (empty = not pinnable), and the Reset arrow in its reserved slot while
+        // `differsFromDefault`. `label` is the row's shown name, under which both buttons are offered to the
+        // palette's Details group. Call inside the open label cell, after the label. True on the frame the
+        // Reset arrow was pressed — the caller performs the reset, because it owns the row's write path and undo.
+        static bool DrawRowSlots( std::string_view owner, std::string_view row, std::string_view label,
+                                  bool differsFromDefault );
 
     private:
         // `defaultObject` (optional) points at a default-constructed instance of the OWNING type so a per-field

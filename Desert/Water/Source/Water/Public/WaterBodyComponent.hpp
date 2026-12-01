@@ -8,6 +8,7 @@
 #include <Engine/Assets/Common.hpp>
 #include <CoreReflection/ReflectionMacros.hpp>
 
+#include <Water/Public/WaterIce.hpp>
 #include <Water/Public/WaterRiver.hpp>
 
 #include <glm/vec2.hpp>
@@ -90,19 +91,20 @@ namespace Desert::ECS
                            "the listener, as loud as the water lands fast. Empty = silent." ) )
         Assets::AssetHandle FallSound;
 
-        // WATER-BUOYANCY: the fluid this body is, read by every BuoyancyComponent's pontoons in it (the one
-        // source of the water's density - a body floats by the water it is in, not by a value of its own).
-        PROPERTY( DisplayName( "Density" ), Category( "Fluid" ), Range( 1.0f, 20000.0f ), Units( "kg/m3" ),
-                  Tooltip( "The fluid's density, kg/m^3: a floating body is pushed up with the weight of the fluid "
-                           "it displaces (fresh water 1000, sea water 1025, oil about 900). A body denser than "
-                           "its fluid sinks." ) )
-        float Density = 1000.0f;
+        // WATER-NEXTGEN (v4): the liquid this body is, read by every BuoyancyComponent's pontoons in it and by
+        // the surface (its viscosity damps the ripples). A preset asset (Water::WaterLiquid), resolved once per
+        // world by ECS::LiquidOfBody - the one source of the density and drag a body floats by.
+        PROPERTY( DisplayName( "Liquid" ), Category( "Fluid" ), Summary, Asset<WaterLiquidAsset>,
+                  Tooltip( "The liquid of this body - drag a .deliquid from the Content Browser (Water, Oil, "
+                           "Honey...): its density floats the bodies in it, its drag pulls them along, its "
+                           "viscosity damps the ripples. An empty slot is fresh water (1000 kg/m^3, 1 mPa*s); a "
+                           "liquid that cannot be read is refused by name and the body is left out." ) )
+        Assets::AssetHandle Liquid;
 
-        PROPERTY( DisplayName( "Drag" ), Category( "Fluid" ), Range( 0.0f, 100.0f ), Units( "1/s" ),
-                  Tooltip( "How fast the fluid pulls a body in it to its own velocity, per second (a river's "
-                           "current carries a floating body; still water damps its bobbing and spin). The force at "
-                           "a pontoon is -Drag * displaced fluid mass * velocity relative to the fluid." ) )
-        float Drag = 1.5f;
+        // WATER-NEXTGEN (v4): the ice over this body (Water::WaterIceAt is the one mask rule; Coverage 0 = none).
+        PROPERTY( DisplayName( "Ice" ), Category( "Ice" ),
+                  Tooltip( "Ice over this body: grows from the shore with Coverage and breaks into floes." ) )
+        Water::WaterIceData Ice;
     };
 
     /// @p data's RiverSpline as points (a view of the flat floats; a trailing partial triple is ignored).
@@ -114,7 +116,7 @@ namespace Desert::ECS
 
     struct WaterBodyComponent
     {
-        COMPONENT( Key( "WaterBody" ), Block( Data ), Run( SkyAndAtmosphere ), Version( 3 ) )
+        COMPONENT( Key( "WaterBody" ), Block( Data ), Run( SkyAndAtmosphere ), Version( 4 ) )
         WaterBodyData Data;
     };
 } // namespace Desert::ECS

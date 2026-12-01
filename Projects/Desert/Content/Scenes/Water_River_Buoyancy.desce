@@ -10,7 +10,7 @@
             "UNIT": 1,
             "WPAR": 14
         },
-        "Dependencies": ["7012a81f62884202b922e14c2317132a", "e04d99eaf3ddd30e0184e38e5c3bcc57"]
+        "Dependencies": ["431bf91b5caf4ac2898aaa39437a357e", "7012a81f62884202b922e14c2317132a", "e04d99eaf3ddd30e0184e38e5c3bcc57"]
     },
     "SceneName": "Water_River_Buoyancy",
     "Entities": [
@@ -160,18 +160,27 @@
                 "RiverWidth": 800.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
-                "FallFoam": "",
                 "FallSpray": "",
                 "FallMist": "",
-                "Density": 1000.0,
-                "Drag": 1.5
+                "FallSound": "",
+                "Liquid": {
+                    "Guid": "431bf91b5caf4ac2898aaa39437a357e",
+                    "Path": "assets:Liquids/Water.deliquid"
+                },
+                "Ice": {
+                    "Coverage": 0.0,
+                    "ThicknessCm": 20.0,
+                    "FloeSizeCm": 400.0,
+                    "ShoreBiasCm": 3000.0,
+                    "Seed": 1
+                }
             }
         },
         {
             "id": 4300000000000000011,
             "siblingIndex": 7,
             "Tag": "Barrel_70",
-            "Translation": [-300.0, 100.0, 0.0],
+            "Translation": [-300.0, 0.0, 0.0],
             "Rotation": [0.0, 0.0, 1.5707963705062866],
             "Scale": [1.0, 1.0, 1.0],
             "Buoyancy": {
@@ -188,7 +197,7 @@
                 "Center": [0.0, 0.0, 0.0]
             },
             "RigidBody": {
-                "Type": 1,
+                "Type": 2,
                 "Mass": 70.0,
                 "Friction": 0.5,
                 "Restitution": 0.10000000149011612,

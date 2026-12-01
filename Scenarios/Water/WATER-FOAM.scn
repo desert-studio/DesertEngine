@@ -1,0 +1,16 @@
+# WATER-FOAM (WATER-NEXTGEN D2, D3, D12, D18): the surf's foam, the open sea's whitecaps, and the same sea as «oil».
+# Every frame with the clock stopped («Realtime: Off» + frames 64), so two runs differ by less than 2.0.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Ocean.desce
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда frames 64
+Тогда-вид 1_near_a пена прибоя белая, кружевом с дырами двух размеров, бурых пятен нет; у нижнего края кадра нет вертикальных полос
+Дано --subject viewport set Camera.Position 0,600,-35000
+Дано --subject viewport set Camera.Direction 0,-0.04,-1
+Когда frames 64
+Тогда-вид 2_far_sea на гребнях открытого моря видны белые барашки, вытянутые по ветру
+Дано set 2646278175089776126 WaterBodyData.Liquid assets:Liquids/Oil.deliquid
+Когда frames 64
+Тогда-вид 2_far_oil та же камера над «маслом» — мелкой ряби заметно меньше, чем над водой, зыбь та же

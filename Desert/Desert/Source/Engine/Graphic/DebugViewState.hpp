@@ -88,6 +88,10 @@ namespace Desert::Graphic
         SurfaceCacheSceneDirect         = 21,
         SurfaceCacheSceneIndirect       = 22,
         SurfaceCacheSceneRadiosityTrace = 23,
+        // The water's foam mask (UE's buffer view of one quantity): the single-layer water draws the foam its
+        // physics holds - white foam on black water - in place of its lit colour; every other surface is lit.
+        // Read by the water surface through the waves block (WaterFoamShape.z, System::WaterRenderer).
+        WaterFoamMask                   = 24,
     };
 
     // The surface-cache layer a Lumen Scene view draws its cards with (SurfaceCacheRenderer::AddSceneViewPass).
@@ -145,7 +149,7 @@ namespace Desert::Graphic
     [[nodiscard]] constexpr bool DrawsLitComposite( const DeferredDebugMode mode )
     {
         return mode == DeferredDebugMode::Off || mode == DeferredDebugMode::LocalExposure ||
-               mode == DeferredDebugMode::GI;
+               mode == DeferredDebugMode::GI || mode == DeferredDebugMode::WaterFoamMask;
     }
 
     // A DISPLAY-REFERRED BUFFER VIEW (UE VMI_VisualizeBuffer): the composite writes a stored value or a heat-map
@@ -156,7 +160,7 @@ namespace Desert::Graphic
     [[nodiscard]] constexpr bool IsDisplayReferredView( const DeferredDebugMode mode )
     {
         return IsGBufferView( mode ) || mode == DeferredDebugMode::LightComplexity ||
-               mode == DeferredDebugMode::MaterialComplexity;
+               mode == DeferredDebugMode::MaterialComplexity || mode == DeferredDebugMode::WaterFoamMask;
     }
 
     // WHAT A VIEW IS SHOWING ON TOP OF THE WORLD — and the whole point of this struct is that it is NOT a

@@ -1,7 +1,60 @@
-# NG-RT-REFRACTION: ray-traced refraction of glass and shop windows, day half (design
-# F:/aftmp/NG-RT-REFRACTION3-DESIGN.md, «## Приёмка»; physics F:/aftmp/NG-RT-REFRACTION2-DESIGN.md). One editor
-# session in F:/BistroFoliageProj, B16_Bistro_Street: three frames of the shop window - path tracer |
-# Translucency.Refraction ScreenSpace | HardwareTraced - one camera, one exposure, one time, one tier.
+# NG-RT-REFRACTION: ray-traced refraction of glass and shop windows, day half (designs
+# S:/aftmp/NG-RT-REFRACTION3H-DESIGN.md, S:/aftmp/NG-RT-REFRACTION3G-DESIGN.md, S:/aftmp/NG-RT-REFRACTION3E-DESIGN.md, F:/aftmp/NG-RT-REFRACTION3D-DESIGN.md,
+# F:/aftmp/NG-RT-REFRACTION3C-DESIGN.md, F:/aftmp/NG-RT-REFRACTION3B-DESIGN.md and F:/aftmp/NG-RT-REFRACTION3-DESIGN.md,
+# «## Приёмка»; physics F:/aftmp/NG-RT-REFRACTION2-DESIGN.md). One editor session in F:/BistroFoliageProj,
+# B16_Bistro_Street: frames of the shop window - path tracer | path tracer with the camera 50 cm aside |
+# Translucency.Refraction ScreenSpace | HardwareTraced | HardwareTraced with Translucency.RefractionComposite 0 |
+# HardwareTraced again | the same with Reflections.HitLighting 1 | the same with the camera 50 cm aside | the knockout
+# frame with Reflections.Method ScreenSpace | HardwareTraced and path tracer with the window pair deleted | from inside
+# the empty shell looking back at the window wall, path tracer | raster | raster Albedo - one camera (except the shift pair
+# day_pt_shift / day_rt_shift and the experiments 3D D5, 3E D3), one exposure, one time, one tier.
+# What is behind the glass (3H, S:/aftmp/NG-RT-REFRACTION3H-DESIGN.md): there is NO interior in this content (0
+# BistroInterior entities in the scene, 0 interior meshes in the project). Behind the shop window stands the empty
+# shell of the building; the band x935-1080 y185-235 behind the upper right sash is the underside of the slab
+# Paris_Building_01_paris_building_01_4279 (MASTER_Concrete_Smooth, n=(0,1,0)) of the empty shell. The statement is:
+# raster and path tracer show the SAME surfaces behind the glass with the same brightness - never "an interior".
+# The numbers before 3H (До, Hardware GI, run scn-1128-135823; the first run scn-1128-134820): the band L_lin day_rt
+# 0.0123 / 0.0086 against day_pt 0.2447 / 0.2523; refr_split 0.0038 / 0.0023; the pane day_rt 0.1273 / 0.1265 against
+# day_pt 0.1692 / 0.1704; the pass "Translucency: Ray Traced Refraction" 2.008 ms at 1787x657 with the path end from
+# the cards (the day_rt dump, editor.log:16575), 0.180 ms muted (the day_rt_mute dump, :18061), 2.561 ms with the path
+# end lit in place (the refr_split dump of line 131, :19475) = 4.52 ms at 1080p. The pass numbers are read from
+# editor.log of the run folder: the reply files line_NNN_profile-dump.txt are empty ({"id":1,"ok":true}).
+# The causes (3H D1-D3): (1) the window had three sheets - the duplicate _4713 of the inner sheet _4875 made the
+# ray "leave" the glass twice and bend up (day_pt wall 0.1858, sash 0.0596 with it; 0.0907, 0.0346 without);
+# (2) the shell seen from behind was one-sided, and the back face of a one-sided material is a black occluder for
+# every hit (the GI-BACKFACE-HIT rule); (3) at Reflections.HitLighting 0 the path end read the surface cache cards,
+# black there even for a two-sided material. 3H: _4713 deleted from the content, MASTER_Concrete_Smooth,
+# MASTER_Concrete_Grooved, MASTER_Wood_Painted3 two-sided in the content, and the refraction path end is lit in place
+# at every tier (the card branch deleted, one shader variant). The new reference day_pt (k1_pt, the knockout without
+# _4713): the band 0.2634, the wall 0.0907, the sash 0.0346, the pane 0.1637.
+# The radiance cache (3G D3): the refraction pass requests the cells its path ends read (the cache's request table,
+# marked the next frame) - [day_probes] reads it in the radiance cache's log line.
+# Open, outside 3H (3H D5 = GI, S:/aftmp/3h/DESIGN_REVIEW-D5.md D1, D4): the band is black in the raster WITHOUT the
+# glass and without the refraction pass - day_rt_open 0.0016 against day_pt_open 0.27 (scn-1128-145201): the indirect
+# light of the opaque underside of the slab 4279 converges to zero, the GI task's defect, never held by a refraction
+# statement. The refraction path end reads the same light as the raster, so [day_rt] holds the band to day_rt_open.
+# The GI age of a raster frame = presented frames since GlobalIllumination.Method last came to HardwareTraced. The
+# band drifts with it long after the 256 frames that settle the opaque pixels (0.0598 at +512, 0.0083 at +1024, 0.0048
+# at +1280, 0.0016 at +2336, DESIGN_REVIEW-D5 D3), so day_rt, refr_split and day_rt_open are each taken at GI age 512
+# (the path tracer 256 frames, then HardwareTraced 512) and compared only with each other.
+# The break (3G D5): scn-1128-122309 stopped at the step after day_mute_ss (frames 256 after Reflections.Method
+# HardwareTraced came back under HardwareTraced refraction): "the editor closed the connection", run_capped exit=1
+# peak 8986 MB; no day_rt_b, refr_split, day_rt_shift - the run noise on Hardware GI was never measured. The cause is
+# not proven, so day_mute_ss is the last step with the glass: every frame a statement reads stands before it, except
+# day_rt_open (the reference of [day_rt]); the refraction goes to ScreenSpace right after day_mute_ss, so the reflection
+# method never comes back under HardwareTraced refraction there, and the pair deleted, the refraction method does not
+# touch the open frames. Only day_rt_open and the recorded experiments (the glass deleted) come after day_mute_ss.
+# One branch (3H D3): the end of a refraction path is lit in place at every tier (GIHitRadianceLit +
+# RadianceCacheRequestMark), whatever Reflections.HitLighting says - the row now selects the reflection hits only.
+# day_rt is HitLighting 0 (High), refr_split HitLighting 1 (Cinematic) of one camera: the band and the pane of the
+# two are equal within the noise 4.94 (the branch is one), and so are their pass times.
+# The knockout of [day_rt] (3C D4). "day_rt differs from day_ss" is not a statement: the hit the camera sees reads
+# the same scene copy, a thin sheet does not bend the ray, the tint is the same BaseColor. The trace is proven by
+# switching its answer off in the same session instead: day_rt_mute is HardwareTraced with
+# Translucency.RefractionComposite 0 (the glass cell ignores the trace), day_rt_b is day_rt again 512 frames later
+# with the camera still (the run noise). Measure: mean |delta| of (R+G+B)/3 (0..255) over the pane mask = rectangle
+# x540-1260 y170-630, pixels where day_pt > 8; |day_rt - day_rt_mute| >= 2 x |day_rt - day_rt_b| (Software GI noise
+# 3.996 in scn-1128-113551; Hardware GI: the day_rt_b of this run).
 # The path tracer is the reference: GlobalIllumination + Reflections PathTraced (the tracer pairs them). The raster
 # frames keep Reflections / GI HardwareTraced; only Translucency.Refraction changes between day_ss and day_rt.
 # The tier (D7): every group of the preset is pinned at High before any row (a group level drops that group's rows,
@@ -17,10 +70,35 @@
 # a measurement and the run is repeated. Budget at 1080p = ms x 2073600 / (viewport width x height), the
 # viewport size from editor.log (1787x657 today = 1.17 Mpx). Every measured capture has its own profile-dump
 # (reply line_NNN_profile-dump.txt) right before it.
+# The measures (S:/aftmp/3h/meas.py): L_lin = mean of the sRGB-decoded (R+G+B)/3 (0..1) over a rectangle of the
+# 1787x657 frame - the band x935-1080 y185-235, the wall x940-1040 y260-300, the right sash x1105-1250 y185-455, the
+# pane x540-1260 y170-630 (the pane mask: pixels where day_pt > 8) - an absolute measure, as the night (3D D3); "at
+# least 4x darker" = a pane-mask pixel whose L_lin in the frame is <= 0.25 x its L_lin in day_pt. The noise 4.94 =
+# the largest mean |delta| (8-bit levels) of a window frame between the two runs of До (frames_triage.py: day_rt
+# 1.98, day_pt 3.48, day_rt_b 2.83, refr_split 2.88, day_rt_edge 4.94; S:/aftmp/3h/triage.out); the band's own noise
+# in L_lin: day_pt ±0.004 (3 %), day_rt ±0.002; scripts/Dev/frames_compare.py.
+# The shift pair (3G D4): the camera 50 cm aside (-346,300,-905, the same direction) moves the window ~150 px RIGHT
+# (the left edge of the lower left sash x537 in day_rt -> x~687; the upper right sash x935-1250 -> x1085-1400 in
+# day_rt_shift of scn-1128-113551). day_pt_shift is the path tracer at that camera, so day_rt_shift is held to the
+# same rectangle x1085-1230 y185-235 of its own reference, never to day_pt of the other camera.
+# The experiments (3D D5; 3E D3, D4), recorded, not judged unless the statement says so: day_mute_ss is
+# day_rt_mute with Reflections.Method ScreenSpace: whether the grey gradient of the left column (light at the top,
+# black at the bottom, where day_pt shows the sky and the brick wall; also in day_rt_mute, absent in day_rt_open)
+# stays - the glass's own reflection layer, not the refraction trace (3E D4, 3G D9, open).
+# day_rt_open / day_pt_open delete the window as the pair it is - _4711 (facing out) AND _4875 (facing in), two
+# Entity "Delete" rows, the scene is never saved - and show the shell behind the window without the glass, raster |
+# path tracer. One sheet alone is an invalid state (3H D7): the absorption is never taken off without the exit face,
+# so the whole pane reads green (k2_pt / k2_rt). in_back_pt / in_back_rt / in_back_base look from inside the shell
+# back at the window wall (the pair still deleted), path tracer | raster | raster Albedo: a wall the path tracer sees
+# from inside and the raster does not is the raster culling the back faces of a one-sided material (3E D3, 3G D10);
+# 3H makes MASTER_Concrete_Smooth, MASTER_Concrete_Grooved and MASTER_Wood_Painted3 two-sided, recorded.
+# refr_split also proves Reflections.HitLighting 1 (the Cinematic value) builds - the reflection method does not refuse.
 # Frame wait: `frames N` (N presented frames). Every capture stands >= 256 frames after the last
-# GlobalIllumination.Method switch (GI accumulation converged; else the opaque pixels drift).
+# GlobalIllumination.Method switch or camera position move (GI accumulation converged; else the opaque pixels
+# drift); day_rt_edge alone is a turn taken after 32 frames, recorded, never compared with a still frame.
 # The camera faces the cafe shop window Bistro_Research_Exterior_Paris_Building_01_paris_building_01_bottom_4711
-# (MASTER_Glass_Exterior, StaticMeshGlass; pane pivot -108,197,-719, centre ~y 320) from 3 m out on the terrace.
+# (MASTER_Glass_Exterior, StaticMeshGlass; pane pivot -108,197,-719, centre ~y 320) from 3 m out on the terrace;
+# the window is the closed pair _4711 (outward) + _4875 (inward), the duplicate _4713 is gone from the content (3H D1).
 # One exposure: AutoExposure off (at the scene's own ManualExposureEV100), back on in the tail. The night half is
 # NG-RT-REFRACTION-NIGHT.scn: a `set` dirties the scene, and Open Scene would stop at its confirm popup.
 Проект ../BistroFoliageProj/Desert.deproj --scene Content/Scenes/B16_Bistro_Street.desce
@@ -46,33 +124,111 @@
 Дано --subject viewport set Camera.Position -370,300,-861
 Дано --subject viewport set Camera.Direction 0.8806,0.07,0.4738
 Дано set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure false
-# --- day: path tracer | ScreenSpace | HardwareTraced
+# --- day: path tracer at both cameras of the shift pair | ScreenSpace | HardwareTraced
 Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
 Когда run Quality "Quality: Reflections.Method PathTraced"
 Когда frames 256
-Тогда-вид day_pt day, path tracer: the reference frame of the shop window - the interior behind the glass (tables, frames, bottles) where the glass refracts it
+Тогда-вид day_pt day, path tracer, the duplicate sheet _4713 gone from the scene (3H D1): the new reference of the shop window - behind the upper right sash the lit underside of the slab 4279 of the empty shell; the band x935-1080 y185-235 L_lin 0.26 ±0.01 (k1_pt 0.2634), the wall x940-1040 y260-300 0.09 (k1_pt 0.0907), the right sash x1105-1250 y185-455 0.035 (k1_pt 0.0346) - the three-sheet values (band 0.2447, wall 0.1858, sash 0.0596) mean _4713 is still in the scene; the pane x540-1260 y170-630 (k1_pt 0.1637) recorded
+# --- the reference of the shift pair (3G D4): the path tracer at the camera of day_rt_shift, then back
+Когда --subject viewport set Camera.Position -346,300,-905
+Когда frames 256
+Тогда-вид day_pt_shift day, path tracer, the camera 50 cm aside (-346,300,-905, the direction of day_pt): the reference of day_rt_shift - the window ~150 px right of day_pt (the upper right sash x935-1250 in day_pt -> x1085-1400 here); the band x1085-1230 y185-235 (the underside of the slab 4279 of the empty shell behind the upper right sash at this camera) L_lin recorded
+Когда --subject viewport set Camera.Position -370,300,-861
 Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
 Когда run Quality "Quality: Reflections.Method HardwareTraced"
 Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
 Когда frames 256
 Когда profile-dump
-Тогда-вид day_ss day, Translucency.Refraction ScreenSpace, front layer reflections off (Reflections.TranslucentFrontLayer 0): the comparison frame for day_rt - mean L of the glass area vs day_pt recorded; profile-dump: the window rule (ClearMainFramebuffer <= 0.2 ms)
+Тогда-вид day_ss day, Translucency.Refraction ScreenSpace, front layer reflections off (Reflections.TranslucentFrontLayer 0): the screen-space frame beside day_rt (not a knockout side: the same scene copy, 3C D4) - mean L of the glass area vs day_pt recorded; editor.log: the last "[RadianceCache] traced T of budget B ... stamped N" line before this capture is the G-buffer-only side of [day_probes]; profile-dump: the window rule (ClearMainFramebuffer <= 0.2 ms)
 Когда run Quality "Quality: Translucency.Refraction HardwareTraced"
 Когда frames 256
 Когда profile-dump
-Тогда-вид day_rt day, HardwareTraced under Reflections.TranslucentFrontLayer 0: the preset row does not stop it - the refracted interior behind the shop window, the frame differs from day_ss on the glass; editor.log has no line "the glass refracts the scene copy"; profile-dump: "Translucency: Ray Traced Refraction" executed with a non-zero GPU time, the window rule holds against the day_ss dump (GPU frame within 2x, ClearMainFramebuffer <= 0.2 ms)
-Тогда refr_pt mean brightness of the glass area: day_rt within ±25 % of day_pt, night_rt within ±25 % of night_pt (night frames: NG-RT-REFRACTION-NIGHT.scn of the same build; scripts/Dev/frames_compare.py over the pane _4711)
+Тогда-вид day_rt day, HardwareTraced, High (Reflections.HitLighting 0, the path end lit in place, 3H D3) under Reflections.TranslucentFrontLayer 0: the preset row does not stop it - behind the glass the same surfaces as in day_pt (the underside of the slab 4279 of the empty shell), no black ceiling; the band x935-1080 y185-235 L_lin equal to the band of day_rt_open (the raster without the glass at the same GI age 512, see the head) within the band noise: |day_rt - day_rt_open| <= 0.004 (±0.002 of each frame, the head) - the refraction shows what the raster shows; the band against day_pt's 0.26 is the GI task (3H D5, the head), recorded, not held (day_rt 0.0598 at age 512 against day_rt_open 0.0016 at age 2336 in scn-1128-145201 were two GI ages); the pane x540-1260 y170-630 L_lin within ±25 % of day_pt (t2_hit1 0.1356 against 0.1637 = -17 %; 0.1273 against 0.1692 in scn-1128-135823); the wall, the right sash, the share of pane pixels at least 4x darker than day_pt and day_rt vs day_rt_mute against day_rt vs day_rt_b (mean |delta| over the pane mask) recorded; editor.log has no line "the glass refracts the scene copy"; profile-dump: "Translucency: Ray Traced Refraction" executed with a non-zero GPU time (read in editor.log, see the head), the window rule holds against the day_ss dump (GPU frame within 2x, ClearMainFramebuffer <= 0.2 ms)
+Тогда-вид day_probes day, HardwareTraced, the frame of day_rt: editor.log, the last "[RadianceCache] traced T of budget B ... stamped N" line before this capture - N greater than in the day_ss line (the refraction path ends request their cells and the cache marks them, 3G D3); T not above B
+# --- the knockout of day_rt (3C D4): the trace's answer off, then day_rt again - the camera does not move
+Когда run Quality "Quality: Translucency.RefractionComposite 0"
+Когда frames 256
+Когда profile-dump
+Тогда-вид day_rt_mute day, HardwareTraced, Translucency.RefractionComposite 0: the glass cell ignores the trace and shows the screen copy - the knockout side of [day_rt]; profile-dump: the pass "Translucency: Ray Traced Refraction" GPU time under 0.1 ms (no ray is traced; 0.180 ms in scn-1128-135823, editor.log:18061, 3G D11 open)
+Когда run Quality "Quality: Translucency.RefractionComposite Level"
+Когда frames 256
+Тогда-вид day_rt_b day, HardwareTraced again, 512 frames after day_rt (the composite back for 256 frames), the camera still: day_rt vs day_rt_b mean |delta| over the pane x540-1260 y170-630 not above 4.94 (the noise of the head), the number written down; the run reaches rt_reset (3G D5: scn-1128-122309 stopped before this frame)
+# --- one branch (3H D3): HitLighting 1 against HitLighting 0 (day_rt), the path end lit in place on both sides, at
+# the GI age of day_rt (512): the history of day_ss -> day_rt replayed - ScreenSpace refraction, the path tracer 256
+# frames, HardwareTraced 256, HardwareTraced refraction 256 (the reflection method comes back under ScreenSpace
+# refraction as at day_ss, never under HardwareTraced refraction - 3G D5)
+Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда frames 256
+Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда frames 256
+Когда run Quality "Quality: Translucency.Refraction HardwareTraced"
+Когда run Quality "Quality: Reflections.HitLighting 1"
+Когда frames 256
+Когда profile-dump
+Тогда-вид refr_split day, HardwareTraced, Reflections.HitLighting 1, the camera of day_rt, GI age 512 as day_rt (the replay above): the band x935-1080 y185-235 and the pane x540-1260 y170-630 equal to day_rt within the noise 4.94 (mean |delta|; the branch is one, 3H D3; the GI convergence of the band 0.0598 -> 0.0016 is not in the delta - 5.11 in scn-1128-145201 was refr_split at age 1280 against day_rt at 512, DESIGN_REVIEW-D5 D3; 0.0038 / 0.0023 against day_rt 0.0123 / 0.0086 in scn-1128-135823 / scn-1128-134820 were two branches); the band L_lin of this frame written down beside day_rt's; the pass "Translucency: Ray Traced Refraction" GPU time at HitLighting 0 (the day_rt dump) and at 1 (this dump) both written down from editor.log, each scaled to 1080p - one branch, so the two are equal within the window rule; black dots on the left sashes' wall and the right sash in both day_rt and this frame name the screen test's threshold (3G D7, recorded); the window rule holds against the day_rt dump; editor.log has no "did not build" and no "refused" line about SSR / SSRTrace (the reflection variant with hit lighting builds, 3B D3 - the former refl_hit)
+Когда run Quality "Quality: Reflections.HitLighting Level"
+Когда frames 256
+# --- the shift pair (3G D4): the camera 50 cm aside, the direction kept; then back
+Когда --subject viewport set Camera.Position -346,300,-905
+Когда frames 256
+Тогда-вид day_rt_shift day, HardwareTraced, the camera of day_pt_shift (-346,300,-905, the same direction), 256 frames after the move: behind the glass the same surfaces as in day_pt_shift; the band x1085-1230 y185-235 of THIS frame (the underside of the slab 4279 behind the upper right sash, the window ~150 px right of day_rt) L_lin and its ratio to the same rectangle x1085-1230 y185-235 of day_pt_shift written down, not held - the band's level is the GI task (3H D5, the head; no raster frame without the glass at this camera), recorded (3G D4)
+Когда --subject viewport set Camera.Position -370,300,-861
 Когда --subject viewport set Camera.Direction 0.9940,0.07,0.1094
 Когда frames 32
-Тогда-вид day_rt_edge day, HardwareTraced, camera yawed 22 degrees: the window at the frame's edge - the interior beyond the frame's edge is seen through the glass (under ScreenSpace that is a stretched edge)
+Тогда-вид day_rt_edge day, HardwareTraced, camera yawed 22 degrees: the window at the frame's edge - the shell beyond the frame's edge is seen through the glass (under ScreenSpace that is a stretched edge), recorded
 Когда --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+# --- experiment 3E D4 / 3G D9, the last step with the glass (3G D5, see the head): the knockout frame with
+# screen-space reflections; then the reflection method back
+Когда run Quality "Quality: Translucency.RefractionComposite 0"
+Когда run Quality "Quality: Reflections.Method ScreenSpace"
+Когда frames 256
+Тогда-вид day_mute_ss day, HardwareTraced refraction, Translucency.RefractionComposite 0, Reflections.Method ScreenSpace, the camera of day_rt_mute: record whether the grey gradient of the left column (light at the top, black at the bottom in day_rt and day_rt_mute, where day_pt shows the sky and the brick wall) stays - stays: the glass layer's own reflection whatever the method; gone: the HardwareTraced reflection of the glass layer (3E D4, 3G D9, recorded, open)
+Когда run Quality "Quality: Translucency.Refraction ScreenSpace"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда run Quality "Quality: Translucency.RefractionComposite Level"
+# --- day without the shop window: the pair _4711 + _4875 deleted together, never one sheet (3H D7; not saved); the
+# path tracer first, then the raster at the GI age of day_rt (512 frames after the method came to HardwareTraced)
+Когда run Entity "Delete Bistro_Research_Exterior_Paris_Building_01_paris_building_01_bottom_4711"
+Когда run Entity "Delete Bistro_Research_Exterior_Paris_Building_01_paris_building_01_bottom_4875"
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда frames 256
+Тогда-вид day_pt_open day, path tracer, the window pair _4711 + _4875 deleted: no green fill anywhere in the pane (3H D7) - the empty shell behind the window without the glass; raster (day_rt_open) and path tracer show one shell, the same surfaces; a stop of the run at this step after day_mute_ss is a break the 3G D5 cause does not explain (the reflection method came back under ScreenSpace refraction), recorded
+Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда frames 512
+Тогда-вид day_rt_open day, HardwareTraced, the window pair _4711 + _4875 deleted: no green fill anywhere in the pane (one sheet left would read green, 3H D7) - the empty shell behind the window without the glass, the same shell as day_pt_open; GI age 512 (HardwareTraced 512 frames after the path tracer of day_pt_open), the reference of the band of [day_rt] and [refr_split]: the band x935-1080 y185-235 L_lin and its ratio to day_pt_open written down (0.0016 / 0.2699 at age 2336 in scn-1128-145201) - the GI task's number (3H D5, D4), open
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+# --- experiment 3D D5: inside the shell, looking back at the window wall (the pair still deleted), path tracer | raster
+Когда --subject viewport set Camera.Position 70,335,-624
+Когда --subject viewport set Camera.Direction -0.8806,0,-0.4738
+Когда frames 256
+Тогда-вид in_back_pt day, path tracer, inside the shell at 70,335,-624 looking back (-0.8806,0,-0.4738), the pair _4711 + _4875 deleted: the green wall with the window and the lit frames, seen from inside (the reference of in_back_rt)
+Когда run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Когда run Quality "Quality: Reflections.Method HardwareTraced"
+Когда frames 256
+Тогда-вид in_back_rt day, HardwareTraced, the same camera as in_back_pt: record whether the green wall around the window and the frames are drawn and lit now that MASTER_Concrete_Smooth, MASTER_Concrete_Grooved and MASTER_Wood_Painted3 are two-sided (3H D2); a wall still missing (the street and the GALERIE sign showing through) is the raster culling the back faces of a material still one-sided, not the refraction ray (3E D3, 3G D10) - its material named, open
+# --- experiment 3E D3: the same camera without lighting - whether the raster draws the frames and the wall at all
+Когда run View "View mode: Albedo"
+Когда frames 32
+Тогда-вид in_back_base day, View mode Albedo, the same camera as in_back_rt: record whether the window frames and the green wall are in the raster without lighting - frames present and black in in_back_rt: their lighting; absent: the raster does not draw them from this side (3E D3 b: whether the shell's material is two-sided is content, recorded)
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Position -370,300,-861
+Когда --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Тогда refr_pt L_lin over the pane mask (x540-1260 y170-630, pixels where day_pt > 8; see the head): day_rt within ±25 % of day_pt (0.1273 against 0.1692 = -24.8 % in scn-1128-135823; t2_hit1 -17 %); night_rt within ±25 % of night_pt (-22.0 % in scn-1128-114614; NG-RT-REFRACTION-NIGHT.scn of the same build); scripts/Dev/frames_compare.py
 # --- tail: view mode and the rows back to the tier (the group pins live in this process only, see the head)
 Когда run View "View mode: Lit"
 Когда run Quality "Quality: Translucency.Refraction Level"
+Когда run Quality "Quality: Translucency.RefractionComposite Level"
 Когда run Quality "Quality: Reflections.TranslucentFrontLayer Level"
+Когда run Quality "Quality: Reflections.HitLighting Level"
 Когда run Quality "Quality: Reflections.Method Level"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Resolution.Percent Level"
 Когда run Debug "GPU profiling: Off"
 Когда set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure true
-Тогда rt_reset Quality and View mode reset; editor.log 0 VUID over the whole run; the pass "Translucency: Ray Traced Refraction" executed (no "did not execute" line naming it); no line refusing Translucency.Refraction HardwareTraced
+Тогда rt_reset Quality and View mode reset; editor.log 0 VUID over the whole run; the pass "Translucency: Ray Traced Refraction" executed (no "did not execute" line naming it); its GPU time in the day_rt dump and in the refr_split dump (editor.log, the path end lit in place) not above 3.0 ms at 1787x657 = 1.17 Mpx (2.561 ms in place in the refr_split dump of scn-1128-135823, editor.log:19475; 2.008 ms from the cards in its day_rt dump, :16575), both scaled to 1080p written down; no line refusing Translucency.Refraction HardwareTraced
