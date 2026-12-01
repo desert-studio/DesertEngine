@@ -3,6 +3,9 @@
 // equations over the bed. Plain values only: package A (solver, queries) fills them, packages B (solver shaders)
 // and C (surface) read the shader twin (Editor/Resources/Shaders/Water/WaterFlowContract.glslh), package D (ice
 // floes) reads WaterFlowSample. No renderer type, no registry, no shared mutable object.
+#include <Engine/Graphic/ShaderProtocols/ShaderLayout.hpp>
+#include <Engine/Graphic/ShaderProtocols/ShaderProtocol.hpp>
+
 #include <glm/glm.hpp>
 
 #include <array>
@@ -57,5 +60,76 @@ namespace Desert::Water
     {
         const float celerity = glm::sqrt( gravityCmS2 * glm::max( depthCm, 1.0e-3f ) );
         return glm::length( velocityCmS ) / celerity;
+    }
+    // --- The solver's GPU interface (amended after WATER-SUPREME-B's CONTRACT-BREAK). One source for C++ and GLSL:
+    // Generated/Water/WaterFlowField.glslh. Package A registers kWaterFlowFieldShaderInclude in
+    // Tools/ShaderProtocolGen/Source/IncludesWater.cpp, fills the rows and dispatches; package B writes the passes.
+
+#define DESERT_WATER_FLOW_WINDOW_FIELDS( X )                                                                      \
+    /* per level: x, y = the window's lower corner (world XZ cm, snapped to the level's texel), z = 1 / texel cm, */ \
+    /* w = texel cm. The atlas is a texture2DArray, layer = level; the grid is rebuilt from the particles every */  \
+    /* step, so the window moves freely (no toroidal scroll). */                                                  \
+    X( glm::vec4, Level0, "FlowLevel0", glm::vec4( 0.0f ) )                                                       \
+    X( glm::vec4, Level1, "FlowLevel1", glm::vec4( 0.0f ) )                                                       \
+    /* x = time s, y = dt s (CFL of the finest level), z = gravity cm/s^2, w = Size */                            \
+    X( glm::vec4, Step, "FlowStep", glm::vec4( 0.0f ) )                                                           \
+    /* x = alive particles (HUD only), y = MaxParticles, z = obstacle rows, w = source rows */                    \
+    X( glm::uvec4, Counts, "FlowCounts", glm::uvec4( 0u ) )
+    /// Std140: set 1 WATER_FLOW_WINDOW_BINDING of every water surface draw, and binding 0 of every solver pass.
+    DESERT_SHADER_STRUCT( WaterFlowWindowData, "WaterFlowWindow", Std140, DESERT_WATER_FLOW_WINDOW_FIELDS );
+#undef DESERT_WATER_FLOW_WINDOW_FIELDS
+    static_assert( kFlowLevels == 2, "WaterFlowWindowData carries one Level row per level" );
+
+#define DESERT_WATER_FLOW_PARTICLE_FIELDS( X )                                                                    \
+    /* x, z = world cm; y = the column top where it was last resolved; w = volume cm^3 (0 = free slot) */         \
+    X( glm::vec4, PositionVolume, "PositionVolume", glm::vec4( 0.0f ) )                                           \
+    /* x, y = velocity cm/s (world XZ); z = turbulence 0..1 carried; w = age s */                                 \
+    X( glm::vec4, VelocityAge, "VelocityAge", glm::vec4( 0.0f ) )
+    /// Std430, 32 B, WaterFlowDesc::MaxParticles rows.
+    DESERT_SHADER_STRUCT( WaterFlowParticle, "WaterFlowParticle", Std430, DESERT_WATER_FLOW_PARTICLE_FIELDS );
+#undef DESERT_WATER_FLOW_PARTICLE_FIELDS
+
+#define DESERT_WATER_FLOW_OBSTACLE_ROW_FIELDS( X )                                                                \
+    X( glm::vec4, Centre, "Centre", glm::vec4( 0.0f ) )         /* xyz cm */                                     \
+    X( glm::vec4, HalfExtent, "HalfExtent", glm::vec4( 0.0f ) ) /* xyz cm */                                     \
+    X( glm::vec4, Rotation, "Rotation", glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f ) )                                    \
+    X( glm::vec4, Velocity, "Velocity", glm::vec4( 0.0f ) ) /* xyz cm/s */
+    DESERT_SHADER_STRUCT( WaterFlowObstacleRow, "WaterFlowObstacleRow", Std430,
+                          DESERT_WATER_FLOW_OBSTACLE_ROW_FIELDS );
+#undef DESERT_WATER_FLOW_OBSTACLE_ROW_FIELDS
+
+    [[nodiscard]] inline WaterFlowObstacleRow ToRow( const WaterFlowObstacle& o ) noexcept
+    {
+        WaterFlowObstacleRow row;
+        row.Centre     = glm::vec4( o.CentreCm, 0.0f );
+        row.HalfExtent = glm::vec4( o.HalfExtentCm, 0.0f );
+        row.Rotation   = o.Rotation;
+        row.Velocity   = glm::vec4( o.VelocityCmS, 0.0f );
+        return row;
+    }
+
+#define DESERT_WATER_FLOW_SOURCE_FIELDS( X )                                                                      \
+    /* x, z = inflow centre (world cm), y = its surface Y, w = radius cm */                                       \
+    X( glm::vec4, Place, "Place", glm::vec4( 0.0f ) )                                                             \
+    /* x, z = inflow velocity cm/s, y = depth cm held at the inflow, w = kind (0 river inflow, 1 sea edge) */    \
+    X( glm::vec4, Flow, "Flow", glm::vec4( 0.0f ) )
+    DESERT_SHADER_STRUCT( WaterFlowSource, "WaterFlowSource", Std430, DESERT_WATER_FLOW_SOURCE_FIELDS );
+#undef DESERT_WATER_FLOW_SOURCE_FIELDS
+
+    inline constexpr const ShaderProtocols::ShaderStructDecl* kWaterFlowFieldStructs[] = {
+         &kWaterFlowWindowDataStruct, &kWaterFlowParticleStruct, &kWaterFlowObstacleRowStruct,
+         &kWaterFlowSourceStruct };
+    inline constexpr ShaderProtocols::ShaderIncludeDecl kWaterFlowFieldShaderInclude{
+         .Path         = "Generated/Water/WaterFlowField.glslh",
+         .SourceHeader = "Desert/Water/Source/Water/Public/WaterFlowField.hpp",
+         .Structs      = kWaterFlowFieldStructs,
+    };
+
+    /// Fixed-point scale of the accumulation grid: cm^3 and cm^4/s per uint step (WATER_FLOW_FIXED_SCALE).
+    inline constexpr float kFlowFixedScale = 256.0f;
+    /// Bytes of the accumulation grid (4 uints per texel per level) - part of the flow's memory budget.
+    [[nodiscard]] constexpr std::uint64_t FlowGridBytes( const WaterFlowDesc& d ) noexcept
+    {
+        return std::uint64_t( d.Size ) * d.Size * kFlowLevels * 16u;
     }
 } // namespace Desert::Water
