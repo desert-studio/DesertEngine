@@ -43,6 +43,7 @@ set(DESERT_SOURCES
     "Public/WaterDepthTransform.hpp"
     "Public/WaterEntrySplash.hpp"
     "Public/WaterFallEffects.hpp"
+    "Public/WaterFlowField.hpp"
     "Public/WaterFoamClipmap.hpp"
     "Public/WaterIce.hpp"
     "Public/WaterImpact.hpp"
