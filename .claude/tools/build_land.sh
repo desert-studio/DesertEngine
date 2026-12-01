@@ -15,7 +15,9 @@ export BUILDPOOL_HOME
 # play_scenario.py needs Editor and DesertCtl in build/Bin, and a network scenario also DesertServer and DesertNetProbe
 # (11-26: a stale server spoke protocol 7 to an Editor on 8, and WP-FAR-15 never joined), and its `Мир` step WorldCook
 # (scripts/Dev/net_scenario.py cooks the scene before the first role; 12-01 Mac: both NET scenarios FAILed on it).
-if [ "$(uname)" = Darwin ]; then bash ~/.claude/tools/build_quiet.sh "$1" "$2" Editor DesertCtl DesertServer DesertNetProbe WorldCook
+# SceneMigrator: a merge that raises a format raises the files on the machine that owns them (12-01: Windows raised
+# TXAS 5, the Mac-only WP_Protocol HLOD textures stayed at 4 and the HLOD build refused them).
+if [ "$(uname)" = Darwin ]; then bash ~/.claude/tools/build_quiet.sh "$1" "$2" Editor DesertCtl DesertServer DesertNetProbe WorldCook SceneMigrator
 else bash "$(dirname "$0")/build_win.sh" "$@"; fi
 rc=$?
 echo "$rc" > "$2.rc"
