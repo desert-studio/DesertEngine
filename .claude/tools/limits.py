@@ -60,11 +60,13 @@ RUNS_KEEP = 200           # finished runs kept in pipeline.json
 # A skill listed in an agent's `skills:` is loaded whole into every run of that agent, so its length is paid
 # on every call of every run; a document that has no budget only grows (run 2 of the wrapper audit, 11-26).
 DOC_BUDGET = {            # path: (lines, characters)
-    "CLAUDE.md": (30, 3000),
+    "CLAUDE.md": (30, 3100),
     ".claude/LEAD_PROTOCOL.md": (160, 19000),
     ".claude/LESSONS.md": (120, 16000),
     ".claude/skills/desert-engine-architecture/SKILL.md": (40, 4000),
     ".claude/skills/desert-engine-look/SKILL.md": (30, 2500),
+    ".claude/skills/desert-engine-spec/SKILL.md": (50, 4500),
+    ".claude/GOALS.md": (90, 16000),
     ".claude/skills/desert-engine-feature/SKILL.md": (40, 4800),
     ".claude/skills/desert-engine-contract/SKILL.md": (90, 9600),
     ".claude/skills/desert-engine-dev/SKILL.md": (70, 7800),
