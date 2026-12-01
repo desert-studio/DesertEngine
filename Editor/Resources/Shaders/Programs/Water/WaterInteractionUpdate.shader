@@ -4,8 +4,8 @@ Shader "WaterInteractionUpdate"
     Fragment
     {
         // THE INTERACTION FIELD'S STEP (Water/WaterInteractionField.glslh; System::WaterRenderer, "Water: Interaction",
-        // recorded before "Water: Foam", which reads this frame's field as its sixth source): the rings, crowns and
-        // wakes the bodies leave on the still plane, RG16F (R height cm, G its rate cm/s), in the foam's three windows.
+        // recorded before "Water: Foam", which reads this frame's field as its sixth source): the rings and wakes
+        // the bodies leave on the still plane, RG16F (R height cm, G its rate cm/s), in the foam's three windows.
         // Every texel takes the last frame's field from upstream (the liquid carries it), steps the linear wave
         // equation, takes this frame's impacts as its sources (impulses into the rate: rings on each body's waterline,
         // a wake on its bow), lets its rings leave through the window's and the body's edges, loses its energy to the
@@ -158,10 +158,10 @@ Shader "WaterInteractionUpdate"
             // The ring speed, held under half a texel per step at this window's texel (Wave.x is the finest window's,
             // already under it there): the explicit step below stays stable.
             const float c = dt > 0.0 ? min( Wave.x, 0.5 * texel / dt ) : Wave.x;
-            // The stamp, in the world: w = the finest window's two texels (the narrowest the grid resolves), one for
-            // the three windows. A window whose two texels exceed w takes its area-preserving spread instead: wHere
-            // wide, its crest lobe holding the same volume (amplitude scaled by the lobes' area ratio), so a coarse
-            // window carries the same ring low and broad, not a second ring of its own size.
+            // The stamp, in the world: w = the finest window's two texels (the narrowest the grid resolves), and ONE
+            // ring radius for the three windows. A window whose two texels exceed w draws the same ring wHere wide,
+            // its crest lobe holding the same volume (amplitude scaled by w / wHere), so a coarse window carries the
+            // same ring at the same place, low and broad - never a ring of its own radius.
             const float w     = 2.0 / WaterFoamOrigin[0].z;
             const float wHere = max( w, 2.0 * texel );
 
@@ -189,15 +189,14 @@ Shader "WaterInteractionUpdate"
                 // (1 - 2v^2) exp(-v^2), v = (d - ringR) / w. Its d-weighted volume is zero (the first moment is odd in
                 // v), so the field's mean never drifts into a standing hump; its wavelength is the stamp's (pi w), not
                 // the body's, so a 2 s pulse leaves as three rings and more. A ring under two stamp widths would fold
-                // over the centre: ringR >= 2 w. This window draws it wHere wide at ringRHere, scaled by
-                // (ringR w) / (ringRHere wHere): the crest lobe |v| < 1/sqrt(2) holds 2 pi ringR w sqrt(2) e^-0.5 of
-                // the amplitude, so both lobes hold one volume.
-                const float ringR     = max( radius, 2.0 * w );
-                const float ringRHere = max( radius, 2.0 * wHere );
-                if ( abs( d - ringRHere ) > 3.0 * wHere )
+                // over the centre: ringR >= 2 w. Every window draws it at that ringR, wHere wide, scaled by w / wHere:
+                // the crest lobe |v| < 1/sqrt(2) holds 2 pi ringR w sqrt(2) e^-0.5 of the amplitude, so the windows'
+                // lobes hold one volume and the vertex and the pixel find one ring whichever window they read.
+                const float ringR = max( radius, 2.0 * w );
+                if ( abs( d - ringR ) > 3.0 * wHere )
                     continue;
-                const float v        = ( d - ringRHere ) / wHere;
-                const float stamp    = ( ringR * w ) / ( ringRHere * wHere ) * ( 1.0 - 2.0 * v * v ) * exp( -v * v );
+                const float v        = ( d - ringR ) / wHere;
+                const float stamp    = w / wHere * ( 1.0 - 2.0 * v * v ) * exp( -v * v );
                 const float speed    = impact.SpeedSlide.x;
                 const bool  crossing = impact.SpeedSlide.y != 0.0; // its submerged share changed: it crosses the surface
                 // The entry and every heave after it strike the surface: an impulse into the rate, not a height. The
@@ -205,20 +204,21 @@ Shader "WaterInteractionUpdate"
                 // in, down coming out) over the crest lobe's area, held to kRingShareOfRadius of the body's radius per
                 // whole crossing: this frame's share of it is the change of the submerged share (SpeedSlide.y), so the
                 // frames of one entry (0 -> 1) sum to the cap at most. A bobbing body so radiates a ring per bob, each
-                // of centimetres. The crown (D9) is the entry's own term on top of the ring: an entry faster than
-                // Wave.y throws the waterline's water up at the excess speed, its share of it the change of the
-                // submerged share, so a whole entry strikes the finest stamp with (speed - Wave.y) cm/s - over
-                // FoamCrown, the foam ring at the drop - and lifts it by what that impulse raises there (a 700 cm/s
-                // entry: ~33 cm). A rate impulse g0 x stamp splits into two pulses of the stamp's antiderivative
+                // of centimetres. A rate impulse g0 x stamp splits into two pulses of the stamp's antiderivative
                 // v exp(-v^2), each g0 wHere / (2 c) high at its peak 1 / (sqrt(2) e^0.5): the rise is
                 // g0 wHere / (kImpulseToRise c), so each window strikes its rise times kImpulseToRise c / wHere.
+                // The ring is the water the entry PUSHES; what it THROWS is the crown, the entry's VFX system
+                // (Water::EntrySplashOf, WaterImpactEffects), not this field. So the ring's surface rises no faster
+                // than the crown's entry speed Wave.y (Water::kCrownEntrySpeedCmS): its whole crossing strikes at most
+                // Wave.y cm/s, a rise of Wave.y w / (kImpulseToRise c), and the foam's white water over Wave.y
+                // (WaterFoamUpdate, FoamCrown.x) is the bow of a wake alone.
                 if ( crossing )
                 {
                     const float share  = abs( impact.SpeedSlide.y );
-                    const float cap    = kRingShareOfRadius * radius * share;
+                    const float thrown = Wave.y * w / ( kImpulseToRise * c );
+                    const float cap    = min( kRingShareOfRadius * radius, thrown ) * share;
                     const float volume = radius * radius * abs( speed ) * dt / ( 2.0 * 0.8578 * ringR * w );
-                    const float crown  = max( speed - Wave.y, 0.0 ) * share * w / ( kImpulseToRise * c );
-                    const float rise   = min( volume, cap ) + crown;
+                    const float rise   = min( volume, cap );
                     strike += sign( speed ) * rise * kImpulseToRise * c / wHere * stamp;
                 }
                 // The wake: a body sliding through the liquid (SpeedSlide.zw, relative to it) piles the water on its

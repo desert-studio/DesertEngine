@@ -80,29 +80,36 @@ vec2 WaterInteractionLevel( int level, vec2 planeXZ, out vec2 slope )
     return mix( mix( c00, c10, f.x ), mix( c01, c11, f.x ), f.y );
 }
 
-// The field at a point of the still plane for a sample that stands for @p footprintCm of it: the finest window that
-// holds the point and whose texel is not smaller than the footprint (a footprint over one texel takes the next
-// window, faded over the second texel), its neighbour across the fade; nothing past the last window.
+// THE ONE CHOICE OF WINDOW: the share of window @p level in the field at a point of the still plane - the finest
+// window that holds the point, faded across its edge into the next (WaterFoamWindowWeight); nothing past the last. A
+// function of the point alone: the vertex that displaces the surface and the pixel that shades it read one window,
+// so one ring stands in the height and in the slope (Programs/Water/WaterInteractionUpdate.shader draws the same
+// world stamp in every window).
+float WaterInteractionWindowShare( int level, vec2 worldXZ )
+{
+    float left = 1.0;
+    for ( int l = 0; l < level; ++l )
+        left *= 1.0 - WaterFoamWindowWeight( l, worldXZ );
+    return left * WaterFoamWindowWeight( level, worldXZ );
+}
+
+// The field at a point of the still plane. The windows hold one band-limited field (the finest stamp is two fine
+// texels wide in every window), so the sample's footprint @p footprintCm chooses nothing: a window chosen by the
+// footprint gave the vertex (its quad) and the pixel (its derivatives) two windows and two rings.
 WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
 {
     WaterInteraction stir = WaterInteraction( vec2( 0.0 ), 0.0, 0.0 );
     float            rate = 0.0;
-    float            left = 1.0;
-    for ( int level = 0; level < 3 && left > 0.0; ++level )
+    for ( int level = 0; level < 3; ++level )
     {
-        const vec3 window = WATER_FOAM_ORIGIN( level );
-        float      w      = WaterFoamWindowWeight( level, worldXZ );
-        if ( level < 2 )
-            w *= 1.0 - smoothstep( 1.0, 2.0, footprintCm * window.z );
-        if ( w <= 0.0 )
+        const float share = WaterInteractionWindowShare( level, worldXZ );
+        if ( share <= 0.0 )
             continue;
-        vec2        slope;
-        const vec2  c     = WaterInteractionLevel( level, worldXZ, slope );
-        const float share = left * w;
+        vec2       slope;
+        const vec2 c = WaterInteractionLevel( level, worldXZ, slope );
         stir.HeightCm += share * c.r;
         stir.Slope += share * slope;
         rate += share * c.g;
-        left *= 1.0 - w;
     }
     stir.Energy = clamp( abs( rate ) / kWaterInteractionFullRateCmS, 0.0, 1.0 );
     return stir;
