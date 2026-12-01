@@ -20,6 +20,7 @@
 #include <Engine/Graphic/Systems/RayTracing/EmissiveLightsRenderer.hpp>
 #include <Engine/Graphic/Systems/RayTracing/RayTracingHitGroupTable.hpp>
 #include <Engine/Graphic/Systems/RayTracing/RayTracingSceneReads.hpp>
+#include <Engine/Graphic/Systems/Scene/PathTracing/PathTracingMedia.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/View/PassHistory.hpp>
@@ -101,9 +102,18 @@ namespace Desert::Graphic::System
         DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveDynamicPowerUB );
         DESERT_SHADER_PARAMETER( Texture, EnvironmentSpecularTexture );
         DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
-        DESERT_SHADER_PARAMETER( Texture, CloudShadowMapTexture );
-        DESERT_SHADER_PARAMETER( Sampler, LinearRepeatSampler );
-        DESERT_SHADER_PARAMETER( UniformBuffer, CloudShadowUB );
+        // The media the path crosses (PathTracingMedia.hpp; slots DESERT_PT_MEDIA_SLOT_* of
+        // Common/PathTracingMedia.glslh): the uniforms PathTracer.shader declares, and each body include's own
+        // records.
+        DESERT_SHADER_PARAMETER( UniformBuffer, PathTracingMediaUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, PathTracingVolumesUB );
+        DESERT_SHADER_PARAMETER( Texture, PathTracingCloudDensityTexture );
+        DESERT_SHADER_PARAMETER( StorageBuffer, PathTracingDecalsUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, PathTracingDecalGridUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, PathTracingWaterBodiesUB );
+        // The subsurface profiles' atlas rows (Common/SubsurfaceProfileLayout.glslh): the random walk's mean free
+        // path.
+        DESERT_SHADER_PARAMETER( StorageBuffer, SubsurfaceProfileAtlasUB );
         // The world's table and rain occlusion the hit groups' weather reads (Common/RayTracingSceneReads.glslh).
         DESERT_RAY_TRACING_SCENE_READ_PARAMETERS;
         // PATH_TRACING_NRC=1 only (Engine/Graphic/Neural/NeuralRadianceCache.hpp).
@@ -490,8 +500,15 @@ namespace Desert::Graphic::System
             // spot or rect light's radiance is filtered by its tile (PathTracer.shader); invalid = none.
             RDG::TextureRef LightFunctionAtlas;
             RDG::TextureRef EnvSpecular; // the environment cube (System.BlackCube without one)
-            RDG::TextureRef CloudShadowMap; // the cloud layer's shadow map (CloudShadowMapOrWhite)
-            RDG::BufferRef  CloudShadow;    // its CloudShadowUB (CloudShadowPackUniforms; Params.y = 0: no map)
+            // The media the paths cross (PathTracingMedia.hpp): water bodies, air volumes, decals, the subsurface
+            // switch, each written by its own gather; Media.Hash is folded into SceneHash (a medium edit restarts
+            // the accumulation).
+            PathTracing::PathTracingMediaInputs Media;
+            // Bound at the cloud density slot when Media.Air.CloudDensity is null (System.Black3D: no layer).
+            RDG::TextureRef Black3D;
+            // The subsurface profiles' atlas rows (SubsurfaceRenderer's "Subsurface: Profile Atlas", the same
+            // rows): the random walk's diffuse mean free path per profile.
+            RDG::BufferRef SubsurfaceProfileAtlas;
             // The world's table and the view's rain occlusion the hit groups' weather reads (RayTracingSceneReads).
             RayTracing::RayTracingSceneReadsInputs SceneReads;
             // This frame's hit group table; its Templates built the pipeline (EnsurePipeline).
@@ -895,8 +912,11 @@ namespace Desert::Graphic::System
                  !( std::abs( std::log2( frame.PreExposure / m_ClampPreExposure ) ) <= kClampExposureStops );
             // Every restart but the camera's motion: the previous sum is not this frame's scene (THE DENOISER'S
             // HISTORY empties with it).
+            // The scene the sum integrated: the caller's hash with the media's folded in (a fog, cloud, volume,
+            // decal or water edit restarts the sum as a moved light does).
+            const uint64_t sceneHash = inputs.SceneHash ^ ( inputs.Media.Hash * 0x9E3779B97F4A7C15ull );
             const bool sumKept = !resized && m_Stamp.ReadableIn( frame ) && settings.MaxBounces == m_MaxBounces &&
-                                 settings.LightSampling == m_LightSampling && inputs.SceneHash == m_SceneHash &&
+                                 settings.LightSampling == m_LightSampling && sceneHash == m_SceneHash &&
                                  !inputs.DynamicGeometry && settings.MaxPathIntensity == m_MaxPathIntensity &&
                                  !exposureLeft && !inputs.RawToUpscaler && !m_RawToUpscaler && nrc == m_Nrc;
             const bool cameraMoved = frame.ViewProjection != frame.PrevViewProjection;
@@ -906,7 +926,7 @@ namespace Desert::Graphic::System
             // Why the sum is not kept, stated against the previous frame's inputs before they are replaced below.
             const bool bouncesLeft    = settings.MaxBounces != m_MaxBounces;
             const bool samplingLeft   = settings.LightSampling != m_LightSampling;
-            const bool sceneLeft      = inputs.SceneHash != m_SceneHash;
+            const bool sceneLeft      = sceneHash != m_SceneHash;
             const bool clampLeft      = settings.MaxPathIntensity != m_MaxPathIntensity;
             const bool rawLeft        = inputs.RawToUpscaler || m_RawToUpscaler;
             const bool nrcLeft        = nrc != m_Nrc;
@@ -936,7 +956,7 @@ namespace Desert::Graphic::System
             m_MaxBounces       = settings.MaxBounces;
             m_LightSampling    = settings.LightSampling;
             m_MaxPathIntensity = settings.MaxPathIntensity;
-            m_SceneHash        = inputs.SceneHash;
+            m_SceneHash        = sceneHash;
             m_RawToUpscaler    = inputs.RawToUpscaler;
             m_Nrc              = nrc;
             const uint32_t owed   = settings.SamplesPerPixel > m_Summed ? settings.SamplesPerPixel - m_Summed : 0u;
@@ -1472,7 +1492,7 @@ namespace Desert::Graphic::System
 
         // The view's accumulation in this graph: registered when it exists at this size, created and extracted
         // (kept for the next frames' traces and resolves) when it does not. A new one is always written whole
-        // before it is read: its frame restarts, so the trace overwrites (Counts.z = 0) every pixel.
+        // before it is read: its frame restarts, so the trace overwrites (PathCounts.z = 0) every pixel.
         AccumulationRefs AcquireAccumulation( RDG::Builder& graph, const uint32_t width, const uint32_t height )
         {
             const auto& frames = ::Desert::Engine::FrameManager::GetInstance();
@@ -1697,6 +1717,19 @@ namespace Desert::Graphic::System
             return grid;
         }
 
+        // One media record list as this frame's storage buffer: its rows, or one zero row when it has none.
+        template <typename Record>
+        static RDG::BufferRef UploadMediaRecords( RDG::Builder& graph, const std::span<const Record> records,
+                                                  const char* name )
+        {
+            static_assert( std::is_trivially_copyable_v<Record> && sizeof( Record ) % 4u == 0u, "uploaded by its bytes" );
+            static const Record kNone{};
+            const std::span<const Record> rows = records.empty() ? std::span<const Record>( &kNone, 1 ) : records;
+            const RDG::BufferRef buffer = graph.CreateBuffer( RDG::BufferDesc{ rows.size_bytes() }, name );
+            graph.QueueBufferUpload( buffer, std::as_bytes( rows ) );
+            return buffer;
+        }
+
         // "PathTracing: Trace": @p traced paths per pixel added to the accumulation (one launch per pixel).
         // @p nrc: this frame's cache targets (the PATH_TRACING_NRC=1 trace writes them), or nullptr.
         void AddTracePass( RDG::Builder& graph, const AccumulationRefs& accumulation, const SkyTargets& sky,
@@ -1706,13 +1739,13 @@ namespace Desert::Graphic::System
             const std::shared_ptr<Shader>&             shader   = nrc ? m_TraceShaderNrc : m_TraceShader;
             const std::shared_ptr<RayTracingPipeline>& pipeline = nrc ? m_TracePipelineNrc : m_TracePipeline;
             ShaderBindingLayoutCache&                  layout   = nrc ? m_TraceLayoutNrc : m_TraceLayout;
-            // Counts: point lights, spot lights, paths already summed (0: overwrite), max bounces. SkyParams: sky
+            // PathCounts: point lights, spot lights, paths already summed (0: overwrite), max bounces. SkyParams: sky
             // side S, its levels, frame seed, paths this frame. SunParams: sin of half the sun's angle, pixel spread
             // angle, sin of half atmosphere light 1's angle, the path intensity clamp in radiance
             // (MaxPathIntensity / m_ClampPreExposure; 0: none). CameraParams.x = 1: camera rays through the pixel
             // centre (FrameInputs::RawToUpscaler).
             const ShaderPush::PathTracer push{
-                 .Counts                = glm::uvec4( inputs.PointLightCount, inputs.SpotLightCount, m_Summed,
+                 .PathCounts            = glm::uvec4( inputs.PointLightCount, inputs.SpotLightCount, m_Summed,
                                                       m_MaxBounces ),
                  .SkyParams             = glm::uvec4( sky.Side, sky.Levels, m_Restarts, traced ),
                  .SunParams             = glm::vec4( inputs.SunSinHalfAngle, inputs.PixelSpread,
@@ -1724,6 +1757,22 @@ namespace Desert::Graphic::System
                  .CameraParams          = glm::uvec4( inputs.RawToUpscaler ? 1u : 0u, 0u, 0u, 0u ),
                  .LightGrid             = grid.Grid,
                  .LightGridSize         = grid.Size };
+            // The media the paths cross (PathTracingMedia.hpp): the uniforms and each body include's records. A
+            // list with no record binds one zero record (a storage buffer is never empty); its count in the
+            // uniforms is 0, so the shader reads none of it.
+            const PathTracing::PathTracingMediaInputs& media = inputs.Media;
+            const RDG::BufferRef mediaUniforms       = graph.CreateBuffer(
+                 RDG::BufferDesc{ sizeof( PathTracing::PathTracingMediaUniforms ) }, "PathTracing.Media" );
+            graph.QueueBufferUpload( mediaUniforms, std::as_bytes( std::span( &media.Uniforms, 1 ) ) );
+            const RDG::BufferRef volumes   = UploadMediaRecords( graph, std::span( media.Air.Volumes ),
+                                                                 "PathTracing.Media.Volumes" );
+            const RDG::BufferRef decals    = UploadMediaRecords( graph, std::span( media.Surfaces.Decals ),
+                                                                 "PathTracing.Media.Decals" );
+            const RDG::BufferRef decalGrid = UploadMediaRecords( graph, std::span( media.Surfaces.DecalGrid ),
+                                                                 "PathTracing.Media.DecalGrid" );
+            const RDG::BufferRef water     = UploadMediaRecords( graph, std::span( media.Water.Bodies ),
+                                                                 "PathTracing.Media.Water" );
+            const RDG::TextureRef cloudDensity = media.Air.CloudDensity.IsValid() ? media.Air.CloudDensity : inputs.Black3D;
             graph.AddPass(
                  // NeverParallel with "PathTracing: Resolve": the exec sets m_TraceFailed, which the resolve's exec
                  // reads in the same frame; both record on the calling thread, in pass order.
@@ -1784,11 +1833,15 @@ namespace Desert::Graphic::System
                                     inputs.EnvSpecular, RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                           .Sampler( PathTracingTraceShaderParameters::LinearClampSampler,
                                     RDG::SamplerDesc::LinearClamp() )
-                          .Texture( PathTracingTraceShaderParameters::CloudShadowMapTexture, inputs.CloudShadowMap,
+                          .Uniform( PathTracingTraceShaderParameters::PathTracingMediaUB, mediaUniforms )
+                          .Storage( PathTracingTraceShaderParameters::PathTracingVolumesUB, volumes, kR )
+                          .Texture( PathTracingTraceShaderParameters::PathTracingCloudDensityTexture, cloudDensity,
                                     RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
-                          .Sampler( PathTracingTraceShaderParameters::LinearRepeatSampler,
-                                    RDG::SamplerDesc::LinearRepeat() )
-                          .Uniform( PathTracingTraceShaderParameters::CloudShadowUB, inputs.CloudShadow )
+                          .Storage( PathTracingTraceShaderParameters::PathTracingDecalsUB, decals, kR )
+                          .Storage( PathTracingTraceShaderParameters::PathTracingDecalGridUB, decalGrid, kR )
+                          .Storage( PathTracingTraceShaderParameters::PathTracingWaterBodiesUB, water, kR )
+                          .Storage( PathTracingTraceShaderParameters::SubsurfaceProfileAtlasUB,
+                                    inputs.SubsurfaceProfileAtlas, kR )
                           .PushConstants<ShaderPush::PathTracer>();
                      RayTracing::BindRayTracingSceneReads<PathTracingTraceShaderParameters>( block,
                                                                                               inputs.SceneReads );
