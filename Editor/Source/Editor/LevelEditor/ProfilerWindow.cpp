@@ -228,7 +228,7 @@ namespace Desert::Editor
         }
     } // namespace
 
-    void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer )
+    void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, Core::Scene* const scene )
     {
         auto& prof = ::Common::Profiling::Profiler::Get();
 
@@ -287,7 +287,7 @@ namespace Desert::Editor
                       static_cast<double>( usage ) / MB, static_cast<double>( budget ) / MB, state,
                       static_cast<double>( Graphic::MemoryWatch::PeakDeviceLocalUsage() ) / MB );
         }
-        LogFlowSurface( m_Workspace.ActiveScene().get() );
+        LogFlowSurface( scene );
         // cpu self: the row with its nested CPU scopes subtracted; cpu wait: the part of cpu ms blocked in a
         // Wait scope (fence, acquire, present, pacer) - cpu ms minus cpu wait is the row's real work.
         // cpu max / cpu p99: the row's cpu ms in its costliest frame of the window and the 99th percentile over
@@ -868,7 +868,7 @@ namespace Desert::Editor
         }
         ImGui::SameLine();
         if ( ImGui::Button( "Dump to Log" ) )
-            DumpProfilerToLog( m_Workspace.PrimaryRenderer() );
+            DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
         if ( const Graphic::GrassDrawCounters grass = Graphic::DrawCounter::LastFrameGrass(); grass.Varieties > 0u )
             ImGui::Text( "Grass drawn: full %llu  camera %llu  post %llu",
                          static_cast<unsigned long long>( grass.Full ),
