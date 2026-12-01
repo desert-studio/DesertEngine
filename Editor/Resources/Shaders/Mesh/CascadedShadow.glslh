@@ -217,7 +217,10 @@ float sampleCascade(int light, int c, vec3 worldPos, vec3 N, float NdotL)
 	vec2  texel      = 1.0 / size;
 	float depthRange = max(cascadeDepthRange(light, c), 1e-3); // world cm per unit of map depth
 	float tanHalf    = DirectionalShadow[light].x;            // tan(light source angle / 2)
-	float phi        = 6.28318531 * shadowInterleavedGradientNoise(CASCADED_SHADOW_NOISE_PIXEL, ContactShadowView.z);
+	// Two turns of the disc (Common/ShadowFilterDisk.glslh): by the pixel alone (frame 0) for the blocker search and
+	// the contact-hard filter, by the pixel and the view's dither frame for a filter wider than kStablePenumbraTexels.
+	float phiStable  = 6.28318531 * shadowInterleavedGradientNoise(CASCADED_SHADOW_NOISE_PIXEL);
+	float phiFrame   = 6.28318531 * shadowInterleavedGradientNoise(CASCADED_SHADOW_NOISE_PIXEL, ContactShadowView.z);
 	// The kernel's cost (Scalability Shadows.BlockerSearchTaps / Shadows.FilterTaps, the view's ShadowUB).
 	int   blockerSearchTaps = int(ShadowFilter.x + 0.5);
 	int   filterTaps        = int(ShadowFilter.y + 0.5);
@@ -235,7 +238,7 @@ float sampleCascade(int light, int c, vec3 worldPos, vec3 N, float NdotL)
 	float blockerCount = 0.0;
 	for (int i = 0; i < blockerSearchTaps; ++i)
 	{
-		vec2  offset = shadowVogelDisk(i, blockerSearchTaps, phi) * searchTexels;
+		vec2  offset = shadowVogelDisk(i, blockerSearchTaps, phiStable) * searchTexels;
 		float slack  = length(offset) * texelWorld * tanTheta / depthRange;
 		vec4  d      = gatherShadowMap(light, c, uv + offset * texel);
 		vec4  isBlocker = step(d, vec4(currentDepth - slack - 1e-6));
@@ -265,10 +268,13 @@ float sampleCascade(int light, int c, vec3 worldPos, vec3 N, float NdotL)
 	// (r = 1 texel) is resolved by 4 bilinear taps; Shadows.FilterTaps taps on it read the same four texels again.
 	// The wide penumbra - where the taps buy the picture - keeps the full Scalability count.
 	int taps = clamp(int(ceil(3.14159265 * penumbraTexels * penumbraTexels)), min(kMinFilterTaps, filterTaps), filterTaps);
+	// A contact-hard penumbra (a grass blade's) gets a fixed kernel, a wide one the per-frame turn its history
+	// resolves (kStablePenumbraTexels, Common/ShadowFilterDisk.glslh).
+	float phiFilter = penumbraTexels > kStablePenumbraTexels ? phiFrame : phiStable;
 	float lit = 0.0;
 	for (int i = 0; i < taps; ++i)
 	{
-		vec2  offset = shadowVogelDisk(i, taps, phi) * penumbraTexels;
+		vec2  offset = shadowVogelDisk(i, taps, phiFilter) * penumbraTexels;
 		float slack  = length(offset) * texelWorld * tanTheta / depthRange;
 		lit += shadowCompare2x2(light, c, uv + offset * texel, size, currentDepth - slack);
 	}
