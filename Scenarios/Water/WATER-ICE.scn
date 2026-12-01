@@ -8,19 +8,25 @@
 # (Water_Buoyancy.desce:39 WaterWaves = CalmOcean.dwaves; 0 is the empty slot, a flat ocean, WaterBodyComponent.hpp:27)
 # right after Simulate, in the play world, so Stop discards it and Water_Density opens over an unedited scene; the
 # wave sources re-read the field every frame (WaterWaveSources.cpp:84 RowsStand). On CalmOcean the probe saw it rock -36.8..-54.6 cm.
-# Then 16 s (8 x advance 2) to rest, as Water_Density below.
+# Then 24 s (12 x advance 2) to rest: the probe WATER-ICE-DR-3 measured the crate's top 10.2 cm over the water at 16 s
+# and 9.8 cm at 20 s (still settling toward the ideal 8.3), so 24 s is past both.
+# 4_ice_crate's camera sits at y 5, level (direction 0,0,1): the crate's top face is seen edge-on, so the frame
+# shows only the freeboard height; from y 30 looking down the top face added its depth and read as 13 cm.
 # Water_Density runs 16 s (8 x advance 2) before 5_density: the probe (ACC-WATER-ICE-PROBE 12-01) measured the
 # oil crate at rest only from ~12 s (-43.3 cm); at 8 s it still sank through -82.9 cm, so a frame before 12 s is no draft.
 # Water_Density's Pool Floor (top y = -300) fills what lies below the horizon behind the puddles; a higher camera
 # (0,600,-1800 at 0,-0.35,1, 45 deg horizontal FOV) still shows the ground beyond the puddles' far edge (z = 1000)
 # between 6 and 12 deg below the horizon, so the floor, not the camera, closes the dark strip.
 # Scene edits (Ice.Coverage) come last: no scene is opened over an edited one.
+# 3_sheet: this machine's machine.json forces Reflections.Method Off (WATER-ICE-DR-2), which would hide the traced
+# reflection the statement asks for; the override is cleared before Coverage 1 and put back after 3_sheet, so
+# machine.json ends byte-identical to its state before the run.
 # --gpu-profile: 3_sheet's cost is read from the profile-dump table (DESERT_PROFILE_PASS "Water: Surface",
 # WaterRenderer.cpp:1341; "Water: Front Layer", :1354), not judged by eye.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce --gpu-profile
 Дано run View "View mode: Lit"
-Дано --subject viewport set Camera.Position 300,30,-350
-Дано --subject viewport set Camera.Direction 0,-0.05,1
+Дано --subject viewport set Camera.Position 300,5,-350
+Дано --subject viewport set Camera.Direction 0,0,1
 Когда run Action "Simulate"
 Когда set 2646278175089776126 WaterBodyData.WaterWaves 0
 Когда advance 2
@@ -31,7 +37,11 @@
 Когда advance 2
 Когда advance 2
 Когда advance 2
-Тогда-вид 4_ice_crate ледяной ящик 100 см в центре кадра, над водой его верх на 8 ± 2 см (по пикселям: высота надводной части / ширина ящика = 0.08 ± 0.02)
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Тогда-вид 4_ice_crate ледяной ящик 100 см в центре кадра виден строго сбоку (верхней грани не видно), над водой его верх на 8 ± 2 см (по пикселям: высота надводной части / ширина ящика = 0.08 ± 0.02)
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Density.desce"
 Дано run View "View mode: Lit"
@@ -65,7 +75,15 @@
 Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 0.5
 Когда frames 64
 Тогда-вид 2_floes Coverage 0.5 — у берега сплошной припай без швов, дальше льдины неправильной формы, ни одного прямого шва через две льдины, между льдинами тёмная вода шириной с заметную долю льдины
+Дано --subject viewport set Camera.Position 0,5000,-300
+Дано --subject viewport set Camera.Direction 0,-1,0.01
+Когда frames 64
+Тогда-вид 2_floes_top сверху — каждая льдина целый многоугольник, край припая идёт по контурам льдин, ни одно разводье не обрезано прямой линией
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда run Quality "Quality: Reflections.Method Level"
 Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 1
 Когда frames 64
 Когда profile-dump
 Тогда-вид 3_sheet Coverage 1 — сплошной матовый лёд с голубизной (в кадре B заметно больше R), в нём размытое отражение берега; лёд доходит до сухого песка, полосы голого мокрого дна между льдом и берегом нет; за кадром в editor.log следует таблица [Profiler] (GPU per pass) со строкой "Water: Surface" и её gpu ms (рядом "Water: Front Layer", если фронт-слой воды нарисован) — время прохода воды со льдом
+Когда run Quality "Quality: Reflections.Method Off"
