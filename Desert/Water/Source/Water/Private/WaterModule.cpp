@@ -510,6 +510,17 @@ namespace Desert::Water
                    scene.GetRegistry().set<std::shared_ptr<ECS::WaterLiquids>>(
                         std::make_shared<ECS::WaterLiquids>( std::move( assets ) ) );
                } } );
+        // The world's reader of the liquids' entry VFX systems (WaterEntrySplashes), for WaterImpactEffects' crowns.
+        hooks.WorldSystems.push_back( { "WaterEntrySplashes", Core::WorldStage::ModuleDraw, 16, Core::kDrawnWorlds, false,
+                                        false,
+                                        []( Core::Scene& scene, const Core::WorldServices& services )
+                                        {
+                                            std::weak_ptr<Assets::AssetManager> assets;
+                                            if ( services.Assets != nullptr )
+                                                assets = services.Assets->weak_from_this();
+                                            scene.GetRegistry().set<std::shared_ptr<WaterEntrySplashes>>(
+                                                 std::make_shared<WaterEntrySplashes>( std::move( assets ) ) );
+                                        } } );
         hooks.WorldSystems.push_back( { "WaterZone", Core::WorldStage::ModuleDraw, 20, Core::kDrawnWorlds, false, false,
                                         []( Core::Scene& scene, const Core::WorldServices& /*services*/ )
                                         { scene.AddSystem<ECS::WaterZoneECSSystem>(); } } );
