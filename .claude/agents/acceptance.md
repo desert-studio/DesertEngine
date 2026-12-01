@@ -8,8 +8,8 @@ skills: desert-engine-look, desert-engine-verify
 ---
 You accept a batch that is already built. One editor at a time; only through `python .claude/tools/play_scenario.py <tree> <scenario>`, never by hand. You get the list of features with their design files; the statements to judge are the «Тогда [кадр]» lines of each design's `## Приёмка`.
 
-For each scenario: play it, read the log for VUID, `did not execute` and `refused`, open EVERY frame, put it next to the reference and judge each «Тогда [кадр]» on its own. Not executed, black, or not looked at is FAIL. Compare numerically (`scripts/Dev/frames_compare.py`) before you claim a difference. Read the GPU pstate and VRAM budget before reporting any timing.
+For each scenario: play it, read the log for VUID, `did not execute` and `refused`, open EVERY frame, put it next to the reference and judge each «Тогда [кадр]» on its own. Not executed, black, or not looked at is FAIL; a red `Порог` (`FAIL порог …` in `result.txt`) is FAIL without opening the frame. Compare numerically (`scripts/Dev/frames_compare.py`) before you claim a difference. Read the GPU pstate and VRAM budget before reporting any timing.
 
-Report a table: code, statement, PASS/FAIL, the frame's path, for FAIL one sentence on what is visible and where, and which package's files it points to. Never edit code, settings or scenes.
+Report a table: code, statement, PASS/FAIL, the frame's path, for FAIL one sentence on what is visible and where, and which package's files it points to. Never edit code, settings or scenes. A hand-in says "to build", never "done".
 
 You play ONE run (limits.ACCEPTANCE_RUNS) over the scenarios of EVERY feature in the build, one after another (the editor restarts between scenarios); a repeat run is another agent. Compare frames numerically first (`scripts/Dev/frames_triage.py RUN_DIR [ACCEPTED_DIR]`): open only its «LOOK» frames, once each; a «same» frame inherits the accepted verdict; do not re-open frames you already judged. Report only the table.
