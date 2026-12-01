@@ -136,6 +136,15 @@ float WaterWindRippleScale( vec3 worldPosition, float maxGain )
     return gust * ( 1.0 + ( maxGain - 1.0 ) * local );
 }
 
+// THE WATER FOAM MASK VIEW (DeferredDebugMode::WaterFoamMask; UE VMI_VisualizeBuffer): the foam map's share
+// itself, 0 water .. 1 foam, as a display-referred buffer value. The scene target is pre-exposed, so the value is
+// written times the view's pre-exposure and the buffer visualization's composite (SceneComposite TonemapOperator 3)
+// divides it back out: the shown number is `amount`, whatever the frame's exposure, never scaled for taste.
+vec3 WaterFoamMaskColor( float amount, float preExposure )
+{
+    return vec3( clamp( amount, 0.0, 1.0 ) ) * preExposure;
+}
+
 vec3 WaterWorldAt( vec2 uv, float deviceDepth )
 {
     // Texture v runs down the screen, clip y up (the view's flipped viewport): NDC y is 1 - 2v.
@@ -484,7 +493,7 @@ void main()
                                              distance( i.CameraPosition, i.WorldPosition ), L, sun, skyIrrW, fogIn );
         oColor = vec4( under * fogT + fogIn * exposure, 1.0 );
         if ( WaterFoamShape.z > 0.5 ) // the view's Water Foam Mask (DeferredDebugMode::WaterFoamMask)
-            oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 );
+            oColor = vec4( WaterFoamMaskColor( amount, exposure ), 1.0 );
         oVelocity             = DesertVelocity( v_Surface.Clip, v_Surface.PrevClip, v_Surface.ObjectMoved );
         oThinGeometryCoverage = kThinGeometryCoverageSurface;
         return;
@@ -518,7 +527,7 @@ void main()
     oColor = vec4( mix( mix( plain, waterTop, shore ), iceColor, ice.Mask ), 1.0 );
     // The view's Water Foam Mask (DeferredDebugMode::WaterFoamMask): the physics mask alone, white = foam, black = water.
     if ( WaterFoamShape.z > 0.5 )
-        oColor = vec4( vec3( amount ) * exposure * 4.0, 1.0 );
+        oColor = vec4( WaterFoamMaskColor( amount, exposure ), 1.0 );
     oVelocity             = DesertVelocity( v_Surface.Clip, v_Surface.PrevClip, v_Surface.ObjectMoved );
     oThinGeometryCoverage = kThinGeometryCoverageSurface;
 }
