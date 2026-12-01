@@ -7,8 +7,9 @@ Shader "WaterInteractionUpdate"
         // recorded before "Water: Foam", which reads this frame's field as its sixth source): the rings, crowns and
         // wakes the bodies leave on the still plane, RG16F (R height cm, G its rate cm/s), in the foam's three windows.
         // Every texel takes the last frame's field from upstream (the liquid carries it), steps the linear wave
-        // equation, takes this frame's impacts as its sources (rings on each body's waterline, a wake on its bow),
-        // loses its energy to the liquid's viscosity and holds nothing under ice.
+        // equation, takes this frame's impacts as its sources (impulses into the rate: rings on each body's waterline,
+        // a wake on its bow), lets its rings leave through the window's and the body's edges, loses its energy to the
+        // liquid's viscosity and to the gravity branch's own decay, and holds nothing under ice.
         In(0) vec2 v_TexCoord;
         Out(0) vec4 o_Field;
         // The history and the shore field are texture2Ds with no sampler, read with textureSize/texelFetch.
@@ -61,6 +62,13 @@ Shader "WaterInteractionUpdate"
         const float kMaxHeightCm = 100.0;
         const float kMaxRateCmS  = 1000.0;
         const float kGravityCmS2 = 981.0;
+        // A ring's height at most this share of its body's radius over one whole crossing of the surface (a 100 cm
+        // crate: ~9 cm), however much water the waterline section displaces: most of an entry's volume leaves as the
+        // splash and the flow under the body, not as the ring.
+        const float kRingShareOfRadius = 0.15;
+        // The decay time of the field's gravity branch (s): what the window does not resolve (the short waves the
+        // grid aliases, the energy the linear step keeps) leaves at it, so a pool stills within seconds.
+        const float kGravityDecayS = 4.0;
 
         // The body whose water stands at a texel: the highest still level whose rectangle holds it (the foam's
         // FoamBodyAt without the river's bank clip: the river texture is not bound here, and a ring needs only the
@@ -87,6 +95,16 @@ Shader "WaterInteractionUpdate"
             if ( Time.z < 0.5 || any( lessThan( ij, lower ) ) || any( greaterThanEqual( ij, lower + side ) ) )
                 return vec2( 0.0 );
             return WATER_FOAM_FETCH( ( ij & ( side - 1 ) ) + ivec2( level * side, 0 ) ).rg;
+        }
+
+        // Whether grid texel @p ij of @p level carries body @p owner's field: inside the history's window and under
+        // that body's water. A neighbour that does not stands past an edge the rings leave through (main's laplacian).
+        bool CarriesField( int level, ivec2 ij, int side, float texel, int owner )
+        {
+            const ivec2 lower = ivec2( Previous[level].xy );
+            if ( any( lessThan( ij, lower ) ) || any( greaterThanEqual( ij, lower + side ) ) )
+                return false;
+            return InteractionBodyAt( ( vec2( ij ) + 0.5 ) * texel ) == owner;
         }
 
         // The last frame's field at the continuous grid position @p at of @p level (texel centres at whole numbers):
@@ -128,12 +146,21 @@ Shader "WaterInteractionUpdate"
             const int owner = InteractionBodyAt( world );
             if ( owner < 0 )
             {
-                o_Field = vec4( 0.0 ); // no water stands here
+                o_Field = vec4( 0.0 ); // no water stands here; the water's neighbours see an open edge (CarriesField)
                 return;
             }
             // The owner's row of WaterIceRows: the frame body index the foam row carries (WaterFoamBody.Source.w).
             const int body = int( FoamBodies[owner].Source.w + 0.5 );
             const float dt = Time.y;
+            // The ring speed, held under half a texel per step at this window's texel (Wave.x is the finest window's,
+            // already under it there): the explicit step below stays stable.
+            const float c = dt > 0.0 ? min( Wave.x, 0.5 * texel / dt ) : Wave.x;
+            // The stamp, in the world: w = the finest window's two texels (the narrowest the grid resolves), one for
+            // the three windows. A window whose two texels exceed w takes its area-preserving spread instead: wHere
+            // wide, its crest lobe holding the same volume (amplitude scaled by the lobes' area ratio), so a coarse
+            // window carries the same ring low and broad, not a second ring of its own size.
+            const float w     = 2.0 / WaterFoamOrigin[0].z;
+            const float wHere = max( w, 2.0 * texel );
 
             // One pass over the frame's impacts gathers both what carries the field here and what it is struck with.
             // The carry: the liquid's own velocity (FlowPad.xy) at the impacts of THIS texel's body, blended by inverse
@@ -143,11 +170,11 @@ Shader "WaterInteractionUpdate"
             const int impactCount = int( Time.w + 0.5 );
             vec2      flowSum     = vec2( 0.0 );
             float     flowWeight  = 0.0;
-            vec2      source      = vec2( 0.0 ); // added to (height, rate) after the step
+            float     strike      = 0.0; // the impulse into the rate, added after the step
             for ( int k = 0; k < impactCount; ++k )
             {
                 const WaterFoamImpact impact = Impacts[k];
-                const float           radius = max( impact.PositionRadius.z, 0.5 * texel );
+                const float           radius = max( impact.PositionRadius.z, 0.25 * w );
                 const float           d      = distance( world, impact.PositionRadius.xy );
                 if ( int( impact.PositionRadius.w + 0.5 ) == body )
                 {
@@ -155,32 +182,40 @@ Shader "WaterInteractionUpdate"
                     flowSum += weight * impact.FlowPad.xy;
                     flowWeight += weight;
                 }
-                // Every source is a ring on the body's waterline: a stamp w = 2 texels wide (the narrowest the grid
-                // resolves) at ringR = radius from the centre, (1 - 2v^2) exp(-v^2), v = (d - ringR) / w. Its
-                // d-weighted volume is zero (the first moment is odd in v), so the field's mean never drifts into a
-                // standing hump; its wavelength is the stamp's (~4.4 w), not the body's, so a 2 s pulse leaves as
-                // three rings and more. A ring under two stamp widths would fold over the centre: ringR >= 2 w.
-                const float w     = 2.0 * texel;
-                const float ringR = max( radius, 2.0 * w );
-                if ( abs( d - ringR ) > 3.0 * w )
+                // Every source is a ring on the body's waterline: the world stamp at ringR = radius from the centre,
+                // (1 - 2v^2) exp(-v^2), v = (d - ringR) / w. Its d-weighted volume is zero (the first moment is odd in
+                // v), so the field's mean never drifts into a standing hump; its wavelength is the stamp's (pi w), not
+                // the body's, so a 2 s pulse leaves as three rings and more. A ring under two stamp widths would fold
+                // over the centre: ringR >= 2 w. This window draws it wHere wide at ringRHere, scaled by
+                // (ringR w) / (ringRHere wHere): the crest lobe |v| < 1/sqrt(2) holds 2 pi ringR w sqrt(2) e^-0.5 of
+                // the amplitude, so both lobes hold one volume.
+                const float ringR     = max( radius, 2.0 * w );
+                const float ringRHere = max( radius, 2.0 * wHere );
+                if ( abs( d - ringRHere ) > 3.0 * wHere )
                     continue;
-                const float v        = ( d - ringR ) / w;
-                const float ring     = ( 1.0 - 2.0 * v * v ) * exp( -v * v );
+                const float v        = ( d - ringRHere ) / wHere;
+                const float stamp    = ( ringR * w ) / ( ringRHere * wHere ) * ( 1.0 - 2.0 * v * v ) * exp( -v * v );
                 const float speed    = impact.SpeedSlide.x;
                 const bool  crossing = impact.SpeedSlide.y != 0.0; // its submerged share changed: it crosses the surface
-                // The entry and every heave after it: the crest takes the volume the waterline section displaces this
-                // frame (pi radius^2 speed dt, up going in, down coming out); the crest lobe |v| < 1/sqrt(2) holds
-                // 2 pi ringR w sqrt(2) e^-0.5 of the stamp's amplitude. A bobbing body so radiates a ring per bob.
+                // The entry and every heave after it strike the surface: an impulse into the rate, not a height. The
+                // ring rises by the volume the waterline section displaces this frame (pi radius^2 |speed| dt, up going
+                // in, down coming out) over the crest lobe's area, held to kRingShareOfRadius of the body's radius per
+                // whole crossing: this frame's share of it is the change of the submerged share (SpeedSlide.y), so the
+                // frames of one entry (0 -> 1) sum to the cap at most. The crown (D9): an entry faster than Wave.y
+                // throws its whole share of the cap whatever the section displaces, never more. A rate impulse g0 at
+                // the stamp's peak wavenumber k = 2 / wHere rises to g0 / (c k) a quarter period later, so the impulse
+                // is the rise times c k. A bobbing body so radiates a ring per bob, each of centimetres.
                 if ( crossing )
-                    source.r += speed * dt * ring * ( radius * radius ) / ( 2.0 * 0.8578 * ringR * w );
-                // The crown (D9): an entry faster than Wave.y throws the water at the waterline up at the excess
-                // speed, spread over the frames the body takes to cross its own size (speed * dt / radius of it).
-                if ( crossing && speed > Wave.y )
-                    source.g += ( speed - Wave.y ) * min( speed * dt / radius, 1.0 ) * ring;
+                {
+                    const float cap    = kRingShareOfRadius * radius * abs( impact.SpeedSlide.y );
+                    const float volume = radius * radius * abs( speed ) * dt / ( 2.0 * 0.8578 * ringR * w );
+                    const float rise   = speed > Wave.y ? cap : min( volume, cap );
+                    strike += sign( speed ) * rise * c * ( 2.0 / wHere ) * stamp;
+                }
                 // The wake: a body sliding through the liquid (SpeedSlide.zw, relative to it) piles the water on its
                 // bow arc, max( 0, n . slide ), at its stagnation head slide^2 / 2g, raised at the rate the body sweeps
-                // the stamp ((slide / w)^2 of the head per second, times this frame's dt). A body held in a current
-                // and a towed body give the same wake.
+                // the world stamp ((slide / w)^2 of the head per second, times this frame's dt). A body held in a
+                // current and a towed body give the same wake.
                 const vec2  slide      = impact.SpeedSlide.zw;
                 const float slideSpeed = length( slide );
                 if ( slideSpeed > 0.0 && d > 0.0 )
@@ -188,29 +223,38 @@ Shader "WaterInteractionUpdate"
                     const float bow  = max( 0.0, dot( ( world - impact.PositionRadius.xy ) / d, slide / slideSpeed ) );
                     const float head = slideSpeed * slideSpeed / ( 2.0 * kGravityCmS2 );
                     const float rate = slideSpeed / w;
-                    source.g += head * rate * rate * dt * bow * ring;
+                    strike += head * rate * rate * dt * bow * stamp;
                 }
             }
             const vec2 flow  = flowWeight > 0.0 ? flowSum / flowWeight : FoamBodies[owner].Drift.xy;
             const vec2 shift = flow * dt / texel; // texels the liquid moved this frame
 
             // The field is carried with the liquid (semi-Lagrangian, from upstream, Catmull-Rom; still water reads its
-            // own texel), then steps the wave equation, explicit and stable: the ring speed held under half a texel
-            // per step at this window's texel (Wave.x is the finest window's, already under it there). The laplacian
-            // stays on the unshifted stencil: its error is O(shift), a fifth of a texel at 150 cm/s.
+            // own texel), then steps the wave equation at c. The laplacian stays on the unshifted stencil: its error is
+            // O(shift), a fifth of a texel at 150 cm/s. It sums the neighbours that carry this body's field; past the
+            // edge of the history's window or of the body (no water, another body's level) the edge absorbs instead of
+            // reflecting a ring back: the first-order radiation condition u_t + c u_n = 0 (Engquist-Majda) stands a
+            // ghost u - (texel / c) u_t there, whose term in c^2 laplacian is -c u_t / texel per open side, taken
+            // implicitly (the divide) so a texel open on every side stays stable.
             const vec2  here  = HistoryAt( level, ij, side );
             vec2        field = any( notEqual( shift, vec2( 0.0 ) ) ) ? HistoryCatmullRomAt( level, vec2( ij ) - shift, side ) : here;
-            const float c     = dt > 0.0 ? min( Wave.x, 0.5 * texel / dt ) : Wave.x;
-            const float laplacian = ( HistoryAt( level, ij + ivec2( 1, 0 ), side ).r + HistoryAt( level, ij - ivec2( 1, 0 ), side ).r +
-                                      HistoryAt( level, ij + ivec2( 0, 1 ), side ).r + HistoryAt( level, ij - ivec2( 0, 1 ), side ).r -
-                                      4.0 * here.r ) / ( texel * texel );
-            field.g += c * c * laplacian * dt + source.g;
-            field.r += source.r;
+            const ivec2 kNeighbours[4] = ivec2[4]( ivec2( 1, 0 ), ivec2( -1, 0 ), ivec2( 0, 1 ), ivec2( 0, -1 ) );
+            float       inner = 0.0;
+            float       open  = 0.0;
+            for ( int n = 0; n < 4; ++n )
+            {
+                const ivec2 at = ij + kNeighbours[n];
+                if ( CarriesField( level, at, side, texel, owner ) )
+                    inner += HistoryAt( level, at, side ).r - here.r;
+                else
+                    open += 1.0;
+            }
+            field.g = ( field.g + c * c * inner / ( texel * texel ) * dt + strike ) / ( 1.0 + open * c * dt / texel );
             field.r += field.g * dt;
 
             // The liquid's viscosity takes the shortest wave the window holds (k = pi / texel) at its rate; honey
-            // stills a ring in a second, water hardly at all.
-            field *= exp( -WaterViscousDecayOf( body, 3.14159265 / texel ) * dt );
+            // stills a ring in a second, water hardly at all. The gravity branch decays at kGravityDecayS on top.
+            field *= exp( -( WaterViscousDecayOf( body, 3.14159265 / texel ) + 1.0 / kGravityDecayS ) * dt );
             // Ice holds the surface: nothing moves under it, the shore's extra ice (ShoreBiasCm) included.
             if ( WaterIceSample( body, world, WaterShoreAt( world ).ShoreDistanceCm ).Mask > 0.5 )
                 field = vec2( 0.0 );
