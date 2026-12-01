@@ -118,8 +118,8 @@ vec2 WaterInteractionAt( vec2 worldXZ, out vec2 slope )
     return field;
 }
 
-// The contract's sample: WaterInteractionAt, its rate read as energy. @p footprintCm chooses nothing (above).
-WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
+// The contract's sample: WaterInteractionAt, its rate read as energy; no footprint chooses a window (above).
+WaterInteraction WaterInteractionSample( vec2 worldXZ )
 {
     vec2       slope;
     const vec2 field = WaterInteractionAt( worldXZ, slope );

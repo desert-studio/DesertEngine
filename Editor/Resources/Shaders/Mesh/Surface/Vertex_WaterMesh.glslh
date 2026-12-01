@@ -156,7 +156,7 @@ void main()
     slope *= iceCalm;
     // The rings and wakes on top (the field is already still under the ice): the window the point chooses
     // (WaterInteractionWindowShare), the one the pixel's slope reads, so the height and the shading are one ring.
-    const float stir = WaterInteractionSample( restXZ, quadSize ).HeightCm;
+    const float stir = WaterInteractionSample( restXZ ).HeightCm;
     offset.y += stir;
     before.y += stir;
     // Ice grounds where the water is shallower than its slab: its top rests a thickness over the floor, up to the line

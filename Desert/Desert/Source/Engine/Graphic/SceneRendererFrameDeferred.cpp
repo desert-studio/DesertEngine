@@ -359,7 +359,7 @@ namespace Desert::Graphic
                                                   .View                      = frame.View,
                                                   .Projection                = frame.Projection,
                                                   .TargetSize       = { aoDesc.Size.Width, aoDesc.Size.Height },
-                                                  .FrameIndex       = frame.FrameIndex,
+                                                  .NoiseFrame       = SceneResources::ViewNoiseFrame( frame ),
                                                   .WorldRadius      = kGTAOWorldRadius,
                                                   .ThicknessBlend   = kGTAOThicknessBlend,
                                                   .TapsPerDirection = m_SSAOSamples,

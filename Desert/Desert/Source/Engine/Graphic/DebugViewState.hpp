@@ -160,7 +160,7 @@ namespace Desert::Graphic
     [[nodiscard]] constexpr bool IsDisplayReferredView( const DeferredDebugMode mode )
     {
         return IsGBufferView( mode ) || mode == DeferredDebugMode::LightComplexity ||
-               mode == DeferredDebugMode::MaterialComplexity;
+               mode == DeferredDebugMode::MaterialComplexity || mode == DeferredDebugMode::WaterFoamMask;
     }
 
     // WHAT A VIEW IS SHOWING ON TOP OF THE WORLD — and the whole point of this struct is that it is NOT a

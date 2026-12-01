@@ -29,7 +29,7 @@ struct WaterIce
     vec2  FloeCentre;  // world XZ: waves are evaluated here for the whole floe
 };
 
-WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm );
+WaterInteraction WaterInteractionSample( vec2 worldXZ );
 WaterIce         WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm );
 
 // The row of one drawn body (body = int( WaterTileRow.Body.w + 0.5 ), the frame body index). The buffer on
