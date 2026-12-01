@@ -1433,6 +1433,11 @@ Shader "PathTracer"
                     // not meet the triangle they start on.
                     const float offset = 0.05 + 1.0e-5 * length(P - cameraUB.CameraPos);
                     PathTracingMaterial m;
+                    // The hit's own material, point and normal: the denoiser's guide of the first surface, kept
+                    // before a subsurface walk replaces the vertex by its exit (or leaves the specular lobes alone).
+                    PathTracingMaterial guideMaterial;
+                    vec3                guidePosition = P;
+                    vec3                guideNormal   = N;
                     if (scattered)
                         m = PathTracingPhaseOf(P, N, scatterer);
                     else
@@ -1510,7 +1515,10 @@ Shader "PathTracer"
                         }
                         continue;
                     }
-                    m = PathTracingMaterialOf(P, N, V);
+                    m             = PathTracingMaterialOf(P, N, V);
+                    guideMaterial = m;
+                    guidePosition = P;
+                    guideNormal   = N;
                     // SUBSURFACE (UE ProcessSubsurfaceRandomWalk; Common/PathTracingSubsurface.glslh): a hit with a
                     // subsurface profile, when the media turn it on, takes its diffuse lobe as a random walk inside
                     // the object - with the cosine lobe's probability p the walk replaces the vertex by its exit (a
@@ -1560,10 +1568,12 @@ Shader "PathTracer"
                     const bool firstSurface = !guided && !scattered;
                     if (firstSurface)
                     {
-                        guide.Albedo   = vec4(MegaLightsDiffuseReflectance(m.BaseColor, m.Metallic), 1.0);
-                        guide.Normal   = vec4(N, length(P - cameraUB.CameraPos));
-                        guide.Specular = vec4(MegaLightsSpecularReflectance(m.BaseColor, m.Metallic, m.Roughness, N, V),
-                                              m.Roughness);
+                        const PathTracingMaterial g = guideMaterial;
+                        guide.Albedo   = vec4(MegaLightsDiffuseReflectance(g.BaseColor, g.Metallic), 1.0);
+                        guide.Normal   = vec4(guideNormal, length(guidePosition - cameraUB.CameraPos));
+                        guide.Specular = vec4(MegaLightsSpecularReflectance(g.BaseColor, g.Metallic, g.Roughness,
+                                                                            guideNormal, -dir),
+                                              g.Roughness);
                         guided         = true;
                         // Its own emission (added above) and all before it is E; the rest the path adds is R.
                         unmodulated = radiance;
