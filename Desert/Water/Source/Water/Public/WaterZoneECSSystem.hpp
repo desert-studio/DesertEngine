@@ -2,6 +2,7 @@
 
 #include <Engine/ECS/System/System.hpp>
 #include <Engine/ECS/EntityVisibility.hpp>
+#include <Water/Public/WaterFlowSim.hpp>
 #include <Water/Public/WaterImpact.hpp>
 #include <Water/Public/WaterLiquidResolve.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
@@ -36,7 +37,8 @@ namespace Desert::ECS
      * by the zone of the lowest entity (WATER-NEXTGEN D14): two zones over one sea draw it once.
      *
      * The world's surface impacts (Water::WaterImpactQueue, registry context) are drained here once a frame into
-     * the first emitted zone.
+     * the first emitted zone, and so is the world's flow frame and its readback slot (Water::WaterFlowWorld): one
+     * solve per world, whatever the zones.
      *
      * Safe to run in parallel with the other collectors: it reads component state, the shore field's source
      * serialises its own two readers, ECS::LiquidOfBody reads a cache refreshed serially in the Prepares step, and
@@ -189,6 +191,16 @@ namespace Desert::ECS
             if ( shore == nullptr )
                 return; // the first bake is running: a later frame draws the water
 
+            // The world's flow (Water::WaterFlowSim, ticked after the systems: the last update's frame): null
+            // before its first update with a camera, and then the water draws its baked answer.
+            std::shared_ptr<const Water::WaterFlowFrame>  flow;
+            std::shared_ptr<Water::WaterFlowReadbackSink> flowSink;
+            if ( const auto* const world = registry.try_ctx<std::shared_ptr<Water::WaterFlowWorld>>() )
+            {
+                flow     = ( *world )->Frame();
+                flowSink = ( *world )->Sink();
+            }
+
             // The visible zones in entity order: a body goes to the lowest zone that overlaps it.
             m_ZoneScratch.clear();
             for ( const entt::entity entity : zones )
@@ -226,6 +238,8 @@ namespace Desert::ECS
                 draw.Waves                   = waves.Table();
                 draw.Shore                   = shore;
                 draw.Impacts                 = std::exchange( impacts, {} ); // the first emitted zone only
+                draw.Flow                    = std::exchange( flow, nullptr );
+                draw.FlowSink                = std::exchange( flowSink, nullptr );
                 renderCommandBuffer.Emplace<Graphic::Render::WaterZoneCommand>( std::move( draw ) );
             }
         }

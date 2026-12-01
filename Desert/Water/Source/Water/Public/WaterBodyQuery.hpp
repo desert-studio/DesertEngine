@@ -31,6 +31,7 @@
 namespace Desert::Water
 {
     struct GerstnerWave; // Water/Public/GerstnerWaterWaves.hpp: held by shared pointer, evaluated in the .cpp
+    struct WaterFlowReadback; // Water/Public/WaterFlowSim.hpp: the world's solved flow, sampled in the .cpp
 
     /// One ocean as the physics step sees it (UE FSolverSafeWaterBodyData): plain data, safe to read off the
     /// game thread.
@@ -108,8 +109,12 @@ namespace Desert::Water
     /// UE QueryWaterInfoClosestToWorldLocation with ComputeLocation | ComputeNormal | ComputeDepth |
     /// ComputeImmersionDepth | IncludeWaves, for one body at wave time `time`, over the
     /// ground and the shore of @p shore (null: a world whose field is not baked yet answers the open sea).
+    /// A river inside a window of the world's solved flow @p solve (WaterFlowSim; with the shore field, its bed)
+    /// answers the flow's surface and current there, and no water where the flow is dry; outside every window,
+    /// or with no solve read back yet (null), its baked surface and current.
     [[nodiscard]] WaterQueryResult QueryWaterBody( const WaterBodyState& body, const glm::vec3& point, float time,
-                                                   const WaterShoreField* shore );
+                                                   const WaterShoreField*   shore,
+                                                   const WaterFlowReadback* solve = nullptr );
 
     struct WaterQueryHit
     {
@@ -120,10 +125,10 @@ namespace Desert::Water
     /// The body the point is deepest in, of those of the highest WaterBodyPriority that cover it (the surface the
     /// renderer draws there: inside a river's banks the river, never the ocean under it); nullopt when it is in
     /// none of them. With @p andUnready a body over the point whose surface is not ready (WaterQueryResult::
-    /// SurfaceReady) answers too, whether or not the point is under its still plane.
+    /// SurfaceReady) answers too, whether or not the point is under its still plane. @p solve: QueryWaterBody's.
     [[nodiscard]] std::optional<WaterQueryHit>
     QueryWater( std::span<const WaterBodyState> bodies, const WaterShoreField* shore, const glm::vec3& point,
-                float time, bool andUnready = false );
+                float time, bool andUnready = false, const WaterFlowReadback* solve = nullptr );
 
     /**
      * @brief The water of one world: its bodies, the ground under them and the wave clock (UE UWaterSubsystem).
@@ -148,6 +153,10 @@ namespace Desert::Water
         /// not copied), so a steady frame allocates nothing.
         void SetWorld( std::span<const WaterBodyState> bodies, std::shared_ptr<const WaterShoreField> shore );
 
+        /// The world's newest solved flow (WaterFlowWorld's sink, published by the renderer): the rivers answer
+        /// from it inside its windows. Null until the first readback lands.
+        void SetFlow( std::shared_ptr<const WaterFlowReadback> flow );
+
         [[nodiscard]] std::span<const WaterBodyState> Bodies() const
         {
             return m_Bodies;
@@ -158,6 +167,7 @@ namespace Desert::Water
     private:
         double                                 m_Time = 0.0;
         std::vector<WaterBodyState>            m_Bodies;
-        std::shared_ptr<const WaterShoreField> m_Shore;
+        std::shared_ptr<const WaterShoreField>   m_Shore;
+        std::shared_ptr<const WaterFlowReadback> m_Flow;
     };
 } // namespace Desert::Water

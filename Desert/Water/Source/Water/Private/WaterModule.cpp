@@ -4,6 +4,8 @@
 #include <Water/Public/WaterBodyGather.hpp>
 #include <Water/Public/WaterBodyQuery.hpp>
 #include <Water/Public/WaterFallEffects.hpp>
+#include <Water/Public/WaterFlowSim.hpp>
+#include <Water/Public/WaterIceFloes.hpp>
 #include <Water/Public/WaterImpact.hpp>
 #include <Water/Public/WaterImpactEffects.hpp>
 #include <Water/Public/WaterLiquidAsset.hpp>
@@ -89,6 +91,9 @@ namespace Desert::Water
                 if ( sources == nullptr )
                     return; // a world never prepared has no water
                 m_Water.SetWorld( m_Gather.Gather( registry, **sources ), ShoreField( registry ) );
+                // The rivers answer from the world's newest solved flow inside its windows (WaterFlowSim).
+                const auto* const flow = registry.try_ctx<std::shared_ptr<WaterFlowWorld>>();
+                m_Water.SetFlow( flow != nullptr ? ( *flow )->Sink()->Latest() : nullptr );
                 SyncBuoyant( registry );
             }
 
@@ -489,6 +494,13 @@ namespace Desert::Water
                                      { return std::make_unique<WaterWaveSceneState>( registry ); } );
         hooks.SceneStates.push_back( []( entt::registry& registry ) -> std::unique_ptr<Core::ISceneModuleState>
                                      { return std::make_unique<WaterRiverBakesSceneState>( registry ); } );
+        // The world's flow near its view (WATER-SUPREME D1): the windows, obstacles and inflows the renderer
+        // solves, and the readback slot the queries answer from (WaterFlowWorld, registry context).
+        hooks.SceneStates.push_back( []( entt::registry& registry ) -> std::unique_ptr<Core::ISceneModuleState>
+                                     { return std::make_unique<WaterFlowSim>( registry ); } );
+        // The floes cut from each frozen body's ice: rigid bodies the water carries (WaterIceFloes).
+        hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
+                                     { return std::make_unique<WaterIceFloes>(); } );
         // The spray, mist and sound of every river's falls.
         hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
                                      { return std::make_unique<WaterFallEffects>(); } );

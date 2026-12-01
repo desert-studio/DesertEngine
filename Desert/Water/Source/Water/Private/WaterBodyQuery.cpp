@@ -1,6 +1,7 @@
 #include <Water/Public/WaterBodyQuery.hpp>
 #include <Water/Public/GerstnerWaterWaves.hpp>
 #include <Water/Public/WaterDepthTransform.hpp>
+#include <Water/Public/WaterFlowSim.hpp>
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
@@ -183,7 +184,7 @@ namespace Desert::Water
     } // namespace
 
     WaterQueryResult QueryWaterBody( const WaterBodyState& body, const glm::vec3& point, float time,
-                                     const WaterShoreField* shore )
+                                     const WaterShoreField* shore, const WaterFlowReadback* solve )
     {
         WaterQueryResult result;
 
@@ -234,6 +235,41 @@ namespace Desert::Water
             const glm::vec3 f = SampleRiverFlowBilinear( flow, xz );
             result.Velocity   = glm::vec3( f.x, 0.0f, f.y );
         }
+
+        // Inside a window of the world's solve the river is the solved flow (WaterFlowSim): its surface over the
+        // bed the solver ran on (the shore field's ground), its current; where the flow is dry there is no water.
+        if ( body.Type == WaterBodyType::River && solve != nullptr && shore != nullptr )
+        {
+            const glm::vec2 xz( point.x, point.z );
+            const auto      solved = [&]( const glm::vec2 at )
+            { return SampleFlow( *solve, at, SampleWaterShoreField( *shore, at ).GroundCm ); };
+            const WaterFlowSample here = solved( xz );
+            if ( here.Simulated )
+            {
+                result.PlaneLocation.y = here.SurfaceY;
+                result.Velocity        = glm::vec3( here.VelocityCmS.x, 0.0f, here.VelocityCmS.y );
+                if ( here.DepthCm <= 0.0f )
+                {
+                    result.SurfaceLocation = result.PlaneLocation;
+                    result.PlaneNormal     = glm::vec3( 0.0f, 1.0f, 0.0f );
+                    result.SurfaceNormal   = result.PlaneNormal;
+                    result.SurfaceReady    = true;
+                    result.ImmersionDepth  = std::min( here.SurfaceY - point.y, 0.0f ); // never in water
+                    return result;
+                }
+                // The plane's slope across one finest texel; a dry or unsolved neighbour counts as level.
+                const float d      = std::max( solve->Window.Level0.w, 1.0f );
+                const auto  height = [&]( const glm::vec2 offset )
+                {
+                    const WaterFlowSample s = solved( xz + offset );
+                    return s.Simulated && s.DepthCm > 0.0f ? s.SurfaceY : here.SurfaceY;
+                };
+                const glm::vec3 normal(
+                     -( height( glm::vec2( d, 0.0f ) ) - height( glm::vec2( -d, 0.0f ) ) ) / ( 2.0f * d ), 1.0f,
+                     -( height( glm::vec2( 0.0f, d ) ) - height( glm::vec2( 0.0f, -d ) ) ) / ( 2.0f * d ) );
+                result.PlaneNormal = glm::normalize( normal );
+            }
+        }
         result.SurfaceLocation = result.PlaneLocation;
         result.SurfaceNormal   = result.PlaneNormal;
 
@@ -283,7 +319,7 @@ namespace Desert::Water
 
     std::optional<WaterQueryHit> QueryWater( std::span<const WaterBodyState> bodies,
                                              const WaterShoreField* shore, const glm::vec3& point, float time,
-                                             const bool andUnready )
+                                             const bool andUnready, const WaterFlowReadback* solve )
     {
         // The drawn surface's rule first: of the bodies covering the point only the highest WaterBodyPriority is
         // there (a river inside its banks is drawn over the ocean, the ocean under a river's cut leaf is clipped
@@ -305,7 +341,7 @@ namespace Desert::Water
                 topPriority = priority;
                 best.reset();
             }
-            const WaterQueryResult result = QueryWaterBody( bodies[i], point, time, shore );
+            const WaterQueryResult result = QueryWaterBody( bodies[i], point, time, shore, solve );
             const bool answers = result.IsInWater() || ( andUnready && !result.SurfaceReady );
             if ( answers && ( !best || result.ImmersionDepth > best->Result.ImmersionDepth ) )
                 best = WaterQueryHit{ i, result };
@@ -330,8 +366,13 @@ namespace Desert::Water
         m_Shore = std::move( shore );
     }
 
+    void WaterSubsystem::SetFlow( std::shared_ptr<const WaterFlowReadback> flow )
+    {
+        m_Flow = std::move( flow );
+    }
+
     std::optional<WaterQueryHit> WaterSubsystem::Query( const glm::vec3& point, const bool andUnready ) const
     {
-        return QueryWater( m_Bodies, m_Shore.get(), point, Time(), andUnready );
+        return QueryWater( m_Bodies, m_Shore.get(), point, Time(), andUnready, m_Flow.get() );
     }
 } // namespace Desert::Water

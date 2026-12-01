@@ -262,10 +262,9 @@ namespace Desert::Water
                 }
                 default:
                     if ( m_Refused.insert( entity ).second )
-                        LOG_ERROR(
-                             "[Water] '{}' is not an obstacle to the flow: its collider is a Mesh or a ConvexHull, only a "
-                             "Box, Sphere or Capsule is",
-                             EntityName( registry, entity ) );
+                        LOG_ERROR( "[Water] '{}' is not an obstacle to the flow: its collider is a Mesh or a "
+                                   "ConvexHull, only a Box, Sphere or Capsule is",
+                                   EntityName( registry, entity ) );
                     continue;
             }
 
@@ -309,8 +308,7 @@ namespace Desert::Water
         frame.Sources.clear();
         const float size = static_cast<float>( m_Desc.Size );
 
-        // The bed under an inflow: the shore field the solver's passes read. None baked yet: no inflow (the
-        // solver has no bed either; the first bake's frame brings them).
+        // The bed under an inflow: the shore field the solver's passes read.
         const auto* const shoreLink = registry.try_ctx<std::shared_ptr<ECS::WaterShoreFieldSource>>();
         const std::shared_ptr<const WaterShoreField> shore =
              shoreLink != nullptr ? ( *shoreLink )->Update( registry ) : nullptr;
