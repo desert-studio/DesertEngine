@@ -269,7 +269,7 @@ namespace Desert::Water
             const glm::mat3 rotation( axes[0] / scale.x, axes[1] / scale.y, axes[2] / scale.z );
             const glm::vec3 centre     = glm::vec3( world * glm::vec4( collider.Center, 1.0f ) );
             const glm::vec3 halfExtent = half * scale;
-            const glm::vec3 reach      = glm::abs( rotation ) * halfExtent; // the world AABB's half size
+            const glm::vec3 reach      = glm::mat3( glm::abs( rotation[0] ), glm::abs( rotation[1] ), glm::abs( rotation[2] ) ) * halfExtent; // the world AABB's half size
             if ( unsupported )
             {
                 // Refused by name once, and only when its centre stands inside the outer window over the water.
