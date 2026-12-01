@@ -2575,6 +2575,7 @@ namespace Desert::Editor
     // sequences and the GPU timing the editor had. A view opened while the measure is on is not frozen.
     Control::Response ControlService::SetMeasure( const Control::Request& request )
     {
+        using ::Common::Profiling::Profiler;
         Profiler& profiler = Profiler::Get();
         if ( request.MeasureOn && !profiler.GetGpuSink() )
             return Control::Response::Failure(
