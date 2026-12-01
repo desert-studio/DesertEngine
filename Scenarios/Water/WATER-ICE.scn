@@ -8,7 +8,9 @@
 # (0,600,-1800 at 0,-0.35,1, 45 deg horizontal FOV) still shows the ground beyond the puddles' far edge (z = 1000)
 # between 6 and 12 deg below the horizon, so the floor, not the camera, closes the dark strip.
 # Scene edits (Ice.Coverage) come last: no scene is opened over an edited one.
-Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce
+# --gpu-profile: 3_sheet's cost is read from the profile-dump table (DESERT_PROFILE_PASS "Water: Surface",
+# WaterRenderer.cpp:1341; "Water: Front Layer", :1354), not judged by eye.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce --gpu-profile
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Position 300,30,-350
 Дано --subject viewport set Camera.Direction 0,-0.05,1
@@ -29,8 +31,8 @@
 Когда advance 2
 Когда advance 2
 Тогда-вид 5_density три лужи, ящик в мёде (слева) выше всех, в масле (в центре) ниже, чем в воде (справа); тёмной полосы за лужами нет
-Дано --subject viewport set Camera.Position 0,20,-350
-Дано --subject viewport set Camera.Direction 0,-0.03,1
+Дано --subject viewport set Camera.Position 0,40,-350
+Дано --subject viewport set Camera.Direction 0,-0.08,1
 Когда advance 0.5
 Тогда-вид 5_oil_side ящик 850 кг в масле виден сбоку, над поверхностью его верх на 6 ± 2 см, поверхность над ним не поднята
 Когда run Action "Stop"
@@ -49,4 +51,5 @@
 Тогда-вид 2_floes Coverage 0.5 — у берега сплошной припай без швов, дальше льдины неправильной формы, ни одного прямого шва через две льдины, между льдинами тёмная вода шириной с заметную долю льдины
 Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 1
 Когда frames 64
-Тогда-вид 3_sheet Coverage 1 — сплошной матовый лёд с голубизной (в кадре B заметно больше R), в нём размытое отражение берега; лёд доходит до сухого песка, полосы голого мокрого дна между льдом и берегом нет
+Когда profile-dump
+Тогда-вид 3_sheet Coverage 1 — сплошной матовый лёд с голубизной (в кадре B заметно больше R), в нём размытое отражение берега; лёд доходит до сухого песка, полосы голого мокрого дна между льдом и берегом нет; за кадром в editor.log следует таблица [Profiler] (GPU per pass) со строкой "Water: Surface" и её gpu ms (рядом "Water: Front Layer", если фронт-слой воды нарисован) — время прохода воды со льдом
