@@ -6,8 +6,10 @@
 #include <Editor/Core/TextList.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -767,16 +769,29 @@ namespace Desert::Editor::Control
                 Burst burst;
                 burst.Series = ReadString( fields, std::string( Burst::kSeriesField ).c_str() );
                 burst.Poses  = static_cast<uint32_t>( request.Value[0] );
-                // An optional count: absent keeps the contract's default; a value outside uint32 is carried as one
-                // past every bound, so Invalid() refuses it rather than a wrap or a clamp accepting it.
+                // An optional count: absent keeps the contract's default; a fraction is refused, never truncated;
+                // a value outside uint32 is carried as one past every bound, so Invalid() refuses it rather than a
+                // wrap or a clamp accepting it.
                 const auto readCount = [&fields]( const std::string_view key, uint32_t& into ) -> std::string
                 {
-                    const auto read = ReadOptionalInt( fields, std::string( key ).c_str() );
-                    if ( !read )
-                        return read.GetError();
-                    if ( const std::optional<int64_t>& stated = read.GetValue() )
-                        into = ( *stated < 0 || *stated > int64_t{ UINT32_MAX } ) ? UINT32_MAX
-                                                                                  : static_cast<uint32_t>( *stated );
+                    const auto field = fields.Find( key );
+                    if ( !field )
+                        return {};
+                    int64_t stated = 0;
+                    if ( const auto whole = field->AsInteger() )
+                        stated = whole.GetValue();
+                    else if ( const auto real = field->AsNumber() )
+                    {
+                        const double value = real.GetValue();
+                        if ( value != std::floor( value ) )
+                            return std::format( "'{}' is one whole number.", key );
+                        stated = value < 0.0 ? -1
+                                 : value > static_cast<double>( UINT32_MAX ) ? int64_t{ UINT32_MAX } + 1
+                                                                            : static_cast<int64_t>( value );
+                    }
+                    else
+                        return std::format( "'{}' is one whole number.", key );
+                    into = ( stated < 0 || stated > int64_t{ UINT32_MAX } ) ? UINT32_MAX : static_cast<uint32_t>( stated );
                     return {};
                 };
                 if ( const std::string error = readCount( Burst::kHoldField, burst.Hold ); !error.empty() )
