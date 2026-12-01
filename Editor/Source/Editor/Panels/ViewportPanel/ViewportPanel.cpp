@@ -1386,6 +1386,7 @@ namespace Desert::Editor
                 VM_ShadowCascades,
                 VM_ShadowFactor,
                 VM_LocalExposure,
+                VM_WaterFoamMask,
                 VM_Count
             };
             const char* kViewModes[] = { ICON_MDI_LIGHTBULB_ON "  Lit",
@@ -1416,7 +1417,8 @@ namespace Desert::Editor
                                          ICON_MDI_CIRCLE_HALF_FULL "  Reflections",
                                          ICON_MDI_LAYERS "  Shadow Cascades",
                                          ICON_MDI_BRIGHTNESS_6 "  Shadow Factor",
-                                         ICON_MDI_BRIGHTNESS_6 "  Local Exposure" };
+                                         ICON_MDI_BRIGHTNESS_6 "  Local Exposure",
+                                         ICON_MDI_WAVES "  Water Foam Mask" };
             static_assert( IM_ARRAYSIZE( kViewModes ) == VM_Count,
                            "every view mode needs a label - a short array silently truncates the combo" );
 
@@ -1478,6 +1480,8 @@ namespace Desert::Editor
                 vm = VM_Reflections;
             else if ( view.DeferredDebug == Graphic::DeferredDebugMode::LocalExposure )
                 vm = VM_LocalExposure;
+            else if ( view.DeferredDebug == Graphic::DeferredDebugMode::WaterFoamMask )
+                vm = VM_WaterFoamMask;
             else if ( view.ShowNormals )
                 vm = VM_Normals;
 
@@ -1726,6 +1730,9 @@ namespace Desert::Editor
                         break;
                     case VM_LocalExposure:
                         view.DeferredDebug = Graphic::DeferredDebugMode::LocalExposure;
+                        break;
+                    case VM_WaterFoamMask:
+                        view.DeferredDebug = Graphic::DeferredDebugMode::WaterFoamMask;
                         break;
                     default:
                         break; // VM_Lit

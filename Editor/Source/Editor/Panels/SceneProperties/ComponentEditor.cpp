@@ -155,17 +155,26 @@ namespace Desert::Editor
 
         // Resolve the pins that exist on THIS entity. A pin naming a component the entity does not have
         // (or a field since renamed) is skipped, never dropped — it is still valid for the next entity.
+        // A reflected field is drawn through the reflected grid, a hand-written row by its own widget.
         struct PinnedRow
         {
-            void*                        Object;
-            const Reflection::TypeInfo*  Type;
-            const Reflection::FieldInfo* Field;
+            void*                                           Object;
+            const Reflection::TypeInfo*                     Type;
+            const Reflection::FieldInfo*                    Field;
+            const ComponentEditorEntry::PinnableRow*        Widget;
         };
         std::vector<PinnedRow> rows;
 
         for ( const auto& entry : ComponentWidgetRegistry::Get().Entries() )
         {
-            if ( !entry.Has || !entry.Has( entity ) || !entry.DataPtr )
+            if ( !entry.Has || !entry.Has( entity ) )
+                continue;
+            for ( const auto& pinnable : entry.PinnableRows )
+            {
+                if ( EditorPreferences::IsFavouriteField( pinnable.Key ) )
+                    rows.push_back( { nullptr, nullptr, nullptr, &pinnable } );
+            }
+            if ( !entry.DataPtr )
                 continue;
             const auto* type = ReflectedTypeOf( entry );
             if ( !type )
@@ -176,7 +185,7 @@ namespace Desert::Editor
                 if ( field.Meta.Hidden )
                     continue;
                 if ( EditorPreferences::IsFavouriteField( PropertyEditorBuilder::FieldKey( *type, field ) ) )
-                    rows.push_back( { entry.DataPtr( entity ), type, &field } );
+                    rows.push_back( { entry.DataPtr( entity ), type, &field, nullptr } );
             }
         }
 
@@ -190,9 +199,15 @@ namespace Desert::Editor
 
         ImGui::PushID( "pinned" );
         ImGui::Indent();
+        Utils::ImGuiUtilities::ResetPropertyRows();
         for ( const auto& row : rows )
-            PropertyEditorBuilder::DrawPinnedRow( row.Object, *row.Type, *row.Field, ctx.AssetMgr(),
-                                                  ctx.UIHelper );
+        {
+            if ( row.Widget )
+                row.Widget->Draw( entity );
+            else
+                PropertyEditorBuilder::DrawPinnedRow( row.Object, *row.Type, *row.Field, ctx.AssetMgr(),
+                                                      ctx.UIHelper );
+        }
         ImGui::Unindent();
         ImGui::PopID();
         ImGui::Spacing();
