@@ -75,6 +75,10 @@ namespace
         // (WATER_INTERACTION_TEXTURE_BINDING) and the drawn bodies' ice rows (WATER_ICE_ROWS_BINDING).
         DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer ); // its array: WaterIceRows[]
+        // Water/WaterFlowField.glslh through Mesh/Surface/WaterRiver.glslh (both cells): the flow solve's atlas
+        // (WATER_FLOW_TEXTURE_BINDING, fetched by texel) and its window (WATER_FLOW_WINDOW_BINDING).
+        DESERT_SHADER_PARAMETER( Texture, WaterFlowTexture );
+        DESERT_SHADER_PARAMETER( UniformBuffer, WaterFlowWindowUB );
     };
     static_assert( WaterShaderParameters::FrontLayerReflectionTexture.Name ==
                    ::Desert::Graphic::kPassFrontLayerReflectionTextureName );
@@ -1196,7 +1200,8 @@ namespace Desert::Graphic::System
                                                 static_cast<float>( kFallQuadsPerSide ) );
                         row.Body   = body.Body;
                         row.Body.y = 2.0f;
-                        row.Medium = glm::vec4( body.Medium.x, body.Medium.y, a.Speed, c.Speed );
+                        // x: the run (Mesh/Surface/WaterFallSheet.glslh walks back to the column above the lip).
+                        row.Medium      = glm::vec4( a.Run, body.Medium.y, a.Speed, c.Speed );
                         const size_t at = m_Upload.size();
                         m_Upload.resize( at + sizeof( WaterTileRow ) );
                         std::memcpy( m_Upload.data() + at, &row, sizeof( WaterTileRow ) );
@@ -1339,10 +1344,14 @@ namespace Desert::Graphic::System
     void WaterRenderer::BindInteraction( RDG::BindingBlockBuilder& block ) const
     {
         // Both callers run only for a graph whose water frame is recorded (water.IsValid()), and AddFoamPass set
-        // these in that graph before AddFramePasses returned.
+        // these in that graph before AddFramePasses returned. The flow's atlas is invalid only when a flow pass
+        // shader failed to build (BuildWavePipeline said which): the graph refuses these cells with that reason.
         block.Texture( WaterShaderParameters::WaterInteractionTexture, m_FrameInteraction,
                        RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
-             .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead );
+             .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead )
+             .Texture( WaterShaderParameters::WaterFlowTexture, m_FrameFlowAtlas, RDG::Access::SampledGraphics,
+                       RDG::SubresourceRange::All() )
+             .Uniform( WaterShaderParameters::WaterFlowWindowUB, m_FrameFlowWindow );
     }
 
     Common::BoolResultStr WaterRenderer::RenderManual( const RDG::PassContext& context )
