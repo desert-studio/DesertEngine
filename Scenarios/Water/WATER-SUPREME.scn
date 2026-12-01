@@ -85,3 +85,4 @@
 Порог 2_river ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-104015 >= 1.9
 Порог 2_river profile:gpu-frame-ms <= 8.828
 Порог 7_floes_drift flicker:7_floes_drift_t0 >= 2.0
+Порог 2_river profile:gpu-ms:Water: Flow <= 3.80
