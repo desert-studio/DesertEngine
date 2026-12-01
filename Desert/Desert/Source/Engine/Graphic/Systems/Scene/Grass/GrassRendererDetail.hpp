@@ -1,0 +1,554 @@
+#pragma once
+// GrassRenderer's file-local helpers, shared by its translation units (GrassRenderer.cpp, GrassVarietyPlanning.cpp,
+// GrassBufferPools.cpp, GrassTileSegments.cpp, GrassFramePasses.cpp): the GPU layout constants its programs
+// agree on, the cull and placement arithmetic, the pass slot names, and the plan one variety's frame carries.
+// Included only by those sources; every function is inline (one definition however the unity batch joins them).
+#include <Engine/Generated/ShaderPushConstants.gen.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassRenderer.hpp>
+
+#include <Common/Core/JobSystem.hpp>
+#include <Common/Core/Profiler.hpp>
+#include <Engine/Core/Device.hpp>
+#include <Engine/Core/EngineContext.hpp>
+#include <Engine/Core/FrameManager.hpp>
+#include <Engine/Core/Frustum.hpp>
+#include <Engine/Geometry/Mesh.hpp>
+#include <Engine/Geometry/MeshBounds.hpp>
+#include <Engine/Geometry/StaticMesh.hpp>
+#include <Engine/Graphic/DrawCounters.hpp>
+#include <Engine/Graphic/FrameGraphRefs.hpp>
+#include <Engine/Graphic/Materials/DataDrivenMaterial.hpp>
+#include <Engine/Graphic/Materials/MaterialInstance.hpp>
+#include <Engine/Graphic/MeshDrawArguments.hpp>
+#include <Engine/Graphic/Renderer.hpp>
+#include <Engine/Graphic/RDG/RDGPassBindings.hpp>
+#include <Engine/Graphic/SceneRenderer.hpp>
+#include <Engine/Graphic/ShaderProtocols/Camera.hpp>
+#include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
+#include <Engine/Graphic/TextureStreamingDemand.hpp>
+#include <Engine/Graphic/VisibilityCulling.hpp>
+#include <Engine/Graphic/View/ViewFrame.hpp>
+#include <Engine/Runtime/ResourceRegistry.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <tuple>
+#include <unordered_set>
+#include <Engine/Runtime/Services/Shader/ShaderService.hpp>
+
+namespace Desert::Graphic::System
+{
+    namespace GrassDetail
+    {
+        inline constexpr uint32_t kGrassGroupSize       = 8; // GrassGenerate's LocalSize
+        inline constexpr uint32_t kFlagRandomRotation   = 1u;
+        inline constexpr uint32_t kFlagAlignToSurface   = 2u;
+        inline constexpr uint32_t kFlagWeightAttenuates = 4u;
+        inline constexpr uint32_t kFlagBlade            = 8u;
+        // GRASS-TILE-1, the tile cache (GrassGenerate.shader kTile*, kMode*): a tile's side in cells, a page's
+        // records, a tile slot's header words, a record's bytes, the feedback words.
+        inline constexpr uint32_t kGrassTileCells         = 32u;
+        inline constexpr uint32_t kGrassTilePageRecords   = 64u;
+        // GRASS-TILE-2: a tile's clusters (GrassGenerate.shader kTileClusters), each one thread group's cells - of the
+        // build and of the tile cull (GRASS-TILE-4: one group per cluster, one thread per record); the tile's header
+        // is 32 words of the tile, then 8 words per cluster (kTileClusterWord).
+        inline constexpr uint32_t kGrassTileClusters =
+             ( kGrassTileCells / kGrassGroupSize ) * ( kGrassTileCells / kGrassGroupSize );
+        inline constexpr uint32_t kGrassTileHeaderWords   = 32u + kGrassTileClusters * 8u;
+        inline constexpr uint32_t kGrassTileRecordBytes   = 3u * sizeof( glm::uvec4 );
+        inline constexpr uint32_t kGrassTileFeedbackWords = 4u;
+        inline constexpr uint32_t kGrassTileModeInit      = 0u;
+        inline constexpr uint32_t kGrassTileModeFree      = 1u;
+        inline constexpr uint32_t kGrassTileModeCount     = 2u;
+        inline constexpr uint32_t kGrassTileModeAllocate  = 3u;
+        inline constexpr uint32_t kGrassTileModeWrite     = 4u;
+        static_assert( kGrassTileCells % kGrassGroupSize == 0u, "a tile is whole thread groups of cells" );
+        // UE grass.MaxCreatePerFrame: the tiles a variety builds in one frame, nearest first (the rest wait). A
+        // build is two passes of one thread per cell; the view settles within N / 64 frames of N tiles.
+        inline constexpr uint32_t kGrassTileBuildsPerFrame = 64u;
+        // GRASS-VRAM-BUDGET-1, THE POOL'S SEGMENTS (GrassLayout.hpp kGrassTileSegmentPages); a tile holds at most
+        // kGrassTileMostPages.
+        inline constexpr uint32_t kGrassTileMostPages    = kGrassTileCells * kGrassTileCells / kGrassTilePageRecords;
+        inline constexpr uint64_t kGrassTilePageBytes    = uint64_t{ kGrassTilePageRecords } * kGrassTileRecordBytes;
+        inline constexpr uint64_t kGrassTileSegmentBytes = kGrassTilePageBytes * kGrassTileSegmentPages;
+        static_assert( kGrassTileSegmentBytes <= UINT32_MAX );
+        // UE r.Streaming.PoolSize, a pool's ceiling inside the device's budget: the share of the device-local budget
+        // every variety's tile pools together may hold.
+        inline constexpr double kGrassTilePoolBudgetShare = 0.1;
+        // @p pages rounded up to whole segments.
+        inline constexpr uint32_t SegmentPages( const uint32_t pages )
+        {
+            return ( pages + kGrassTileSegmentPages - 1u ) / kGrassTileSegmentPages * kGrassTileSegmentPages;
+        }
+
+        // CPU-GRASS-POOL-2: tile (x, z)'s cell of a ring grid @p side cells wide (VarietyGpu::TileRing).
+        inline uint32_t RingCell( const int32_t x, const int32_t z, const uint32_t side )
+        {
+            const auto wrap = [side]( const int32_t v )
+            {
+                const int32_t m = v % static_cast<int32_t>( side );
+                return static_cast<uint32_t>( m < 0 ? m + static_cast<int32_t>( side ) : m );
+            };
+            return wrap( z ) * side + wrap( x );
+        }
+        // CPU-GRASS-POOL-2: ShaderPush::GrassGenerate::Base of a variety (GrassRenderer::VarietyGpu): its header entry in
+        // the shared tile table and its first word of the shared tile feedback; CPU-GRASS-POOL-3: z its first word
+        // of the shared tile pool words (GrassRenderer m_TileWordsPool).
+        // CPU-GRASS-POOL-7: ShaderPush::GrassGenerate::Ranges of a variety: its params record, its first chunks word and
+        // its first segment table entry in the shared pools (GrassRenderer m_ParamsPool / m_ChunksPool /
+        // m_SegmentTablesPool).
+        template <typename Gpu>
+        glm::uvec4 TileRanges( const Gpu& gpu )
+        {
+            const uint64_t record = static_cast<uint64_t>( gpu.ParamsWords.size() ) * 4u;
+            return glm::uvec4( static_cast<uint32_t>( gpu.Params.Offset / record ),
+                               static_cast<uint32_t>( gpu.Chunks.Offset / 4u ),
+                               static_cast<uint32_t>( gpu.TilePool.Offset / sizeof( uint64_t ) ), 0u );
+        }
+        template <typename Gpu>
+        glm::uvec4 TileBase( const Gpu& gpu )
+        {
+            return glm::uvec4( gpu.TileTableBase, gpu.FeedbackSlot * kGrassTileFeedbackWords,
+                               static_cast<uint32_t>( gpu.TileWords.Offset / 4u ), 0u );
+        }
+        // GpuInstanceBucket: count, first, capacity, and a mesh level's half screen size (bit pattern; 0 for a blade).
+        inline constexpr uint32_t kBucketWords = 4u;
+        // GRASS-VIS: CameraArgs' words per bucket after its bucket table (GrassGenerate.shader CameraArgs):
+        // candidates appended, candidates frozen, phase 1's drawn, phase 2's appended.
+        inline constexpr uint32_t kPhaseWords = 4u;
+        // GRASS-VIS-7: Feedback's words per variety past its bucket counts (GrassCull.shader FinalizeFull): the
+        // written mark, the full list's drawn count, the camera's phase-1 drawn count, phase 2's appended count.
+        // GPU-COST-21: then one drawn count per cascade view's list (GrassCull.shader FinalizeCascades).
+        // GRASS-CULL-COST-3: then the law's slots handed out this law generation, uncapped (GrassCull.shader
+        // kFeedbackLawWord; Instances is sized from it).
+        inline constexpr uint32_t kFeedbackLawWord   = 4u + kGrassCascadeLists;
+        inline constexpr uint32_t kFeedbackTailWords = kFeedbackLawWord + 1u;
+        // FPS-GRASS-VIS, THE RASTER'S CENSUS (UE's GPU-culling stats per LOD): past the tail, one word per bucket -
+        // the camera's phase-1 drawn instances of it (GrassCull.shader kFeedbackCameraWord), priced in triangles
+        // by the bucket's strip level or LOD (BucketTriangles). A variety's feedback is 2 x buckets + the tail.
+        inline constexpr uint32_t kFeedbackCameraWord = kFeedbackLawWord + 1u;
+
+        // The triangles one instance of bucket @p bucket draws: a blade's strip level (submesh b = bucket b), a
+        // mesh's LOD level over every submesh (its base range where it has no chain).
+        [[nodiscard]] inline uint64_t BucketTriangles( const std::vector<Submesh>& submeshes, const uint32_t bucket,
+                                                const bool blade ) noexcept
+        {
+            if ( blade )
+                return bucket < submeshes.size() ? submeshes[bucket].IndexCount / 3u : 0u;
+            uint64_t triangles = 0u;
+            for ( const Submesh& sm : submeshes )
+                triangles += ( sm.LODs.empty() ? sm.IndexCount
+                                               : sm.LODs[std::min<std::size_t>( bucket, sm.LODs.size() - 1u )].IndexCount ) /
+                             3u;
+            return triangles;
+        }
+        static_assert(
+             kGrassCascadeLists == MeshRenderer::kCascadeViews &&
+                  kGrassCascadeLists == GrassDrawCounters::kCascadeViews && kGrassCascadeLists == 8u,
+             "GrassCull.shader VarietyCascadePlanes[48] and FinalizeCascades' eight views are sized by it" );
+        // A camera candidate's two uvec4 (GrassGenerate.shader Candidates): its sphere and its row of Instances.
+        inline constexpr uint32_t kCandidateBytes = 32u;
+        // GPU-COST-22: one slot of the camera's list or a cascade's (GrassGenerate.shader CameraIds / CascadeIds,
+        // the vertex stages' GpuInstanceIds): the row of Instances it draws. An instance's mat4 lies in Instances
+        // alone.
+        inline constexpr uint32_t kGrassIdBytes = sizeof( uint32_t );
+        static_assert( kGrassIdBytes == 4u && sizeof( glm::mat4 ) == 64u,
+                       "GrassGenerate.shader: uint GrassCameraIdsData[] / GrassCascadeIdsData[], mat4 "
+                       "GrassInstancesData[]" );
+        // GrassVarietyTableGpu / GrassVarietyRowGpu, THE VARIETY TABLE GrassCull reads: GrassLayout.hpp.
+        // GrassVarietyRows.glslh kGrassRowBlade: a blade strip's records, sets of one record per bucket.
+        inline constexpr uint32_t kRowBlade = 1u;
+        // GrassVarietyRows.glslh kGrassRowCascadesHeld: the row's cascade lists hold from an earlier frame
+        // (VarietyGpu::CascadeKey), GrassCull neither culls nor finalizes them.
+        inline constexpr uint32_t kRowCascadesHeld = 2u;
+        // GrassVarietyRows.glslh kGrassRowCameraHeld: with its cascades, the row's camera list and candidates hold
+        // from an earlier frame (VarietyGpu::CameraKey); GrassCull gives the row no camera cull groups.
+        inline constexpr uint32_t kRowCameraHeld = 4u;
+        // GrassVarietyRows.glslh kGrassChunkHeader / kGrassChunkWords (the chunk contract): Chunks' header (x = the
+        // chunks, one per tile slot and cluster, y = the law's slots handed out, z = the room, w = their law
+        // generation; GrassCull writes y and w) and the words of one chunk.
+        inline constexpr uint32_t kChunkHeaderWords = 4u;
+        // GRASS-CULL-COST-3: words 10..25 are the camera cull's law words (the generation, the kept box, the codes,
+        // the first slot of Instances).
+        inline constexpr uint32_t kChunkWords = 26u;
+        // GrassVarietyRows.glslh kGrassTileNodeWords (FPS-GRASS-CULL-GPU2, the tiles' nodes): past the chunks'
+        // room, per tile slot the union of its chunks' root boxes and their largest scale (0 in a fresh buffer:
+        // empty).
+        inline constexpr uint32_t kTileNodeWords = 7u;
+        // GrassVarietyRows.glslh kGrassLawBuckets: a chunk's law words keep each record's bucket + 1 in four bits.
+        inline constexpr uint32_t kLawBuckets = 15u;
+        // GrassCull's dispatch buffer (GrassCull.shader CullDispatch, a buffer of this frame's graph): the camera
+        // cull's, phase 2's and the held setup's VkDispatchIndirectCommand, each on a uvec4 (w: its groups), then
+        // per culled row a uvec4 of its first groups. The CPU never reads it.
+        inline constexpr uint32_t kCullDispatchHeader      = 3u;
+        inline constexpr uint64_t kPostDispatchOffset      = sizeof( glm::uvec4 );
+        inline constexpr uint64_t kHeldSetupDispatchOffset = 2u * sizeof( glm::uvec4 );
+        // GrassCull.shader's modes (Hzb.w).
+        // 0, the dispatch, has no pass of its own (FPS-GRASS-CULL-COST): CommitFrame uploads it.
+        inline constexpr uint32_t kCullModeCameraCull     = 1u;
+        // 2, the camera cull's finalize, has no pass of its own (FPS-GRASS-CULL-COST): mode 1's last group runs it.
+        inline constexpr uint32_t kCullModePostOcclusion = 3u;
+        inline constexpr uint32_t kCullModePostFinalize  = 4u;
+        // 5, the camera cull's instances, has no pass of its own (FPS-GRASS-CULL-2): mode 1's subgroups cull their
+        // met chunks' records.
+        inline constexpr uint32_t kCullModeCameraTiles = 6u;
+        // FPS-GRASS-SETUP-FUSE: the held camera lists' setup records (a thread per drawn slot of a held row).
+        inline constexpr uint32_t kCullModeHeldSetup = 7u;
+        // GrassCull.shader GrassCullSetupRow Kind.x: what a row's camera slots' setup records are.
+        inline constexpr uint32_t kCullSetupNone  = 0u;
+        inline constexpr uint32_t kCullSetupBlade = 1u;
+        inline constexpr uint32_t kCullSetupMesh  = 2u;
+        // The tiles' list's room (GrassCull.shader Rows.y, a push word): every culled row's tile slots, capped so the
+        // list's buffer stays bounded by what a frame can name.
+        inline constexpr uint64_t kTileRoomLimit = uint64_t( 1u ) << 26u;
+        // FPS-GRASS-CULL-GPU2, the tiles' list (GrassCull.shader CullTiles, a buffer of this frame's graph): the
+        // chunk pass's VkDispatchIndirectCommand and the tiles appended on a uvec4, then a uvec2 (row, slot) per
+        // tile the tile pass let through, room for every culled row's tile slots. The CPU never reads it.
+        inline constexpr uint64_t kTileHeaderBytes = sizeof( glm::uvec4 );
+        inline constexpr uint64_t kTileEntryBytes  = sizeof( glm::uvec2 );
+
+        // GRASS-CULL-HIER-1, THE CASCADES' GUARD BAND (UE's cached shadow views keep their culled casters while the
+        // view's cached region still covers the moved view): a camera that only turns carries each cascade's box -
+        // fitted to its slice of the view - about the camera; a turn of kCascadeGuardTurn moves the slice's centre
+        // by the chord 2 d sin( turn / 2 ) of its distance d from the camera. d is measured across the light, from
+        // the box's centre - which is the slice's across the light, while along it a caster box reaches toward the
+        // light past its slice - so a view along the light grows the box less and re-grows it sooner. GrassCull
+        // culls a list against its box grown by that chord on every side (ViewVolumes::CascadePlanes), and the grown
+        // box stays while each later box lies inside it, so a turning camera re-culls a cascade once per
+        // kCascadeGuardTurn of turn, not on every texel the cascade scrolls. What the grown box adds past the
+        // cascade's own falls outside its map: the rasterizer drops it, the picture does not change.
+        inline constexpr float kCascadeGuardTurn = 0.5235988f; // 30 degrees, rad
+        // Frustum.hpp's planes in opposite pairs: near / far, left / right, up / down.
+        inline constexpr uint32_t kBoxPlanePairs[3][2] = { { Core::PLANE_NEAR, Core::PLANE_FAR },
+                                                    { Core::PLANE_LEFT, Core::PLANE_RIGHT },
+                                                    { Core::PLANE_UP, Core::PLANE_DOWN } };
+
+        // The eight corners of the box six planes bound (xyz.n + w >= 0 inside, Frustum.hpp's order), each where one
+        // plane of every pair meets; false for a box whose planes do not meet in a point (an unbuilt one).
+        inline bool BoxCorners( const glm::vec4 ( &planes )[6], glm::vec3 ( &corners )[8] )
+        {
+            for ( uint32_t corner = 0; corner < 8u; ++corner )
+            {
+                const glm::vec4& a   = planes[kBoxPlanePairs[0][corner & 1u]];
+                const glm::vec4& b   = planes[kBoxPlanePairs[1][( corner >> 1u ) & 1u]];
+                const glm::vec4& c   = planes[kBoxPlanePairs[2][( corner >> 2u ) & 1u]];
+                const glm::vec3  bc  = glm::cross( glm::vec3( b ), glm::vec3( c ) );
+                const glm::vec3  ca  = glm::cross( glm::vec3( c ), glm::vec3( a ) );
+                const glm::vec3  ab  = glm::cross( glm::vec3( a ), glm::vec3( b ) );
+                const float      det = glm::dot( glm::vec3( a ), bc );
+                if ( !( std::abs( det ) > 0.0f ) )
+                    return false;
+                corners[corner] = -( a.w * bc + b.w * ca + c.w * ab ) / det;
+            }
+            return true;
+        }
+
+        // Whether the box @p planes bound lies inside the box @p guard bounds (every corner on the inner side of
+        // every guard plane).
+        inline bool BoxInsideGuard( const glm::vec4 ( &planes )[6], const glm::vec4 ( &guard )[6] )
+        {
+            glm::vec3 corners[8];
+            if ( !BoxCorners( planes, corners ) )
+                return false;
+            for ( const glm::vec3& corner : corners )
+            {
+                for ( const glm::vec4& plane : guard )
+                {
+                    if ( glm::dot( glm::vec3( plane ), corner ) + plane.w < 0.0f )
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        // The guard box of the cascade box @p planes for a camera at @p camera: each plane pushed out by the chord
+        // a kCascadeGuardTurn turn moves the box across the light (the near plane's normal). A box without corners
+        // is its own.
+        inline void GuardBox( const glm::vec4 ( &planes )[6], const glm::vec3& camera, glm::vec4 ( &guard )[6] )
+        {
+            std::copy( std::begin( planes ), std::end( planes ), std::begin( guard ) );
+            glm::vec3 corners[8];
+            if ( !BoxCorners( planes, corners ) )
+                return;
+            glm::vec3 centre( 0.0f );
+            for ( const glm::vec3& corner : corners )
+                centre += corner * 0.125f;
+            const glm::vec3 light  = glm::normalize( glm::vec3( planes[Core::PLANE_NEAR] ) );
+            const glm::vec3 offset = centre - camera;
+            const glm::vec3 across = offset - light * glm::dot( offset, light );
+            const float     chord  = 2.0f * glm::length( across ) * std::sin( 0.5f * kCascadeGuardTurn );
+            for ( glm::vec4& plane : guard )
+                plane.w += chord * glm::length( glm::vec3( plane ) );
+        }
+
+        // Instances whose cell centre lies within [inner, outer) of the camera, the ring widened on each side by
+        // one jittered cell and by @p moved, the farthest a blade's scatter and clump pull carry it from its cell.
+        inline uint32_t RingCapacity( double inner, double outer, double cell, double moved )
+        {
+            const double lo = std::max( 0.0, inner - 1.5 * cell - moved );
+            const double hi = outer + 1.5 * cell + moved;
+            return static_cast<uint32_t>( std::ceil( 3.14159265 * ( hi * hi - lo * lo ) / ( cell * cell ) ) );
+        }
+        // A bucket's capacity rounded up to the next power of sqrt(2). The lens changes every frame while a scope
+        // zooms, and an exact capacity would reallocate the variety's buffers on every one of those frames; on the
+        // steps it reallocates about seven times across a 90-to-12-degree zoom and never wastes more than 41 %.
+        inline uint32_t CapacityStep( uint32_t needed )
+        {
+            if ( needed == 0u )
+                return 0u;
+            const double step = std::exp2( 0.5 * std::ceil( 2.0 * std::log2( static_cast<double>( needed ) ) ) );
+            return std::max( needed, static_cast<uint32_t>( std::ceil( step ) ) );
+        }
+
+        // UE FGrassBuilderBase: SqrtMaxInstances = sqrt(Extent^2 * GrassDensity / 1000 / 1000), i.e. one instance
+        // per (1e6 / Density) cm^2 - the grid cell's side.
+        inline float CellSizeCm( const GrassPlacement& placement )
+        {
+            return std::sqrt( 1.0e6f / placement.Density );
+        }
+
+        // The variety's placement under the view's Foliage quality (UE: grass.DensityScale x GrassDensity before
+        // FGrassBuilderBase sizes its grid, grass.CullDistanceScale x the Start / End cull distances): fewer, larger
+        // cells, and the thinning and the end pulled in by the same factor.
+        inline GrassPlacement ScaledPlacement( const GrassPlacement& authored, const GrassQuality& quality )
+        {
+            GrassPlacement placement = authored;
+            placement.Density *= quality.DensityScale;
+            placement.StartCullDistance *= quality.CullDistanceScale;
+            placement.EndCullDistance *= quality.CullDistanceScale;
+            return placement;
+        }
+
+        // The view's four side planes (Gribb-Hartmann on the unjittered ViewProjection), normalised; the near and
+        // far planes are left to the cull distance, so the depth convention does not matter.
+        inline void SidePlanes( const glm::mat4& viewProjection, glm::vec4 ( &planes )[4] )
+        {
+            const glm::vec4 row0( viewProjection[0][0], viewProjection[1][0], viewProjection[2][0],
+                                  viewProjection[3][0] );
+            const glm::vec4 row1( viewProjection[0][1], viewProjection[1][1], viewProjection[2][1],
+                                  viewProjection[3][1] );
+            const glm::vec4 row3( viewProjection[0][3], viewProjection[1][3], viewProjection[2][3],
+                                  viewProjection[3][3] );
+            const glm::vec4 raw[4] = { row3 + row0, row3 - row0, row3 + row1, row3 - row1 };
+            for ( int i = 0; i < 4; ++i )
+                planes[i] = raw[i] / glm::length( glm::vec3( raw[i] ) );
+        }
+
+        // GRASS-CULL-UNIFY-1, THE FIELD EYE (UE: a landscape component's grass is built once and kept while the
+        // component is within the cull distance - it does not follow the view): the camera snapped to the centre
+        // of the tile grid's cell it stands in (@p side = one tile, cm), on all three axes. The tile cull's
+        // distances, thinning and levels are measured from it, so its instances change only when it steps into the
+        // next cell - the frame the resident tiles change (UpdateTiles is given the same eye) - never on a turn.
+        // CSM-SCROLL-3: a cascade thins its blades from it too (GpuInstanceBladeShadowLod::ThinOrigin), so a cached
+        // cascade's static layer holds while the eye stays in a tile and scrolls.
+        inline glm::vec3 FieldEye( const glm::vec3& camera, const float side )
+        {
+            return ( glm::floor( camera / side ) + 0.5f ) * side;
+        }
+
+        // LOD-DITHER-GRASS-SIDE: whether every section of a mesh variety clips per pixel (Masked) - the cells that
+        // clip the dithered LOD transition (Mesh/Surface/SurfaceTypes.glslh DESERT_SURFACE_LOD_CLIPPED; the mesh
+        // renderer's clipsDitheredLod rule). Only then may the law draw a fading instance at both levels; an opaque
+        // section would draw both whole, so its variety switches at once (UE: an opaque mesh without
+        // DitheredLODTransition pops).
+        inline bool SectionsClipDitheredLod( const GrassVarietyDraw& variety ) noexcept
+        {
+            if ( variety.Sections.empty() )
+                return false;
+            for ( const GrassSectionDraw& section : variety.Sections )
+            {
+                const auto* const material =
+                     section.Material
+                          ? dynamic_cast<const DataDrivenMaterial*>( section.Material->GetParentMaterial() )
+                          : nullptr;
+                if ( material == nullptr || material->GetSchema().Blend != Core::Formats::SurfaceBlendMode::Masked )
+                    return false;
+            }
+            return true;
+        }
+
+        // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
+        struct GrassGenerateShaderParameters
+        {
+            DESERT_SHADER_PARAMETER( StorageBuffer, Field );
+            DESERT_SHADER_PARAMETER( StorageBuffer, Params );
+            DESERT_SHADER_PARAMETER( StorageBuffer, TilePool );
+            DESERT_SHADER_PARAMETER( StorageBuffer, TileWords );
+            DESERT_SHADER_PARAMETER( StorageBuffer, Tiles );
+            DESERT_SHADER_PARAMETER( StorageBuffer, TileFeedback );
+            DESERT_SHADER_PARAMETER( StorageBuffer, Chunks );
+        };
+
+        // RENDER-JOB-CPU-4: Programs/Grass/GrassDrawCompact.shader's slots and push block (std430).
+        struct GrassDrawCompactShaderParameters
+        {
+            DESERT_SHADER_PARAMETER( StorageBuffer, CompactTable );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CompactCommands );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CompactDrawRows );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CompactCounts );
+        };
+        // The bins' table: at least kDrawBinMinSlots, at most kDrawBinMaxEntries (the gather's dispatch y, a row
+        // per entry; a table holds no more slots than its entries can name). A frame a section did not fit
+        // doubles it up to that bound (GpuDrawBinFrame::Overflow).
+        inline constexpr uint32_t kDrawBinMinSlots   = 1024u;
+        inline constexpr uint32_t kDrawBinMaxEntries = 65535u;
+
+        inline uint64_t BufferAddress( const std::shared_ptr<ShaderResources::StorageBuffer>& buffer )
+        {
+            if ( buffer == nullptr )
+                return 0u;
+            const Common::ResultStr<uint64_t> address = buffer->GetDeviceAddress();
+            if ( !address )
+                return 0u;
+            return address.GetValue();
+        }
+
+        // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
+        struct GrassCullShaderParameters
+        {
+            DESERT_SHADER_PARAMETER( StorageBuffer, Varieties );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CullDispatch );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CullTiles );
+            DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
+            DESERT_SHADER_PARAMETER( Texture, GrassHzbTexture );
+            // FPS-GRASS-SETUP-FUSE: what the appending thread writes a slot's setup record from, and the records.
+            DESERT_SHADER_PARAMETER( UniformBuffer, CameraUB );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CullSetupRows );
+            DESERT_SHADER_PARAMETER( StorageBuffer, CullSetupRecords );
+            DESERT_SHADER_PARAMETER( Texture, DeformHeight0 );
+            DESERT_SHADER_PARAMETER( Texture, DeformHeight1 );
+            DESERT_SHADER_PARAMETER( Texture, DeformDetail0 );
+            DESERT_SHADER_PARAMETER( Texture, DeformDetail1 );
+            DESERT_SHADER_PARAMETER( StorageBuffer, DeformationParams );
+            DESERT_SHADER_PARAMETER( Sampler, DeformationFieldSampler );
+        };
+
+        inline constexpr uint64_t kBladeSetupRecordBytes = 64u; // GrassBlade.glslh GrassBladeSetupData
+
+        // FPS-GRASS-BLADE-SETUP, ONE MESH SETUP A VARIETY (UE 5 Nanite: instance data is per instance, never per
+        // material bin): a mesh variety's setup record - the instance's wind sway now and before, its LOD level -
+        // is the same for every section (the sections share the camera list, its bucket firsts and the level
+        // records; the sway reads only the instance's origin and the wind). It is set up once, at slot s of the
+        // FIRST TABLED section's rows (Visibility.x + s: that section owns capacity x perInstance >= capacity
+        // rows, and no other record lies there), and every section's resolve reads it there (Slots.z: that row in
+        // the bound setup buffer, FPS-GRASS-MESH-SETUP-5). Was: one setup row per section, each writing the same record into its own rows - the mesh
+        // setup's threads and writes times the section count. The section count when none is tabled.
+        inline size_t MeshSetupSection( const std::vector<uint8_t>& tabled )
+        {
+            for ( size_t s = 0u; s < tabled.size(); ++s )
+                if ( tabled[s] != 0u )
+                    return s;
+            return tabled.size();
+        }
+
+        // A pass over the variety table that runs ONE group (GrassCull's post finalize mode): its one binding
+        // block, @p push, one dispatch.
+        inline Common::BoolResultStr DispatchOneGroup( RDG::PassContext& context, const ComputePipeline& pipeline,
+                                                const ShaderPush::GrassCull& push )
+        {
+            RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
+            bindings.PushConstants( push );
+            return Renderer::DispatchCompute( bindings, pipeline, 1, 1, 1 );
+        }
+
+        // WHAT A VARIETY ASKS OF ITS TEXTURES (TEX-STREAMING). UE streams a grass HISM's textures like any
+        // primitive's: the distance from the view to the component's bounds, the mesh's size at that distance
+        // (FRenderAssetInstanceView). The instances live only on the GPU here, so the nearest one is taken where
+        // it can grow: the field's ground nearest the camera (its sample under the eye, the eye clamped onto the
+        // field), out to the variety's EndCullDistance through this lens. Without it every grass texture kept the
+        // tail it was loaded with (mip 4 of a 2K atlas) at the camera's feet: a near patch of thin grey stalks.
+        inline void NoteVarietyTextureDemand( const GrassVarietyDraw& variety, const Desert::Mesh& mesh,
+                                       const GrassFieldData& field, const ViewFrame& frame,
+                                       const float endCullDistance, const float mipBias )
+        {
+            const std::vector<uint32_t>& w          = field.Words;
+            const uint32_t               viewHeight = frame.Split.Output.Height;
+            if ( w.size() < 8 || w[0] == 0 || w[1] == 0 || viewHeight == 0 )
+                return;
+            const glm::vec3 eye     = frame.CameraPosition;
+            const glm::vec2 origin  = { std::bit_cast<float>( w[4] ), std::bit_cast<float>( w[5] ) };
+            const float     spacing = std::bit_cast<float>( w[6] );
+            if ( !( spacing > 0.0f ) || w.size() < 8ull + static_cast<uint64_t>( w[0] ) * w[1] )
+                return;
+            const auto sampleOf = [&]( const float at, const float from, const uint32_t count )
+            {
+                const float i = std::round( ( at - from ) / spacing );
+                return static_cast<uint32_t>( std::clamp( i, 0.0f, static_cast<float>( count - 1 ) ) );
+            };
+            const uint32_t sx     = sampleOf( eye.x, origin.x, w[0] );
+            const uint32_t sz     = sampleOf( eye.z, origin.y, w[1] );
+            const float    height = std::bit_cast<float>( w[8 + static_cast<size_t>( sz ) * w[0] + sx] );
+            // No tile loaded under the nearest sample: the ground is not known, so the eye's own height stands for
+            // it (the nearest an instance can be is then the camera itself - all the mips, never too few).
+            const glm::vec3         ground = { origin.x + static_cast<float>( sx ) * spacing,
+                                       height == kGrassNoHeight ? eye.y : height,
+                                               origin.y + static_cast<float>( sz ) * spacing };
+            const Geometry::LODView view{ eye, frame.Projection };
+            if ( glm::length( ground - eye ) > endCullDistance * DrawDistanceScale( view ) )
+                return;
+            const GrassPlacement& p        = variety.Placement;
+            const float           maxScale = std::max( { p.ScaleX.y, p.ScaleY.y, p.ScaleZ.y, 1.0e-3f } );
+            float                 radius   = 0.0f;
+            if ( variety.Blade )
+                radius = 0.5f * variety.Blade->Height;
+            else
+            {
+                const Common::Math::AABB bounds = Geometry::LocalBounds( mesh.GetSubmeshes() );
+                radius                          = 0.5f * glm::length( bounds.Max - bounds.Min );
+            }
+            const float pixels = TextureStreamingDemand::BiasedPixels(
+                 TextureStreamingDemand::ScreenPixels( ground + glm::vec3( 0.0f, radius, 0.0f ), radius * maxScale,
+                                                       view, viewHeight ),
+                 mipBias );
+            for ( const GrassSectionDraw& section : variety.Sections )
+                if ( section.Material )
+                    TextureStreamingDemand::Get().Note( section.Material->GetParentMaterial(), pixels );
+        }
+
+    } // namespace GrassDetail
+
+    // RENDER-PARALLEL-SETUP: one variety's frame between its three steps (GrassRenderer.hpp, PrepareVariety).
+    struct GrassRenderer::VarietyPlan
+    {
+        // PrepareVariety's, serial: what the plan reads of the variety, its entry and the view.
+        const GrassVarietyDraw* Variety   = nullptr;
+        Desert::Mesh*           MeshAsset = nullptr; // only GetSubmeshes is read on the task
+        VarietyGpu*             Gpu       = nullptr;
+        const ViewFrame*        Frame     = nullptr;
+        const ViewVolumes*      Volumes   = nullptr;
+        const MeshRenderer*     Meshes    = nullptr;
+        GrassPlacement          Placement{};
+        GrassFieldLens          FieldLens{};
+        float                   Cell = 0.0f, Lens = 0.0f, Radius = 0.0f, KeepShare = 0.0f, LodDistance = 0.0f;
+        float                   FarLodDistance = 0.0f, BoundsRadius = 0.0f, BoundsHeight = 0.0f, SnowDepth = 0.0f;
+        float                   SmallDistance = 0.0f; // a blade's small bucket's start (GrassCull p.Lod.w)
+        double                  Moved    = 0.0;
+        uint32_t                Capacity = 0u, Buckets = 0u, Records = 0u;
+        uint64_t                FieldRevision = 0u;
+        // PlanVariety's, on a task: the params and the tile build's inputs (UpdateTiles).
+        GrassParamsGpu        Params{};
+        std::vector<uint32_t> TilePlacement;
+        std::vector<uint32_t> TileThin;
+        glm::vec3             Eye{ 0.0f };
+        // LOD-DITHER-GRASS-SIDE: the law's two LOD eyes (VarietyGpu::LodEyes).
+        glm::vec4             LodEyes[2]{ glm::vec4( 0.0f ), glm::vec4( 0.0f ) };
+        float                 Stray = 0.0f;
+        // FPS-GRASS-PLAN: ReadVarietyFeedback's, render thread, before PrepareVariety: the entry's feedback words
+        // (its Buckets at the read, then the tail) and whether they were read; the field (an index of m_Queue)
+        // and whether PrepareVariety kept the variety (PlanFrame plans and CommitFrame applies only those).
+        std::array<uint32_t, 2u * GrassDetail::kLawBuckets + GrassDetail::kFeedbackTailWords> Counted{};
+        uint32_t                                               CountedBuckets = 0u;
+        bool                                                   CountedRead    = false;
+        bool                                                   Prepared       = false;
+        std::size_t                                            FieldIndex     = 0u;
+    };
+} // namespace Desert::Graphic::System
