@@ -166,13 +166,20 @@ namespace Desert::Water
             glm::vec3 Point{ 0.0f };
             glm::vec2 Along{ 0.0f };
         };
+        // A block of the world grid (key: x in the high word, z in the low) and its nearest ribbon point.
+        struct SeedBlock
+        {
+            std::uint64_t Key = 0u;
+            SeedNearest   Nearest;
+        };
         /// Queues the blocks of the river in m_SplineScratch that lie in the frame's outer window (and, given
         /// @p previous, outside that window): kFlowSeedBlockTexels-texel blocks of the outer level, the ones that
         /// touch the inner window split into blocks of the inner level.
         void AppendRiverSeed( const WaterFlowFrame& frame, const WaterShoreField& shore, float halfWidth,
                               float flowSpeed, const std::optional<glm::vec4>& previous );
-        /// Fills m_SeedBlocks with the blocks of side @p blockCm (world grid) inside [@p lo, @p hi) whose centre
-        /// lies within half the width plus half the block's diagonal of the ribbon in m_SeedSamples.
+        /// Fills m_SeedBlocks (sorted by key, one per block) with the blocks of side @p blockCm (world grid)
+        /// inside [@p lo, @p hi) whose centre lies within half the width plus half the block's diagonal of the
+        /// ribbon in m_SeedSamples.
         void FindSeedBlocks( float blockCm, glm::vec2 lo, glm::vec2 hi, float halfWidth );
         /// Publishes the seed rows the source cap leaves beside the inflows and the sea edge.
         void PublishSeed( WaterFlowFrame& frame );
@@ -183,6 +190,6 @@ namespace Desert::Water
         bool                                   m_SeedRefusalLogged = false; // the budget refusal, once a world
         std::vector<glm::vec3>                 m_SeedSamples;        // the ribbon's centre line, densely sampled
         std::vector<glm::vec2>                 m_SeedAlong;          // its unit direction per sample
-        std::unordered_map<std::uint64_t, SeedNearest> m_SeedBlocks; // scratch: block key -> nearest point
+        std::vector<SeedBlock>                 m_SeedBlocks;         // scratch: one per block, sorted by key
     };
 } // namespace Desert::Water

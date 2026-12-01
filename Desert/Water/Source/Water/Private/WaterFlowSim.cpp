@@ -435,17 +435,23 @@ namespace Desert::Water
                         continue;
                     const std::uint64_t key =
                          ( std::uint64_t( std::uint32_t( ix ) ) << 32u ) | std::uint32_t( iz );
-                    const auto [it, added] = m_SeedBlocks.try_emplace( key );
-                    if ( !added && it->second.DistanceCm <= distance )
-                        continue;
                     const glm::vec2 along = glm::mix( m_SeedAlong[i], m_SeedAlong[i + 1], u );
-                    it->second            = SeedNearest{ .DistanceCm = distance,
-                                                         .Point      = glm::mix( a3, b3, u ),
-                                                         .Along      = glm::length( along ) > 0.0f ? glm::normalize( along )
-                                                                                                   : glm::vec2( 0.0f ) };
+                    m_SeedBlocks.push_back( SeedBlock{
+                         .Key     = key,
+                         .Nearest = SeedNearest{ .DistanceCm = distance,
+                                                 .Point      = glm::mix( a3, b3, u ),
+                                                 .Along = glm::length( along ) > 0.0f ? glm::normalize( along )
+                                                                                      : glm::vec2( 0.0f ) } } );
                 }
             }
         }
+        // One per block, the nearest segment's point: sorted by key, then by distance, the first of a key kept.
+        std::sort( m_SeedBlocks.begin(), m_SeedBlocks.end(), []( const SeedBlock& a, const SeedBlock& b )
+                   { return a.Key != b.Key ? a.Key < b.Key : a.Nearest.DistanceCm < b.Nearest.DistanceCm; } );
+        const auto duplicates =
+             std::unique( m_SeedBlocks.begin(), m_SeedBlocks.end(),
+                          []( const SeedBlock& a, const SeedBlock& b ) { return a.Key == b.Key; } );
+        m_SeedBlocks.erase( duplicates, m_SeedBlocks.end() );
     }
 
     void WaterFlowSim::AppendRiverSeed( const WaterFlowFrame& frame, const WaterShoreField& shore,
@@ -509,28 +515,36 @@ namespace Desert::Water
         };
 
         // The coarse blocks off the inner window.
-        FindSeedBlocks( coarse, outerLo, outerHi, halfWidth );
-        for ( const auto& [key, nearest] : m_SeedBlocks )
+        const auto blockCentre = []( const std::uint64_t key, const float blockCm )
         {
-            const glm::vec2 centre =
-                 ( glm::vec2( float( int32_t( key >> 32u ) ), float( int32_t( key & 0xffffffffu ) ) ) + 0.5f ) *
-                 coarse;
+            return ( glm::vec2( float( int32_t( key >> 32u ) ), float( int32_t( key & 0xffffffffu ) ) ) + 0.5f ) *
+                   blockCm;
+        };
+        FindSeedBlocks( coarse, outerLo, outerHi, halfWidth );
+        for ( const SeedBlock& block : m_SeedBlocks )
+        {
+            const glm::vec2 centre = blockCentre( block.Key, coarse );
             if ( newToWindow( centre ) && !touchesInner( centre ) )
-                emit( centre, nearest, coarse );
+                emit( centre, block.Nearest, coarse );
         }
 
-        // The coarse blocks that touch the inner window, split into the inner level's blocks.
+        // The coarse blocks that touch the inner window, split into the inner level's blocks. Their parents'
+        // centres lie inside [splitLo, splitHi): when the previous window held all of it, none of them is new.
         const glm::vec2 splitLo = glm::max( glm::floor( innerLo / coarse ) * coarse, outerLo );
         const glm::vec2 splitHi = glm::min( glm::ceil( innerHi / coarse ) * coarse, outerHi );
-        FindSeedBlocks( fine, splitLo, splitHi, halfWidth );
-        for ( const auto& [key, nearest] : m_SeedBlocks )
+        const bool      splitHeld = previous && splitLo.x >= previous->x && splitLo.y >= previous->y &&
+                               splitHi.x <= previous->x + previous->w * size &&
+                               splitHi.y <= previous->y + previous->w * size;
+        if ( !splitHeld )
         {
-            const glm::vec2 centre =
-                 ( glm::vec2( float( int32_t( key >> 32u ) ), float( int32_t( key & 0xffffffffu ) ) ) + 0.5f ) *
-                 fine;
-            const glm::vec2 parent = ( glm::floor( centre / coarse ) + 0.5f ) * coarse;
-            if ( InsideLevel( outer, size, parent, 0.0f ) && touchesInner( parent ) && newToWindow( parent ) )
-                emit( centre, nearest, fine );
+            FindSeedBlocks( fine, splitLo, splitHi, halfWidth );
+            for ( const SeedBlock& block : m_SeedBlocks )
+            {
+                const glm::vec2 centre = blockCentre( block.Key, fine );
+                const glm::vec2 parent = ( glm::floor( centre / coarse ) + 0.5f ) * coarse;
+                if ( InsideLevel( outer, size, parent, 0.0f ) && touchesInner( parent ) && newToWindow( parent ) )
+                    emit( centre, block.Nearest, fine );
+            }
         }
 
         // The particle budget: one row releases at most kFlowSeedBlockTexels^2 particles.
@@ -549,8 +563,11 @@ namespace Desert::Water
 
     void WaterFlowSim::PublishSeed( WaterFlowFrame& frame )
     {
-        // Rows a later step solved are done. The flow time restarts at a reset: a readback stamped past this
-        // frame's time was solved before it and says nothing about the queue.
+        // Rows a later step solved are done. Strictly later, not the same time: a readback can carry the flow time
+        // of the frame that first published a row while it was solved from the frame before (one step per flow
+        // time), so an equal stamp does not prove the row was injected; a kept row is idempotent and costs one
+        // more step at most. The flow time restarts at a reset: a readback stamped past this frame's time was
+        // solved before it and says nothing about the queue.
         if ( const std::shared_ptr<const WaterFlowReadback> solved = m_World->Sink()->Latest() )
         {
             const float stepTime = solved->Window.Step.x;
