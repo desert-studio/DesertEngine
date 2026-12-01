@@ -1,0 +1,120 @@
+# NG-PT-REF rev 2: the path tracer sees every medium (design S:/aftmp/DESIGN-NG-PT-REF-R2.md). Each medium is a pair of
+# converged PT frames (1024 paths, denoiser off) with and without it, all in Water_Buoyancy (no scene switch: the
+# «Open Scene?» popup of unsaved edits, SceneFiles.cpp:80-87). Water: an emissive plate (M_PTRef_Plate, 6x white) at
+# 0.1 / 1 / 5 m under the lake (M_Water_Lake sigma_t 0.38/0.18/0.175 1/m) seen straight down through a 5-degree lens;
+# beer_1m_cal is beer_1m 5 % brighter (EV100 - log2(1.05)), the error scale; each twin sits at 0.1 m with its emission
+# times exp(-sigma_t * extra depth) baked in the material, so Beer is right when the twin matches.
+# Fog, clouds and smoke are added on Sky; the wind is still so the smoke holds still over 1200 frames.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: GlobalIllumination.Method PathTraced"
+Дано run Quality "Quality: Reflections.Method PathTraced"
+Дано run Quality "Quality: PathTracing.Denoiser Off"
+Дано run Quality "Quality: PathTracing.SamplesPerPixel 1024"
+Дано set 7302958142618440311 WindSourceData.Speed 0
+# --- water: Beer by depth, each depth against its 0.1 m twin
+Дано set 4300000000000000001 StaticMeshComponent.MaterialSlots[0] assets:Materials/PTRef/M_PTRef_Plate.demat
+Дано run Entity Crate_Wood_600
+Дано --subject selection set Translation -300,-60,0
+Дано --subject viewport set Camera.Position -300,300,0.5
+Дано --subject viewport set Camera.Direction 0,-1,0.001
+Дано --subject viewport set Camera.FOV 5
+Когда frames 1200
+Тогда-вид beer_0p1 the plate's top 10 cm under the lake fills the frame, glow seen through the surface
+Когда --subject selection set Translation -300,-150,0
+Когда frames 1200
+Тогда-вид beer_1m the same plate 1 m deep: darker than beer_0p1 by exp(-sigma_t*0.9 m) per channel, red the most
+Когда set 7480392879292652412 PostProcessVolumeData.Settings.ManualExposureEV100 0.4556809
+Когда frames 1200
+Тогда-вид beer_1m_cal beer_1m 5 % brighter by exposure alone: the error scale of the Beer check
+Когда set 7480392879292652412 PostProcessVolumeData.Settings.ManualExposureEV100 0.5260689
+Когда set 4300000000000000001 StaticMeshComponent.MaterialSlots[0] assets:Materials/PTRef/M_PTRef_Plate_D1m.demat
+Когда --subject selection set Translation -300,-60,0
+Когда frames 1200
+Тогда-вид beer_1m_twin the twin at 0.1 m, emission times exp(-sigma_t*0.9 m): indistinguishable from beer_1m
+Когда set 4300000000000000001 StaticMeshComponent.MaterialSlots[0] assets:Materials/PTRef/M_PTRef_Plate.demat
+Когда --subject selection set Translation -300,-550,0
+Когда frames 1200
+Тогда-вид beer_5m the plate 5 m deep: near black in red, dim blue-green
+Когда set 4300000000000000001 StaticMeshComponent.MaterialSlots[0] assets:Materials/PTRef/M_PTRef_Plate_D5m.demat
+Когда --subject selection set Translation -300,-60,0
+Когда frames 1200
+Тогда-вид beer_5m_twin the twin at 0.1 m, emission times exp(-sigma_t*4.9 m): indistinguishable from beer_5m
+Порог beer_1m flicker:beer_0p1 > 5
+Порог beer_5m flicker:beer_0p1 > 5
+Порог beer_1m flicker:beer_1m_twin < 0.33
+Порог beer_5m flicker:beer_5m_twin < 0.33
+# --- caustics: a white crate top 1 m deep, sun with and without shadows
+Когда set 4300000000000000001 StaticMeshComponent.MaterialSlots[0] assets:Materials/CB_White.demat
+Когда --subject selection set Translation -300,-150,0
+Когда --subject viewport set Camera.FOV 20
+Когда frames 1200
+Тогда-вид caustic_on the white floor under the water in a pattern of sun caustics
+Когда set 3651295826201078030 DirectionalLightData.CastShadows false
+Когда frames 1200
+Тогда-вид caustic_off the same floor, sun without shadows: even
+Порог caustic_on flicker:caustic_off > 5
+Когда set 3651295826201078030 DirectionalLightData.CastShadows true
+# --- decal on the stone crate's top
+Когда --subject viewport set Camera.Position 0,600,250
+Когда --subject viewport set Camera.Direction 0,-0.8,-0.6
+Когда --subject viewport set Camera.FOV 60
+Когда frames 1200
+Тогда-вид decal_off the stone crate without a decal
+Когда add-component 4300000000000000002 "Decal"
+Когда frames 1200
+Тогда-вид decal_on the engine's default decal projected on the crate's faces, path-traced
+Порог decal_on flicker:decal_off > 5
+# --- height fog, smoke, clouds: added on Sky
+Когда --subject viewport set Camera.Position 0,200,1200
+Когда --subject viewport set Camera.Direction 0,0.02,-1
+Когда add-component 3541476290102148810 "Exponential Height Fog"
+Когда frames 1200
+Тогда-вид fog_on height fog thickens toward the horizon in the PT frame
+Когда set 3541476290102148810 ExponentialHeightFogData.Enabled false
+Когда frames 1200
+Тогда-вид fog_off the same view without the fog
+Порог fog_on flicker:fog_off > 5
+Когда --subject viewport set Camera.Direction 0,-0.1,-1
+Когда add-component 3541476290102148810 "Heterogeneous Volume"
+Когда set 3541476290102148810 HeterogeneousVolumeData.Wind 0,0,0
+Когда frames 1200
+Тогда-вид smoke_on a grey smoke column, lit by the sun, its shadow on the ground
+Когда set 3541476290102148810 HeterogeneousVolumeData.Enabled false
+Когда frames 1200
+Тогда-вид smoke_off the same view without the smoke
+Порог smoke_on flicker:smoke_off > 5
+Когда --subject viewport set Camera.Direction 0,0.5,-1
+Когда add-component 3541476290102148810 "Volumetric Cloud"
+Когда frames 1200
+Тогда-вид clouds_on a cloud layer as a volume of the raster's shape: lit tops, grey bases
+Когда set 3541476290102148810 VolumetricCloudData.Enabled false
+Когда frames 1200
+Тогда-вид clouds_off the same sky without clouds
+Порог clouds_on flicker:clouds_off > 5
+# --- skin: LeePerrySmith with M_Skin_SSS on the ice crate (SSS-PROFILE setup), the scene's SSS switch on and off
+Когда set 4300000000000000003 StaticMeshComponent.MeshHandle assets:Meshes/Test/LeePerrySmith.stmesh
+Когда set 4300000000000000003 StaticMeshComponent.MaterialSlots[0] assets:Materials/M_Skin_SSS.demat
+Когда run Entity Crate_Ice_917
+Когда --subject selection set Scale 0.03,0.03,0.03
+Когда run Entity Sun
+Когда --subject selection set Translation -100,-50,0
+Когда set 3651295826201078030 DirectionalLightData.Intensity 1000
+Когда set 7480392879292652412 PostProcessVolumeData.Settings.ManualExposureEV100 8.5
+Когда set 7480392879292652412 PostProcessVolumeData.Settings.SubsurfaceScattering true
+Когда --subject viewport set Camera.Position 300,303.6,28
+Когда --subject viewport set Camera.Direction 0,0,-1
+Когда --subject viewport set Camera.FOV 30
+Когда frames 1200
+Тогда-вид skin_on the nose at the terminator: soft red bleed, translucent nostril rim, sharp specular
+Когда set 7480392879292652412 PostProcessVolumeData.Settings.SubsurfaceScattering false
+Когда frames 1200
+Тогда-вид skin_off the same view, the skin as plain diffuse: hard terminator
+Порог skin_on flicker:skin_off > 5
+# --- tail: every override back to the level
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: PathTracing.Denoiser Level"
+Когда run Quality "Quality: PathTracing.SamplesPerPixel Level"
+Когда state log
+Тогда pt_log editor.log: 0 VUID, 0 DEVICE_LOST, quality overrides cleared

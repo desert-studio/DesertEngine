@@ -14,6 +14,13 @@
 #include <vector>
 #include <Engine/Graphic/SceneRendererFrame.hpp>
 #include <Engine/Graphic/Systems/Scene/SceneFXSystem.hpp>
+#include <Engine/Graphic/Clouds/CloudEnvironmentBake.hpp>
+#include <Engine/Graphic/SubsurfaceProfiles/SubsurfaceProfileRegistry.hpp>
+#include <Engine/Graphic/Systems/Scene/Clouds/VolumetricCloudRenderer.hpp>
+#include <Engine/Graphic/Systems/Scene/PathTracing/PathTracingVolumeGather.hpp>
+#include <Engine/Runtime/ResourceRegistry.hpp>
+#include <Engine/Runtime/Services/Subsurface/SubsurfaceProfileService.hpp>
+#include <span>
 
 namespace Desert::Graphic
 {
@@ -53,9 +60,11 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameCloudSkyOcclusion( RDG::Builder& graph, FrameTextures& textures )
     {
-        // A path-traced frame draws no screen clouds, but the layer's sky-occlusion volume is an input of the sky
-        // capture that marches the clouds into the environment the paths read (PathTracerSky "Prepare"): without
-        // it the capture waits on an undecided volume and the path-traced sky has no clouds.
+        // A view that hides the atmosphere (a G-buffer or wireframe view) draws no screen clouds, but the layer's
+        // sky-occlusion volume is an input of the sky capture that marches the clouds into its environment:
+        // without it the capture waits on an undecided volume. A path-traced view adds none: its environment is
+        // the sky alone (BuildCloudEnvironmentBake) and its paths march the field itself, which reads no
+        // occlusion volume (AddFramePathTracing).
         auto* clouds = m_Systems.VolumetricCloud.get();
         if ( clouds == nullptr )
             return;
@@ -278,5 +287,56 @@ namespace Desert::Graphic
             history.SetWriterPass( firstPass + result.ResolveNode );
         textures.Transients.CloudScatter    = result.Upsampled;
         textures.Transients.CloudFrontDepth = result.UpsampledFrontDepth;
+    }
+
+    Common::BoolResultStr SceneRendererImpl::GatherPathTracingMedia( RDG::Builder& graph, FrameTextures& textures,
+                                                                     PathTracing::PathTracingMediaInputs& media )
+    {
+        // The air: the fog and the volumes this frame handed the raster (SetHeightFog, AddHeterogeneousVolume),
+        // and the raster's cloud set, which the air gather folds into the group's uniforms and hash.
+        media.Air.Clouds = PathTracingClouds( graph, textures );
+        const PathTracing::PathTracingAirSources air{ .Fog = m_FrameHeightFog.Present ? &m_FrameHeightFog.Data
+                                                                                      : nullptr,
+                                                      .FogHeightY = m_FrameHeightFog.HeightY,
+                                                      .Volumes    = m_HeterogeneousVolumes };
+        return PathTracing::GatherPathTracingAir( air, media );
+    }
+
+    std::shared_ptr<const CloudEnvironmentBake> SceneRendererImpl::PathTracingClouds( RDG::Builder&  graph,
+                                                                                      FrameTextures& textures )
+    {
+        auto* const clouds = m_Systems.VolumetricCloud.get();
+        if ( clouds == nullptr )
+            return nullptr;
+        // The set the sky capture of a raster view marches (BuildCloudEnvironmentBake gives a path-traced view's
+        // capture none): one call per frame, which resolves the layer's species and keeps its volumes.
+        CloudEnvironmentBake bake = clouds->BuildEnvironmentBake();
+        // What that call baked (a noise volume, a painted layout) reaches its image ahead of the paths' reads.
+        clouds->AddInputUploads( graph, textures );
+        if ( bake.Marched )
+        {
+            // Once the field is built the one input left pending is the sky-occlusion volume
+            // (VolumetricCloudRenderer::BuildEnvironmentBake), which the screen march and the sky capture read
+            // and the paths do not: they trace the sun's and the sky's way through the field itself.
+            bake.InputsPending = false;
+        }
+        else if ( !bake.InputsPending )
+            return nullptr; // no cloud layer in this view
+        // A layer whose inputs are still arriving is handed as it is: the path tracer refuses the frame by it.
+        return std::make_shared<const CloudEnvironmentBake>( std::move( bake ) );
+    }
+
+    RDG::BufferRef SceneRendererImpl::AddFrameSubsurfaceProfileAtlas( RDG::Builder& graph ) const
+    {
+        const std::span<const SubsurfaceProfileRow> registered =
+             Runtime::ResourceRegistry::GetSubsurfaceProfileService()->Registry().Rows();
+        // A storage buffer has at least one row; a zero row is a profile with no mean free path.
+        static const SubsurfaceProfileRow           kNoProfile{};
+        const std::span<const SubsurfaceProfileRow> rows =
+             registered.empty() ? std::span<const SubsurfaceProfileRow>( &kNoProfile, 1 ) : registered;
+        const RDG::BufferRef atlas = graph.CreateBuffer( RDG::BufferDesc{ .Bytes = rows.size_bytes() },
+                                                         "PathTracing.SubsurfaceProfileAtlas" );
+        graph.QueueBufferUpload( atlas, std::as_bytes( rows ) );
+        return atlas;
     }
 } // namespace Desert::Graphic

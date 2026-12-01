@@ -3298,7 +3298,7 @@ namespace Desert::Graphic
             if ( !m_FrameCloudsTraced )
                 AddFrameVolumetricClouds( graph, textures, frame, CloudQueue::Graphics );
         }
-        else
+        else if ( !pathTraced )
             AddFrameCloudSkyOcclusion( graph, textures );
 
         // The opaque scene is complete (lit, composited, the sky/fog/cloud nodes declared): passes from outside
@@ -5437,6 +5437,11 @@ namespace Desert::Graphic
 
     CloudEnvironmentBake SceneRendererImpl::BuildCloudEnvironmentBake()
     {
+        // A PATH-TRACED VIEW'S ENVIRONMENT IS THE SKY ALONE (Marched false): its clouds are the paths' medium,
+        // the raster's own field (PathTracingClouds, PathTracingVolumes.glslh), and a cube that marched them too
+        // would light every camera miss and every sky sample with them a second time.
+        if ( PathTraced( m_RenderMethods ) )
+            return {};
         return m_Systems.VolumetricCloud->BuildEnvironmentBake();
     }
 
@@ -5902,6 +5907,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::SetHeightFog( bool present, const ECS::ExponentialHeightFogData& data,
                                           float fogHeightY )
     {
+        m_FrameHeightFog = { .Present = present, .Data = data, .HeightY = fogHeightY };
         m_Systems.HeightFog->SetFogSettings( present, data, fogHeightY );
         m_Systems.VolumetricFog->SetFogSettings( present, data, fogHeightY );
     }

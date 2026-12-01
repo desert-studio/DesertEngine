@@ -139,6 +139,7 @@
 #include <Engine/Graphic/Systems/Scene/Mesh/ForwardPrepassStats.hpp>
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
+#include <Engine/Graphic/Systems/Scene/PathTracing/PathTracingMedia.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
 #include <Engine/Graphic/PrimitiveReadout.hpp>
 
@@ -1215,11 +1216,24 @@ namespace Desert::Graphic
         // What a path-traced view's sum stands on besides the camera (UE: the path tracer's invalidation on any
         // scene change): the TLAS rows, the lights, the GI record (sun, sky look), the environment, the hit
         // groups' templates, records and material rows, and the material service's invalidations. @p environment:
-        // GetEnvironmentIdentity().
+        // GetEnvironmentIdentity(); @p media: PathTracingMediaInputs::Hash of this frame
+        // (GatherPathTracingMedia).
         [[nodiscard]] uint64_t PathTracingSceneHash( const GlobalIllumination::GIFramePayload& giFrame,
-                                                     uint64_t environment, uint64_t emissive,
-                                                     const CloudShadowUniforms& cloudShadow,
-                                                     const glm::vec4&           grassLens ) const;
+                                                     uint64_t environment, uint64_t emissive, uint64_t media,
+                                                     const glm::vec4& grassLens ) const;
+        // THE MEDIA THE PATHS CROSS (PathTracing/PathTracingMedia.hpp), gathered from their owners into @p media:
+        // the air (this frame's height fog, heterogeneous volumes) and the raster's cloud set (PathTracingClouds).
+        // A gather's refusal is the frame's: the paths are not traced over a medium they cannot carry.
+        [[nodiscard]] Common::BoolResultStr GatherPathTracingMedia( RDG::Builder& graph, FrameTextures& textures,
+                                                                    PathTracing::PathTracingMediaInputs& media );
+        // The raster's cloud field for the path tracer (VolumetricCloudRenderer::BuildEnvironmentBake, the set the
+        // sky capture marches): null when the view has no cloud layer. Its input uploads are added to @p graph
+        // ahead of the paths that sample them.
+        [[nodiscard]] std::shared_ptr<const CloudEnvironmentBake> PathTracingClouds( RDG::Builder&  graph,
+                                                                                     FrameTextures& textures );
+        // The subsurface profiles' atlas rows the random walk reads (SubsurfaceProfileLayout.glslh), the rows
+        // "Subsurface: Profile Atlas" uploads for the raster; one zero row when no profile is registered.
+        [[nodiscard]] RDG::BufferRef AddFrameSubsurfaceProfileAtlas( RDG::Builder& graph ) const;
         // THE SCENE'S EMISSIVE TRIANGLE LIST in this frame's graph (RayTracing::EmissiveLights.hpp): built from
         // this frame's TLAS instances and segment records (a built m_RayTracingScene), each segment's emission
         // estimated from its material's effective row; m_EmissiveLights keeps the static part on the GPU and
@@ -1632,6 +1646,15 @@ namespace Desert::Graphic
         std::vector<LocalLightShadowSettings>    m_PointLightShadows;
         std::vector<LocalFogVolumeGpu>           m_LocalFogVolumes;      // this frame's, AddLocalFogVolume
         std::vector<HeterogeneousVolumeInstance> m_HeterogeneousVolumes; // this frame's, AddHeterogeneousVolume
+        // This frame's height fog as SetHeightFog received it, the one input the analytic and volumetric fog
+        // passes are handed too; the path tracer's air gather reads it here (GatherPathTracingMedia).
+        struct FrameHeightFog
+        {
+            bool                          Present = false; // false: the scene has no fog component
+            ECS::ExponentialHeightFogData Data{};
+            float                         HeightY = 0.0f; // the fog entity's transform Y (cm)
+        };
+        FrameHeightFog                                 m_FrameHeightFog;
         std::vector<LocalLightShadowSettings>    m_SpotLightShadows;
         std::vector<GlobalIllumination::LocalLighting> m_FrameLocalLighting; // GatherFrameLocalLighting
 

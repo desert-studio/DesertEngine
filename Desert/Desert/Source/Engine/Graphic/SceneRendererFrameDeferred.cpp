@@ -1965,8 +1965,7 @@ namespace Desert::Graphic
 
     uint64_t SceneRendererImpl::PathTracingSceneHash( const GlobalIllumination::GIFramePayload& giFrame,
                                                       const uint64_t environment, const uint64_t emissive,
-                                                      const CloudShadowUniforms& cloudShadow,
-                                                      const glm::vec4&           grassLens ) const
+                                                      const uint64_t media, const glm::vec4& grassLens ) const
     {
         System::PathTracer::SceneHasher         hash;
         const RayTracing::RayTracingSceneFrame& rt = m_RayTracingScene.GetFrame();
@@ -2008,8 +2007,9 @@ namespace Desert::Graphic
         hash.Values( std::span<const glm::vec4>( m_ReflectionHitGroups.Rows ) );
         hash.Value( Runtime::ResourceRegistry::GetMaterialService()->GetInvalidationVersion() );
         hash.Value( emissive );
-        // The cloud shadow's placement and strength (the sun's transmittance through the clouds).
-        hash.Value( cloudShadow );
+        // The media the paths cross (PathTracingMediaInputs::Hash): water, air, clouds, decals, the subsurface
+        // switch - each gather folds its own group in, so an edit of any medium restarts the accumulation.
+        hash.Value( media );
         // The view's grass field lens the landscape's hit group lays the far cover through (CameraUB::GrassLens).
         // Not the view block's origin: the camera's motion is the restart test's, as above.
         hash.Value( grassLens );
@@ -2203,13 +2203,12 @@ namespace Desert::Graphic
         inputs.PointLightCount = static_cast<uint32_t>( GetPointLights().PointLights.size() );
         inputs.SpotLightCount  = static_cast<uint32_t>( GetSpotLights().SpotLights.size() );
         inputs.EnvSpecular     = SceneViewInputsOf( textures.GraphRefs() ).EnvSpecular;
-        // The sun's way through the cloud layer: the map the lit passes read (Common/CloudShadowReceiver.glslh).
-        const CloudShadowUniforms cloudShadow = CloudShadowPackUniforms( GetCloudShadowInput() );
-        inputs.CloudShadowMap                 = SceneViewInputsOf( textures.GraphRefs() ).CloudShadowMap;
-        inputs.CloudShadow =
-             graph.CreateBuffer( RDG::BufferDesc{ sizeof( cloudShadow ) }, "PathTracing.CloudShadowUB" );
-        graph.QueueBufferUpload( inputs.CloudShadow,
-                                 std::as_bytes( std::span<const CloudShadowUniforms>( &cloudShadow, 1 ) ) );
+        // The media the paths cross, each group from its owner; the clouds are the field itself, so the paths
+        // read no cloud shadow map (the sun's way through the layer is traced).
+        if ( const Common::BoolResultStr media = GatherPathTracingMedia( graph, textures, inputs.Media ); !media )
+            return media;
+        inputs.Black3D                = textures.GraphRefs().System.Black3D;
+        inputs.SubsurfaceProfileAtlas = AddFrameSubsurfaceProfileAtlas( graph );
         inputs.HitGroups       = &m_ReflectionHitGroups;
         inputs.SceneReads      = AddFrameRayTracingSceneReads( graph, textures );
         auto emissive          = AddFrameEmissiveLights( graph );
@@ -2224,8 +2223,8 @@ namespace Desert::Graphic
         // The angle one pixel subtends at the centre of the view: the camera ray's cone (ray cone LOD).
         inputs.PixelSpread     = std::atan( 2.0f / ( frame.Projection[1][1] * static_cast<float>( extent.y ) ) );
         inputs.SceneHash       = PathTracingSceneHash( giFrame, GetEnvironmentIdentity(), inputs.Emissive.Hash,
-                                                       cloudShadow, frame.GrassLens ) ^
-                                 RayTracingSceneReadsHash();
+                                                       inputs.Media.Hash, frame.GrassLens ) ^
+                           RayTracingSceneReadsHash();
         inputs.DynamicGeometry = rt.DynamicGeometry;
         // PathTracing.Denoiser RR and the upscaler this frame resolves with denoises: the paths go to it raw
         // (System::PathTracer, THE DENOISER). Asked of the upscaler that was made too: a runtime refusal reaches
