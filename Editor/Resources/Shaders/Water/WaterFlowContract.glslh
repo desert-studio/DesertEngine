@@ -17,7 +17,8 @@
 // Solver passes ("Water: Flow", A dispatches in this order before AddFoamPass); each pass's own set 0:
 // The bed (WaterShoreAt) is bindings 24 WaterTiles (its waves block: the shore's frame) + 25 WaterShoreTexture.
 //   WaterFlowInject   0 window, 1 particles rw, 2 alive counter rw, 3 sources ro, 24 + 25 bed
-//                     7 atlas texture2DArray ro (previous step: a river seed's fill, before Resolve)
+//                     7 atlas texture2DArray ro (a river seed's fill: a seeding step first splats + resolves the
+//                       current particles in this step's window, "Water: Flow Splat/Resolve Held")
 //   WaterFlowSplat    0 window, 1 particles ro, 4 grid uint[levels*Size^2*4] rw (A clears it first)
 //   WaterFlowResolve  0 window, 4 grid ro, 5 atlas image2DArray rgba16f wo, 6 obstacles ro; (Size/8, Size/8, levels)
 //   WaterFlowAdvect   0 window, 1 particles rw, 2 alive counter rw, 6 obstacles ro, 7 atlas texture2DArray ro,

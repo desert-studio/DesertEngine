@@ -10,7 +10,7 @@ Shader "WaterFlowInject"
         // same in pulses: the surf's period runs along the shore, a surge pushes water up the beach, its crest is
         // white; between surges the beach drains back (WaterFlowAdvect frees what returns past the open sea). A river
         // seed (WATER-RIVER-CHANNEL) is the initial condition, not a discharge: its block's columns are filled up to the
-        // river's surface from the depth the previous step's atlas holds, so a block already full receives nothing.
+        // river's surface from the depth the atlas holds, so a block already full receives nothing.
         LocalSize(64, 1, 1);
 
         // Binding 24 WaterTiles (only its waves block, for the shore's frame) and binding 25 WaterShoreTexture.
@@ -28,7 +28,8 @@ Shader "WaterFlowInject"
         #include <Generated/Water/WaterFlowField.glslh>
         Uniform(0) WaterFlowWindowUB { DESERT_WaterFlowWindow_MEMBERS };
         #extension GL_EXT_samplerless_texture_functions : require
-        // The previous step's atlas (this step's Resolve writes it after Inject): what a seed block already holds.
+        // What a seed block already holds: in a seeding step the host splats and resolves the current particles in
+        // this step's window before Inject (WaterFoamSimulation.cpp "Water: Flow Resolve Held").
         layout( set = 0, binding = 7 ) uniform texture2DArray WaterFlowTexture;
         #include <Water/WaterFlowField.glslh>
 
