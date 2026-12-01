@@ -196,9 +196,14 @@ namespace Desert::Editor
                            path );
                 return false;
             }
-            if ( !copy->Readback->IsComplete() )
+            // The frame is announced as presented, but on the render task its submission may still be running:
+            // wait on THAT frame's fence (UE FRHIGPUTextureReadback), never the device - as
+            // ShotDirector::EndFrame.
+            const auto waited = copy->Readback->Wait();
+            if ( !waited.IsSuccess() )
             {
-                LOG_ERROR( "[Shot] {}: the copy of its image has not completed ('{}')", subject, path );
+                LOG_ERROR( "[Shot] {}: the copy of its image cannot complete: {} ('{}')", subject,
+                           waited.GetError(), path );
                 return false;
             }
             if ( !CreateParentDirectory( path ) )
