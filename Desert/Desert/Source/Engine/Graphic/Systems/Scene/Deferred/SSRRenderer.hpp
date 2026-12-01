@@ -779,7 +779,7 @@ namespace Desert::Graphic::System
         // Common::Units). raysPerPixel / iterations: Reflections.RaysPerPixel / Reflections.MaxSteps.
         // sceneHistoryReadable: whether the scene colour history holds the previous frame (false: the trace
         // answers nothing).
-        // seed: NextTraceSeed() of this frame, taken at graph build (the denoiser's reconstruction reads it too).
+        // seed: TraceSeed( frame ) of this frame, taken at graph build (the denoiser's reconstruction reads it too).
         struct TraceSettings
         {
             int   RaysPerPixel = 1;
