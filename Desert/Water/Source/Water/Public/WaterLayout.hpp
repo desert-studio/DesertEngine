@@ -165,7 +165,7 @@ namespace Desert::Graphic::System
          .Structs      = kWaterCausticsStructs,
     };
 
-    // ---- THE FOAM UPDATE'S ROWS (Programs/Water/WaterFoamUpdate.shader WaterFoamBodies / WaterFoamPlunges).
+    // ---- THE FOAM UPDATE'S ROWS (Programs/Water/WaterFoamUpdate.shader WaterFoamBodies).
 
     // One body's foam: each texel of the map follows the body whose footprint holds it.
 #define DESERT_WATER_FOAM_BODY_FIELDS( X )                                                                        \
@@ -183,18 +183,6 @@ namespace Desert::Graphic::System
     DESERT_SHADER_STRUCT( WaterFoamBody, "WaterFoamBody", Std430, DESERT_WATER_FOAM_BODY_FIELDS );
 #undef DESERT_WATER_FOAM_BODY_FIELDS
 
-    // One fall's plunge (Water::FallPlunge): the white boil the fall lands in and the outflow that spreads its
-    // foam.
-#define DESERT_WATER_FOAM_PLUNGE_FIELDS( X )                                                                      \
-    /* xyz = Foot, w = Radius (cm) */                                                                             \
-    X( glm::vec4, FootRadius, "FootRadius", glm::vec4( 0.0f ) )                                                   \
-    /* xy = Across.xz, z = HalfWidth (cm), w = OutflowSpeed (cm/s) */                                             \
-    X( glm::vec4, AcrossHalf, "AcrossHalf", glm::vec4( 0.0f ) )                                                   \
-    /* xy = Downstream, z = LandingSpeed (cm/s), w = 0 */                                                         \
-    X( glm::vec4, Landing, "Landing", glm::vec4( 0.0f ) )
-    DESERT_SHADER_STRUCT( WaterFoamPlunge, "WaterFoamPlunge", Std430, DESERT_WATER_FOAM_PLUNGE_FIELDS );
-#undef DESERT_WATER_FOAM_PLUNGE_FIELDS
-
     // One surface impact of the frame (Water::WaterImpact): the ring, crown and wake the interaction update
     // (Programs/Water/WaterInteractionUpdate.shader WaterFoamImpacts) stamps into the field.
 #define DESERT_WATER_FOAM_IMPACT_FIELDS( X )                                                                      \
@@ -208,7 +196,7 @@ namespace Desert::Graphic::System
 #undef DESERT_WATER_FOAM_IMPACT_FIELDS
 
     inline constexpr const ShaderProtocols::ShaderStructDecl* kWaterFoamRowsStructs[] = {
-         &kWaterFoamBodyStruct, &kWaterFoamPlungeStruct, &kWaterFoamImpactStruct };
+         &kWaterFoamBodyStruct, &kWaterFoamImpactStruct };
     inline constexpr ShaderProtocols::ShaderIncludeDecl kWaterFoamRowsShaderInclude{
          .Path         = "Generated/Water/WaterFoamRows.glslh",
          .SourceHeader = "Desert/Water/Source/Water/Public/WaterLayout.hpp",

@@ -54,8 +54,6 @@ namespace Desert::Graphic::System
     X( glm::vec4, Time, "FoamTime", glm::vec4( 0.0f ) )                                                           \
     /* the world rectangle the history does not stand in (min X, min Z, max X, max Z); min > max: none */         \
     X( glm::vec4, Changed, "FoamChanged", glm::vec4( 1.0f, 1.0f, 0.0f, 0.0f ) )                                   \
-    /* x = the plunges in WaterFoamPlunges */                                                                     \
-    X( glm::vec4, PlungeCount, "FoamPlungeCount", glm::vec4( 0.0f ) )                                             \
     /* x = the crown's entry speed (cm/s): the bodies' white water starts at this surface rate */                 \
     X( glm::vec4, Crown, "FoamCrown", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( WaterFoamUBData, "WaterFoamUniforms", Std140, DESERT_WATER_FOAM_UB_DATA_FIELDS );

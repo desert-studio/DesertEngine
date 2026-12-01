@@ -435,15 +435,12 @@ namespace Desert::Graphic::System
         {
             std::array<glm::ivec2, Water::kFoamLevels> Origin{};
             std::vector<WaterFoamBody>                 Bodies; // WaterLayout.hpp
-            // Every plunge of the frame's rivers whose boil reaches the outer window (no cap).
-            std::vector<WaterFoamPlunge> Plunges;
         };
         // Places the windows around @p eye, reads every body's foam values and writes the waves block's foam lanes.
-        // @p fftSet: the wave set the FFT ocean draws (its wind drifts the foam), -1 none. @p rivers: the frame's
-        // river bakes, whose falls' plunges boil in the foam.
+        // @p fftSet: the wave set the FFT ocean draws (its wind drifts the foam), -1 none. A fall's boil is the
+        // flow's turbulence (WaterFlowTexture, WATER-SUPREME), not a row of its own.
         void PrepareFoam( const MaterialStamp& stamp, const glm::vec3& eye, int32_t fftSet,
-                          const std::shared_ptr<const Water::WaterShoreField>&           shore,
-                          std::span<const std::shared_ptr<const Water::RiverFlowField>> rivers,
+                          const std::shared_ptr<const Water::WaterShoreField>& shore,
                           std::array<glm::vec4, 3>& origin, glm::vec4& shape );
         // What the passes read of a body's material (its look is the surface shader's own).
         struct BodyMaterialValues

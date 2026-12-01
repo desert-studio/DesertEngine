@@ -808,7 +808,7 @@ namespace Desert::Graphic::System
         for ( size_t index = 0; index < table->Lanes.size() && fft && fftSet < 0; ++index )
             if ( waves.Sets[index].Header.y > 0.5f )
                 fftSet = static_cast<int32_t>( index );
-        PrepareFoam( stamp, observer, fftSet, shore, rivers, waves.FoamOrigin, waves.FoamShape );
+        PrepareFoam( stamp, observer, fftSet, shore, waves.FoamOrigin, waves.FoamShape );
         // The view's "Water Foam Mask" buffer view (a viewport state, never a material's): the surface draws the mask.
         waves.FoamShape.z =
              m_SceneRenderer->GetDebugView().DeferredDebug == DeferredDebugMode::WaterFoamMask ? 1.0f : 0.0f;
