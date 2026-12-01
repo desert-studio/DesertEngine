@@ -6,7 +6,8 @@ self-check replays known-bad calls in-process: no child processes, no log rows, 
 
 Rules, by who makes the call (numbers: limits.py; pipeline and ownership: pipeline.py):
   lead     - launch: code in the prompt, ceiling of live agents, disk, no sonnet, no duplicate live run, stall,
-             stale branch, unbuilt runs, brief of a fix (size, scenario, architecture), engineer only for a PLANNED
+             stale branch, unbuilt runs, topic tries and the unlanded ratchet (pipeline.py), brief of a fix (size,
+             red scenario, architecture), engineer only for a PLANNED
              package (design is a parallel plan; no file overlap with a live run; no `isolation`);
              own waste (timeout around tree-writing git, whole diff, huge output); Notion only through `board`;
              no SendMessage to a long agent; push rules. Launch / resume are registered in pipeline.json.
@@ -34,7 +35,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     _stream.reconfigure(encoding="utf-8")
 
 DRY = False  # the self-check: no state files, no log
-READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance")  # no code edits: no work brief needed
+READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance", "observer")  # no code edits: no work brief needed
 FEATURE_LANE = ("engineer", "architect", "reviewer")
 CODE_RE = r"[A-Z][A-Z0-9]*(?:-[A-Z0-9+]+)*"
 ARCH_KEYS = ("Эталон", "Варианты", "Выбор")
@@ -66,7 +67,7 @@ LEAD_ONLY_RUNS = re.compile(r"scripts/CI/CheckTidy\.sh|scripts/CI/CheckGluedText
 CI_WAIT = re.compile(r"\bgh\s+(run\s+watch|pr\s+checks\b[^;&|]*--watch)|"
                      r"\b(while|until|for)\b[^\n]*\bgh\s+(run|pr)\b|\bgh\s+(run|pr)\b[^\n]*\bsleep\b")
 UNCOUNTED_WAIT = re.compile(r"^\s*python3?\s+\S*studio\.py\s+wait\b")
-ALWAYS_ALLOWED_AFTER_LIMIT = re.compile(r"^\s*(cd [^;&]+&&\s*)?git\s")
+ALWAYS_ALLOWED_AFTER_LIMIT = re.compile(r"^\s*(cd [^;&]+&&\s*)?(git\s|python3? \.claude/tools/studio\.py accept\s)")
 ASSET_RM = re.compile(r"(\b(rm|unlink|shred)\b[^;&|]*|\bfind\b[^;&|]*-delete\b[^;&|]*|\bxargs\b[^;&|]*\brm\b[^;&|]*)"
                       r"(Content/|\.(demat|stmesh|skmesh|detex|desce|deimport|deanim|deprefab|decloudtype|dclayout)\b)")
 BUILD_RM = re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+[^;&|]*\bbuild(/|\s|$)")
@@ -90,6 +91,39 @@ def cheat_sheet(lane):
 - dev вливается только scripts/Dev/merge_dev.sh; сцены — scripts/Dev/migrate.sh; редактор — python .claude/tools/play_scenario.py <ДЕРЕВО> <.scn>.
 - долгое — run_in_background + python .claude/tools/studio.py wait <output-файл>; sleep ≤ {limits.MAX_SLEEP} с; ход в ожидании уведомления не заканчивай.
 - лимиты (limits.py): вызовов {soft} (+{hard - soft} только на финальный шаг), отчёт ≤ {limits.REPORT_MAX_LINES} непустых строк — подробности в файл.""")
+
+
+def transcript_of(data):
+    """The worker's own transcript: the hook names it, or it sits under the session's subagents/ folder."""
+    p = data.get("agent_transcript_path")
+    if p:
+        return p
+    main, aid = data.get("transcript_path"), data.get("agent_id")
+    if not main or not aid:
+        return None
+    return os.path.join(os.path.splitext(main)[0], "subagents", f"agent-{aid}.jsonl")
+
+
+def context_of(data):
+    """Tokens of the worker's context at its last request (input + cache read + cache write); 0 if unknown."""
+    p = transcript_of(data)
+    if not p or not os.path.exists(p):
+        return 0
+    try:
+        with open(p, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(p) - limits.CONTEXT_TAIL_BYTES))
+            tail = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0
+    for line in reversed(tail):
+        if '"usage"' not in line:
+            continue
+        try:
+            u = json.loads(line).get("message", {}).get("usage") or {}
+        except ValueError:
+            continue
+        return u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+    return 0
 
 
 def lane_of(agent_type):
@@ -256,6 +290,9 @@ def fix_brief_refusal(path, text):
     scen = P.section(text, "Сценарий")
     if not scen or not re.search(r"^\s*(Тогда|Then)[^\n]*\[[\w.-]+\]", scen, re.M):
         return f"в брифе {path} нет «## Сценарий» со строкой «Тогда [имя_кадра]: что видно» (спека = сценарий до кода)."
+    red = P.red_errors(text)
+    if red:
+        return f"бриф {path}: " + "; ".join(red[:3])
     arch = P.section(text, "Архитектура")
     missing = [k for k in ARCH_KEYS if not arch or not re.search(rf"^\s*[-*]?\s*{k}:\s*\S", arch, re.M)]
     if missing:
@@ -266,6 +303,31 @@ def fix_brief_refusal(path, text):
         return (f"задача крупнее починки — «## Сделать» {len(items)} пунктов / {len(body)} знаков (limits.FIX_BRIEF = "
                 f"{max_items} / {max_chars}). Это фича: architect → studio.py plan → engineer на пакет.")
     return None
+
+
+def remainder_commits(tree):
+    try:
+        r = subprocess.run(["git", "-C", tree, "log", "--format=%h", "origin/dev..HEAD", "--", "REMAINDER.md"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    return len(r.stdout.split()) if r.returncode == 0 else 0
+
+
+def package_spend_refusal(code, brief, pkg):
+    """SPEND_RULES 11-27: a package that left two remainders is split, not rerun (its size: pipeline.size_errors)."""
+    tree = pkg.get("tree") or ""
+    remainder = os.path.join(tree, "REMAINDER.md")
+    if os.path.isfile(remainder) and os.path.getmtime(brief) < os.path.getmtime(remainder) and remainder_commits(tree) >= 2:
+        return (f"пакет {code} уже дважды оставил REMAINDER.md с тем же брифом — третий заход тем же путём не запускать: "
+                "раздели остаток на новые брифы поменьше (studio.py plan).")
+    return None
+
+
+def build_running():
+    """The log of a build the ledger started, still being written (build_gate.state_of)."""
+    import build_gate
+    return next((r.get("log") for r in build_gate.ledger()[-6:] if build_gate.state_of(r) == "running"), None)
 
 
 def feature_brief_refusal(path, text, code, s):
@@ -286,6 +348,10 @@ def feature_brief_refusal(path, text, code, s):
     clash = P.overlap_refusal(s, feat, letter)
     if clash:
         return clash
+    pkg = ((s.get("features") or {}).get(feat) or {}).get("packages", {}).get(letter) or {}
+    spend = package_spend_refusal(code, path, pkg)
+    if spend:
+        return spend
     body = P.section(text, "Сделать") or ""
     items, (max_items, max_chars) = re.findall(r"^\s*\d+[.)]\s", body, re.M), limits.FEATURE_BRIEF
     if len(items) > max_items or len(body) > max_chars:
@@ -301,6 +367,36 @@ def free_gb():
         return float(limits.MIN_FREE_DISK_GB)
 
 
+GOAL_LINES = (("Цель:", r"Цель:\s*\S"), ("Сцена:", r"Сцена:[^\n]*\.scn\b"), ("Число:", r"Число:[^\n]*\d"),
+              ("Не входит:", r"Не входит:\s*\S"))
+
+
+def goal_refusal(prompt):
+    """Owner 12-01: no design without a measurable goal; a vague task is asked back, not guessed (audit П1)."""
+    missing = [name for name, rx in GOAL_LINES if not re.search(rx, prompt)]
+    if not missing:
+        return None
+    return ("архитектор без цели: в промпте нет " + ", ".join(missing) + ". Блок «Цель:» (что видно), «Сцена:» (.scn и "
+            "проход камеры), «Число:» (метрика и порог), «Не входит:». Чего не знаешь — спроси владельца через "
+            "AskUserQuestion (что именно, как должно выглядеть, сцена, число), не угадывай.")
+
+
+GATED_AGENTS = ("fixer", "engineer", "architect")  # launches that open a try on a subject
+
+
+def unlanded_refusal(prompt):
+    """G5: the count of unlanded branches is a ratchet. The self-check replaces this name, so it never reads git."""
+    return P.unlanded_refusal(prompt)
+
+
+def gate_refusal(s, prompt, text=""):
+    """G2 + G5: tries are counted per scenario path (a renamed code is the same subject); land or drop first.
+    The subject is the scenario the prompt names, else the one its brief names."""
+    scn = P.scenario_of(prompt) or P.scenario_of(text)
+    why = P.topic_refusal(s, scn, prompt + "\n" + text if text else prompt) if scn else None
+    return why or unlanded_refusal(prompt)
+
+
 def lead_launch_refusal(tin, s, disk_gb=None):
     kind = (tin.get("subagent_type") or "general-purpose").lower()
     prompt = str(tin.get("prompt") or "")
@@ -308,16 +404,32 @@ def lead_launch_refusal(tin, s, disk_gb=None):
         return "sonnet не запускать (владелец 09-29: на задачу он дороже основной модели). Разведка — haiku Explore."
     if kind in P.NOT_COUNTED:
         return None
+    if kind == "reviewer":
+        return ("лид reviewer не запускает (владелец 11-27: двойное ревью запрещено). Ревью одно — его зовёт сам engineer/fixer "
+                "в «## Цепочке» брифа; лид читает итог в отчёте автора.")
+    if kind == "acceptance":
+        runs = set(re.findall(r"[\w./-]+\.scn\b", prompt))
+        repeats = re.findall(r"(?:\bx\s*\d|\b\d+\s*x\b|×\s*\d|\btwice\b|дважд)", prompt, re.I)
+        if len(runs) > limits.ACCEPTANCE_RUNS or repeats:
+            return (f"одна приёмка = limits.ACCEPTANCE_RUNS ({limits.ACCEPTANCE_RUNS}) прогон сценария (SPEND 11-27: два прогона в одном "
+                    "агенте = 88-95k контекста кадров). Второй прогон или сценарий — свежий агент acceptance; отчёт таблицей.")
     code = code_of(prompt)
     if code and kind == "general-purpose":
         return ("одна правка идёт агентом fixer (SPEND-TOTAL-5X: у general-purpose полный набор инструментов, +22k на каждый запрос) — "
                 'Agent(subagent_type: "fixer", …).')
     if not code:
         return "в промпте нет кода: первая строка «You are agent <КОД>» (для пакета фичи — <КОД>-<A..D>)."
+    if kind == "architect":
+        why = goal_refusal(prompt)
+        if why:
+            return why
     gb = free_gb() if disk_gb is None else disk_gb
     if gb < limits.MIN_FREE_DISK_GB:
         return (f"на диске деревьев ({limits.WORKTREE_ROOT}) свободно {gb:.1f} ГБ < limits.MIN_FREE_DISK_GB "
                 f"({limits.MIN_FREE_DISK_GB}). Сначала studio.py landed для севших фич.")
+    building = build_running()
+    if building and kind == "acceptance":
+        return f"идёт сборка ({building}): сборка идёт одна на машине, без агентов (SPEND_RULES). Дождись её .rc."
     live = P.live_runs(s)
     cap = limits.NIGHT_MAX_AGENTS if P.night(s) else limits.MAX_AGENTS
     if len(live) >= cap:
@@ -326,6 +438,10 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     twin = [a for a, r in live.items() if r["code"] == code]
     if twin:
         return f"заход {code} ещё идёт ({twin[0]}): второй агент с тем же кодом правит то же дерево. Параллельная работа — другой пакет."
+    if kind == "architect":
+        why = gate_refusal(s, prompt)
+        if why:
+            return why
     if kind in READ_ONLY_AGENTS:
         return None
     if tin.get("isolation"):
@@ -341,13 +457,10 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     if stall >= limits.STALL_PASSES and "## Пересмотр" not in text:
         return (f"{code}: {stall} сдачи без продвижения — тем же путём не запускать: впиши в бриф «## Пересмотр» "
                 "(причина застоя и новый подход).")
-    # Owner 11-26 «вернуться к 15 %»: NET-PAWN-TELEPORT-FRAME burned seven fix passes on guesses. After two failed
-    # fixes the next one is written from an architect's review of the whole path, not from the last symptom.
-    fix_n = re.search(r"BRIEF_FIX(\d+)\.md$", found.group(0))
-    review = os.path.join(os.path.dirname(found.group(0)), "DESIGN_REVIEW.md")
-    if fix_n and int(fix_n.group(1)) > limits.FIXES_BEFORE_REVIEW and not os.path.exists(review):
-        return (f"{code}: починка {fix_n.group(1)} без разбора — после {limits.FIXES_BEFORE_REVIEW} неудачных починок "
-                f"сначала Agent(architect) пишет {review} (причина file:line + дешёвая проверка), бриф — из него.")
+    if kind in GATED_AGENTS:
+        why = gate_refusal(s, prompt, text)
+        if why:
+            return why
     why = feature_brief_refusal(found.group(0), text, code, s) if kind == "engineer" else fix_brief_refusal(found.group(0), text)
     return why or unbuilt_refusal(s, code) or stale_branch_refusal(code, prompt)
 
@@ -438,6 +551,10 @@ def worker_pre(data, agent, agent_type, state, s):
     if not UNCOUNTED_WAIT.match(cmd):
         state["calls"] = state.get("calls", 0) + 1
     calls = state.get("calls", 0)
+    if not state.get("ctx_capped_at") and context_of(data) >= limits.CONTEXT_MAX[1]:
+        state["ctx_capped_at"] = calls  # owner 11-27: a fat context closes the run like the call cap does
+    if state.get("ctx_capped_at"):
+        soft, hard = min(soft, state["ctx_capped_at"] - 1), min(hard, state["ctx_capped_at"] - 1 + limits.CONTEXT_FINISH_CALLS)
 
     if soft < calls <= hard:  # the finishing window: scenario, frames, commit, push, REMAINDER
         same = bool(cmd) and state.get("finish_last") == cmd
@@ -448,7 +565,7 @@ def worker_pre(data, agent, agent_type, state, s):
                     "правки, поиск и одна команда трижды подряд запрещены.")
     if calls > hard and not (tool in ("SendMessage", "Write") or (tool == "Bash" and ALWAYS_ALLOWED_AFTER_LIMIT.match(cmd))):
         return (f"Лимит {hard} вызовов исчерпан ({calls}). Закоммить и запушь сделанное, запиши REMAINDER.md (файл:строка) "
-                "и отчитайся; остаток уйдёт свежему агенту.")
+                "в корне дерева, `studio.py accept <КОД> wip` и отчитайся; остаток уйдёт свежему агенту.")
 
     if tool == "Agent":
         kind = (tin.get("subagent_type") or "general-purpose").lower()
@@ -458,8 +575,9 @@ def worker_pre(data, agent, agent_type, state, s):
         if chain:  # owner 11-27: the worker drives its own chain, the lead wakes once (limits.CHAIN_REVIEWS)
             if tin.get("run_in_background"):
                 return "Свой reviewer/acceptance — на переднем плане (без run_in_background): иначе уведомление будит лида."
-            state["reviews"] = state.get("reviews", 0) + 1
-            if state["reviews"] > limits.CHAIN_REVIEWS:
+            if kind == "reviewer":
+                state["reviews"] = state.get("reviews", 0) + 1
+            if kind == "reviewer" and state["reviews"] > limits.CHAIN_REVIEWS:
                 return f"Больше limits.CHAIN_REVIEWS ({limits.CHAIN_REVIEWS}) ревью за заход: сдай как есть, accept stuck."
             return None
         if kind != "explore":
@@ -486,20 +604,6 @@ def worker_pre(data, agent, agent_type, state, s):
         except OSError:
             pass
     shell = HEREDOC_BODY.sub("", cmd)  # a heredoc body is text being written, not a command that reads code
-    reading_code = (tool == "Read" and CODE_FILE.search(tin.get("file_path") or "")) or \
-                   (tool == "Bash" and CODE_READ.search(shell) and CODE_FILE.search(shell))
-    if reading_code and not state.get("map_read") and not state.get("explored"):
-        return ("Сначала карта: прочитай свой раздел .claude/CODEMAP.md диапазоном (или бриф пакета со строкой «Файлы:»), "
-                "либо спроси Explore на haiku — и только потом читай код.")
-    if tool == "Read" and CODE_FILE.search(tin.get("file_path") or "") and \
-            (not tin.get("limit") or int(tin.get("limit") or 0) > read_lines):
-        return f"Код читается диапазоном ≤ {read_lines} строк: Read(file_path, offset, limit≤{read_lines}) или sed -n 'A,Bp'."
-    if tool == "Bash" and CODE_FILE.search(cmd):
-        if re.search(r"(^|[;&|(]\s*)cat\s+(?!>)[^|;&>]*\.(cpp|hpp|h|glslh|shader|lua|mm)\b", cmd):
-            return f"`cat` исходника целиком запрещён: grep -n → sed -n 'A,Bp' (≤ {read_lines} строк)."
-        for a, b in re.findall(r"sed\s+-n\s+['\"]?(\d+),(\d+)p", cmd):
-            if int(b) - int(a) > read_lines:
-                return f"sed -n {a},{b}p — {int(b) - int(a)} строк > {read_lines}. Читай уже."
 
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tin.get("file_path") or ""
@@ -516,19 +620,10 @@ def worker_pre(data, agent, agent_type, state, s):
         return denial
     if GIT_COMMIT.search(cmd) and staged_claude_files(cmd, data.get("cwd")):
         return "В коммите есть файлы .claude/ — их коммитит только лид: git restore --staged .claude && git checkout -- .claude"
-    if any(rx.search(shell) for rx in TREE_SEARCH) and not LOG_SEARCH.search(shell):
-        return ("Поиск по дереву в своём контексте запрещён. Где определено имя — scripts/Dev/sym.sh <Имя>, где используется — "
-                "sym.sh --refs <Имя>; шире — Agent(subagent_type: \"Explore\", model: \"haiku\"). Сам ищи только в известных "
-                "файлах: grep -n <шаблон> <файл>.")
-    if FIND.search(shell) and "-maxdepth" not in shell:
-        return "`find` без -maxdepth — это поиск по дереву; Explore или `find <папка> -maxdepth 2 ...`."
     for m in SLEEP.finditer(cmd):
         if int(m.group(1)) > limits.MAX_SLEEP:
             return (f"sleep {m.group(1)} > {limits.MAX_SLEEP} с: кэш истекает через 5 минут и весь контекст пишется заново. "
                     "Жди кусками: python .claude/tools/studio.py wait <файл> [--marker ТЕКСТ].")
-    if not tin.get("run_in_background") and int(tin.get("timeout") or 0) > limits.MAX_SLEEP * 1000 + 10000:
-        return (f"timeout {int(tin['timeout']) // 1000} с > {limits.MAX_SLEEP + 10} с: вызов дольше 5 минут сбрасывает кэш. "
-                "Запусти с run_in_background: true и жди python .claude/tools/studio.py wait <output-файл>.")
     if LEAD_ONLY_RUNS.search(cmd):
         return "CheckTidy, CheckGluedText и handoff гоняет только лид."
     if CI_WAIT.search(cmd):
@@ -571,6 +666,12 @@ def worker_post(data, agent, agent_type, state, path):
         return ("[agent_guard] Задача в фоне. НЕ заканчивай ход в ожидании уведомления: простой > 5 мин сбрасывает кэш. Жди: "
                 "python .claude/tools/studio.py wait " + (m.group(1).rstrip("\\.\"") if m else "<output-файл>") + " [--marker ТЕКСТ].")
     calls = state.get("calls", 0)
+    ctx = context_of(data)
+    if ctx >= limits.CONTEXT_MAX[0] and not state.get("ctx_warned"):
+        state["ctx_warned"] = True
+        save_state(state, path)
+        return (f"[agent_guard] Контекст {ctx // 1000}k, предел {limits.CONTEXT_MAX[1] // 1000}k: на нём открывается только "
+                "финальный шаг. Доделай ТЕКУЩИЙ шаг, закоммить, запушь; остаток — REMAINDER.md для свежего агента.")
     if calls >= warn:
         return (f"[agent_guard] Вызов {calls}/{soft} (+{hard - soft} только на финальный шаг). Доделай ТЕКУЩИЙ шаг, новый крупный "
                 "не начинай; закоммить, запушь, отчитайся. Остаток — REMAINDER.md (файл:строка, что на что, что проверено): "
@@ -700,15 +801,18 @@ def self_check():
     DRY = True
     tmp = tempfile.mkdtemp(prefix="agent_guard_selfcheck_").replace("\\", "/")
     write = lambda name, text: (open(f"{tmp}/{name}", "w", encoding="utf-8").write(text), f"{tmp}/{name}")[1]
-    sections = "## Эталон\nx\n## Отличия\n- **D1.** a — `A.cpp:1`\n- **D2.** b — `B.cpp:1`\n## Архитектура\nx\n"
-    accept = "## Приёмка\nСценарий: Scenarios/F/F.scn\nТогда [f]: x\n"
+    os.makedirs(f"{tmp}/red"), os.makedirs(f"{tmp}/green")
+    write("red/result.txt", "FAIL порог f mean got 0.5 need < 0.1\n"), write("green/result.txt", "PASS\n")
+    red = f"Порог [f]: mean < 0.1\nКрасный: {tmp}/red\n"  # G1: the threshold and the run that shows it red
+    sections = "## Эталон\nx\n## Отличия\n- **D1.** a — `A.cpp:1`\n- **D2.** b — `B.cpp:1`\n## Вопросы\nнет\n## Архитектура\nx\n"
+    accept = f"## Приёмка\nСценарий: Scenarios/F/F.scn\nДо: {tmp}\nШум: 0.1\nТогда [f]: x\n" + red
     pa, pb = "### Пакет A — a\nФайлы: Desert/A/\nЗакрывает: D1\n", "### Пакет B — b\nФайлы: Desert/B/, Scenarios/F/F.scn\nЗакрывает: D2\n"
     good = write("GOOD-DESIGN.md", sections + "## Порядок\n" + pa + pb + accept)
     lost = write("LOST-DESIGN.md", sections + "## Порядок\n" + pa + pb.replace("Закрывает: D2\n", "Закрывает: D1\n") + accept)
     serial = write("SERIAL-DESIGN.md", sections + "## Порядок\n" + pa + "1. день 2: пакет B после пакета A\n" + pb + accept)
     clash = write("CLASH-DESIGN.md", sections + "## Порядок\n" + pa + pb.replace("Desert/B/", "Desert/A/X.cpp") + accept)
     pk = lambda files, state="planned": {"name": "x", "files": files, "tree": f"{tmp}/wt/F-", "state": state}
-    s = {"v": 1, "night_until": 0, "board_queue": [], "stalls": {"STUCK": {"head": "", "n": 9}},
+    s = {"v": 1, "night_until": 0, "board_queue": [], "topics": {}, "stalls": {"STUCK": {"head": "", "n": 9}},
          "features": {"F": {"stage": "code", "t": time.time(), "contract": ["Desert/F/Api.hpp"], "base": "x",
                             "packages": {"A": dict(pk(["Desert/A/"]), tree=f"{tmp}/wt/F-A"),
                                          "B": dict(pk(["Desert/B/"]), tree=f"{tmp}/wt/F-B")}},
@@ -718,8 +822,8 @@ def self_check():
     serial_no = iter(range(1000))  # one file per case: two cases of one code must not share a brief
     brief = lambda code, design, extra="": write(f"{next(serial_no)}-{code}-BRIEF.md", f"## Дизайн\n{design}\n## Пакет\nКод: {code}\n## Сценарий\n"
                                                  f"Тогда [f]: x\n## Сделать\n1. a\n{extra}")
-    fix = lambda name, do: write(name + "-BRIEF.md", "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
-                                 f"## Сделать\n{do}")
+    fix = lambda name, do, scen=None: write(name + "-BRIEF.md", "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
+                                 f"{red if scen is None else scen}## Сделать\n{do}")
     launch = lambda code, path, kind="engineer", **kw: {"tool_name": "Agent", "tool_input": dict(
         {"subagent_type": kind, "prompt": f"You are agent {code}. Your brief: {path}."}, **kw)}
     sub = lambda tool, **tin: {"tool_name": tool, "tool_input": tin, "agent_id": "selfcheck", "agent_type": "general-purpose"}
@@ -734,10 +838,13 @@ def self_check():
         "edit of another package's file": sub("Edit", file_path=f"{tmp}/wt/F-B/Desert/A/X.cpp"),
         "edit of a contract header": sub("Write", file_path=f"{tmp}/wt/F-B/Desert/F/Api.hpp"),
         "second run with a live code": launch("F-A", brief("F-A", good)),
-        "launch without a code": {"tool_name": "Agent", "tool_input": {"subagent_type": "reviewer", "prompt": "review it"}},
+        "launch without a code": {"tool_name": "Agent", "tool_input": {"subagent_type": "fixer", "prompt": "review it"}},
+        "lead launches a second reviewer": {"tool_name": "Agent", "tool_input": {"subagent_type": "reviewer", "prompt": "You are agent F-A-REV. Review."}},
         "launch without a brief": {"tool_name": "Agent", "tool_input": {"subagent_type": "fixer", "prompt": "You are agent X-1. Do it."}},
         "fat fix brief": launch("X-2", fix("X-2", "1. a\n2. b\n3. c\n"), "fixer"),
         "fix brief without a scenario": launch("X-3", write("X-3-BRIEF.md", "## Сделать\n1. a\n"), "fixer"),
+        "fix brief without a red scenario": launch("X-7", fix("X-7", "1. a\n", scen=""), "fixer"),
+        "fix brief whose red run passes": launch("X-8", fix("X-8", "1. a\n", scen=red.replace("/red", "/green")), "fixer"),
         "stalled code without a rethink": launch("STUCK", fix("STUCK", "1. a\n"), "fixer"),
         "sonnet": launch("X-4", fix("X-4", "1. a\n"), "fixer", model="sonnet"),
         "lead cuts a merge with timeout": {"tool_name": "Bash", "tool_input": {"command": "timeout 100 git merge --no-ff x"}},
@@ -747,13 +854,12 @@ def self_check():
         "lead loads Notion schemas": {"tool_name": "ToolSearch", "tool_input": {"query": "select:mcp__notion__notion-fetch"}},
         "int branch push": {"tool_name": "Bash", "tool_input": {"command": "git push origin int/b9"}},
         "board agent runs Bash": {"tool_name": "Bash", "tool_input": {"command": "ls"}, "agent_id": "b", "agent_type": "board"},
-        "tree search": bash("grep -rn x ."), "find without depth": bash("find . -name x"), "long sleep": bash("sleep 600"),
-        "call longer than the cache": bash("scripts/Dev/x.sh", timeout=600000),
+        "long sleep": bash("sleep 600"),
         "agent spawns a worker": sub("Agent", subagent_type="general-purpose", prompt="x"),
         "explore not on haiku": sub("Agent", subagent_type="Explore", prompt="x"),
+        "architect without a goal": sub("Agent", subagent_type="architect", prompt="You are agent GOAL-X\nсделай лучше."),
         "agent removes assets": bash("rm Projects/Desert/Content/Materials/a.demat"),
         "agent removes the build tree": bash("rm -rf build"),
-        "code before map": bash("grep -n Foo Desert/X.cpp"), "whole-file Read": sub("Read", file_path="/x/Desert/X.cpp"),
         "edit .claude": sub("Edit", file_path="/x/.claude/tools/agent_guard.py"),
         "agent runs tidy": bash("bash scripts/CI/CheckTidy.sh abc"), "agent runs tests": bash("bash scripts/MacOS/RunTests.sh"),
         "agent waits for CI": bash("gh run watch 1 --exit-status"),
@@ -764,7 +870,6 @@ def self_check():
     legal = {
         "engineer on a planned package": launch("F-B", brief("F-B", good)),
         "small fix brief": launch("X-5", fix("X-5", "1. a\n"), "fixer"),
-        "reviewer with a code": {"tool_name": "Agent", "tool_input": {"subagent_type": "reviewer", "prompt": "You are agent F-A-REV. Review."}},
         "lead launches the board agent": {"tool_name": "Agent", "tool_input": {"subagent_type": "board", "prompt": "tails"}},
         "board agent queries Notion": {"tool_name": "mcp__notion__notion-query-data-sources", "tool_input": {"query": "SELECT 1"},
                                        "agent_id": "b", "agent_type": "board"},
@@ -777,6 +882,8 @@ def self_check():
     }
     failed = []
     real_free, globals()["free_gb"] = free_gb, lambda: 999.0  # the disk is not what is checked here
+    real_build, globals()["build_running"] = build_running, lambda: None  # nor a build of this machine
+    real_unlanded, globals()["unlanded_refusal"] = unlanded_refusal, lambda prompt: None  # nor the branches of this repository
     try:
         for name, case in bad.items():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
@@ -786,8 +893,65 @@ def self_check():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
             if verdict:
                 failed.append("REFUSED a legal call: " + name + " — " + verdict[1][:120])
+        two = {"subagent_type": "acceptance", "prompt": "You are agent F-ACC\nplay Scenarios/F/A.scn, Scenarios/F/B.scn and Scenarios/F/C.scn"}
+        if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(two, s) or ""):
+            failed.append("acceptance with two scenario runs")
+        if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn x3"), s) or ""):
+            failed.append("acceptance with a repeated run")
+        if "ACCEPTANCE_RUNS" in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn"), s) or ""):
+            failed.append("REFUSED a legal call: acceptance with one run")
         if not lead_launch_refusal(launch("F-B", brief("F-B", good))["tool_input"], s, disk_gb=1.0):
             failed.append("launch on a full disk")
+        os.makedirs(f"{tmp}/wt/F-B/Desert/B", exist_ok=True)
+        real_rc, globals()["remainder_commits"] = remainder_commits, lambda tree: 2
+        try:
+            old = brief("F-B", good)
+            os.utime(old, (time.time() - 60, time.time() - 60))
+            write("wt/F-B/REMAINDER.md", "## NEXT\nx\n")
+            if not lead_launch_refusal(launch("F-B", old)["tool_input"], s):
+                failed.append("third run of a package with the same brief")
+            os.remove(f"{tmp}/wt/F-B/REMAINDER.md")
+        finally:
+            globals()["remainder_commits"] = real_rc
+        real_br, globals()["build_running"] = build_running, lambda: "C:/aftmp/build_x.log"
+        try:
+            if not lead_launch_refusal({"subagent_type": "acceptance", "prompt": "You are agent X-ACC\nplay Scenarios/F/A.scn"}, s):
+                failed.append("agent while a build runs")
+        finally:
+            globals()["build_running"] = real_br
+        scn = "Scenarios/T/T.scn"  # G2: tries live in the injected state, keyed by the scenario path
+        proof = f"\nЗамер: {scn} — flicker 0.4\nПричина: a cause no earlier try named"
+        noisy = proof + "\nШум: 0.9 < порог 0.88"
+        proof += "\nШум: 0.04 < порог 0.88"
+        tried =lambda n: (lambda st: ([P.topic_record(st, scn, f"T-{k}", f"cause {k}", "dropped") for k in range(n)], st)[1])(
+            dict(s, topics={}))
+        ask = lambda tail: (lambda tin: dict(tin, prompt=f"{tin['prompt']}\nСценарий: {scn}{tail}"))(
+            launch("T-9", fix("T-9", "1. a\n"), "fixer")["tool_input"])
+        if not lead_launch_refusal(ask(""), tried(1)):
+            failed.append("second try without a measurement")
+        if lead_launch_refusal(ask(proof), tried(1)):
+            failed.append("REFUSED a legal call: second try with a measurement and a new cause")
+        if not lead_launch_refusal(ask(noisy), tried(1)):
+            failed.append("second try judged on noise")
+        if not lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES)):
+            failed.append("try at limits.TOPIC_TRIES")
+        if lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES - 1)):
+            failed.append("REFUSED a legal call: try below limits.TOPIC_TRIES")
+        globals()["unlanded_refusal"] = lambda prompt: None if prompt.startswith("ПОСАДКА:") else "above .claude/unlanded_baseline"
+        try:
+            over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
+            if "unlanded_baseline" not in (lead_launch_refusal(over, s) or ""):
+                failed.append("launch above the unlanded baseline")
+            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign.\nЦель: x\nСцена: a.scn\nЧисло: d < 1\nНе входит: y"}
+            if "unlanded_baseline" not in (lead_launch_refusal(redesign, s) or ""):
+                failed.append("architect above the unlanded baseline")
+            if lead_launch_refusal(dict(over, prompt="ПОСАДКА: merge fixes\n" + over["prompt"]), s):
+                failed.append("REFUSED a legal call: landing launch above the unlanded baseline")
+        finally:
+            globals()["unlanded_refusal"] = lambda prompt: None
+        import build_gate
+        if not build_gate.agents_refusal({"runs": {"acc": {"code": "X-ACC", "type": "acceptance", "t0": time.time()}}}):
+            failed.append("build beside agents")
         long_report = {"hook_event_name": "SubagentStop", "agent_type": "engineer", "agent_id": "x",
                        "last_assistant_message": "\n".join("line" for _ in range(limits.REPORT_MAX_LINES + 5))}
         if (subagent_stop(long_report) or ("",))[0] != "block":
@@ -798,9 +962,13 @@ def self_check():
             failed.append("architect hands in a serial plan")
     finally:
         globals()["free_gb"] = real_free
+        globals()["build_running"] = real_build
+        globals()["unlanded_refusal"] = real_unlanded
         shutil.rmtree(tmp, ignore_errors=True)
         DRY = False
-    return list(bad) + ["launch on a full disk", "long report", "architect hands in a serial plan"], failed
+    return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
+                        "agent while a build runs", "second try without a measurement", "second try judged on noise","try at limits.TOPIC_TRIES",
+                        "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan"], failed
 
 
 def main():

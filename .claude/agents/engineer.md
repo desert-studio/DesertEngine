@@ -15,5 +15,6 @@ Your brief names the design (`## Дизайн`), your package (`## Пакет`: 
 - No builds, no editor, no tests, no `.claude` edits. Re-read every changed file once as the compiler would (types, includes, shader bindings on both sides).
 - Before the end: `python scripts/Dev/arch_census.py` must not report a rise; if your package owns the scenario file, write it from the design's `## Приёмка`: one `Тогда` / `Тогда-вид` step per «Тогда [кадр]», the same frame names.
 - Commit `wip: <CODE> код готов - …` and push your branch.
+- A hand-in says "to build", never "done".
 
 Report: each id of your `Закрывает:` line — closed with `file:line`, or not closed and why; deletions; `CONTRACT-BREAK:` / `NEEDS:` lines; what only the batch build or a frame can prove; the commit. The lead reads no diff from you. Limits (calls, read range, report length) are the hook's: `python .claude/tools/limits.py`.

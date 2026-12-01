@@ -47,10 +47,10 @@
 #include "PackagedContent.hpp"
 #include "RuntimeCrashTest.hpp"
 #include <Engine/Graphic/PipelineCacheFile.hpp>
-#include <Engine/Graphic/API/Vulkan/DeviceCapsProbe.hpp>
 #include "MovieRender.hpp"
 #include "RuntimeLayer.hpp"
 #include "RuntimeShot.hpp"
+#include <Engine/Audio/SoundClassRegistry.hpp>
 
 #include <cstdlib>
 #include <cstring>
@@ -84,9 +84,9 @@ namespace Desert::Player
             // A movie is rendered on fixed time: frame N is at N / fps of world time on every run.
             if ( s_Movie.has_value() )
                 SetFixedDeltaTime( s_Movie->FrameStep() );
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, this );
+            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, m_SoundClasses, this );
 #else
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, this );
+            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, m_SoundClasses, this );
 #endif
             // A FIRST LAUNCH (UE RunHardwareBenchmark + ApplyHardwareBenchmarkResults): no player file, so the
             // levels loaded are the project's defaults (Epic). The layer's constructor started the machine's
@@ -139,6 +139,12 @@ namespace Desert::Player
         void OnDestroy() override
         {
         }
+
+    private:
+        // THE PROJECT'S SOUND CLASS SET, owned by the process's application and handed to the layer by
+        // reference. Constructed with the application, before any content is read, so the SoundClassDef payload
+        // type is registered ahead of the first class asset's parse.
+        ::Desert::Audio::SoundClassRegistry m_SoundClasses;
     };
 } // namespace Desert::Player
 
@@ -181,6 +187,9 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     namespace fs = std::filesystem;
 
     std::string projectArg;
+    // --rhi / --adapter / --device-profile: resolved against machine.json by the application, before the window
+    // (Graphic::ResolveRhiSelection), which refuses an unknown name with the list.
+    Desert::Graphic::RhiSelectionInputs rhiInputs;
 #if DESERT_DEV_INSTRUMENTS
     std::string crashTestArg;
 #endif
@@ -201,7 +210,7 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
         else if ( std::strcmp( argv[i], "--log-level" ) == 0 )
         {
             // The level gate (Common::Logger::SetLevel), moved before the first line it would drop; an unknown
-            // name is fatal with the names, as an unknown --device-profile is below.
+            // name is fatal with the names, as an unknown --device-profile is at start (ResolveRhiSelection).
             const char* const name = valueAfter( i );
             const auto        level = Common::Logger::LevelFromName( name );
             if ( !level )
@@ -212,12 +221,11 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
             Common::Logger::SetLevel( *level );
         }
         else if ( std::strcmp( argv[i], "--device-profile" ) == 0 )
-        {
-            // The lower device this run plays (the DeviceCapsProbe.cpp table), set before the device exists; an
-            // unknown name is fatal with the list, as a malformed --player-start is below.
-            if ( const auto set = Desert::Graphic::API::Vulkan::RequestDeviceProfile( valueAfter( i ) ); !set )
-                FailStartup( set.GetError(), 2 );
-        }
+            rhiInputs.CommandLineDeviceProfile = valueAfter( i ); // the lower device this run plays (DeviceProfile.hpp)
+        else if ( std::strcmp( argv[i], "--rhi" ) == 0 )
+            rhiInputs.CommandLineRhi = valueAfter( i );
+        else if ( std::strcmp( argv[i], "--adapter" ) == 0 )
+            rhiInputs.CommandLineAdapter = valueAfter( i );
 #if DESERT_DEV_INSTRUMENTS
         else if ( std::strcmp( argv[i], "--crash-test" ) == 0 )
             crashTestArg = valueAfter( i );
@@ -462,6 +470,7 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     appInfo.MachineSettingsFile =
          Common::Settings::GameUserDirectory( Desert::Project::ProjectContext::Current().Name ) / "machine.json";
     appInfo.Display = Desert::Player::s_UserSettings.Display;
+    appInfo.Rhi     = rhiInputs;
     // A movie renders into its own offscreen target; the window is only the host of the device, so it is a
     // small window rather than a fullscreen one covering the desktop for the length of the render.
 #if DESERT_DEV_INSTRUMENTS

@@ -7,6 +7,7 @@
 #include <Engine/Assets/AssetManager.hpp>
 #include <Engine/Animation/AnimationLibrary.hpp>
 #include <Engine/Assets/AsyncAssetLoader.hpp>
+#include <Engine/Audio/SoundClassRegistry.hpp>
 #include <ImGui/imgui.h>
 #include "Editor/Widgets/UIHelper/ImGuiUI.hpp"
 #include "Editor/Core/IPanel.hpp"
@@ -35,6 +36,7 @@
 #include "Editor/LevelEditor/ProfilerWindow.hpp"
 #include "Editor/LevelEditor/DockLayout.hpp"
 #include "Editor/LevelEditor/EditorImGuiHost.hpp"
+#include "Editor/LiveCoding/LiveCodingSession.hpp"
 #include "Editor/Panels/FileExplorer/AssetThumbnailPool.hpp"
 #include "Editor/Splash/SplashScreen.hpp"
 
@@ -67,10 +69,12 @@ namespace Desert::Editor
             return m_Subsystems ? m_Subsystems->template Get<T>() : nullptr;
         }
 
-        // @p splash is the start-up splash CreateApplication put up before the renderer existed; this
-        // layer reports its steps to it and takes it down on the first real frame (RevealWhenReady).
+        // @p splash is the start-up splash CreateApplication put up before the renderer existed (null in a
+        // builder run); this layer takes it down on the first real frame (RevealWhenReady). @p startup is the
+        // start's progress CreateApplication made (never null); the layer's EditorStartup reports its phases.
         EditorLayer( Engine::Application* application, const std::string& layerName,
-                     std::unique_ptr<Splash::SplashScreen> splash );
+                     std::unique_ptr<Splash::SplashScreen>            splash,
+                     std::shared_ptr<::Desert::Core::StartupProgress> startup );
         ~EditorLayer();
 
         [[nodiscard]] Common::BoolResultStr OnAttach() override;
@@ -132,9 +136,14 @@ namespace Desert::Editor
         // The library the boot's "Indexing animation clips" stage fills (Assets::IndexAnimationClips).
         std::unique_ptr<Animation::AnimationLibrary> m_AnimationLibrary;
         std::unique_ptr<ImportManager>               m_ImportManager;
+        // THE PROJECT'S SOUND CLASS SET, owned here and handed by reference: the startup's "sound.classes" stage
+        // loads it, AssetCompiling refreshes it beside the hot reload. Constructed with the layer, before any
+        // content is read, so the SoundClassDef payload type is registered ahead of the first class asset's parse;
+        // declared after the asset manager, so its class assets are released first.
+        ::Desert::Audio::SoundClassRegistry m_SoundClasses;
         // The mesh cook after the reveal and the .demat/.shader live reload (UE: FAssetCompilingManager). See
         // Editor/LevelEditor/AssetCompiling.hpp.
-        AssetCompiling m_AssetCompiling{ m_AssetManager, m_AnimationLibrary, m_ImportManager };
+        AssetCompiling m_AssetCompiling{ m_AssetManager, m_AnimationLibrary, m_ImportManager, m_SoundClasses };
         // THE EDITOR'S THUMBNAIL POOL (UE: FAssetThumbnailPool belongs to the editor; the Content Browser only
         // draws from it — AssetThumbnail.cpp). Built in OnAttach before the panels and released in OnDetach
         // right after m_Panels.Clear(); declared BEFORE m_Panels, so even ~EditorLayer destroys the panel that
@@ -154,7 +163,7 @@ namespace Desert::Editor
         // Pictures out of the viewport and the window, and the project tile (UE: FScreenshotRequest).
         ViewportCapture m_Capture{ m_Workspace };
         // New / Open / Save of the level file, its dialogs and the Scenes menu (UE: FEditorFileUtils).
-        SceneFiles m_SceneFiles{ m_Workspace, m_AssetManager, m_Capture };
+        SceneFiles m_SceneFiles{ m_Workspace, m_AssetManager, m_Capture, m_Play };
         // A builder run (`--run WorldPartitionBuilder`, Editor/Builders/WorldPartitionBuilder.hpp); idle otherwise.
         WorldPartitionBuilderRun m_BuilderRun{ m_Workspace, m_SceneFiles, m_AssetManager };
 
@@ -219,6 +228,9 @@ namespace Desert::Editor
         // VS Code (any DAP client) debugging the worlds' scripts; started from the palette. See
         // Editor/LevelEditor/ScriptDebugServer.hpp.
         ScriptDebugServer m_ScriptDebug{ m_Play, m_Application };
+        // Live Coding (Live++ / UE Live Coding): the edited .cpp files patched into this running process. Before
+        // the palette, which lists its command. See Editor/LiveCoding/LiveCodingSession.hpp.
+        LiveCoding::LiveCodingSession m_LiveCoding;
         // The palette's dictionary, the Ctrl+P overlay and the level's global shortcuts (UE:
         // FLevelEditorCommands), after every module whose commands it lists. See
         // Editor/LevelEditor/LevelEditorCommands.hpp.
@@ -231,6 +243,7 @@ namespace Desert::Editor
                .Dock           = m_Dock,
                .Menu           = m_MainMenu,
                .Compiling      = m_AssetCompiling,
+               .LiveCoding     = m_LiveCoding,
                .Panels         = m_Panels,
                .AssetsSlot     = m_AssetManager,
                .FileExplorer   = m_FileExplorerPanel,

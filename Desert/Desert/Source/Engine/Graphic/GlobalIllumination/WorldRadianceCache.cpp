@@ -54,6 +54,20 @@ namespace
         DESERT_SHADER_PARAMETER( StorageBuffer, RadianceCacheMarkPointsUB );
         DESERT_SHADER_PARAMETER( StorageBuffer, RadianceCacheUpdateCountsUB );
         DESERT_SHADER_PARAMETER( StorageBuffer, RadianceCacheDispatchArgsUB );
+        // The mark request table, by the contract's name (RadianceCacheMarkRequests.hpp).
+        static constexpr Desert::Graphic::RDG::ShaderParameterOf<Desert::Graphic::RDG::ShaderResourceKind::StorageBuffer>
+             RadianceCacheMarkRequestsUB{ Desert::Graphic::GlobalIllumination::kMarkRequestsBinding };
+        // The scene emissive list the Trace pass samples (RayTracing::EmissiveLightsFrame,
+        // Common/EmissiveLightsSampling.glslh) and the cards' Emissive layer a card hit subtracts.
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveSegmentsUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveLookupUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveTrianglesUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissivePowerUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveDynamicSegmentsUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveDynamicTrianglesUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveDynamicPowerUB );
+        DESERT_SHADER_PARAMETER( StorageBuffer, EmissiveGridUB );
+        DESERT_SHADER_PARAMETER( Texture, SurfaceCacheEmissiveTexture );
     };
 } // namespace
 
@@ -222,7 +236,11 @@ namespace Desert::Graphic::GlobalIllumination
         m_FreeList =
              // The count, the slots, and the two failed-allocation words (RadianceCacheState.glslh).
              ShaderResources::StorageBuffer::Create( "RadianceCache.FreeList", ( 3u + maxProbes ) * 4u, 4, true );
-        if ( !m_Indirection || !m_LastUsed || !m_Probes || !m_FreeList )
+        // The mark request table: 4096 vec4 slots, its contents undefined until the next registration zeroes it.
+        m_MarkRequests = ShaderResources::StorageBuffer::Create(
+             "RadianceCache.MarkRequests", static_cast<uint32_t>( kMarkRequestBytes ), 5, true );
+        m_MarkRequestsZeroed = false;
+        if ( !m_Indirection || !m_LastUsed || !m_Probes || !m_FreeList || !m_MarkRequests )
             return Common::MakeError<bool>( "radiance cache: a state buffer could not be created" );
 
         const uint32_t probes = shape.ProbeAtlasResolutionInProbes;
@@ -249,7 +267,8 @@ namespace Desert::Graphic::GlobalIllumination
               { std::tuple{ &m_Indirection, &m_IndirectionImport, "RadianceCache.Indirection" },
                 std::tuple{ &m_LastUsed, &m_LastUsedImport, "RadianceCache.LastUsed" },
                 std::tuple{ &m_Probes, &m_ProbesImport, "RadianceCache.Probes" },
-                std::tuple{ &m_FreeList, &m_FreeListImport, "RadianceCache.FreeList" } } )
+                std::tuple{ &m_FreeList, &m_FreeListImport, "RadianceCache.FreeList" },
+                std::tuple{ &m_MarkRequests, &m_MarkRequestsImport, "RadianceCache.MarkRequests" } } )
             if ( const auto imported = Renderer::ImportBuffer( *buffer, *external ); !imported )
                 return Common::MakeFormattedError<GraphResources>( "radiance cache: {}: {}", name,
                                                                    imported.GetError() );
@@ -261,6 +280,14 @@ namespace Desert::Graphic::GlobalIllumination
         registered.Frame.Radiance    = import( m_RadianceAtlas, "RadianceCache.Radiance" );
         registered.Frame.Irradiance  = import( m_IrradianceAtlas, "RadianceCache.Irradiance" );
         registered.Frame.Depth       = import( m_DepthAtlas, "RadianceCache.Depth" );
+        registered.Frame.MarkRequests =
+             graph.RegisterExternal( m_MarkRequestsImport, "RadianceCache.MarkRequests" );
+        // A new table is zeroed (every slot empty) by the first graph that registers it, before any writer or Mark.
+        if ( !m_MarkRequestsZeroed )
+        {
+            graph.QueueBufferClear( registered.Frame.MarkRequests, 0u );
+            m_MarkRequestsZeroed = true;
+        }
         return Common::MakeSuccess( registered );
     }
 
@@ -331,6 +358,16 @@ namespace Desert::Graphic::GlobalIllumination
         if ( const std::string_view missing = SurfaceCacheFrameMissing( inputs.SurfaceCache );
              readsCards && !missing.empty() )
             return Common::MakeFormattedError<RadianceCacheFrame>( "radiance cache: {}", missing );
+        // GI-TEMPORAL2 D4: a probe ray's hit reads its lighting without its own emission (GI_HIT_EXCLUDES_EMISSION,
+        // RadianceCacheTrace.shader); the listed emitters reach the probe only through the list's candidates.
+        if ( !inputs.Emissive.Valid )
+            return Common::MakeError<RadianceCacheFrame>(
+                 "radiance cache: the probe hits leave emission to light sampling (GI_HIT_EXCLUDES_EMISSION) and the "
+                 "frame built no emissive list (RadianceCacheUpdateInputs::Emissive)" );
+        if ( readsCards && !inputs.SurfaceCacheEmissive.IsValid() )
+            return Common::MakeError<RadianceCacheFrame>(
+                 "radiance cache: a card hit subtracts the cards' emission and the frame gave no surface cache "
+                 "Emissive layer (RadianceCacheUpdateInputs::SurfaceCacheEmissive)" );
         // FPS-GI-VOXEL-LIGHT-3: a software hit that reads the cards shadows its directional lights from the voxel
         // lighting (GIHitLighting.glslh GI_HIT_VOXEL_LIGHTING); the Trace pass binds it under the same rule.
         if ( const std::string_view missing = VoxelLightingMissing( inputs.Tracer );
@@ -358,12 +395,13 @@ namespace Desert::Graphic::GlobalIllumination
         const RDG::TextureRef irradiance  = registered->Frame.Irradiance;
         const RDG::TextureRef depth       = registered->Frame.Depth;
 
-        // THE FULL UPDATE (UE r.Lumen.RadianceCache.ForceFullUpdate): the directional lights changed significantly
-        // since the last one, so every probe this frame uses is traced in it with no history - the cache's cells
-        // would otherwise hold the old sun for as many frames as the budget takes to reach them, blended at
-        // HistoryWeight after that (a straight-edged patch fading over ~10 s, GRASS-SETTLE). The frame after a
-        // reset has no probes to trace yet: it only records the lighting. The probes it does not use this frame
-        // keep the old sun until a view reads them: push.LightingFrame drops their history on that trace.
+        // THE FULL UPDATE (UE r.Lumen.RadianceCache.ForceFullUpdate): the lighting history key (lights and sky)
+        // changed significantly since the last one, so every probe this frame uses is traced in it with no
+        // history - the cache's cells would otherwise hold the old sun for as many frames as the budget takes to
+        // reach them, blended at HistoryWeight after that (a straight-edged patch fading over ~10 s,
+        // GRASS-SETTLE). The frame after a reset has no probes to trace yet: it only records the lighting. The
+        // probes it does not use this frame keep the old sun until a view reads them: push.LightingFrame drops
+        // their history on that trace.
         const bool fullUpdate = !m_Reset && m_LitBy && InvalidatesLightingHistory( *m_LitBy, inputs.Lighting );
         if ( m_Reset || fullUpdate || !m_LitBy )
             m_LitBy = inputs.Lighting;
@@ -424,6 +462,9 @@ namespace Desert::Graphic::GlobalIllumination
         push.RefreshMinFrames = RadianceCache::kProbeRefreshMinFrames;
         push.RefreshBudget    = fullUpdate ? traced
                                            : std::max( 1u, shape.ProbesPerFrame / RadianceCache::kRefreshBudgetDivisor );
+        // The Trace pass's candidates (DeclarePass zeroes them in the passes that sample no light).
+        push.EmissiveCounts        = inputs.Emissive.StaticParams();
+        push.EmissiveDynamicCounts = inputs.Emissive.DynamicParams();
         m_Reset            = false;
 
         const uint32_t   grid      = shape.GridResolution;
@@ -435,9 +476,13 @@ namespace Desert::Graphic::GlobalIllumination
         const uint32_t markColumns   = std::max( 1u, DivideRoundUp( DivideRoundUp( inputs.Extent.x, 2u ), 8u ) );
         const uint32_t markPixelRows = std::max( 1u, DivideRoundUp( DivideRoundUp( inputs.Extent.y, 2u ), 8u ) );
         const uint32_t markFreeRows  = DivideRoundUp( DivideRoundUp( push.MaxProbes, kMarkGroupThreads ), markColumns );
+        // ... then the rows of the request table, one thread per slot (RadianceCacheMarkRequests.hpp).
+        const uint32_t markRequestRows =
+             DivideRoundUp( DivideRoundUp( kMarkRequestSlots, kMarkGroupThreads ), markColumns );
+        push.MarkRequestRows = markRequestRows; // kMarkRequestRowsPush
         UpdateDeclaration update;
         update.Groups = {
-             glm::uvec3( markColumns, markPixelRows + markFreeRows, 1u ), entryGroups,
+             glm::uvec3( markColumns, markPixelRows + markFreeRows + markRequestRows, 1u ), entryGroups,
              // Select: one thread per probe slot (LocalSize 64). Trace and Filter dispatch indirect from Select's
              // arguments; these are their budget's bound.
              glm::uvec3( DivideRoundUp( push.MaxProbes, 64u ), 1u, 1u ), glm::uvec3( traceTiles, traced, 1u ),
@@ -447,7 +492,8 @@ namespace Desert::Graphic::GlobalIllumination
                                                   .Probes      = probes,
                                                   .Irradiance  = irradiance,
                                                   .Depth       = depth,
-                                                  .Radiance    = radiance };
+                                                  .Radiance    = radiance,
+                                                  .MarkRequests = registered->Frame.MarkRequests };
         update.LastUsed     = lastUsed;
         update.FreeList     = freeList;
         update.Schedule     = schedule;
@@ -538,6 +584,11 @@ namespace Desert::Graphic::GlobalIllumination
         const RDG::BufferRef  frame        = update.GIFrame;
         ShaderPush::RadianceCachePush     push;
         std::memcpy( &push, update.Push.data(), sizeof( push ) );
+        if ( pass != Trace )
+        {
+            push.EmissiveCounts        = glm::uvec4( 0u );
+            push.EmissiveDynamicCounts = glm::uvec4( 0u );
+        }
         {
             ComputePipeline* const pipeline = m_Pipelines[pass].get();
             const glm::uvec3       count    = update.Groups[pass];
@@ -574,7 +625,10 @@ namespace Desert::Graphic::GlobalIllumination
                               .Sampler( WorldRadianceCacheShaderParameters::PointClampSampler,
                                         RDG::SamplerDesc::PointClamp() )
                               .Storage( WorldRadianceCacheShaderParameters::RadianceCacheMarkPointsUB,
-                                        markPoints, kR );
+                                        markPoints, kR )
+                              // Read, stamped and cleared: the requests the off-screen readers wrote.
+                              .Storage( WorldRadianceCacheShaderParameters::RadianceCacheMarkRequestsUB,
+                                        update.Frame.MarkRequests, kRW );
                      if ( pass == Allocate || pass == Trace )
                          block.Storage( WorldRadianceCacheShaderParameters::PointLightsUB, inputs->PointLights, kR )
                               .Storage( WorldRadianceCacheShaderParameters::SpotLightsUB, inputs->SpotLights, kR )
@@ -594,7 +648,26 @@ namespace Desert::Graphic::GlobalIllumination
                      {
                          DeclareTracerReads( block, inputs->Tracer );
                          if ( readsCards )
+                         {
                              DeclareSurfaceCacheReads( block, inputs->SurfaceCache );
+                             block.Texture( WorldRadianceCacheShaderParameters::SurfaceCacheEmissiveTexture,
+                                            inputs->SurfaceCacheEmissive, kS, all );
+                         }
+                         const RayTracing::EmissiveLightsFrame& emissive = inputs->Emissive;
+                         block.Storage( WorldRadianceCacheShaderParameters::EmissiveSegmentsUB,
+                                        emissive.Static.Segments, kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissiveLookupUB, emissive.Lookup, kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissiveTrianglesUB,
+                                        emissive.Static.Triangles, kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissivePowerUB, emissive.Static.Power,
+                                        kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissiveDynamicSegmentsUB,
+                                        emissive.Dynamic.Segments, kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissiveDynamicTrianglesUB,
+                                        emissive.Dynamic.Triangles, kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissiveDynamicPowerUB,
+                                        emissive.Dynamic.Power, kR )
+                              .Storage( WorldRadianceCacheShaderParameters::EmissiveGridUB, emissive.Grid, kR );
                          if ( readsVoxelLighting )
                              DeclareVoxelLightingReads( block, inputs->Tracer, kS );
                          block.Texture( WorldRadianceCacheShaderParameters::EnvironmentSpecularTexture,

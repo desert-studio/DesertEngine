@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Common/Content/TextAssetHeader.hpp>
+#include <Common/Content/ContentFwd.hpp>
+#include <Common/Content/SubsystemVersion.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -74,12 +76,13 @@ namespace Desert::Assets
     inline constexpr uint32_t kRetargetSchemaVersion = 4;
     // A .defoliage: the foliage type file layout, stated in the header from its first version (FO-1).
     inline constexpr uint32_t kFoliageTypeSchemaTag     = Common::Content::FourCC( "FOLT" );
-    inline constexpr uint32_t kFoliageTypeSchemaVersion = 11;
+    inline constexpr uint32_t kFoliageTypeSchemaVersion = 12;
     // A .dwaves: the water wave set file layout (UE UWaterWavesAsset), stated in the header from its first
     // version (WATER-W1).
     // v2 (WATER-UNDERWATER): Generator.WindAngleDeg is gone; the waves run with the scene's wind (ECS::WindAt).
     inline constexpr uint32_t kWaterWavesSchemaTag     = Common::Content::FourCC( "WAVS" );
-    inline constexpr uint32_t kWaterWavesSchemaVersion = 2;
+    // v3 (WATER-WHOLE): FFT.CascadeSizes is of four cascades.
+    inline constexpr uint32_t kWaterWavesSchemaVersion = 3;
     // A .delayerinfo: the landscape layer info file layout, stated in the header from its first version (LS-12b).
     // v2 (GR-1): the layer named a grass type by {Guid, Path}, the header's one Dependency.
     // v3 (LS-16): that field left with the landscape grass generator; the header states no Dependencies.
@@ -169,9 +172,11 @@ namespace Desert::Assets
     // SceneMigrator only.
     inline constexpr uint32_t kTimelineSchemaTag = Common::Content::FourCC( "TMLN" );
     // A .desound (UE USoundWave): Source, and since v1 (AUD-CORE) the Class its voices play in and its Loading
-    // (Resident / Streamed). v0 stated no version at all; SoundAsset::Upgrade (Tools/SceneMigrator) raises it.
+    // (Resident / Streamed); v2 (AUDIO-SOUNDCLASS): Class is the GUID of a sound class asset (a SoundClassDef
+    // `.dasset`), stated again as the one Dependency, where v1 wrote an enumerator name (Music / Effects / Voice).
+    // v0 stated no version at all; SoundAsset::Upgrade (Tools/SceneMigrator) raises v0 -> v1 -> v2.
     inline constexpr uint32_t kSoundSchemaTag     = Common::Content::FourCC( "SNDW" );
-    inline constexpr uint32_t kSoundSchemaVersion = 1;
+    inline constexpr uint32_t kSoundSchemaVersion = 2;
     // A .shader: stated since v1 (T7j) on the source's first line (ShaderAssetHeader.hpp). The files before it
     // stated nothing - that generation is 0, and a file of it is refused by name.
     inline constexpr uint32_t kShaderSchemaTag     = Common::Content::FourCC( "SHDR" );

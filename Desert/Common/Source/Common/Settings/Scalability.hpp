@@ -32,21 +32,12 @@
 // call the same QualityState API; the renderer READS ResolvedQuality and never sees a group or a level. No
 // renderer reads a Level — if one does, the table has a missing parameter.
 //
-// THE FORMER MachineSettings FIELDS (SCAL1-S2) — each is now a Parameter of the table:
-//     AAMethod -> AntiAliasingMethod, MSAASamples -> AntiAliasingSamples (AntiAliasing); TextureFilterMode ->
-//     TextureFilter, Anisotropy -> Anisotropy (Filtering); MeshLOD -> MeshLOD (ViewDistance); CloudQualityTier ->
-//     CloudQuality (Effects; UE puts volumetric clouds under sg.EffectsQuality).
-//   The six fields were DELETED from MachineSettings and its JSON; MachineSettings gained
-//   `std::optional<QualitySelection> Quality`. Nothing migrates the old keys at load: a machine.json that still
-//   carries one keeps it as an unknown key (named in a WARN). The former per-setting AA resolvers and
-//   RenderConfig's device maxima were replaced by
-//   ResolvedQuality and QualityState::Apply (RenderConfig keeps only the atomic TextureFilter / AnisotropyLevel
-//   push the sampler path reads, written by QualityBoot's listener). The old AntiAliasingMethod enum in
-//   MachineSettings.hpp was deleted in favour of Common::Scalability::AntiAliasingMethod (same leading values).
+// MachineSettings holds no quality field: `std::optional<QualitySelection> Quality` is the machine's whole choice.
 namespace Common::Scalability
 {
     // The groups — UE's sg.* set plus AntiAliasing and ResolutionScale, which UE keeps as sg.AntiAliasingQuality
-    // and sg.ResolutionQuality. Order is the UI order and the JSON order.
+    // and sg.ResolutionQuality. The enum order is the index of a
+    // QualitySelection and of the table; the UI orders the groups its own way (ScalabilityPanel).
     enum class Group : int
     {
         Textures = 0, // sg.TextureQuality — streaming pool, mip bias, cooked-size cap
@@ -83,15 +74,8 @@ namespace Common::Scalability
     inline constexpr std::size_t kLevelCount = static_cast<std::size_t>( Level::Count );
 
     // EVERY QUALITY VALUE A RENDERER READS. A row exists only when a reader exists (contract §1.3): the comment
-    // names it. A group whose rows are all placeholders (Textures today) is HIDDEN: IsGroupListed() is false, so
-    // no UI or game API shows a slider for it, and a group with no row at all is refused by the loader when the
-    // data file gives it levels - a group slider that moves nothing is a dead setting.
-    //
-    // PLACEHOLDERS (owner, 2026-10-06). A row whose spec says `Reader = std::nullopt` reserves a parameter for a
-    // feature the engine does not have yet (TAA quality, texture streaming). The loader validates it like any row,
-    // Resolve passes it through (range + catalog), but nothing applies it: ListedParameters() and IsGroupListed() leave it out of every UI and of the game API, and
-    // QualityState::SetOverride refuses it. The day its feature lands the row gains its reader and appears. A
-    // contract test pins both directions: every placeholder is hidden, every listed row names its reader.
+    // names it, and so does its spec (ParameterSpec::Reader). A group with no row at all is refused by the loader
+    // when the data file gives it levels - a group slider that moves nothing is a dead setting.
     enum class Parameter : int
     {
         AntiAliasingMethod = 0, // SceneRenderer framebuffer setup + post AA pass. Values: AntiAliasingMethod
@@ -101,7 +85,6 @@ namespace Common::Scalability
         TextureFilter,          // sampler cache (RenderConfig push). Values: MachineSettings TextureFilter 0..3
         Anisotropy,             // sampler cache. Values: CapabilityCatalog::AnisotropyLevels
         MeshLOD,                // mesh LOD selection. Values: 0/1
-        CloudQuality,           // Graphic::CloudQualityScale. Values: CloudQuality 0..2
         // The three shadow-map rows: a level's viewport re-allocates its cascade maps when they change.
         ShadowCascades,     // scene view's ShadowQuality::CascadeCount (MeshRenderer). 1..kMaxShadowCascades
         ShadowMapSize,      // ShadowQuality::ShadowMapSize, texels per cascade side. 512..4096
@@ -111,7 +94,7 @@ namespace Common::Scalability
         // COST knobs of passes whose LOOK is authored per scene (PostProcessSettings): they scale what the pass
         // spends (steps, taps, mips), never its intensity - UE sg.* semantics.
         ReflectionMaxSteps,      // SSR HZB traversal iterations per ray (SSRRenderer push constant). 8..128
-        DistanceFieldPoolMiB,    // mesh distance-field brick atlas (DistanceFieldSceneData). 32..512 MiB
+        DistanceFieldPoolMiB,    // per-scene ceiling of the grown brick atlas (DistanceFieldSceneData). 32..512 MiB
         AmbientOcclusionSamples, // GTAO horizon taps per direction (SSAORenderer). 4..32, SSAO.shader kMaxTaps
         // Gaussian bloom stages (UE r.BloomQuality): 2..6 of Bloom1..6, the coarsest kept - a lower quality drops
         // the finest. The bloom METHOD is the post-process volume's (Core::PostProcessSettings::BloomMethod).
@@ -176,6 +159,9 @@ namespace Common::Scalability
         // search. 4..64 and 4..32.
         ShadowFilterTaps,
         ShadowBlockerSearchTaps,
+        // Iterations of the closest-HZB walk that shadows a casting local light with no shadow map, per pixel
+        // (Mesh/LocalLightShadow.glslh; UE r.MegaLights.ScreenTraces.MaxIterations). 8..128
+        ShadowLocalScreenTraceIterations,
         // HardwareTraced sun: the ShadowVisibility denoiser's reconstruction kernel, in taps from the centre per
         // side (2 = 5x5; UE r.Shadow.Denoiser.ReconstructionSamples). 1..3
         ShadowRayTracedDenoiserRadius,
@@ -199,26 +185,22 @@ namespace Common::Scalability
         // 500..200000.
         ShadowWindAnimationDistance,
         // Shadows Stochastic (MegaLights, System::MegaLightsRenderer; UE r.MegaLights.*): the traced light samples
-        // per sample pixel (reservoirs, each traced once after the reuse; UE NumSamplesPerPixel), the ReSTIR
-        // spatial reuse's neighbours per sample (0 = no spatial reuse), the temporal reuse's history cap in frames
-        // (a reprojected reservoir weighs at most this many of the current frame's; 0 = no temporal reuse; UE
-        // Temporal.MaxFramesAccumulated), and the denoiser's reconstruction kernel, taps per side from the centre
-        // (ScreenSpaceDenoiser DiffuseIndirect and DirectSpecular), and the render pixels per sample pixel, per
-        // side (UE r.MegaLights.DownsampleFactor: 2 = the samples at half resolution, upsampled by the
-        // shading). 1..4, 0..8, 0..30, 1..3, 1..2.
+        // per sample pixel (each traced once; UE NumSamplesPerPixel), the denoiser's reconstruction kernel, taps
+        // per side from the centre (ScreenSpaceDenoiser DiffuseIndirect and DirectSpecular), and the render pixels
+        // per sample pixel, per side (UE r.MegaLights.DownsampleFactor: 2 = the samples at half resolution,
+        // upsampled by the shading). 1..4, 1..3, 1..2.
         ShadowMegaLightsSamplesPerPixel,
-        ShadowMegaLightsSpatialSamples,
-        ShadowMegaLightsMaxHistory,
         ShadowMegaLightsDenoiserRadius,
         ShadowMegaLightsDownsampleFactor,
         // The MegaLights translucency volume (System::MegaLightsVolumeRenderer; UE MegaLights' volume, sampled by
         // the forward and translucent surfaces): its froxel edge in render pixels (UE r.MegaLights.Volume's grid
         // cell, the fog grid's 16 px times DownsampleFactor), its depth slices over the light grid's near..far
-        // (logarithmic), and the traced light samples per froxel per frame (UE NumSamplesPerVoxel).
-        // 8..64, 16..128, 1..4.
+        // (logarithmic), the traced light samples per froxel per frame (UE NumSamplesPerVoxel), and the history cap in
+        // frames of its temporal accumulation (0 = none). 8..64, 16..128, 1..4, 0..30.
         ShadowMegaLightsVolumeTilePixels,
         ShadowMegaLightsVolumeSlices,
         ShadowMegaLightsVolumeSamples,
+        ShadowMegaLightsVolumeMaxHistory,
         // The view's rain occlusion (Graphic/RainOcclusion.hpp, MeshRenderer::RainOcclusionPass): the top-down
         // map's texels per side (256..4096), its box's side and depth in world cm (1000..100000), and how far the
         // camera moves from the box's centre, in percent of the side, before the box is recentred and redrawn
@@ -258,18 +240,16 @@ namespace Common::Scalability
         TsrRejectionAntiAliasing,      // r.TSR.RejectionAntiAliasingQuality: spatial AA of rejected pixels. 0..2
         TsrReprojectionField,          // r.TSR.ReprojectionField: depth-anti-aliased reprojection + jacobian. 0/1
         TsrResurrection,               // r.TSR.Resurrection: resurrect disoccluded history from a kept frame. 0/1
-        // ---- placeholders (Reader = nullopt) ----
-        TextureMipBias,          // Textures: sampler LOD bias, in 1/100 mip
-        TextureStreamingPoolMiB, // Textures: mip streaming pool budget (r.Streaming.PoolSize) -- NOT a placeholder
-                                 // since TEX-STREAMING: TextureService::UpdateStreaming reads it
-        TemporalAAQuality,       // AntiAliasing: TAA/TAAU history quality 0..2 (Low/Medium/High); reader
-                                 // arrives with TAA1. Not AntiAliasing.Samples, which is MSAA-only.
+        TextureMipBias,          // Textures: material texture LOD bias, 1/100 mip (UE r.Streaming.MipBias): added
+                                 // to the view's MaterialMipBias and taken out of the streamed mip. 0..400
+        TextureStreamingPoolMiB, // Textures: mip streaming pool budget (r.Streaming.PoolSize),
+                                 // TextureService::UpdateStreaming
+        TemporalAAQuality,       // AntiAliasing: TAA/TAAU history quality 0..2 (Low/Medium/High), ViewInputs::
+                                 // Quality. Not AntiAliasing.Samples, which is MSAA-only.
         UpscalerSharpness,       // ResolutionScale: percent
         // GlobalIllumination: the budgets of the surface cache and the world radiance cache (GI-CACHE-IFACE,
-        // Graphic/GlobalIllumination). Each gains its reader with the pass that spends it (GI-SURFACE-CACHE,
-        // GI-RADIANCE-CACHE, GI-HWRT); the per-level values are UE's BaseScalability.ini
-        // GlobalIlluminationQuality. Read today: the atlas/card/direct-lighting rows (SurfaceCacheScene), the
-        // two radiance-cache rows and HitLighting; the three radiosity rows are still placeholders.
+        // Graphic/GlobalIllumination); the per-level values are UE's BaseScalability.ini
+        // GlobalIlluminationQuality.
         SurfaceCacheAtlasSize,                  // texels per side of the surface cache atlases (UE
                                                 // r.LumenScene.SurfaceCache.AtlasSize)
         SurfaceCacheCardTexelDensity,           // card texels per world unit, percent (UE
@@ -337,6 +317,21 @@ namespace Common::Scalability
                                        // half its texels a frame, a checkerboard alternating per frame, the
                                        // other half rebuilt from its traced neighbours (FPS-SP-NEAR); 0 = every
                                        // probe traces every texel
+        // The screen probe gather's denoiser stages, read by SceneRenderer::BeginScene into
+        // ScreenProbeGatherInputs (GI-FLICKER2):
+        // the most frames a screen probe pixel's history holds, 1..64 (UE
+        // r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated)
+        ScreenProbeTemporalMaxFrames,
+        // the largest fast update amount of the temporal filter, percent 0..100 (UE
+        // r.Lumen.ScreenProbeGather.Temporal.MaxFastUpdateModeAmount x 100)
+        ScreenProbeTemporalFastUpdatePercent,
+        // 0/1: the probes' spatial filter passes run (UE filters its probes by setting, e.g.
+        // r.Lumen.RadianceCache.SpatialFilterProbes); 0 = the filter reads the traced atlas as it is, and no
+        // probe traces sparsely
+        ScreenProbeSpatialFilter,
+        // 0/1: a radiance cache probe texel's ray is jittered inside the texel each trace; 0 = the texel's
+        // centre (UE LumenRadianceCache.usf traces the centre), read by RadianceCache::MakeRadianceCacheInputs
+        RadianceCacheTexelJitter,
         ScreenProbeGatherMethod,       // the traced GI's final gather: ScreenProbeGatherMethod
                                        // (CapabilityCatalog.hpp) - ScreenProbes, or ReSTIR on the hardware
                                        // tracer (UE r.Lumen.ScreenProbeGather.ReSTIR)
@@ -351,6 +346,20 @@ namespace Common::Scalability
                                           // G-buffer and is reflected by the opaque surfaces' tracer and
                                           // denoiser; glass reads that reflection in place of the sky (UE
                                           // r.Lumen.TranslucencyReflections.FrontLayer.Enable)
+        // What answers the glass's refraction, kTranslucencyRefractionMethodNames by value (index = the value of
+        // System::TranslucencyRefractionMethod, RayTracedTranslucency.hpp): ScreenSpace = the scene copy bent on
+        // screen, HardwareTraced = "Translucency: Ray Traced Refraction" (UE r.RayTracedTranslucency). Resolve
+        // lowers HardwareTraced to ScreenSpace, with the reason, on a device that offers no ray tracing pipeline.
+        TranslucencyRefraction,
+        // "Translucency.RefractionMaxInterfaces", group Reflections, 1..8, Default 4 (the Epic value; Low to High
+        // are 2 in Scalability.json): the dielectric interfaces a refraction ray follows before it gives up
+        // (ShaderPush::RayTracedTranslucencyPush::MaxInterfaces; UE r.RayTracedTranslucency.MaxPrimaryHitEvents).
+        TranslucencyRefractionMaxInterfaces,
+        // "Translucency.RefractionComposite", group Reflections, 0/1, Default 1: 1 = the glass composites the
+        // traced answer; 0 = the pass runs with the same rays and reads but answers "no trace" (a = 0), so the
+        // glass bends the scene copy - the pass's cost and graph reads without its picture (the A/B of
+        // NG-RT-REFRACTION3 D9 / D11). A number, no value names. ShaderPush::RayTracedTranslucencyPush::Composite.
+        TranslucencyRefractionComposite,
         // Parallax occlusion mapping (Mesh/Surface/SurfaceParallax.glslh), through ViewFrame::Parallax and the
         // view block: march steps head-on and at grazing view, and the self-shadow steps toward the sun (0 = no
         // relief self-shadow).
@@ -599,11 +608,34 @@ namespace Common::Scalability
         // Cinematic) and its Gerstner generator below. Read by WaterRenderer::PrepareFrame. Values:
         // WaterWaveMethod
         EffectsWaterWaveMethod,
+        // The side of one level of the water's foam map, texels (System::WaterRenderer::PrepareFoam, three levels
+        // of 128 m / 512 m / 2 km). Key "Effects.WaterFoamSize": 512 below Epic's 1024.
+        EffectsWaterFoamSize,
+        // The water interaction field (WaterFoamSimulation: impacts and wakes stamped into the surface). 0 = no
+        // pass. Key "Effects.WaterInteraction": off at Low.
+        EffectsWaterInteraction,
         // The impact decal pool's capacity (NG-DECALS-MESH; UE: the spawned decals SpawnDecalAtLocation keeps,
         // r.Decal.FadeDurationScale's quality twin): the ring of records World.spawnDecal writes; a spawn into a
         // full ring replaces the oldest record. Read by ECS::DecalECSSystem::Update -> World::DecalImpactPool::
         // SetCapacity. 0 = no impact decals. 0..4096
         EffectsDecalImpactPoolSize,
+        // Every authored draw / cull distance times this percent (UE r.ViewDistanceScale); the LOD is not touched
+        // (that is ViewDistanceLODDistanceScalePercent). Read by SceneRenderer::BeginScene ->
+        // MeshRenderer::SetDrawDistanceScale (Geometry::LODView::DrawDistance). 25..1000; 100 = as authored.
+        ViewDistanceDrawDistanceScalePercent,
+        // The landscape grid's allowed screen error, percent of one pixel. Read by
+        // SceneRenderer::BeginScene -> TerrainRenderer::SetGridErrorPixels. 25..800; 100 = as authored.
+        ViewDistanceLandscapeGridErrorPercent,
+        // The share of a foliage type's instances drawn, percent, for types with FoliageType::EnableDensityScaling
+        // (UE foliage.DensityScale + bEnableDensityScaling). Collision keeps every instance. Read by
+        // ECS::MeshECSSystem (the instanced record). 0..100
+        FoliageInstanceDensityScalePercent,
+        // The volumetric clouds' cost (Graphic::CloudQualityOf): the ceiling on the component's light-march
+        // samples (1..64), the cloud shadow map's side (percent of the component's, 25..100), and the
+        // transmittance a view ray may stop at (1/1000, 0..500; 0 = march the whole layer).
+        EffectsCloudLightMarchSamples,
+        EffectsCloudShadowMapScalePercent,
+        EffectsCloudStopTransmittanceMilli,
         Count
     };
     inline constexpr std::size_t kParameterCount = static_cast<std::size_t>( Parameter::Count );
@@ -614,10 +646,19 @@ namespace Common::Scalability
     // The first parameter that needs a fraction states it in its unit (percent, per-mille) instead.
     using ParameterValue = int32_t;
 
+    // Effects.CloudLightMarchSamples' Max: the volumetric cloud march's own sample array size
+    // (ECS::kCloudLightMarchMaxSamples, which Graphic/Clouds/CloudQuality.hpp static_asserts equal to this).
+    inline constexpr ParameterValue kCloudLightMarchSamplesMax = 64;
+
+    // Translucency.Refraction's value names, index = System::TranslucencyRefractionMethod's value (the engine's
+    // enum, RayTracedTranslucency.hpp; its pass's reader static_asserts the count when it lands).
+    inline constexpr std::array<std::string_view, 2> kTranslucencyRefractionMethodNames{ "ScreenSpace",
+                                                                                          "HardwareTraced" };
+
     // Which catalog list a parameter's values are checked against, if any.
     enum class CatalogList : int
     {
-        None = 0, // a closed range in the spec is the whole truth (MeshLOD, TextureFilter, CloudQuality)
+        None = 0, // a closed range in the spec is the whole truth (MeshLOD, TextureFilter)
         AntiAliasingMethods,
         MSAACounts,
         RenderScale,
@@ -650,9 +691,8 @@ namespace Common::Scalability
         ParameterValue   Min;
         ParameterValue   Max;
         CatalogList      NarrowedBy;
-        // WHO READS THE RESOLVED VALUE (file / system), or std::nullopt for a placeholder: a reserved parameter
-        // with no reader, hidden from every selector (see PLACEHOLDERS above).
-        std::optional<std::string_view> Reader;
+        // WHO READS THE RESOLVED VALUE (file / system); never empty (static_assert in Scalability.cpp).
+        std::string_view Reader;
         // THE VALUE AT A LEVEL THAT DOES NOT NAME THIS PARAMETER. Scalability.json lists, per level, only the
         // values that differ from it (a line restating it is refused), so a knob that is the same at every level
         // lives here once. Inside [Min, Max] (static_assert in Scalability.cpp). Set to the Epic value (SCAL-UX).
@@ -671,10 +711,6 @@ namespace Common::Scalability
             return false;
         return !spec.PowersOfTwo || ( value > 0 && ( value & ( value - 1 ) ) == 0 );
     }
-    [[nodiscard]] constexpr bool IsPlaceholder( const ParameterSpec& spec )
-    {
-        return !spec.Reader.has_value();
-    }
     [[nodiscard]] constexpr bool IsBasic( const ParameterSpec& spec )
     {
         return spec.Visibility == ParameterVisibility::Basic;
@@ -683,15 +719,11 @@ namespace Common::Scalability
     [[nodiscard]] const ParameterSpec&           SpecOf( Parameter parameter );
     [[nodiscard]] std::string_view               GroupKey( Group group ); // "Shadows", "AntiAliasing", ...
     [[nodiscard]] std::string_view               LevelKey( Level level ); // "Low" ... "Cinematic"
-    // What a selector (editor panel, palette, game menu, console listing) may show: the parameters that have a
-    // reader, and the groups owning at least one of them.
-    [[nodiscard]] std::vector<Parameter> ListedParameters();
-    // The listed parameters shown to @p visibility (a menu: Basic; a selector's advanced section: Advanced).
+    // The parameters shown to @p visibility (a menu: Basic; a selector's advanced section: Advanced).
     [[nodiscard]] std::vector<Parameter> ListedParameters( ParameterVisibility visibility );
     // The names a by-name parameter's values are written with (Scalability.json, a selector's combo), index =
     // value; empty for a numeric parameter.
     [[nodiscard]] std::span<const std::string_view> ParameterValueNames( Parameter parameter );
-    [[nodiscard]] bool                   IsGroupListed( Group group );
 
     // A full set of values, one per parameter, indexed by Parameter. Unset slots do not exist: the table loader
     // refuses a level that does not set every parameter of its group.
@@ -703,7 +735,7 @@ namespace Common::Scalability
     // `Editor/Resources/Config/Scalability.json`, shipped by the packager in its Config tree, read with the
     // engine's own Common/Json (no third-party parser). Shape:
     //
-    //   { "Version": 2,
+    //   { "Version": 4,
     //     "Groups": {
     //       "AntiAliasing": {
     //         "Low":       { "AntiAliasing.Method": "FXAA", ... },   // only what differs from the spec Default

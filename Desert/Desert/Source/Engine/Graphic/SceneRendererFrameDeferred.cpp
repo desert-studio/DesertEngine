@@ -16,11 +16,8 @@
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRendererInternal.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 
-
 #include <Common/Core/Units.hpp>
-
 #include <Common/Core/Profiler.hpp>
-
 
 #include <algorithm>
 #include <array>
@@ -44,7 +41,7 @@
 #include <Engine/Runtime/Services/Material/MaterialService.hpp>
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
 #include <Engine/Runtime/Services/Subsurface/SubsurfaceProfileService.hpp>
-#include <Common/Json/DocumentStruct.hpp>
+#include <Common/Json/Detail/RflBridge.hpp>
 
 namespace Desert::Graphic
 {
@@ -146,7 +143,7 @@ namespace Desert::Graphic
         // sun-shadow path, decided after the view's TLAS (OnUpdate), so OnUpdate imports them then
         // (ImportViewShadowMaps).
         FrameTransients& view   = textures.Transients;
-        auto* images = Runtime::ResourceRegistry::GetImageService();
+        auto* images = Runtime::GetImageService();
         if ( const auto env = GetEnvironment(); env.has_value() )
         {
             if ( env->IrradianceMap.IsValid() )
@@ -362,7 +359,7 @@ namespace Desert::Graphic
                                                   .View                      = frame.View,
                                                   .Projection                = frame.Projection,
                                                   .TargetSize       = { aoDesc.Size.Width, aoDesc.Size.Height },
-                                                  .FrameIndex       = frame.FrameIndex,
+                                                  .NoiseFrame       = SceneResources::ViewNoiseFrame( frame ),
                                                   .WorldRadius      = kGTAOWorldRadius,
                                                   .ThicknessBlend   = kGTAOThicknessBlend,
                                                   .TapsPerDirection = m_SSAOSamples,
@@ -606,17 +603,17 @@ namespace Desert::Graphic
         inputs.GBufferShadingWord = gbuffer[2];
         inputs.EnvSpecular     = SceneViewInputsOf( refs ).EnvSpecular;
         inputs.Tracer          = MakeTracerFrame( graph, textures, m_GIPipeline );
-        // The cards a hit reads first (AddFrameSurfaceCache, earlier in this graph); a frame without them is
-        // refused by the consumers (SurfaceCacheFrameMissing), never traced against stale records.
-        if ( m_SurfaceCacheFrame )
-            inputs.SurfaceCache = m_SurfaceCacheFrame->Hits;
+        // The cards, the emissive list and the cards' Emissive layer (AddFrameSurfaceCache); none = refused, not stale.
+        inputs.SurfaceCache         = m_SurfaceCacheFrame ? m_SurfaceCacheFrame->Hits : GlobalIllumination::SurfaceCacheFrame{};
+        inputs.Emissive             = m_SurfaceCacheFrame ? m_SurfaceCacheFrame->Emissive : RayTracing::EmissiveLightsFrame{};
+        inputs.SurfaceCacheEmissive = m_SurfaceCacheFrame ? m_SurfaceCacheFrame->EmissiveLayer : RDG::TextureRef{};
         inputs.PointLights     = t.Lights.Point;
         inputs.SpotLights      = t.Lights.Spot;
         inputs.LightFunctionAtlas = t.Lights.LightFunctionAtlas;
         inputs.WorldGridParams = t.Lights.WorldGridParams;
         inputs.WorldGridCells  = t.Lights.WorldGridCells;
         inputs.CameraPosition  = frame.CameraPosition;
-        inputs.Lighting        = GetFrameDirectionalLighting();
+        inputs.Lighting        = GetFrameLightingHistoryKey();
         // The screen probes' far field falls back to a coarser clipmap (RadianceCacheRadianceAt): Mark stamps it.
         inputs.MarkRadianceFallback = m_GIPipeline.ScreenProbes;
         // The captures' points are readers of this cache too: their stored diffuse is measured from it.
@@ -715,6 +712,7 @@ namespace Desert::Graphic
                         .GBufferDepth    = inputs.GBufferDepth,
                         .GBufferA        = inputs.GBufferA,
                         .GBufferEmissive = inputs.GBufferEmissive,
+                        .GBufferShadingWord = inputs.GBufferShadingWord,
                         .Async           = m_SurfaceCacheAsyncRadiosity } );
                  !lit )
             {
@@ -821,6 +819,9 @@ namespace Desert::Graphic
         gather.AdaptiveProbePercent = m_ScreenProbeAdaptivePercent;
         gather.ShortRangeAO         = m_ScreenProbeShortRangeAO;
         gather.SparseStableRays     = m_ScreenProbeSparseStableRays;
+        gather.TemporalMaxFrames     = m_ScreenProbeTemporalMaxFrames;
+        gather.TemporalMaxFastUpdate = m_ScreenProbeTemporalMaxFastUpdate;
+        gather.SpatialFilter         = m_ScreenProbeSpatialFilter;
         gather.ReSTIR               = m_ReSTIRGather;
         gather.Downsample           = m_ScreenProbeDownsample;
         gather.TracedTexels         = m_ScreenProbeTracedTexels;
@@ -924,8 +925,7 @@ namespace Desert::Graphic
         // view mode lights the cards).
         const DeferredDebugMode mode = m_DebugView.DeferredDebug;
         return m_RenderPath == Core::RenderPath::Deferred &&
-               ( mode == DeferredDebugMode::LightGridWorld || mode == DeferredDebugMode::SurfaceCacheAtlas ||
-                 mode == DeferredDebugMode::SurfaceCacheScene || mode == DeferredDebugMode::SurfaceCacheSceneLit );
+               ( mode == DeferredDebugMode::LightGridWorld || IsSurfaceCacheView( mode ) );
 #else
         return false;
 #endif // DESERT_DEV_INSTRUMENTS
@@ -970,21 +970,17 @@ namespace Desert::Graphic
         // is the water module's, SingleLayerWaterPass.hpp) or with Effects.WaterCaustics 0 - the latter imports
         // nothing, so its graph is the graph without caustics.
         System::ISingleLayerWaterPass* const water = m_Systems.Water.get();
+        // The foam map the ground finds its wet sand in (RainOcclusionUB's shore half).
+        if ( water != nullptr && water->GetShoreFoamUniforms().Shape.y > 0.5f )
+            textures.Transients.ShoreFoam =
+                 textures.Import( water->GetFoamHistory(), "Water.FoamHistory", RDG::Access::SampledGraphics );
         if ( m_ViewProfile.SceneCapture || water == nullptr || !water->CausticsEnabled() )
             return;
-        const FrameGraphRefs                         refs = textures.GraphRefs();
         System::ISingleLayerWaterPass::CausticsInputs caustics{ .SunTravel = glm::vec3( GetFrameSun().Direction ),
                                                                 .Camera    = frame.CameraPosition,
-                                                                .TimeSeconds = static_cast<float>( frame.TimeSeconds ),
-                                                                .Black       = refs.System.Black };
+                                                                .TimeSeconds = static_cast<float>( frame.TimeSeconds ) };
         if ( water->FrameHasWaves() )
-        {
-            if ( water->GetWaterInfo() != nullptr )
-                caustics.WaterInfo =
-                     textures.Import( water->GetWaterInfo(), "WaterInfoGround", RDG::Access::SampledGraphics );
-            // The FFT ocean's atlas the surface draws with (recorded once per graph; black without an FFT set).
-            caustics.FFTWaves = FrameWaterWaves( graph, textures );
-        }
+            caustics.Water = FrameWater( graph, textures ); // the surface's own (recorded once per graph)
         const std::optional<System::ISingleLayerWaterPass::CausticsFrame> made =
              water->AddCausticsPasses( graph, caustics );
         if ( made.has_value() )
@@ -1041,6 +1037,14 @@ namespace Desert::Graphic
         }
         const RDG::ImportedFramebuffer& target = *targets;
         const auto                      loads  = textures.ColorLoads( *targets, RDG::LoadOp::Load() );
+
+        // Before the refs the composite's scene view inputs are read from. A hierarchy that did not build is said by
+        // its maker, and the trace reads unoccluded. Its readers are the per-light loops: the composite's under any
+        // method but Stochastic (whose direct program has none) and the forward cells' while the MegaLights volume
+        // is off. The screen traces and MegaLights ask for the hierarchy themselves.
+        const bool lightsLooped = !LocalLightsAreStochastic() || !textures.Transients.MegaLightsVolume.Lit;
+        if ( lightsLooped && LocalLightsNeedScreenTrace() && EnsureScreenTraceResources() )
+            AddFrameHZB( graph, textures );
 
         // Every input by name; an input not produced this frame is the system texture neutral for it (UE
         // GSystemTextures), so the lighting is drawn in every mode (SSAO off, GI not traced, fewer cascades).
@@ -1134,7 +1138,7 @@ namespace Desert::Graphic
         const CloudShadowInput   cloudShadow = GetCloudShadowInput();
         DeferredEnvironmentInput environment;
         {
-            auto* imageService = Runtime::ResourceRegistry::GetImageService();
+            auto* imageService = Runtime::GetImageService();
             environment.Sky    = GetSkyLightState();
             if ( const auto& env = GetEnvironment(); env.has_value() )
             {
@@ -1543,7 +1547,7 @@ namespace Desert::Graphic
              .Extent            = glm::uvec2( frame.Split.Render.Width, frame.Split.Render.Height ) };
         const auto field = m_GlobalDistanceFieldView->AddFramePasses(
              graph, *globalField, import, objects, *m_FrameDistanceFields,
-             Engine::FrameManager::GetInstance().GetAbsoluteFrameCount(), m_DistanceFieldPoolMiB, nearView );
+             Engine::FrameManager::GetInstance().GetAbsoluteFrameCount(), nearView );
         if ( !field )
         {
             LOG_ERROR( "[SceneRenderer] Global Distance Field: {}", field.GetError() );
@@ -1868,6 +1872,16 @@ namespace Desert::Graphic
                  return result;
              } );
         return sceneCopy;
+    }
+
+    bool SceneRendererImpl::LocalLightsNeedScreenTrace() const
+    {
+        const bool virtualMaps =
+             m_RenderMethods.Shadows.Effective == Common::Scalability::ShadowMethod::VirtualMaps;
+        const auto unmapped = [virtualMaps]( const auto& light )
+        { return ( light.ShadowFlags & ShaderProtocols::kLightShadowInView ) != 0 && ( virtualMaps ? light.ShadowMaskSlot : light.ShadowView ) < 0; };
+        return std::ranges::any_of( GetPointLights().PointLights, unmapped ) ||
+               std::ranges::any_of( GetSpotLights().SpotLights, unmapped );
     }
 
     RDG::TextureRef SceneRendererImpl::AddFrameHZB( RDG::Builder& graph, FrameTextures& textures,
@@ -2252,17 +2266,26 @@ namespace Desert::Graphic
         return pipeline;
     }
 
-    bool SceneRendererImpl::ReflectionsHitLit() const
+    bool SceneRendererImpl::HitLightingInPlace() const
     {
         using namespace Common::Scalability;
-        return m_RenderMethods.Reflections.Effective == ReflectionMethod::HardwareTraced &&
-               QualityState::Resolved().As<int>( Parameter::ReflectionsHitLighting ) != 0 &&
+        return QualityState::Resolved().As<int>( Parameter::ReflectionsHitLighting ) != 0 &&
                CapabilityCatalog::Offers( QualityState::Catalog().RayTracingModes,
                                           RayTracingMode::RayTracingPipeline );
     }
 
+    bool SceneRendererImpl::ReflectionsHitLit() const
+    {
+        return m_RenderMethods.Reflections.Effective == Common::Scalability::ReflectionMethod::HardwareTraced &&
+               HitLightingInPlace();
+    }
+
     Common::BoolResultStr SceneRendererImpl::BuildReflectionHitGroups()
     {
+        // Once per frame: the reflections, the path tracer and the traced refraction of a frame read one table.
+        const uint64_t frame = ::Desert::Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( frame == m_ReflectionHitGroupsFrame )
+            return BOOLSUCCESS;
         auto*      materials       = Runtime::ResourceRegistry::GetMaterialService();
         auto*      shaders         = Runtime::ResourceRegistry::GetShaderService();
         const auto defaultTemplate = materials->DefaultSurfaceTemplate();
@@ -2324,7 +2347,8 @@ namespace Desert::Graphic
                                                                defaultSurface, hasHitGroup );
         if ( !table )
             return Common::MakeError( table.GetError() );
-        m_ReflectionHitGroups = std::move( table.GetValue() );
+        m_ReflectionHitGroups      = table.ExtractValue();
+        m_ReflectionHitGroupsFrame = frame;
         for ( const RayTracing::RayTracingHitGroupFallback& fallback :
               m_ReflectionHitGroups.TemplatesWithoutHitGroup )
         {
@@ -2341,11 +2365,89 @@ namespace Desert::Graphic
         return BOOLSUCCESS;
     }
 
+    Common::ResultStr<System::SSRRenderer::TracedReads>
+    SceneRendererImpl::MakeHitLitReads( RDG::Builder& graph, FrameTextures& textures,
+                                        const GlobalIllumination::Pipeline& tracer, const bool hitGroups,
+                                        const std::vector<RDG::TextureRef>& gbuffer, const ViewFrame& frame )
+    {
+        using Reads = System::SSRRenderer::TracedReads;
+        FrameTransients& t = textures.Transients;
+        if ( gbuffer.size() < 4 )
+            return Common::MakeError<Reads>( "the G-buffer has fewer than 4 colours" );
+        if ( !t.Lights.WorldGridCells.IsValid() )
+            return Common::MakeError<Reads>( "the world light grid was not built" );
+        if ( hitGroups &&
+             m_ReflectionHitGroupsFrame != ::Desert::Engine::FrameManager::GetInstance().GetAbsoluteFrameCount() )
+            return Common::MakeError<Reads>( "a ray tracing pipeline reader needs this frame's hit group table, "
+                                             "which BuildReflectionHitGroups did not build" );
+
+        Reads reads;
+        reads.Tracer     = MakeTracerFrame( graph, textures, tracer );
+        reads.SceneReads = AddFrameRayTracingSceneReads( graph, textures );
+        if ( const std::string_view missing = GlobalIllumination::TracerFrameMissing( reads.Tracer );
+             !missing.empty() )
+            return Common::MakeError<Reads>( std::string( missing ) );
+
+        const FrameGraphRefs refs = textures.GraphRefs();
+        // The GI's record of this frame when it traced; otherwise this frame's own (the same payload).
+        reads.GIFrame = m_TracedFrameShared.GIFrame;
+        if ( !reads.GIFrame.IsValid() )
+        {
+            const auto desc = graph.GetTextureDesc( gbuffer[0] );
+            if ( !desc )
+                return Common::MakeError<Reads>( desc.GetError() );
+            const FrameSun sun = GetFrameSun();
+            reads.GIFrame =
+                 AddFrameGIRecord( graph, frame, sun.Direction, sun.ColorIntensity,
+                                   glm::uvec2( desc.GetValue().Size.Width, desc.GetValue().Size.Height ) );
+        }
+        // The radiance cache's read: the GI's when it runs (a lit hit takes its bounce), else one that is empty.
+        if ( m_TracedFrameShared.RadianceCache )
+            reads.RadianceCache = *m_TracedFrameShared.RadianceCache;
+        else
+        {
+            const RDG::BufferRef none =
+                 graph.CreateBuffer( RDG::BufferDesc{ sizeof( RadianceCache::RadianceCacheParamsPayload ) },
+                                     "Reflections.RadianceCacheNone" );
+            graph.QueueBufferClear( none, 0u ); // FPS-CPU-UPLOAD: zeroed on the GPU, no CPU payload.
+            const RDG::BufferRef noRequests =
+                 graph.CreateBuffer( RDG::BufferDesc{ GlobalIllumination::kMarkRequestBytes },
+                                     "Reflections.RadianceCacheMarkRequestsNone" );
+            reads.RadianceCache = GlobalIllumination::RadianceCacheFrame{ .Params      = none,
+                                                                          .Indirection = none,
+                                                                          .Probes      = none,
+                                                                          .Irradiance  = refs.System.Black,
+                                                                          .Depth       = refs.System.Black,
+                                                                          .Radiance    = refs.System.Black,
+                                                                          .MarkRequests = noRequests };
+        }
+        reads.PointLights     = t.Lights.Point;
+        reads.SpotLights      = t.Lights.Spot;
+        reads.LightFunctionAtlas = t.Lights.LightFunctionAtlas;
+        reads.WorldGridParams = t.Lights.WorldGridParams;
+        reads.WorldGridCells  = t.Lights.WorldGridCells;
+        reads.EnvSpecular     = SceneViewInputsOf( refs ).EnvSpecular;
+        reads.GBufferA        = gbuffer[0];
+        reads.GBufferEmissive = gbuffer[3];
+        reads.GBufferShadingWord = gbuffer[2];
+        reads.HitGroups          = hitGroups ? &m_ReflectionHitGroups : nullptr;
+        if ( tracer.Hits == GlobalIllumination::HitLighting::SurfaceCache ) // no cache: a refusal, never in place
+        {
+            if ( !m_SurfaceCacheFrame )
+                return Common::MakeError<Reads>( "the surface cache was not brought up this frame" );
+            reads.SurfaceCache = m_SurfaceCacheFrame->Hits;
+            if ( const std::string_view missing =
+                      GlobalIllumination::SurfaceCacheFrameMissing( reads.SurfaceCache );
+                 !missing.empty() )
+                return Common::MakeError<Reads>( std::string( missing ) );
+        }
+        return Common::MakeSuccess( std::move( reads ) );
+    }
+
     std::optional<System::SSRRenderer::TracedReads> SceneRendererImpl::MakeTracedReflectionReads(
          RDG::Builder& graph, FrameTextures& textures, System::SSRRenderer& ssr,
          const std::vector<RDG::TextureRef>& gbuffer, const ViewFrame& frame )
     {
-        FrameTransients& t = textures.Transients;
         const auto refuse  = [&]( const std::string_view why ) -> std::optional<System::SSRRenderer::TracedReads>
         {
             LOG_ERROR( "[SceneRenderer] Reflections ({}): {} - the frame reflects the screen alone",
@@ -2354,23 +2456,17 @@ namespace Desert::Graphic
                        why );
             return std::nullopt;
         };
-        if ( gbuffer.size() < 4 )
-            return refuse( "the G-buffer has fewer than 4 colours" );
-        if ( !t.Lights.WorldGridCells.IsValid() )
-            return refuse( "the world light grid was not built" );
         const GlobalIllumination::Pipeline tracer = ReflectionsTracer();
+        const bool                         hitLit = ReflectionsHitLit();
+        using namespace Common::Scalability;
+        if ( m_RenderMethods.Reflections.Effective == ReflectionMethod::HardwareTraced && !hitLit &&
+             QualityState::Resolved().As<int>( Parameter::ReflectionsHitLighting ) != 0 &&
+             !m_ReportedHitLightingDevice )
         {
-            using namespace Common::Scalability;
-            if ( m_RenderMethods.Reflections.Effective == ReflectionMethod::HardwareTraced &&
-                 QualityState::Resolved().As<int>( Parameter::ReflectionsHitLighting ) != 0 &&
-                 !ReflectionsHitLit() && !m_ReportedHitLightingDevice )
-            {
-                m_ReportedHitLightingDevice = true;
-                LOG_WARN( "[SceneRenderer] Reflections.HitLighting is on, but the device offers no ray tracing "
-                          "pipeline: the hardware-traced reflections read the surface cache" );
-            }
+            m_ReportedHitLightingDevice = true;
+            LOG_WARN( "[SceneRenderer] Reflections.HitLighting is on, but the device offers no ray tracing "
+                      "pipeline: the hardware-traced reflections read the surface cache" );
         }
-        const bool hitLit = ReflectionsHitLit();
         if ( const auto made = ssr.EnsureTracedProgram( tracer, hitLit ); !made )
         {
             // The traced permutation serves the method of its tracer alone.
@@ -2394,65 +2490,12 @@ namespace Desert::Graphic
             }
         }
 
-        System::SSRRenderer::TracedReads reads;
-        reads.Tracer = MakeTracerFrame( graph, textures, tracer );
-        reads.SceneReads = AddFrameRayTracingSceneReads( graph, textures );
-        if ( const std::string_view missing = GlobalIllumination::TracerFrameMissing( reads.Tracer );
-             !missing.empty() )
-            return refuse( missing );
-        if ( tracer.Hits == GlobalIllumination::HitLighting::SurfaceCache )
-        {
-            if ( !m_SurfaceCacheFrame )
-                return refuse( "the surface cache was not brought up this frame" );
-            reads.SurfaceCache = m_SurfaceCacheFrame->Hits;
-            if ( const std::string_view missing =
-                      GlobalIllumination::SurfaceCacheFrameMissing( reads.SurfaceCache );
-                 !missing.empty() )
-                return refuse( missing );
-        }
+        auto made = MakeHitLitReads( graph, textures, tracer, hitLit, gbuffer, frame );
+        if ( !made )
+            return refuse( made.GetError() );
+        System::SSRRenderer::TracedReads reads = made.ExtractValue();
 
         const FrameGraphRefs refs = textures.GraphRefs();
-        // The GI's record of this frame when it traced; otherwise this frame's own (the same payload).
-        reads.GIFrame = m_TracedFrameShared.GIFrame;
-        if ( !reads.GIFrame.IsValid() )
-        {
-            const auto desc = graph.GetTextureDesc( gbuffer[0] );
-            if ( !desc )
-                return refuse( desc.GetError() );
-            const FrameSun sun = GetFrameSun();
-            reads.GIFrame =
-                 AddFrameGIRecord( graph, frame, sun.Direction, sun.ColorIntensity,
-                                   glm::uvec2( desc.GetValue().Size.Width, desc.GetValue().Size.Height ) );
-        }
-        // The radiance cache's read: the GI's when it runs (an in-place lit hit takes its bounce), otherwise one
-        // that covers nothing (no clipmap: RadianceCacheIrradianceAt answers "no coverage", the hit keeps its
-        // direct light).
-        if ( m_TracedFrameShared.RadianceCache )
-            reads.RadianceCache = *m_TracedFrameShared.RadianceCache;
-        else
-        {
-            // FPS-CPU-UPLOAD: zeroed on the GPU in the graph's upload batch (QueueBufferClear), no CPU payload.
-            const RDG::BufferRef none =
-                 graph.CreateBuffer( RDG::BufferDesc{ sizeof( RadianceCache::RadianceCacheParamsPayload ) },
-                                     "Reflections.RadianceCacheNone" );
-            graph.QueueBufferClear( none, 0u );
-            reads.RadianceCache = GlobalIllumination::RadianceCacheFrame{ .Params      = none,
-                                                                          .Indirection = none,
-                                                                          .Probes      = none,
-                                                                          .Irradiance  = refs.System.Black,
-                                                                          .Depth       = refs.System.Black,
-                                                                          .Radiance    = refs.System.Black };
-        }
-        reads.PointLights     = t.Lights.Point;
-        reads.SpotLights      = t.Lights.Spot;
-        reads.LightFunctionAtlas = t.Lights.LightFunctionAtlas;
-        reads.WorldGridParams = t.Lights.WorldGridParams;
-        reads.WorldGridCells  = t.Lights.WorldGridCells;
-        reads.EnvSpecular     = SceneViewInputsOf( refs ).EnvSpecular;
-        reads.GBufferA        = gbuffer[0];
-        reads.GBufferEmissive = gbuffer[3];
-        reads.GBufferShadingWord = gbuffer[2];
-        reads.HitGroups       = hitLit ? &m_ReflectionHitGroups : nullptr;
         // FPS-SSR-HIT-2: the software tracer's global-field hits take the directional lights' shadow from the
         // view's cascades where those cover the hit (SSRTrace.glslh GI_HIT_DIRECTIONAL_CASCADES). The block is the
         // composite's ShadowUB values for the cascade arm, packed as the surface cache's cards pack theirs
@@ -2733,9 +2776,9 @@ namespace Desert::Graphic
     SceneRendererImpl::FrameFrontLayer SceneRendererImpl::AddFrameTranslucentFrontLayer(
          RDG::Builder& graph, FrameTextures& textures, System::MeshRenderer* meshRenderer,
          const std::vector<RDG::TextureRef>& gbuffer, const FrameScreenTrace& screenTrace, const ViewFrame& frame,
-         const FrontLayerSurface* const prepared )
+         const bool reflect, const FrontLayerSurface* const prepared )
     {
-        if ( meshRenderer == nullptr || gbuffer.size() < 2 || m_FrontLayerReflectionsFailed )
+        if ( meshRenderer == nullptr || gbuffer.size() < 2 )
             return {};
         // UE RenderFrontLayerTranslucency: the pass and its resources exist only when a view draws into it (a
         // translucent object or the water surface).
@@ -2743,7 +2786,8 @@ namespace Desert::Graphic
              prepared == nullptr ? BuildFrontLayerWriters( meshRenderer ) : FrontLayerWriters{};
         if ( prepared == nullptr && !writers.Any() )
             return {};
-        if ( !m_Systems.FrontLayerReflections )
+        // Its failure turns the layer's reflections off for the view, never the surface the refraction traces from.
+        if ( reflect && !m_FrontLayerReflectionsFailed && !m_Systems.FrontLayerReflections )
         {
             Renderer::GetInstance().WaitDeviceIdle();
             RegisterSystem<System::SSRRenderer>( m_Systems.FrontLayerReflections, this, m_TargetFramebuffer );
@@ -2755,11 +2799,8 @@ namespace Desert::Graphic
                            "unavailable ({}); glass reflects the sky alone",
                            initialized.GetError() );
                 m_FrontLayerReflectionsFailed = true;
-                return {};
             }
         }
-        auto* reflections = m_Systems.FrontLayerReflections.get();
-
         // The same surface the virtual shadow map's receivers were marked from, or this frame's own.
         const std::optional<FrontLayerSurface> drawn =
              prepared != nullptr ? std::optional<FrontLayerSurface>( *prepared )
@@ -2767,11 +2808,13 @@ namespace Desert::Graphic
         if ( !drawn )
             return {};
         const FrontLayerSurface& surface = *drawn;
+        const FrameFrontLayer    layer{ .Normal = surface.Normal, .Depth = surface.Depth };
+        if ( !reflect || m_FrontLayerReflectionsFailed )
+            return layer;
 
-        const FrameSSR traced = AddFrameSSR( graph, textures, *reflections, gbuffer, screenTrace, frame, &surface );
-        if ( !traced.Resolved.IsValid() )
-            return {};
-        return FrameFrontLayer{ .Reflection = traced.Resolved, .Depth = surface.Depth };
+        const FrameSSR traced = AddFrameSSR( graph, textures, *m_Systems.FrontLayerReflections, gbuffer, screenTrace,
+                                             frame, &surface ); // a refused trace is said by AddFrameSSR
+        return FrameFrontLayer{ .Reflection = traced.Resolved, .Normal = surface.Normal, .Depth = surface.Depth };
     }
 
     SceneRendererImpl::FrontLayerWriters
@@ -2827,20 +2870,12 @@ namespace Desert::Graphic
         auto* water = m_Systems.Water.get();
         if ( writers.Water && water != nullptr )
         {
-            const RDG::TextureRef waterInfo =
-                 textures.Import( water->GetWaterInfo(), "WaterInfoGround", RDG::Access::SampledGraphics );
-            if ( !waterInfo.IsValid() )
-            {
-                LOG_ERROR( "[SceneRenderer] Translucency: Front Layer G-buffer (Water): the WaterInfo ground "
-                           "cannot be imported - the water is not in the front layer" );
-            }
-            else
+            // Recorded here when the front layer is the water's first reader this frame; AddFramePasses said why not.
+            if ( const System::WaterFrameRefs waterRefs = FrameWater( graph, textures ); waterRefs.IsValid() )
             {
                 const SceneViewInputs   view  = SceneViewInputsOf( textures.GraphRefs() );
                 const SceneFrameBinding frame = meshRenderer->CaptureFrameState( GetViewFrame() );
                 const bool              load  = writers.Meshes;
-                // The FFT ocean's waves, recorded here when the front layer is their first reader this frame.
-                const RDG::TextureRef waves = FrameWaterWaves( graph, textures );
                 graph.AddPass(
                      "Translucency: Front Layer G-buffer (Water)", RDG::PassFlags::Raster,
                      [&]( RDG::PassBuilder& pass )
@@ -2852,7 +2887,7 @@ namespace Desert::Graphic
                          pass.ColorTarget( 0, surface.Normal, colorLoad );
                          pass.ColorTarget( 1, surface.Velocity, colorLoad );
                          pass.DepthTarget( surface.Depth, depthLoad );
-                         water->DeclareFrontLayerDraws( pass, waterInfo, waves, view, frame );
+                         water->DeclareFrontLayerDraws( pass, waterRefs, view, frame );
                      },
                      [water]( RDG::PassContext& context ) -> Common::BoolResultStr
                      { return water->RenderFrontLayerManual( context ); } );

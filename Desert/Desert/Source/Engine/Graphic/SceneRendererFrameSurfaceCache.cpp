@@ -24,6 +24,10 @@ namespace Desert::Graphic
 {
     bool SceneRendererImpl::SurfaceCacheRuns() const
     {
+        // A reflection capture's face view runs no surface cache under any mode (its profile has no GI and no
+        // traced reflections; the scene's cache is the viewports' to bring up).
+        if ( m_ViewProfile.SceneCapture )
+            return false;
         if ( m_RenderPath != Core::RenderPath::Deferred )
             return false;
         // The GI's cards only where the view runs the GI (RadianceCacheRuns asks the same of its profile): a
@@ -34,9 +38,7 @@ namespace Desert::Graphic
             return true;
 #if DESERT_DEV_INSTRUMENTS
         // Its views bring it up on their own (and light its cards) under any GI method.
-        const DeferredDebugMode mode = m_DebugView.DeferredDebug;
-        return mode == DeferredDebugMode::SurfaceCacheAtlas || mode == DeferredDebugMode::SurfaceCacheScene ||
-               mode == DeferredDebugMode::SurfaceCacheSceneLit;
+        return IsSurfaceCacheView( m_DebugView.DeferredDebug );
 #else
         return false;
 #endif // DESERT_DEV_INSTRUMENTS
@@ -75,16 +77,17 @@ namespace Desert::Graphic
         return m_FrameLocalLighting;
     }
 
+    // A capture face never sees the scene's surface cache: it is raised by the viewports, and a baked capture
+    // must not depend on whether one is open.
     SurfaceCache::SurfaceCacheRenderer* SceneRendererImpl::ReadSurfaceCache() const
     {
-        SurfaceCache::SurfaceCacheRenderer* const cache =
-             m_SharedSurfaceCache != nullptr ? m_SharedSurfaceCache : m_FrameSurfaceCache;
-        return cache != nullptr && cache->IsInitialized() ? cache : nullptr;
+        const SurfaceCache::SurfaceCacheRenderer* const cache = BoundSurfaceCache();
+        return cache != nullptr && cache->IsInitialized() ? m_FrameSurfaceCache : nullptr;
     }
 
     SurfaceCache::SurfaceCacheRenderer* SceneRendererImpl::BoundSurfaceCache() const
     {
-        return m_SharedSurfaceCache != nullptr ? m_SharedSurfaceCache : m_FrameSurfaceCache;
+        return m_ViewProfile.SceneCapture ? nullptr : m_FrameSurfaceCache;
     }
 
     const SurfaceCache::SurfaceCacheRenderer::FrameViews* SceneRendererImpl::SurfaceCacheFrameViews() const
@@ -207,9 +210,8 @@ namespace Desert::Graphic
             LOG_ERROR( "[SceneRenderer] Surface Cache: no MeshSystem" );
             return;
         }
-        // The cache this view reads: the one lent to it (ShareSurfaceCache: a reflection capture's face views share
-        // their capture's), else its scene's (Scene::GetSurfaceCache, one for every view of the scene: UE's Lumen
-        // scene is FScene's); initialised by the first view that brings it up.
+        // The cache this view reads: its scene's (Graphic::SceneRenderState::GetSurfaceCache, one for every view of
+        // the scene: UE's Lumen scene is FScene's); initialised by the first view that brings it up.
         SurfaceCache::SurfaceCacheRenderer* const cache = BoundSurfaceCache();
         if ( cache == nullptr )
         {
@@ -282,7 +284,7 @@ namespace Desert::Graphic
         std::vector<SurfaceCache::SceneGroup> groups;
         meshRenderer->GatherSurfaceCacheInstances( groups );
         auto update =
-             cache->UpdateScene( groups, engineFrame, GetFrameDirectionalLighting(), GatherFrameLocalLighting() );
+             cache->UpdateScene( groups, engineFrame, GetFrameLightingHistoryKey(), GatherFrameLocalLighting() );
         if ( !update )
         {
             LOG_ERROR( "[SceneRenderer] Surface Cache: {}", update.GetError() );
@@ -383,6 +385,16 @@ namespace Desert::Graphic
                 LOG_ERROR( "[SceneRenderer] Surface Cache: {}", tiles.GetError() );
                 return;
             }
+        // The scene's one emissive triangle list (the path tracer's, built from the scene's meshes), once per graph:
+        // the cards' direct lighting samples it when this view updates them, and the radiance cache's probes read it
+        // from the record in every view (GI-TEMPORAL2 D4, RadianceCacheUpdateInputs::Emissive).
+        auto emissiveList = AddFrameEmissiveLights( graph );
+        if ( !emissiveList )
+        {
+            LOG_ERROR( "[SceneRenderer] Surface Cache: the emissive lights: {}", emissiveList.GetError() );
+            return;
+        }
+        const RayTracing::EmissiveLightsFrame emissive = emissiveList.GetValue();
         if ( updated )
         {
             const FrameGraphRefs                                     refs = textures.GraphRefs();
@@ -410,17 +422,8 @@ namespace Desert::Graphic
             lighting.Light1Color  = light1.ColorIntensity;
             // The shadow rays of the texels the view's maps do not hold: the active GI tracer's visibility.
             lighting.Tracer = MakeTracerFrame( graph, textures, SurfaceCacheTracer() );
-            // The emissive surfaces as lights (GI-EMISSIVE-LIGHTS): either tracer's program samples the scene's one
-            // emissive triangle list (the path tracer's), built from the scene's meshes.
-            {
-                auto emissive = AddFrameEmissiveLights( graph );
-                if ( !emissive )
-                {
-                    LOG_ERROR( "[SceneRenderer] Surface Cache: the emissive lights: {}", emissive.GetError() );
-                    return;
-                }
-                lighting.Emissive = emissive.GetValue();
-            }
+            // The emissive surfaces as lights (GI-EMISSIVE-LIGHTS): either tracer's program samples the list.
+            lighting.Emissive = emissive;
             // The traced GI relights the pages' indirect term after its radiance cache update (AddFrameTracedGI).
             lighting.IndirectLighting = RadianceCacheRuns();
             lighting.VirtualLocalShadows = LocalLightsReadVirtualPages();
@@ -460,6 +463,10 @@ namespace Desert::Graphic
         record.Buffers = records;
         record.Hits    = cache->HitReads( import, records );
         record.Updated = updated;
+        // What the radiance cache's probe hits take their emission from (GI_HIT_EXCLUDES_EMISSION): the list, and
+        // the cards' Emissive layer a card hit subtracts (the atlas layer "SurfaceCache.Emissive").
+        record.Emissive      = emissive;
+        record.EmissiveLayer = cache->EmissiveLayer( import );
         m_SurfaceCacheFrame.emplace( std::move( record ) );
     }
 
@@ -467,11 +474,11 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameSurfaceCacheView( RDG::Builder& graph, FrameTextures& textures,
                                                       const ViewFrame& frame, const RDG::TextureRef target )
     {
-        const bool atlasView = m_DebugView.DeferredDebug == DeferredDebugMode::SurfaceCacheAtlas;
-        const bool sceneView = m_DebugView.DeferredDebug == DeferredDebugMode::SurfaceCacheScene;
-        const bool litView   = m_DebugView.DeferredDebug == DeferredDebugMode::SurfaceCacheSceneLit;
+        const DeferredDebugMode mode      = m_DebugView.DeferredDebug;
+        const bool              atlasView = mode == DeferredDebugMode::SurfaceCacheAtlas;
+        const auto              layer     = SurfaceCacheSceneViewLayer( mode );
         // Like the G-buffer view modes, Deferred only: on Forward the mode draws the lit frame.
-        if ( ( !atlasView && !sceneView && !litView ) || m_RenderPath != Core::RenderPath::Deferred )
+        if ( ( !atlasView && !layer ) || m_RenderPath != Core::RenderPath::Deferred )
             return;
         SurfaceCache::SurfaceCacheRenderer* const cache = ReadSurfaceCache();
         if ( cache == nullptr || !m_SurfaceCacheFrame || !target.IsValid() )
@@ -486,9 +493,8 @@ namespace Desert::Graphic
         const SurfaceCacheFrameRecord& record = *m_SurfaceCacheFrame;
         const auto                     drawn =
              atlasView ? cache->AddAtlasViewPass( graph, import, target )
-                                           : cache->AddSceneViewPass( graph, import, target, record.Scene, record.Buffers,
-                                                                               litView, frame.ViewProjection, frame.CameraPosition,
-                                                                               frame.PreExposure );
+                       : cache->AddSceneViewPass( graph, import, target, record.Scene, record.Buffers, *layer,
+                                                  frame.ViewProjection, frame.CameraPosition, frame.PreExposure );
         if ( !drawn )
             LOG_ERROR( "[SceneRenderer] Debug: Surface Cache: {}", drawn.GetError() );
         // The record's graph buffers die with this graph.

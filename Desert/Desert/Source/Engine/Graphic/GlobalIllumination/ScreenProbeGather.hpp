@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Engine/Graphic/GlobalIllumination/GILayout.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Common/Core/ResultStr.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
@@ -56,7 +57,9 @@
 //              (a hemisphere probe holds nothing there).
 //   ShortRangeAO  per pixel: a bent normal and its AO from four cosine rays marched through the scene depth over
 //              2 % of the screen (UE ScreenSpaceShortRangeAOCS, r.Lumen.ScreenProbeGather.ShortRangeAO): the
-//              occluders between the pixel and its probes, a tile away, which the probes cannot see.
+//              occluders between the pixel and its probes, a tile away, which the probes cannot see; blended
+//              with the view's AO history (ScreenProbeGatherHistory, reprojected through the history taps,
+//              1 / (1 + frames) like the diffuse), whose current texture the integrates read.
 //   Integrate  per pixel: the four uniform corners by plane and normal, each missed corner replaced by its
 //              tile's best adaptive probe; diffuse from the SH at the bent normal times the short-range AO, rough
 //              specular from GGX samples of the probes' radiance each weighted by its visibility in the bent cone
@@ -103,35 +106,10 @@ namespace Desert::Graphic::GlobalIllumination
     // (FPS-GLOW-ROOT: the red-orange ball in the grass of FIELD-BARN t0).
     inline constexpr float kScreenProbeMaxRayIntensity = 40.0f;
 
-    // std430 — must match `struct ScreenProbeParams` in Common/ScreenProbes.glslh. 208 bytes.
-    struct ScreenProbeParamsPayload
-    {
-        glm::mat4  PrevViewProjection{ 1.0f };
-        glm::mat4  PrevInvViewProjection{ 1.0f }; // the temporal filter's previous world position of a pixel
-        glm::vec4  PrevCamera{ 0.0f };
-        glm::vec4  Jitter{ 0.0f }; // xy = this frame's jitter in NDC, zw = last frame's
-        glm::uvec4 Grid{ 0u };  // xy = level-0 grid, z = uniform probes, w = adaptive probe budget
-        glm::uvec4 Atlas{ 0u }; // x = probes per atlas row, y = frame index, z = kScreenProbe* flags below,
-                                // w = the frame's probe jitter in pixels (x | y << 16, ScreenProbeJitter)
-        // x = the largest component a traced ray's radiance may carry, absolute (kScreenProbeMaxRayIntensity /
-        // PreExposure); yzw unused (std430 vec4 alignment).
-        glm::vec4 RayClamp{ 0.0f };
-    };
-    static_assert( sizeof( ScreenProbeParamsPayload ) == 208 );
-    // ScreenProbeParamsPayload::Atlas.z — must match SP_FLAG_* in Common/ScreenProbes.glslh. Bit 1 is free: no
-    // shader tests the view's history (without it the disocclusion pass is not added and the temporal filter is
-    // its no-history permutation: Program::Integrate*TemporalNoHistory, the ReSTIR gather's
-    // Program::TemporalNoHistory). Bits 4 and 8 are free: the screen walk and the
-    // sparse stable probes are the screen leg's permutations (ScreenProbeGather::TraceScreenProgram).
-    inline constexpr uint32_t kScreenProbeShortRangeAO = 2u; // the ShortRangeAO pass ran: the integrate reads it
-
-    // std430 — must match `struct ScreenProbe` in Common/ScreenProbes.glslh. 32 bytes.
-    struct ScreenProbePayload
-    {
-        glm::vec4 Position{ 0.0f };
-        glm::vec4 Normal{ 0.0f };
-    };
-    static_assert( sizeof( ScreenProbePayload ) == 32 );
+    // ScreenProbeParamsPayload::Atlas.z carries no flag (0): what a frame has is a program permutation, never a
+    // bit a shader tests - the view's history (Program::Integrate*TemporalNoHistory, the ReSTIR gather's
+    // Program::TemporalNoHistory), the screen walk and the sparse stable probes (ScreenProbeGather::
+    // TraceScreenProgram), the short-range AO (ScreenProbeGather::IntegrateProgram, SP_SHORT_RANGE_AO).
 
     // The probe layout of an extent (pure; Common/ScreenProbes.glslh computes the same on the GPU).
     struct ScreenProbeLayout
@@ -185,7 +163,7 @@ namespace Desert::Graphic::GlobalIllumination
     // @p adaptivePercent: adaptive probes per uniform probe, percent (Scalability
     // GlobalIllumination.AdaptiveProbeAllocationPercent, UE AdaptiveProbeAllocationFraction x 100);
     // @p downsample / @p tracedTexels: ScreenProbeLayoutSupported; @p maxImageDimension: the device's
-    // maxImageDimension2D (DeviceCapabilities::MaxTexture2DSize), which bounds both atlas sides.
+    // maxImageDimension2D (GpuCapabilities::MaxTexture2DSize), which bounds both atlas sides.
     //
     // THE IMAGE-LIMIT CLAMP. The widest atlas texel a probe takes is the filtered one, side = TracedTexels + 2, so
     // the atlas holds at most C = (maxImageDimension / side)² probes. The row is widened first:
@@ -282,6 +260,16 @@ namespace Desert::Graphic::GlobalIllumination
         // rebuilds the other half from their traced neighbours. Only with the denoiser (Denoise): it is what
         // measures the history and accumulates the two halves.
         bool SparseStableRays = true;
+        // Scalability GlobalIllumination.ScreenProbeTemporalMaxFrames, 1..64: the most frames a pixel's history
+        // holds (ScreenProbeParamsPayload::Temporal.x; UE r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated).
+        float TemporalMaxFrames = 10.0f;
+        // Scalability GlobalIllumination.ScreenProbeTemporalFastUpdatePercent / 100, 0..1: the largest fast update
+        // amount (ScreenProbeParamsPayload::Temporal.y; UE ...Temporal.MaxFastUpdateModeAmount).
+        float TemporalMaxFastUpdate = 0.9f;
+        // Scalability GlobalIllumination.ScreenProbeSpatialFilter: false = no spatial filter pass is added and the
+        // filter runs without its spatial pass (Program Filter). The sparse stable probes' skipped texels are
+        // rebuilt by the spatial filter's first pass, so without it no probe traces sparsely either.
+        bool SpatialFilter = true;
         // The final gather is the ReSTIR one (SceneRenderer m_ReSTIRGather, ReSTIRGatherRuns: Scalability
         // GlobalIllumination.FinalGather = ReSTIR on the hardware tracer): one ray a reservoir texel, temporal and
         // spatial reservoir reuse, resolved per pixel into the same diffuse / rough specular / backface textures
@@ -428,6 +416,11 @@ namespace Desert::Graphic::GlobalIllumination
         // view asks for it first and refuses the GI method of that tracer by name when it does not build
         // (SceneRenderer::AddFrameTracedGI); AddPasses asks again (cached).
         [[nodiscard]] Common::BoolResultStr EnsureTraceProgram( const Pipeline& pipeline );
+        // The ReSTIR final gather's programs (ReSTIRGather::EnsurePrograms) under TracerVariant( @p pipeline ).
+        // Public so the view asks for them when it chooses that final gather and resolves to the screen probes
+        // with the reason when they do not build; AddPasses asks again (cached) before it adds any pass, so a
+        // refusal never leaves half a frame.
+        [[nodiscard]] Common::BoolResultStr EnsureReSTIRPrograms( const Pipeline& pipeline );
 
         // Every program under the layout permutation of @p downsample / @p tracedTexels (rebuilt on a change;
         // the trace legs re-acquired by EnsureTraceProgram). Public so the view validates the layout ONCE, when
@@ -473,7 +466,8 @@ namespace Desert::Graphic::GlobalIllumination
         enum Program : uint32_t
         {
             Place = 0,
-            ShortRangeAO,
+            ShortRangeAO,          // reprojects the view's AO history through the history taps and blends it
+            ShortRangeAONoHistory, // SP_SR_AO_NO_HISTORY: a frame without the AO history or the taps starts it
             TraceScreen, // every texel traced: binds no disocclusion (no denoiser, no history or no sparse rays)
             TraceScreenSparseStable, // ScreenProbeTraceScreen SP_TRACE_SCREEN_SPARSE_STABLE: the sparse stable
                                      // probes skip texels of settled tiles (reads the disocclusion, FPS-SP-NEAR)
@@ -509,6 +503,15 @@ namespace Desert::Graphic::GlobalIllumination
             // the set from this frame's lighting and bind no history, no taps (RESTIR-GI).
             IntegrateSimpleDiffuseTemporalNoHistory,
             IntegrateTemporalNoHistory,
+            // The same seven, in their order, on a frame whose ShortRangeAO pass ran (ScreenProbeIntegrate
+            // SP_SHORT_RANGE_AO, IntegrateProgram): they declare and bind the AO, the seven above neither.
+            IntegrateSimpleDiffuseShortRangeAO,
+            IntegrateShortRangeAO,
+            IntegrateUncoveredShortRangeAO,
+            IntegrateSimpleDiffuseTemporalShortRangeAO,
+            IntegrateTemporalShortRangeAO,
+            IntegrateSimpleDiffuseTemporalNoHistoryShortRangeAO,
+            IntegrateTemporalNoHistoryShortRangeAO,
             // The ReSTIR final gather's temporal filter (ScreenProbeTemporal): its resolve writes the three
             // intermediates, this pass blends them into the view's new history set.
             Temporal,
@@ -525,6 +528,21 @@ namespace Desert::Graphic::GlobalIllumination
         // A trace leg's permutation define (SP_TRACE_*): the one key TraceLegExists / TraceLegLightsHits decide
         // on.
         [[nodiscard]] static std::string_view TraceLegDefine( Program program );
+
+        // @p program (one of the seven integrates from IntegrateSimpleDiffuse to IntegrateTemporalNoHistory) or,
+        // when the frame's ShortRangeAO pass ran (@p shortRangeAO), its SP_SHORT_RANGE_AO permutation: the one
+        // place the AO selects a program, so a frame without it binds no AO (the order is static_asserted).
+        [[nodiscard]] static constexpr Program IntegrateProgram( const Program program, const bool shortRangeAO )
+        {
+            return shortRangeAO ? static_cast<Program>( program + ( IntegrateSimpleDiffuseShortRangeAO -
+                                                                    IntegrateSimpleDiffuse ) )
+                                : program;
+        }
+        static_assert( IntegrateTemporalNoHistoryShortRangeAO - IntegrateSimpleDiffuseShortRangeAO ==
+                            IntegrateTemporalNoHistory - IntegrateSimpleDiffuse &&
+                       IntegrateUncoveredShortRangeAO - IntegrateSimpleDiffuseShortRangeAO ==
+                            IntegrateUncovered - IntegrateSimpleDiffuse,
+                       "the integrates' short-range AO permutations follow the plain ones' order" );
 
         [[nodiscard]] Common::BoolResultStr EnsureImages( glm::uvec2 extent, const ScreenProbeLayout& layout );
 
@@ -555,7 +573,6 @@ namespace Desert::Graphic::GlobalIllumination
 
         std::shared_ptr<Image2D>                m_Traced;   // SP_RES² texels per probe
         std::shared_ptr<Image2D>                m_Filtered; // (SP_RES + 2)² per probe
-        std::shared_ptr<Image2D>                m_ShortRangeAO; // half the G-buffer's extent
         glm::uvec2                              m_Extent{ 0u };
         uint32_t                                m_AtlasRows  = 0;
         uint32_t                                m_AtlasProbesRow    = 0;

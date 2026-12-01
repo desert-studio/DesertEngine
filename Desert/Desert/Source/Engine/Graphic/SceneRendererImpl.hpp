@@ -135,6 +135,7 @@
 #include <Engine/Graphic/Systems/Scene/Shadows/MegaLightsVolume.hpp>
 #include <Engine/Graphic/Systems/Scene/Shadows/RayTracedLocalShadow.hpp>
 #include <Engine/Graphic/Systems/Scene/Shadows/RayTracedSunShadow.hpp>
+#include <Engine/Graphic/Systems/Scene/Translucency/RayTracedTranslucency.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/ForwardPrepassStats.hpp>
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
@@ -327,7 +328,6 @@ namespace Desert::Graphic
         std::optional<Environment> GetEnvironment() override;
         void                       BorrowEnvironment( std::optional<Environment> environment ) override;
         void                       ShareGlobalDistanceField( DistanceField::GlobalDistanceField* field ) override;
-        void                       ShareSurfaceCache( SurfaceCache::SurfaceCacheRenderer* cache ) override;
         void SetProceduralSky( bool enabled, const glm::vec3& sunDir, bool bakeNow, const SkySettings& sky,
                                const SunLightFx& fx, const AtmosphereLight1& light1 ) override;
         void SetHeightFog( bool present, const ECS::ExponentialHeightFogData& data, float fogHeightY ) override;
@@ -464,14 +464,22 @@ namespace Desert::Graphic
             return FrameSun{ .Direction      = m_AtmosphereLight1->Light.Direction,
                              .ColorIntensity = m_AtmosphereLight1->Light.ColorIntensity };
         }
-        [[nodiscard]] GlobalIllumination::DirectionalLighting GetFrameDirectionalLighting() const override
+        [[nodiscard]] GlobalIllumination::LightingHistoryKey GetFrameLightingHistoryKey() override
         {
             const FrameSun sun    = GetFrameSun();
             const FrameSun light1 = GetFrameLight1();
-            return { .SunDirection         = sun.Direction,
-                     .SunColorIntensity    = sun.ColorIntensity,
-                     .Light1Direction      = light1.Direction,
-                     .Light1ColorIntensity = light1.ColorIntensity };
+            GlobalIllumination::LightingHistoryKey key{ .SunDirection         = sun.Direction,
+                                                        .SunColorIntensity    = sun.ColorIntensity,
+                                                        .Light1Direction      = light1.Direction,
+                                                        .Light1ColorIntensity = light1.ColorIntensity };
+            if ( const auto& env = GetEnvironment(); env.has_value() )
+            {
+                const SkyLookGPU look = ToGPU( env->Look );
+                key.SkyEnvironment    = EnvironmentIdentity( env );
+                key.SkyGain           = look.Gain;
+                key.SkyYawCosSin      = look.YawCosSin;
+            }
+            return key;
         }
         [[nodiscard]] std::span<const GlobalIllumination::LocalLighting> GatherFrameLocalLighting() override;
         [[nodiscard]] SceneResources::ContactShadowSettings
@@ -567,10 +575,9 @@ namespace Desert::Graphic
         std::unique_ptr<GlobalIllumination::ScreenProbeGather> m_ScreenProbeGather;
         // The surface cache (GI-SURFACE-CACHE-2): the Lumen scene of the mesh cards, its atlases and capture.
         // Read by the traced GI's hits (GI-CARD-LOOKUP) and by its view modes. The view owns none (UE: the Lumen
-        // scene is FScene's): it reads its scene's (m_FrameSurfaceCache) - unless one is lent
-        // (ShareSurfaceCache): a face view of a reflection capture reads its capture's. ReadSurfaceCache() is the
-        // one the frame reads.
-        SurfaceCache::SurfaceCacheRenderer* m_SharedSurfaceCache       = nullptr;
+        // scene is FScene's): it reads its scene's (m_FrameSurfaceCache, Graphic::SceneRenderState); a reflection
+        // capture's face view runs no surface cache (SurfaceCacheRuns). ReadSurfaceCache() is the one the frame
+        // reads.
         uint64_t                            m_SurfaceCacheLoggedCensus = 0; // cards << 32 | captured
         // This frame's surface cache (AddFrameSurfaceCache): the scene's records, their graph buffers and what a
         // traced hit reads - for the traced GI and the view modes of the same graph; reset every frame.
@@ -579,6 +586,10 @@ namespace Desert::Graphic
             SurfaceCache::SceneFrame                         Scene;
             SurfaceCache::SurfaceCacheRenderer::FrameBuffers Buffers;
             GlobalIllumination::SurfaceCacheFrame            Hits;
+            // What the radiance cache's probe hits take their emission from (GI_HIT_EXCLUDES_EMISSION): this
+            // frame's emitter list and the cards' Emissive layer a card hit subtracts (SurfaceCacheRenderer).
+            RayTracing::EmissiveLightsFrame Emissive;
+            RDG::TextureRef                 EmissiveLayer;
             // This view's call updated the cache this frame (SurfaceCacheRenderer::UpdateScene): it records the
             // passes that write the atlases; false - a lent cache another view updated this frame - only reads.
             bool Updated = false;
@@ -1107,13 +1118,33 @@ namespace Desert::Graphic
             RDG::TextureRef Velocity;
             RDG::TextureRef Depth;
         };
-        // What the glass reads of it: the denoised reflection and the depth it belongs to. Invalid both: no front
-        // layer.
+        // What the glass reads of it: the denoised reflection and the depth it belongs to, and the surface's normal
+        // (a = roughness) the traced refraction bends through. Invalid all: no front layer. Normal and Depth are
+        // valid whenever the surface was drawn; Reflection alone is invalid when the layer's reflections were not
+        // asked for (Reflections.TranslucentFrontLayer 0) or could not run - the glass then reflects the sky alone
+        // and the traced refraction still starts from the surface.
         struct FrameFrontLayer
         {
             RDG::TextureRef Reflection;
+            RDG::TextureRef Normal;
             RDG::TextureRef Depth;
+            // "Translucency: Ray Traced Refraction"'s RefractionOutputs::Radiance (RayTracedTranslucency.hpp);
+            // invalid = Translucency.Refraction ScreenSpace, the glass reads the scene copy.
+            RDG::TextureRef Refraction;
         };
+        // "Translucency: Ray Traced Refraction" (RayTracedTranslucency.hpp) through @p frontLayer, from the opaque
+        // G-buffer @p gbuffer: the radiance the glass refracts, one ray per 2x2 quad. @p sceneCopy: this frame's
+        // scene snapshot (the one the glass node reads), which lights a hit the view sees. Invalid result:
+        // !RefractionIsHardwareTraced(), no front layer is visible, or the pass was refused (logged once per
+        // reason, the view stays ScreenSpace). The dependencies it used to refuse on (the front layer, the TLAS)
+        // are declared by TranslucentFrontLayerRequired / ViewRayTracingSceneRequired, and the device without a ray
+        // tracing pipeline is Resolve's statement; what is left to refuse is what failed this frame: an invalid
+        // @p sceneCopy, a hit group, the pipeline or a read.
+        [[nodiscard]] RDG::TextureRef AddFrameRayTracedRefraction( RDG::Builder& graph, FrameTextures& textures,
+                                                                   const std::vector<RDG::TextureRef>& gbuffer,
+                                                                   const FrameFrontLayer&              frontLayer,
+                                                                   RDG::TextureRef                     sceneCopy,
+                                                                   const ViewFrame&                    frame );
         // @p sceneCopy: this frame's scene snapshot (FrameTransients::SceneColorCopy); invalid -> no glass node.
         void AddFrameGlass( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef sceneCopy,
                             System::MeshRenderer* meshRenderer, const FrameFrontLayer& frontLayer );
@@ -1122,10 +1153,9 @@ namespace Desert::Graphic
         // (UE single layer water's SSR leg); invalid -> the graph's black, the water's captures and sky alone.
         void AddFrameWater( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef sceneCopy,
                             const FrameFrontLayer& frontLayer );
-        // THE FFT OCEAN'S WAVES of this frame (WATER-RIVERS-FFT; WaterRenderer::AddWavePasses): recorded into
-        // @p graph by their first reader (the water's front layer or its surface node), the same ref after; the
-        // graph's black when the frame's water draws Gerstner.
-        RDG::TextureRef FrameWaterWaves( RDG::Builder& graph, FrameTextures& textures );
+        // THE FRAME'S WATER (ISingleLayerWaterPass::AddFramePasses): waves, foam, shore and river, recorded into
+        // @p graph by their first reader, the same refs after; invalid when no water of the frame can draw.
+        System::WaterFrameRefs FrameWater( RDG::Builder& graph, FrameTextures& textures );
 #if DESERT_DEV_INSTRUMENTS
         void AddFrameOverdraw( RDG::Builder& graph, FrameTextures& textures );
         // The vg_clusters view (DebugViewState::VirtualGeometry = Clusters): "Debug: Virtual Geometry Clusters"
@@ -1253,7 +1283,7 @@ namespace Desert::Graphic
         // Whether this frame brings the surface cache up: the GI pipeline reads it (m_GIPipeline.SurfaceCache),
         // the traced reflections read it (ReflectionsTraced), or one of its view modes is on. Deferred only.
         [[nodiscard]] bool SurfaceCacheRuns() const;
-        // The surface cache this view reads - the lent one (ShareSurfaceCache), else its scene's - once
+        // The surface cache of this view's scene (m_FrameSurfaceCache, Graphic::SceneRenderState) - once
         // initialised (AddFrameSurfaceCache brings it up); null before.
         [[nodiscard]] SurfaceCache::SurfaceCacheRenderer* ReadSurfaceCache() const;
         // Whether this frame's reflections are traced (ReflectionMethod::SoftwareTraced or HardwareTraced): SSR's
@@ -1264,10 +1294,14 @@ namespace Desert::Graphic
         // method): HardwareTraced walks the view's TLAS by ray query, SoftwareTraced the distance fields; hits lit
         // from the surface cache either way. Only meaningful when ReflectionsTraced().
         [[nodiscard]] GlobalIllumination::Pipeline ReflectionsTracer() const;
+        // THE one statement of the tier's hit lighting (UE Lumen: hits lit in place only on the top tier): the
+        // quality's Reflections.HitLighting is on and the device offers the ray tracing pipeline. Asked by the
+        // hardware-traced reflections (ReflectionsHitLit) and the traced refraction
+        // (System::RayTracedTranslucencyTracer), whatever the reflection method.
+        [[nodiscard]] bool HitLightingInPlace() const;
         // Whether this frame's traced reflections are HIT-LIT (UE Lumen reflections, hit lighting): the effective
-        // method is HardwareTraced, the quality's Reflections.HitLighting is on and the device offers the ray
-        // tracing pipeline. A request the device cannot honour is reported once (m_ReportedHitLightingDevice) and
-        // the reflections stay on the surface cache.
+        // method is HardwareTraced and HitLightingInPlace(). A request the device cannot honour is reported once
+        // (m_ReportedHitLightingDevice) and the reflections stay on the surface cache.
         [[nodiscard]] bool ReflectionsHitLit() const;
         // GRAPH BUILD of a hit-lit frame: m_ReflectionHitGroups from the view's ray tracing scene - each segment's
         // surface template and effective row (RayTracingHitGroupTable.hpp). An error: no default surface, or the
@@ -1286,13 +1320,23 @@ namespace Desert::Graphic
         [[nodiscard]] RDG::BufferRef AddFrameGIRecord( RDG::Builder& graph, const ViewFrame& frame,
                                                        const glm::vec4& lightDir, const glm::vec4& lightColor,
                                                        glm::uvec2 extent );
+        // The hit lighting's reads of @p tracer for this frame (the one producer of a TracedReads: the reflections
+        // and the traced refraction ask it): TLAS and scene reads, GI record, radiance cache (or one covering
+        // nothing), lights, EnvSpecular, G-buffer; this frame's hit group table when @p hitGroups (the reader
+        // traces a ray tracing pipeline over it: the hit-lit reflections, the traced refraction under either
+        // tracer), which the caller built first (BuildReflectionHitGroups); and the surface cache's hit reads
+        // (m_SurfaceCacheFrame) when the tracer's Hits is SurfaceCache. Shadow and ShadowCascades stay empty for
+        // the caller. The error names the missing read (the surface cache not brought up this frame among them).
+        [[nodiscard]] Common::ResultStr<System::SSRRenderer::TracedReads>
+        MakeHitLitReads( RDG::Builder& graph, FrameTextures& textures, const GlobalIllumination::Pipeline& tracer,
+                         bool hitGroups, const std::vector<RDG::TextureRef>& gbuffer, const ViewFrame& frame );
         // The traced permutation's reads of SSR (System::SSRRenderer::TracedReads) for this frame; nullopt
         // (logged): a read is missing and the frame reflects the screen alone.
         [[nodiscard]] std::optional<System::SSRRenderer::TracedReads>
         MakeTracedReflectionReads( RDG::Builder& graph, FrameTextures& textures, System::SSRRenderer& ssr,
                                    const std::vector<RDG::TextureRef>& gbuffer, const ViewFrame& frame );
-        // The surface cache this view is bound to this frame - the lent one (ShareSurfaceCache), else its scene's
-        // (m_FrameSurfaceCache) - initialised or not; null outside BeginScene/EndScene.
+        // The surface cache of this view's scene (m_FrameSurfaceCache, Graphic::SceneRenderState) bound this
+        // frame - initialised or not; null outside BeginScene/EndScene.
         [[nodiscard]] SurfaceCache::SurfaceCacheRenderer* BoundSurfaceCache() const;
         // What the bound cache's owner stated for this engine frame (SurfaceCacheRenderer::BeginFrame): every
         // view's origin, the budget and the card tracer. Null when it stated nothing.
@@ -1402,19 +1446,40 @@ namespace Desert::Graphic
         // forward path's single-sample prepass depth) or, invalid, of the G-buffer depth. Invalid when it was not
         // built.
         RDG::TextureRef AddFrameHZB( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef depth = {} );
+        // Whether a casting point or spot light of this frame has no shadow map (no atlas room, or no virtual
+        // map): its shadow is the screen trace over the HZB (Mesh/LocalLightShadow.glslh).
+        [[nodiscard]] bool LocalLightsNeedScreenTrace() const;
         // SSR's trace + denoiser over @p screenTrace, before the lighting. Resolved: the reflection the lighting
         // composes (SsrTexture); invalid when SSR did not run.
         // Reflections.TranslucentFrontLayer of the resolved quality.
         [[nodiscard]] bool TranslucentFrontLayerReflections() const;
-        // The front layer's G-buffer, then its reflections through the "FrontLayerReflectionsSystem" (an
-        // SSRRenderer tracing from TranslucentFrontLayer: the same tracer, hit lighting and denoiser as the opaque
-        // reflections). Empty: no translucent object is visible, or the reflections could not run (said by the
-        // step that refused).
+        // Whether this view's glass refraction is "Translucency: Ray Traced Refraction" this frame: the resolved
+        // Translucency.Refraction is HardwareTraced (Common::Scalability's Resolve already lowered it to
+        // ScreenSpace, with the reason, on a device without a ray tracing pipeline - the device is not asked
+        // again here), the frame is the deferred lit one (m_RenderPath Deferred with a G-buffer, not path traced)
+        // and the view's profile traces the screen (m_ViewProfile.ScreenSpaceReflections: not a preview, thumbnail
+        // or capture view). THE ONE STATEMENT of "the refraction traces": the front layer, the TLAS and
+        // AddFrameRayTracedRefraction all ask it, none repeats a term of it.
+        [[nodiscard]] bool RefractionIsHardwareTraced() const;
+        // Whether "Translucency: Front Layer G-buffer" is drawn this frame: its reflections are on
+        // (TranslucentFrontLayerReflections) or the traced refraction starts from it (RefractionIsHardwareTraced).
+        [[nodiscard]] bool TranslucentFrontLayerRequired() const;
+        // Whether this view needs the frame's ray tracing scene (TLAS, hit group instances, grass blade BLAS):
+        // RayTracing::RayTracingSceneRequired( m_RenderMethods ) or RefractionIsHardwareTraced(). The surface
+        // cache's own term (SurfaceCacheUpdateTracesRayQuery) stays at the TLAS plan, its one user.
+        [[nodiscard]] bool ViewRayTracingSceneRequired() const;
+        // The front layer's G-buffer and, when @p reflect, its reflections through the
+        // "FrontLayerReflectionsSystem" (an SSRRenderer tracing from TranslucentFrontLayer: the same tracer, hit
+        // lighting and denoiser as the opaque reflections; registered on the first frame that reflects). Called
+        // when TranslucentFrontLayerRequired(); @p reflect = the screen-trace reflections run and
+        // TranslucentFrontLayerReflections(). Empty: no translucent object is visible or the surface could not be
+        // drawn. Reflections not asked for or refused (said by the step that refused): Reflection invalid, Normal
+        // and Depth kept. @p screenTrace is read only when @p reflect.
         FrameFrontLayer AddFrameTranslucentFrontLayer( RDG::Builder& graph, FrameTextures& textures,
                                                        System::MeshRenderer*               meshRenderer,
                                                        const std::vector<RDG::TextureRef>& gbuffer,
                                                        const FrameScreenTrace& screenTrace, const ViewFrame& frame,
-                                                       const FrontLayerSurface* prepared );
+                                                       bool reflect, const FrontLayerSurface* prepared );
         // "Translucency: Front Layer G-buffer": the nearest translucent surface of each pixel (FrontLayerSurface).
         // Nothing when no translucent object is visible or a target cannot be described (logged). Under Shadows
         // VirtualMaps it is drawn before the virtual shadow map, whose receivers its depth marks, and @p prepared
@@ -1613,9 +1678,8 @@ namespace Desert::Graphic
         // contacts, and it now runs before the TLAS, ahead of the cascade cache plan that reads this). Empty: no
         // capture this frame, or a reflection capture's face.
         std::vector<glm::vec4> m_FramePendingFootprints;
-        // The scene's surface cache (Scene::GetSurfaceCache), the same bracket: what this view reads and, the
-        // first view of an engine frame, updates (AddFrameSurfaceCache), unless one is lent
-        // (m_SharedSurfaceCache).
+        // The scene's surface cache (Graphic::SceneRenderState::GetSurfaceCache), the same bracket: what this view
+        // reads and, the first view of an engine frame, updates (AddFrameSurfaceCache).
         SurfaceCache::SurfaceCacheRenderer* m_FrameSurfaceCache = nullptr;
 #if DESERT_DEV_INSTRUMENTS
         // The gameplay debug drawing of the scene BeginScene was handed (Core/DebugDraw.hpp): this view's lines
@@ -1691,9 +1755,9 @@ namespace Desert::Graphic
         std::shared_ptr<Framebuffer> m_GBuffer;                    // deferred G-buffer (MRT)
         Core::RenderPath m_RenderPath = Core::RenderPath::Forward; // refreshed from SceneSettings each BeginScene
         // The volumetric cloud layer's cost ceiling, taken from m_Quality each BeginScene and handed to
-        // the cloud renderer with the layer itself. HIGH is the calibrated reference, so a renderer
-        // nobody pushes to renders correctly rather than cheaply.
-        Common::Settings::CloudQuality m_CloudQuality = Common::Settings::CloudQuality::High;
+        // the cloud renderer with the layer itself. The default scale is the calibrated reference, so a
+        // renderer nobody pushes to renders correctly rather than cheaply.
+        CloudQualityScale m_CloudQuality;
         // Scalability Effects.CloudFootprintSteps, refreshed with m_CloudQuality and handed with it.
         bool m_CloudFootprintSteps = true;
         // Scalability Effects.CloudLightLocalSamples, refreshed with m_CloudQuality and handed with it: the
@@ -1798,6 +1862,8 @@ namespace Desert::Graphic
         // the next frame's build replaces it), the default surface's material for segments without a template,
         // and whether a hit-lighting request the device cannot run was reported.
         RayTracing::RayTracingHitGroupTable m_ReflectionHitGroups;
+        // The absolute frame m_ReflectionHitGroups was built in (~0: none yet): one build per frame.
+        uint64_t m_ReflectionHitGroupsFrame = ~0ull;
         // The scene's emissive triangles as lights, kept on the GPU across frames (AddFrameEmissiveLights).
         std::unique_ptr<RayTracing::EmissiveLightsRenderer> m_EmissiveLights;
         // The CPU list across frames (rebuilt only on a regathered frame or a moved material estimate), and the
@@ -1864,10 +1930,6 @@ namespace Desert::Graphic
         // BeginScene.
         System::PathTracer::Settings m_PathTracingSettings;
         bool                         m_PathTracerReady = false;
-        // The mesh distance-field brick pool, MiB (Scalability GlobalIllumination.DistanceFieldPoolMiB): this
-        // view's request to its scene's pool (DistanceFieldSceneData::BeginViewFrame) - a scene budget, counted
-        // once in the scene's ledger rows, not per view.
-        uint32_t m_DistanceFieldPoolMiB = 256;
         // Mesh displacement (Scalability ViewDistance.DisplacementDicingRate / DisplacementPoolMiB), handed to the
         // scene's DisplacementCache before this view requests levels. Rate 0 = runtime displacement off.
         int      m_DisplacementDicingRate = 2;
@@ -1886,6 +1948,12 @@ namespace Desert::Graphic
         // GlobalIllumination.ScreenProbeSparseStableRays, ScreenProbeGatherInputs::SparseStableRays), refreshed
         // each BeginScene.
         bool m_ScreenProbeSparseStableRays = true;
+        // The gather's denoiser stages (Scalability GlobalIllumination.ScreenProbeTemporalMaxFrames,
+        // ScreenProbeTemporalFastUpdatePercent / 100, ScreenProbeSpatialFilter; ScreenProbeGatherInputs::
+        // TemporalMaxFrames, TemporalMaxFastUpdate, SpatialFilter), refreshed each BeginScene.
+        float m_ScreenProbeTemporalMaxFrames     = 10.0f;
+        float m_ScreenProbeTemporalMaxFastUpdate = 0.9f; // 0..1
+        bool  m_ScreenProbeSpatialFilter         = true;
         // The traced GI's final gather is the ReSTIR one (Scalability GlobalIllumination.FinalGather = ReSTIR on
         // the hardware tracer, GlobalIllumination::ReSTIRGatherRuns; ScreenProbeGatherInputs::ReSTIR), refreshed
         // each BeginScene.
@@ -1948,6 +2016,10 @@ namespace Desert::Graphic
         // on the first frame that resolves the sun to HardwareTraced.
         System::RayTracedSunShadowRenderer m_RayTracedSunShadow;
         System::ScreenSpaceDenoiser        m_SunShadowDenoiser{ System::DenoiserSignal::ShadowVisibility };
+        // "Translucency: Ray Traced Refraction" (Translucency.Refraction HardwareTraced), and the refusal last
+        // reported (said once per reason; empty while the pass runs).
+        System::RayTracedTranslucencyRenderer m_RayTracedTranslucency;
+        std::string                           m_ReportedRayTracedRefraction;
         // "Shadows: Ray Traced Local", this frame's slots, and one ShadowVisibility denoiser per light (keyed by
         // LocalLightShadowSettings::SourceId: slots move between frames, the history follows the light - UE keys
         // its shadow denoiser history per light too). Pruned each frame to the frame's lights.
@@ -1974,7 +2046,7 @@ namespace Desert::Graphic
         System::DistanceFieldShadowRenderer m_DistanceFieldShadow;
         bool                                m_DistanceFieldShadowReady  = false;
         bool                                m_DistanceFieldShadowFailed = false;
-        // MegaLights (per view: its reservoir and denoiser histories are this view's), created on the first frame
+        // MegaLights (per view: its visible-light hash and denoiser histories are this view's), created on the first frame
         // that resolves Shadows to Stochastic; its quality (Shadows.MegaLights*) taken each BeginScene.
         System::MegaLightsRenderer m_MegaLights;
         System::MegaLightsQuality  m_MegaLightsQuality;
@@ -1987,8 +2059,7 @@ namespace Desert::Graphic
         bool                           m_SSGIReady  = false;
         bool                           m_SSGIFailed = false;
         // The MegaLights translucency volume (per view: its history is this view's), created on the first frame
-        // that needs it; its quality (Shadows.MegaLightsVolume*, Shadows.MegaLightsMaxHistory) taken each
-        // BeginScene.
+        // that needs it; its quality (Shadows.MegaLightsVolume*) taken each BeginScene.
         System::MegaLightsVolumeRenderer m_MegaLightsVolume;
         System::MegaLightsVolumeQuality  m_MegaLightsVolumeQuality;
         // "Shadows: Virtual Shadow Map" (per view: the page cache is this view's), created on the first frame that

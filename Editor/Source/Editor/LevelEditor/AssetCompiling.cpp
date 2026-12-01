@@ -6,6 +6,7 @@
 #include <Engine/Assets/AssetEviction.hpp>
 #include <Engine/Assets/BootContent.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
+#include <Engine/Audio/SoundClassRegistry.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Graphic/Renderer.hpp>
 #include <Common/Core/Logger.hpp>
@@ -21,8 +22,11 @@ namespace Desert::Editor
 
     void AssetCompiling::TickHotReload( const Common::Timestep& ts, Desert::Core::Scene* activeScene )
     {
-        if ( m_AssetManager )
-            m_AssetHotReload.Tick( ts, *m_AssetManager, activeScene );
+        if ( !m_AssetManager )
+            return;
+        m_AssetHotReload.Tick( ts, *m_AssetManager, activeScene );
+        if ( const auto refreshed = m_SoundClasses.Refresh( *m_AssetManager ); !refreshed )
+            LOG_ERROR( "[Audio] {}", refreshed.GetError() );
     }
 
     void AssetCompiling::RebuildCookedAssets( Desert::Core::Scene* activeScene, FileExplorerPanel* fileExplorer )
@@ -106,7 +110,7 @@ namespace Desert::Editor
         // named remedy that cannot be run is worse than no message.
         commands.push_back( { "Action", "Rebuild Content Registry", [this]
                               {
-                                  const auto cooked = Assets::ContentRegistry::Refresh( *m_AssetManager );
+                                  const auto cooked = Assets::ContentRegistry::Refresh( *m_AssetManager, nullptr );
                                   if ( !cooked )
                                       return Common::MakeFormattedError( "the content registry: {}",
                                                                          cooked.GetError() );

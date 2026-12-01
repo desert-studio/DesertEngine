@@ -1,0 +1,45 @@
+# BUILDPOOL-WIN: one build pool and one compile cache per machine for every Windows tree (design S:/aftmp/BUILDPOOL-WIN-DESIGN.md).
+# Infrastructure: no editor frames; a "frame" is a step proven by the numbers of <home>/runs.tsv, <home>/ledger.tsv,
+# <home>/daemon.log, `scripts/Dev/pool.sh stats` and the build logs. Home = limits.BUILD_POOL_HOME (exported as BUILDPOOL_HOME
+# by .claude/tools/build_land.sh); builds through build_land.sh -> build_win.sh -> pool.sh run --class lead.
+# Reference side by side: a queue of two builds = the sum of their times.
+# A statement whose steps did not run is FAIL, not a skip. 11-29 (LAND-GIF-POOL5) pair, same_tree and cross_tree named no
+# command and the lander's one build was the land build, so nothing started them; each now names the steps below.
+# Steps, by the lander, in this order, nothing else building and no editor running. L1 = the batch's land tree; L2, L3 = two
+# other S:/wt/LAND-* trees with an empty `git status`; <log> = S:/wt/logs/<tree name>-<step>.log.
+#   S1 solo        the land build of L1 itself (land_dev.sh / build_land.sh); its solo row is the runs.tsv row labelled `<L1 name> <HEAD12>` with class lead.
+#   S2 checkout    git -C L2 checkout --detach <L1 HEAD>; the same for L3 (one revision, second trees).
+#   S3 stats       bash L1/scripts/Dev/pool.sh stats -> the line before.
+#   S4 pair        bash L1/.claude/tools/build_land.sh L2 <log>, run_in_background, then at once the same for L3; when the gate
+#                  asks for a reason, BUILD_WHY="BUILDPOOL-WIN pair" before the command.
+#   S5 same_tree   while S4 runs (no <log>.rc of L2): BUILD_WHY="BUILDPOOL-WIN same_tree" bash L1/.claude/tools/build_land.sh L2 <log>
+#                  -> the gate's refusal text is the evidence; then the same for L1 -> refusal by limits.BUILD_MAX_PARALLEL (pair's third).
+#   S6 stats       after both <log>.rc of S4: bash L1/scripts/Dev/pool.sh stats -> the line after; hits after - hits before = cross_tree.
+# Solo bound (measured, 11-29). runs.tsv column 8 waited_ms is the sum over actions of (grant - queued) at the daemon, so
+# waited_ms / wall = the mean number of actions queued (Little's law). pool.sh run gives ninja CMAKE_BUILD_PARALLEL_LEVEL =
+# `buildpool window` = 22 against slots 11 (`listening` line): with all 11 slots running, 11 more wait by design, so the queue
+# depth of an unthrottled build is <= window - slots = 11. The private home (S:/DesertEngine/build/cmake/win-dev/buildpool)
+# was fed by C:/aftmp/build_low_run.sh at -j12 (memory build-speed-disks-1126) against the same 11 slots: depth <= 1 there.
+# That is the whole 15x: 48-53-action private builds 0.7-1.4 s waited per action (depth 0.26-0.46), shared lead builds
+# 12.5-22.6 (depth 5.5-9.4: 0f2cf0557 5.87, 076e34bf9 5.51, 77ca8129e 7.26, 0a4a374cc 6.83, ed0ba2151 9.36). Not a slowdown:
+# wall per action of those shared builds 1.80-3.51 s against private 2.79-5.06 s. reserve_mb (4096 vs 3259) did not bind
+# (min_headroom 8391-12396 MB), [class.lead] guaranteed_slots only orders candidates (Scheduler::Admit), and the ledger
+# estimates x 1.15 did not hold slots of those builds (max_running 11, depth <= 11). A build is held when actions wait while
+# its running stays below the slots: 79e4827ab waited (depth 5.87) yet never ran more than 7 of 11 (min_headroom 4942 MB =
+# 846 MB over reserve). Depth above window - slots (above 1 at -j12) can only come from such a hold: LAND-GT3 clean 16.04,
+# private 51 and 145 actions 1.53 and 1.99, no guard line in their windows; the hold is either the headroom on the ledger
+# estimates or the slow start of a cost class never recorded (both in Scheduler::Admit), runs.tsv does not tell which.
+# The depth bound alone is an upper limit, so solo also needs max_running = slots once anything waited. A wall-per-action
+# bound is dropped: 4-6-action link batches run 6.75-8.83 s per action (09f1ae05a, 1fdcd8d24) with nothing queued.
+# Numbers that must hold: one `listening` per home; min_headroom_mb >= 2048 with two builds;
+# solo waited_ms <= (window - slots) x wall and max_running = slots if waited_ms > 0; 0 memory refusals;
+# scripts/Dev/arch_census.py does not rise; .claude/tools/wrapper_lint.py clean.
+Дано state
+Тогда one_home после `build_land.sh` в `S:/DesertEngine` и в одном `S:/wt/LAND-*` строка `BUILDPOOL_HOME` обоих `CMakeCache.txt` равна `limits.BUILD_POOL_HOME`; в `daemon.log` этого home одна строка `listening`; частных `build/cmake/win-dev/buildpool/daemon.log` новых записей нет
+Тогда lead_class строка `runs.tsv` сборки лида несёт `class=lead` и метку «дерево HEAD12», не `-`
+Тогда solo шаг S1, сборка партии одна: rc=0; по её строке `runs.tsv` `waited_ms` <= (window - slots) x wall в мс (window и slots — строка `listening` этого home: 11 x wall, средняя очередь не глубже window - slots; измерено 5.5-9.4 на сборках лида); при `waited_ms` > 0 `max_running` = slots (ждали только при занятых слотах; 79e4827ab с 7 из 11 — FAIL); в `daemon.log` этого home между её `build opened` и `build closed` нет строк `guard:` и `admitted over headroom`; `min_headroom_mb` > `reserve_mb` pool.ini (резерв не ограничивал); wall, actions, waited_ms, waited_ms на действие и waited_ms / wall записаны в отчёт
+Тогда pair шаг S4, L2 и L3 одной ревизии стартуют вместе: обе открыты в `daemon.log` раньше, чем закрыта первая; обе rc=0; обе строки `runs.tsv` в этом home (шли через один daemon: больше slots 11 на обе вместе Scheduler::Admit не выдаёт, без пула было бы до 22); `min_headroom_mb` >= 2048 (reserve/2); 0 строк C1060/C1076/LNK1102 в их логах; общий wall (первое `build opened` -> последнее `build closed`) меньше суммы их двух wall; третья сборка шага S5 в L1 отклонена воротами по limits.BUILD_MAX_PARALLEL
+Тогда same_tree шаг S5: вторая сборка в L2, пока идёт сборка S4 в L2, отклонена воротами; текст отказа называет дерево L2 и лог её сборки S4
+Тогда cross_tree шаги S3 и S6: строки `pool.sh stats` до и после S4 и разность hits записаны в отчёт — это эксперимент D9, порога нет; 0 попаданий = D9 подтверждён, открывается отдельная фича
+Тогда solo_clean чистая сборка `Editor DesertCtl DesertHeaderTool` одна: wall и `waited_ms` записаны; wall > 3600 с = D10 воспроизведён, к отчёту прикладываются метки `[N/M]` лога
+Тогда bootstrap_lib `bash scripts/Dev/pool.sh bootstrap` из свежего Git Bash (без cmake и cl на PATH) в дереве LAND-* печатает `buildpool: <path>`, в `<home>/build/<rev>.log` нет LNK1104; там же `bash scripts/Dev/pool.sh run -- python -c "import os; print([d for d in os.environ['LIB'].split(';') if os.path.isfile(os.path.join(d, 'kernel32.lib'))])"` печатает непустой список

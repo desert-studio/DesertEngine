@@ -67,7 +67,7 @@
 #include <Engine/Assets/TextAssetHeaderStamp.hpp>
 #include "ImportRecordSourceHash.hpp"
 #include "MaterialAOParam.hpp"
-#include "WaterWavesWind.hpp"
+#include "WaterWavesUpgrade.hpp"
 #include "MaterialMaskClipParam.hpp"
 #include <Engine/Animation/Timeline/Hosts.hpp>
 #include <Engine/Assets/Serialization/Animation.hpp>
@@ -293,6 +293,41 @@ namespace
         std::ostringstream buffer;
         buffer << in.rdbuf();
         return buffer.str();
+    }
+
+    // The TXAS generation a texture envelope states in its header (the stamp of its IMPT layout), read through
+    // the envelope's own header contract with RecordOnly (stated, not judged): the texture verdict names the
+    // generation it raises from without a second reader of the IMPT layout, which UpgradeTextureSourceAsset owns.
+    Common::ResultStr<uint32_t> StatedTextureGeneration( const std::string& bytes )
+    {
+        Common::Content::AssetHeaderReadContext context;
+        context.RecordOnly = true;
+        const auto header  = Common::Content::ReadEnvelopeHeader( std::as_bytes( std::span( bytes ) ), context );
+        if ( !header )
+            return Common::MakeError<uint32_t>( header.GetError() );
+        for ( const Common::Content::SubsystemVersion& stamp : header.GetValue().Asset.Subsystems )
+            if ( stamp.Tag == Desert::Assets::kTextureAssetSubsystemTag )
+                return Common::MakeSuccess( stamp.Version );
+        return Common::MakeError<uint32_t>( "the texture envelope states no TXAS generation" );
+    }
+
+    // The generations of a texture verdict line, as the envelopes' TXAS stamps state them (an IMPT section may
+    // state an older layout than its envelope; UpgradeTextureSourceAsset reads that one): " (TXAS v4)" when every
+    // texture states one, " (TXAS v3: 2, v4: 396)" when they differ, nothing when no texture was stale; `to`
+    // (a write's " -> v5") follows each generation.
+    std::string TextureGenerations( const std::map<uint32_t, int>& from, const std::string_view to )
+    {
+        if ( from.empty() )
+            return {};
+        std::string text;
+        for ( const auto& [generation, count] : from )
+        {
+            text += text.empty() ? " (TXAS " : ", ";
+            text += std::format( "v{}{}", generation, to );
+            if ( from.size() > 1 )
+                text += std::format( ": {}", count );
+        }
+        return text + ")";
     }
 
     // Every text asset this tool writes goes through the one canonical writer (AF6), so a migrated file and a
@@ -629,59 +664,10 @@ namespace
                 << "->v" << Desert::Migration::kWorldPartitionVersionHLODBuilderSettings << " ("
                 << report.HLODMergeMaterialsMoved
                 << " mesh layer(s)' MergeMaterials restated as Settings.MergeMaterials)";
-        if ( report.Upgrade.EntityHLODLayerRaised )
-            out << " world partition v"
-                << std::max( report.StatedWorldPartitionVersion,
-                             Desert::Migration::kWorldPartitionVersionHLODBuilderSettings )
-                << "->v" << Desert::Migration::kWorldPartitionVersionEntityHLODLayer
-                << " (HLOD layer per entity: additive, nothing restated)";
-        if ( report.Upgrade.ImpostorLayersRaised )
-            out << " world partition v"
-                << std::max( report.StatedWorldPartitionVersion,
-                             Desert::Migration::kWorldPartitionVersionEntityHLODLayer )
-                << "->v" << Desert::Migration::kWorldPartitionVersionImpostorLayers
-                << " (impostor HLOD layers: additive, nothing restated)";
-        if ( report.Upgrade.ReflectedAssetRefsRaised )
-            out << " asset references v" << report.Upgrade.From.AssetRef << "->v"
-                << Desert::Migration::kAssetRefVersionReflected << " (" << report.Upgrade.ReflectedAssetRefs.MeshBlocks
-                << " Static Mesh block(s) and " << report.Upgrade.ReflectedAssetRefs.MaterialFields
-                << " material field(s) restated as {Guid, Path})";
-        if ( report.Upgrade.SunRotationRaised && ( report.Upgrade.SunRotation.Aimed > 0 || report.Upgrade.SunRotation.Overrides > 0 ||
-                                           report.Upgrade.SunRotation.Undirected > 0 ) )
-            out << std::format( " lights v{}->v{} ({} directional light(s) aimed by Rotation, {} override(s) "
-                                "with an identity parent, {} without a direction kept their Rotation)",
-                                report.Upgrade.From.Light,
-                                Desert::Migration::kLightVersionRotation, report.Upgrade.SunRotation.Aimed,
-                                report.Upgrade.SunRotation.Overrides, report.Upgrade.SunRotation.Undirected );
-        if ( report.Upgrade.PostProcessBloomRaised && report.Upgrade.PostProcessBloom.Restated > 0 )
-            out << std::format(
-                 " post process v{}->v{} ({} PostProcessVolume setting(s) re-stated as UE bloom / auto "
-                 "exposure, {} EnableBloom false as BloomIntensity 0)",
-                 report.Upgrade.From.PostProcess, Desert::Migration::kPostProcessVersionBloom,
-                 report.Upgrade.PostProcessBloom.Restated, report.Upgrade.PostProcessBloom.BloomOff );
-        if ( report.Upgrade.VolumetricFogRaised )
-            out << " scene ->v" << Desert::Migration::kSceneVersionVolumetricFog
-                << " (fog and lights state the Volumetric Fog fields at their defaults)";
-        if ( report.Upgrade.TracedRequestRaised && report.Upgrade.TracedRequest.Restated > 0 )
-            out << " scene ->v" << Desert::Migration::kSceneVersionTracedRequest << " ("
-                << report.Upgrade.TracedRequest.Restated << " GI / reflection method(s) re-stated as requests: "
-                << "SoftwareTraced / HardwareTraced are Traced)";
-        if ( report.Upgrade.ComposedGIRaised && ( report.Upgrade.ComposedGI.Restated > 0 || report.Upgrade.ComposedGI.Dropped > 0 ) )
-            out << " scene ->v" << Desert::Migration::kSceneVersionComposedGI << " ("
-                << report.Upgrade.ComposedGI.Restated << " GI ScreenSpace request(s) re-stated as Off, "
-                << report.Upgrade.ComposedGI.Dropped << " GIIntensity dropped: GI comes from the method alone)";
-        if ( report.Upgrade.GrassRasterPathRaised && report.Upgrade.GrassRasterPath.Restated > 0 )
-            out << " scene ->v" << Desert::Migration::kSceneVersionGrassRasterPath << " ("
-                << report.Upgrade.GrassRasterPath.Restated << " GrassVisibilityBuffer bool(s) re-stated as GrassRaster: "
-                << "false is Scalability, true VisibilityBuffer)";
-        if ( report.Upgrade.LandscapeSplineEntitiesRaised && report.Upgrade.LandscapeSplineEntities.RootsCleared > 0 )
-            out << std::format( " scene ->v{} ({} landscape spline entit(ies) split out of {} landscape root(s))",
-                                Desert::Migration::kSceneVersionLandscapeSplineEntities,
-                                report.Upgrade.LandscapeSplineEntities.SplinesCreated,
-                                report.Upgrade.LandscapeSplineEntities.RootsCleared );
-        if ( report.Upgrade.TubeSourceLengthRaised && report.Upgrade.TubeSourceLengthsStated > 0 )
-            out << std::format( " scene ->v{} ({} PointLight / SpotLight block(s) given SourceLength 0)",
-                                Desert::Migration::kSceneVersionTubeSourceLength, report.Upgrade.TubeSourceLengthsStated );
+        // The engine's steps (Core/SceneUpgrade): every table row that ran, in order, as it states itself.
+        for ( const Desert::Core::StepOutcome& step : report.Upgrade.Steps )
+            out << std::format( " {} ->v{} ({}: {})", Desert::Core::UpgradeChainName( step.Chain ), step.To,
+                                step.Name, step.Summary );
     }
 
     // The `.defoliage` files the v33 step minted, written BEFORE the scene that names them, so a scene never
@@ -829,6 +815,9 @@ namespace Desert::Migration
         int materialsRaised = 0;
         // Mesh files raised (MeshBinary 3/4 -> 5, mesh Source 2 -> 3): a --check with any is pending work.
         int meshesRaised = 0;
+        // The texture verdict (PT-PROOF): textures refused by name, and the TXAS generation each stale one states.
+        int                     texturesRefused = 0;
+        std::map<uint32_t, int> texturesStaleFrom;
         int failed  = 0;
         int relaid  = 0;
         // Materials with a retired parameter renamed: OcclusionStrength -> AOStrength (MaterialAOParam.hpp),
@@ -1714,33 +1703,19 @@ namespace Desert::Migration
             }
             if ( path.extension() == ".danimgraph" )
             {
-                // ANGR 4 -> 5 (PAWN-MANNEQUIN): every blend sample states its RateScale; then 5 -> 6
-                // (ANIM-BS2D-RUNTIME): every blend space states its axes, a state's Axis its AxisParameters.
+                // ANGR 4 -> 5 (PAWN-MANNEQUIN): every blend sample states its RateScale.
                 const auto stated = ReadStatedVersion( path, text, "ANGR" );
-                if ( stated && ( stated.GetValue() == 4u || stated.GetValue() == 5u ) )
+                if ( stated && stated.GetValue() == 4u )
                 {
-                    const uint32_t from  = stated.GetValue();
-                    const auto     fifth = from == 4u ? Desert::Migration::MigrateAnimGraphV4ToV5( text )
-                                                      : Common::MakeSuccess( std::string( text ) );
-                    if ( !fifth )
-                    {
-                        err << "FAIL   " << path.string() << " — ANGR " << from << " -> 6: " << fifth.GetError()
-                            << "\n";
-                        ++failed;
-                        continue;
-                    }
-                    const auto raised = Desert::Migration::MigrateAnimGraphV5ToV6( fifth.GetValue() );
+                    const auto raised = Desert::Migration::MigrateAnimGraphV4ToV5( text );
                     if ( !raised )
                     {
-                        err << "FAIL   " << path.string() << " — ANGR " << from << " -> 6: " << raised.GetError()
-                            << "\n";
+                        err << "FAIL   " << path.string() << " — ANGR 4 -> 5: " << raised.GetError() << "\n";
                         ++failed;
                         continue;
                     }
-                    out << ( check ? "would raise " : "raised " ) << path.string() << " ANGR " << from << " -> 6 ("
-                        << raised.GetValue().Spaces << " blend space(s), " << raised.GetValue().Samples
-                        << " sample(s))\n";
-                    if ( !check && !WriteText( path, raised.GetValue().Text, err ) )
+                    out << ( check ? "would raise " : "raised " ) << path.string() << " ANGR 4 -> 5\n";
+                    if ( !check && !WriteText( path, raised.GetValue(), err ) )
                     {
                         ++failed;
                         continue;
@@ -1832,23 +1807,25 @@ namespace Desert::Migration
                     continue;
                 }
             }
-            // WAVS 1 -> 2 (WATER-UNDERWATER, WaterWavesWind.hpp): Generator.WindAngleDeg is dropped; the waves run
-            // with the scene's wind.
+            // WAVS 1, 2 -> 3 (WaterWavesUpgrade.hpp): no Generator.WindAngleDeg, four FFT cascades.
             if ( path.extension() == ".dwaves" )
             {
                 const auto stated = ReadStatedVersion( path, text, "WAVS" );
-                if ( stated && stated.GetValue() == 1u )
+                if ( stated && stated.GetValue() >= 1u &&
+                     stated.GetValue() < Desert::Assets::kWaterWavesSchemaVersion )
                 {
-                    const auto raised = Desert::Migration::MigrateWaterWavesV1ToV2( text );
+                    const auto raised = Desert::Migration::MigrateWaterWavesToV3( text );
                     if ( !raised )
                     {
-                        err << "FAIL   " << path.string() << " — WAVS 1 -> 2: " << raised.GetError() << "\n";
+                        err << "FAIL   " << path.string() << " — WAVS: " << raised.GetError() << "\n";
                         ++failed;
                         continue;
                     }
-                    out << ( check ? "would raise " : "raised " ) << path.string() << " WAVS 1 -> "
+                    out << ( check ? "would raise " : "raised " ) << path.string() << " WAVS " << stated.GetValue() << " -> "
                         << Desert::Assets::kWaterWavesSchemaVersion << "\n";
-                    if ( !check && !WriteText( path, raised.GetValue(), err ) )
+                    for ( const std::string& dropped : raised.GetValue().Dropped )
+                        out << "       dropped " << dropped << "\n";
+                    if ( !check && !WriteText( path, raised.GetValue().Text, err ) )
                         ++failed;
                     continue;
                 }
@@ -2004,7 +1981,7 @@ namespace Desert::Migration
                     ++failed;
                     continue;
                 }
-                if ( stated.GetValue() >= 1u && stated.GetValue() <= 10u )
+                if ( stated.GetValue() >= 1u && stated.GetValue() <= 11u )
                 {
                     // The chain: each generation below the engine's takes every step from its own on.
                     using Step             = Common::ResultStr<std::string> ( * )( const std::string& );
@@ -2017,10 +1994,11 @@ namespace Desert::Migration
                                                &Desert::Migration::MigrateFoliageTypeV7ToV8,
                                                &Desert::Migration::MigrateFoliageTypeV8ToV9,
                                                &Desert::Migration::MigrateFoliageTypeV9ToV10,
-                                               &Desert::Migration::MigrateFoliageTypeV10ToV11 };
+                                               &Desert::Migration::MigrateFoliageTypeV10ToV11,
+                                               &Desert::Migration::MigrateFoliageTypeV11ToV12 };
                     std::string raisedText = text;
                     bool        stepFailed = false;
-                    for ( uint32_t from = stated.GetValue(); from <= 10u; ++from )
+                    for ( uint32_t from = stated.GetValue(); from <= 11u; ++from )
                     {
                         const auto raised = steps[from - 1u]( raisedText );
                         if ( !raised )
@@ -2050,7 +2028,8 @@ namespace Desert::Migration
                 if ( stated.GetValue() != Desert::Assets::kFoliageTypeSchemaVersion )
                 {
                     err << "FAIL   " << path.string() << " — states FOLT v" << stated.GetValue()
-                        << ", and this tool reads v1 to v3 (raised) and v"
+                        << ", and this tool reads v1 to v"
+                        << ( Desert::Assets::kFoliageTypeSchemaVersion - 1u ) << " (raised) and v"
                         << Desert::Assets::kFoliageTypeSchemaVersion << " only\n";
                     ++failed;
                     continue;
@@ -2132,10 +2111,10 @@ namespace Desert::Migration
             }
         }
 
-        // THE TEXTURE ASSETS: TXAS 1 -> 2 states the texture's colour space in IMPT (TEX-SRGB), 2 -> 3 its alpha coverage
-        // thresholds (FOLIAGE-ALPHA-MIPS). The step is the
-        // engine's own UpgradeTextureSourceAsset (one statement of the format): nullopt = already current, a file
-        // it cannot read FAILS by name and is left untouched.
+        // THE TEXTURE ASSETS: TXAS 1 -> 2 states the texture's colour space in IMPT (TEX-SRGB), 2 -> 3 its alpha
+        // coverage thresholds (FOLIAGE-ALPHA-MIPS), 3 -> 4 its colour dilation mask, 4 -> 5 its texture-array slot
+        // flag (BINT26-TERRAIN, off). The step is the engine's own UpgradeTextureSourceAsset (one statement of the
+        // format): nullopt = already current, a file it cannot read FAILS by name and is left untouched.
         int texturesRaised = 0;
         for ( const auto& path : textures )
         {
@@ -2145,31 +2124,45 @@ namespace Desert::Migration
             {
                 err << "FAIL   " << path.string() << " — " << raised.GetError() << "\n";
                 ++failed;
+                ++texturesRefused;
                 continue;
             }
             if ( !raised.GetValue() )
                 continue;
-            ++texturesRaised;
-            out << ( check ? "would raise " : "raised " ) << path.string() << " TXAS -> "
-                << Desert::Assets::kTextureAssetSubsystemVersion << "\n";
-            if ( check )
-                continue;
-            if ( const auto written =
-                      Common::Utils::FileSystem::WriteBytesToFileAtomic( path, *raised.GetValue() );
-                 !written )
+            const auto stated = StatedTextureGeneration( bytes );
+            if ( !stated )
             {
-                err << "FAIL   " << path.string() << " — " << written.GetError() << "\n";
+                err << "FAIL   " << path.string() << " — " << stated.GetError() << "\n";
                 ++failed;
+                ++texturesRefused;
+                continue;
             }
+            out << ( check ? "would raise " : "raised " ) << path.string() << " TXAS v" << stated.GetValue()
+                << " -> v" << Desert::Assets::kTextureAssetSubsystemVersion << "\n";
+            if ( !check )
+            {
+                if ( const auto written =
+                          Common::Utils::FileSystem::WriteBytesToFileAtomic( path, *raised.GetValue() );
+                     !written )
+                {
+                    err << "FAIL   " << path.string() << " — " << written.GetError() << "\n";
+                    ++failed;
+                    ++texturesRefused;
+                    continue;
+                }
+            }
+            ++texturesRaised;
+            ++texturesStaleFrom[stated.GetValue()];
         }
 
-        // THE SOUNDS (AUD-CORE): SNDW 0 -> 1 states the Class every voice plays in and the Loading (Resident /
-        // Streamed). The step is the engine's own SoundAsset::Upgrade (one statement of the format): nullopt =
-        // already current, a file it cannot read FAILS by name and is left untouched.
+        // THE SOUNDS (AUD-CORE, AUDIO-SOUNDCLASS): SNDW v0 -> v1 -> v2 states the class asset every voice plays
+        // in and the Loading. The step is the engine's own SoundAsset::Upgrade under the project's
+        // V1ClassNames (UpgradeSoundText): nullopt = already current, a file it cannot raise FAILS by name and
+        // is left untouched.
         int soundsRaised = 0;
         for ( const auto& path : sounds )
         {
-            const auto raised = Desert::Assets::SoundAsset::Upgrade( ReadAll( path ) );
+            const auto raised = Desert::Migration::UpgradeSoundText( path, ReadAll( path ) );
             if ( !raised )
             {
                 err << "FAIL   " << path.string() << " — " << raised.GetError() << "\n";
@@ -2179,11 +2172,13 @@ namespace Desert::Migration
             if ( !raised.GetValue() )
                 continue;
             ++soundsRaised;
-            out << ( check ? "would raise " : "raised " ) << path.string() << " SNDW 0 -> "
-                << Desert::Assets::kSoundSchemaVersion << "\n";
+            const Desert::Migration::SoundUpgrade& upgrade = *raised.GetValue();
+            out << ( check ? "would raise " : "raised " ) << path.string() << " SNDW " << upgrade.From << " -> "
+                << Desert::Assets::kSoundSchemaVersion << ", " << upgrade.FieldCount
+                << " field(s): " << upgrade.Fields << "\n";
             if ( check )
                 continue;
-            if ( const auto written = Common::Content::WriteCanonicalJsonFileAtomic( path, *raised.GetValue() );
+            if ( const auto written = Common::Content::WriteCanonicalJsonFileAtomic( path, upgrade.Text );
                  !written )
             {
                 err << "FAIL   " << path.string() << " — " << written.GetError() << "\n";
@@ -2205,12 +2200,21 @@ namespace Desert::Migration
             << vfxSystemsRaised << ( check ? " VFX system(s) would be raised, " : " VFX system(s) raised, " )
             << animGraphsRaised << ( check ? " anim graph(s) would be raised, " : " anim graph(s) raised, " )
             << meshesRaised << ( check ? " mesh(es) would be raised, " : " mesh(es) raised, " ) << tiles.size()
-            << " landscape tile(s), " << texturesRaised
-            << ( check ? " texture(s) would be raised, " : " texture(s) raised, " ) << soundsRaised
+            << " landscape tile(s), " << soundsRaised
             << ( check ? " sound(s) would be raised, " : " sound(s) raised, " ) << recordsStated
             << ( check ? " import record(s) would state their source hash, "
                        : " import record(s) stated their source hash, " )
             << failed << " failed\n";
+        // THE TEXTURE VERDICT (PT-PROOF D1), its own line: a project whose textures state an older TXAS than this
+        // build reads draws as clay, so the count and the generations are what a --check or a write must name.
+        if ( check )
+            out << "textures: stale " << texturesRaised << TextureGenerations( texturesStaleFrom, "" )
+                << ", refused " << texturesRefused << "\n";
+        else
+            out << "textures: raised " << texturesRaised << ", refused " << texturesRefused
+                << TextureGenerations( texturesStaleFrom,
+                                       std::format( " -> v{}", Desert::Assets::kTextureAssetSubsystemVersion ) )
+                << "\n";
 
         failedOut = failed;
         if ( failed > 0 )

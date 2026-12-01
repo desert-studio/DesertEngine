@@ -29,6 +29,7 @@
 #include <optional>
 #include <vector>
 #include <Engine/Graphic/SceneRendererFrame.hpp>
+#include <Engine/Graphic/ShaderProtocols/Camera.hpp>
 #include <Engine/Graphic/Systems/Scene/SceneFXSystem.hpp>
 
 namespace Desert::Graphic
@@ -1109,6 +1110,115 @@ namespace Desert::Graphic
              [meshRenderer, view]( RDG::PassBuilder& pass ) { meshRenderer->DeclareGenericDraws( pass, view ); } );
     }
 
+    bool SceneRendererImpl::RefractionIsHardwareTraced() const
+    {
+        using namespace Common::Scalability;
+        return QualityState::Resolved().As<int>( Parameter::TranslucencyRefraction ) ==
+                    static_cast<int>( System::TranslucencyRefractionMethod::HardwareTraced ) &&
+               m_RenderPath == Core::RenderPath::Deferred && m_GBuffer && !PathTraced( m_RenderMethods ) &&
+               m_ViewProfile.ScreenSpaceReflections;
+    }
+
+    bool SceneRendererImpl::TranslucentFrontLayerRequired() const
+    {
+        // The layer's reflections are on only where they can run: the view traces the screen with one of the
+        // three screen-trace methods (the SSR renderer's, SceneRenderer.cpp `ssr`); a preview, thumbnail or
+        // Captures view draws no layer nobody reads.
+        using Common::Scalability::ReflectionMethod;
+        const ReflectionMethod method = m_RenderMethods.Reflections.Effective;
+        const bool             screenTrace =
+             m_ViewProfile.ScreenSpaceReflections &&
+             ( method == ReflectionMethod::ScreenSpace || method == ReflectionMethod::SoftwareTraced ||
+               method == ReflectionMethod::HardwareTraced );
+        return ( screenTrace && TranslucentFrontLayerReflections() ) || RefractionIsHardwareTraced();
+    }
+
+    bool SceneRendererImpl::ViewRayTracingSceneRequired() const
+    {
+        return RayTracing::RayTracingSceneRequired( m_RenderMethods ) || RefractionIsHardwareTraced();
+    }
+
+    RDG::TextureRef SceneRendererImpl::AddFrameRayTracedRefraction( RDG::Builder& graph, FrameTextures& textures,
+                                                                    const std::vector<RDG::TextureRef>& gbuffer,
+                                                                    const FrameFrontLayer&              frontLayer,
+                                                                    const RDG::TextureRef               sceneCopy,
+                                                                    const ViewFrame&                    frame )
+    {
+        using namespace Common::Scalability;
+        // The front layer and the TLAS were asked for by the same predicate (TranslucentFrontLayerRequired,
+        // ViewRayTracingSceneRequired); a device without a ray tracing pipeline never resolves HardwareTraced.
+        if ( !RefractionIsHardwareTraced() )
+        {
+            m_ReportedRayTracedRefraction.clear();
+            return {};
+        }
+        // Every refusal is said once per reason; the view stays ScreenSpace (the glass bends the scene copy).
+        const auto refuse = [this]( const std::string& why ) -> RDG::TextureRef
+        {
+            if ( why != m_ReportedRayTracedRefraction )
+            {
+                m_ReportedRayTracedRefraction = why;
+                LOG_ERROR( "[SceneRenderer] Translucency.Refraction HardwareTraced: {} - the glass refracts the "
+                           "scene copy (ScreenSpace)",
+                           why );
+            }
+            return {};
+        };
+        // No translucent surface visible this frame: nothing to refract through.
+        if ( !frontLayer.Depth.IsValid() || !frontLayer.Normal.IsValid() )
+            return {};
+        if ( !sceneCopy.IsValid() )
+            return refuse( "a hit the view sees is lit from this frame's scene copy, which this frame did not make" );
+        // One hit lighting path on every tier: hits lit in place, whatever Reflections.HitLighting says. The pass
+        // traces a ray tracing pipeline over the hit group table.
+        const GlobalIllumination::Pipeline tracer = System::RayTracedTranslucencyTracer();
+        if ( const Common::BoolResultStr built = BuildReflectionHitGroups(); !built )
+            return refuse( built.GetError() );
+        if ( const Common::BoolResultStr made =
+                  m_RayTracedTranslucency.EnsurePipeline( tracer, m_ReflectionHitGroups.Templates );
+             !made )
+            return refuse( made.GetError() );
+        auto reads = MakeHitLitReads( graph, textures, tracer, true, gbuffer, frame );
+        if ( !reads )
+            return refuse( reads.GetError() );
+        const auto desc = graph.GetTextureDesc( gbuffer[0] ); // MakeHitLitReads checked the G-buffer's size
+        if ( !desc )
+            return refuse( desc.GetError() );
+
+        const ShaderProtocols::Camera cameraBlock = ShaderProtocols::MakeCameraUB( frame );
+        const RDG::BufferRef          camera      = graph.CreateBuffer( RDG::BufferDesc{ sizeof( cameraBlock ) },
+                                                                        "Translucency.RayTracedRefraction.CameraUB" );
+        graph.QueueBufferUpload( camera, std::as_bytes( std::span<const ShaderProtocols::Camera>( &cameraBlock, 1 ) ) );
+
+        const uint32_t                            fullWidth  = desc.GetValue().Size.Width;
+        const uint32_t                            fullHeight = desc.GetValue().Size.Height;
+        const System::RayTracedTranslucencyInputs inputs{
+             .FrontLayer  = { .Normal = frontLayer.Normal, .Depth = frontLayer.Depth },
+             .Camera      = camera,
+             .OpaqueDepth = textures.Depth( m_GBuffer, "GBuffer" ),
+             .HitLighting = reads.ExtractValue(),
+             .SceneCopy   = sceneCopy,
+             .FullWidth   = fullWidth,
+             .FullHeight  = fullHeight,
+             .Width       = System::RayTracedTranslucencyLaunchSize( fullWidth ),
+             .Height      = System::RayTracedTranslucencyLaunchSize( fullHeight ) };
+        const ShaderPush::RayTracedTranslucencyPush push{
+             .InvJitteredViewProjection = frame.InvJitteredViewProjection,
+             .CameraPosition            = glm::vec4( frame.CameraPosition, frame.PreExposure ),
+             .MaxRayDistance            = System::kRayTracedTranslucencyMaxRayDistance,
+             .MaxRoughness              = System::kRayTracedTranslucencyMaxRoughness,
+             .MaxInterfaces             = static_cast<uint32_t>(
+                  QualityState::Resolved().As<int>( Parameter::TranslucencyRefractionMaxInterfaces ) ),
+             .FrameIndex = static_cast<uint32_t>( frame.FrameIndex ),
+             .Composite  = static_cast<uint32_t>(
+                  QualityState::Resolved().As<int>( Parameter::TranslucencyRefractionComposite ) ) };
+        auto traced = m_RayTracedTranslucency.AddPass( graph, inputs, push );
+        if ( !traced )
+            return refuse( traced.GetError() );
+        m_ReportedRayTracedRefraction.clear();
+        return traced.ExtractValue().Radiance;
+    }
+
     void SceneRendererImpl::AddFrameGlass( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef sceneCopy,
                                            System::MeshRenderer* meshRenderer, const FrameFrontLayer& frontLayer )
     {
@@ -1124,7 +1234,11 @@ namespace Desert::Graphic
         const RDG::TextureRef                              black = textures.GraphRefs().System.Black;
         const System::MeshRenderer::GlassFrontLayer glassFront{
              .Reflection = frontLayer.Reflection.IsValid() ? frontLayer.Reflection : black,
-             .Depth      = frontLayer.Depth.IsValid() ? frontLayer.Depth : black };
+             .Depth      = frontLayer.Depth.IsValid() ? frontLayer.Depth : black,
+             // No traced refraction: transparent black (a = 0: the glass bends the scene copy, the ScreenSpace
+             // tier); `black` is opaque, its a = 1 would read as a traced answer of black.
+             .Refraction = frontLayer.Refraction.IsValid() ? frontLayer.Refraction
+                                                           : textures.GraphRefs().System.TransparentBlack };
         AddRaster(
              graph, "Deferred: Glass", *targets, textures.ColorLoads( *targets, RDG::LoadOp::Load() ),
              RDG::LoadOp::Load(), {}, [meshRenderer]( const RDG::PassContext& context ) -> Common::BoolResultStr
@@ -1155,11 +1269,6 @@ namespace Desert::Graphic
         if ( meshRenderer == nullptr )
             return;
         const SceneFrameBinding frame = meshRenderer->CaptureFrameState( GetViewFrame() );
-        // The persistent WaterInfo ground, imported into this graph and left shader-readable for the next frame.
-        const RDG::TextureRef waterInfo =
-             textures.Import( water->GetWaterInfo(), "WaterInfoGround", RDG::Access::SampledGraphics );
-        if ( !waterInfo.IsValid() )
-            return;
         // No front layer this frame: the graph's black texture for both (as the glass), "no trace".
         const RDG::TextureRef black           = textures.GraphRefs().System.Black;
         const RDG::TextureRef frontReflection = frontLayer.Reflection.IsValid() ? frontLayer.Reflection : black;
@@ -1178,48 +1287,36 @@ namespace Desert::Graphic
         }
         if ( !water->HasDraws() )
             return;
-        const RDG::TextureRef waves           = FrameWaterWaves( graph, textures );
+        const System::WaterFrameRefs waterRefs = FrameWater( graph, textures );
+        if ( !waterRefs.IsValid() )
+            return;
         AddRaster(
              graph, "Deferred: Water", *targets, textures.ColorLoads( *targets, RDG::LoadOp::Load() ),
              RDG::LoadOp::Load(), {}, [water]( const RDG::PassContext& context ) -> Common::BoolResultStr
              { return water->RenderManual( context ); },
-             [water, sceneCopy, waterInfo, waves, frontReflection, frontDepth, view,
-              frame]( RDG::PassBuilder& pass ) {
-                 water->DeclareDraws( pass, sceneCopy, waterInfo, waves, frontReflection, frontDepth, view,
-                                      frame );
-             } );
+             [water, sceneCopy, waterRefs, frontReflection, frontDepth, view, frame]( RDG::PassBuilder& pass )
+             { water->DeclareDraws( pass, sceneCopy, waterRefs, frontReflection, frontDepth, view, frame ); } );
     }
 
-    RDG::TextureRef SceneRendererImpl::FrameWaterWaves( RDG::Builder& graph, FrameTextures& textures )
+    System::WaterFrameRefs SceneRendererImpl::FrameWater( RDG::Builder& graph, FrameTextures& textures )
     {
-        const RDG::TextureRef black = textures.GraphRefs().System.Black;
-        auto*                 water = m_Systems.Water.get();
-        if ( water == nullptr || !water->FrameWavesAreFFT() )
-            return black;
-        if ( const RDG::TextureRef recorded = water->RecordedWaves( graph ); recorded.IsValid() )
-            return recorded;
-        // The h0 cascades (uploaded once per wave set) and the persistent two-frame atlas, left sampled by the
-        // water's vertex and fragment stages for the next frame.
-        const RDG::TextureRef initial =
-             textures.Import( water->GetFFTInitialSpectrum(), "WaterFFT.H0", RDG::Access::SampledCompute );
-        const RDG::TextureRef atlas =
-             textures.Import( water->GetFFTWaves(), "WaterFFT.Waves", RDG::Access::SampledGraphics );
-        // The ground the surf foam breaks on; none composed yet: black, no surf.
-        const RDG::TextureRef waterInfo =
-             water->GetWaterInfo() != nullptr
-                   ? textures.Import( water->GetWaterInfo(), "WaterInfoGround", RDG::Access::SampledGraphics )
-                   : black;
+        auto* const            water = m_Systems.Water.get();
         const ViewFrame* const frame = GetViewFrame();
-        const RDG::TextureRef  waves =
-             initial.IsValid() && atlas.IsValid() && frame != nullptr
-                   ? water->AddWavePasses( graph, initial, atlas, waterInfo,
-                                          static_cast<float>( frame->TimeSeconds ) )
-                   : RDG::TextureRef{};
-        if ( waves.IsValid() )
-            return waves;
-        LOG_ERROR(
-             "[SceneRenderer] Water: the FFT ocean's images cannot be imported - the waves read black (flat)" );
-        return black;
+        if ( water == nullptr || frame == nullptr )
+            return {};
+        if ( const System::WaterFrameRefs recorded = water->RecordedFrame( graph ); recorded.IsValid() )
+            return recorded;
+        // Every one left sampled by the water's graphics stages for the next frame.
+        const auto imported = [&]( const std::shared_ptr<Image2D>& image, const char* name, const RDG::Access access )
+        { return image != nullptr ? textures.Import( image, name, access ) : RDG::TextureRef{}; };
+        System::WaterFrameImports imports;
+        imports.River = imported( water->GetRiverFlow(), "Water.River", RDG::Access::SampledGraphics );
+        if ( water->FrameWavesAreFFT() )
+            imports.Spectrum = imported( water->GetFFTInitialSpectrum(), "Water.H0", RDG::Access::SampledCompute );
+        imports.FoamHistory = imported( water->GetFoamHistory(), "Water.FoamHistory", RDG::Access::SampledGraphics );
+        imports.FoamTarget  = imported( water->GetFoamTarget(), "Water.Foam", RDG::Access::SampledGraphics );
+        imports.Black       = textures.GraphRefs().System.Black;
+        return water->AddFramePasses( graph, imports, static_cast<float>( frame->TimeSeconds ) );
     }
 
 #if DESERT_DEV_INSTRUMENTS

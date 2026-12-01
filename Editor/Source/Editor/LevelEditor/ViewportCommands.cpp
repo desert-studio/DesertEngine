@@ -156,6 +156,15 @@ namespace Desert::Editor
                                   EditorPreferences::Save();
                                   return PaletteCommandDone();
                               } } );
+        // UE's viewport "Realtime" under two names: a scenario compares two frames of one world time, and a toggle
+        // would depend on what the user's editor.json says. The session's alone: editor.json keeps the
+        // user's answer.
+        for ( const bool on : { true, false } )
+            commands.push_back( { "View", on ? "Realtime: On" : "Realtime: Off", [on]
+                                  {
+                                      Core::UIPreview::Get().Realtime = on;
+                                      return PaletteCommandDone();
+                                  } } );
         // The surface-cache card placement under a name: the frame that shows cards covering walls and kerbs has
         // to be taken over the channel.
         commands.push_back( { "View", "Toggle card placement", []
@@ -193,10 +202,14 @@ namespace Desert::Editor
             { "View mode: Surface Cache Atlas", Graphic::DeferredDebugMode::SurfaceCacheAtlas },
             { "View mode: Lumen Scene (Cards)", Graphic::DeferredDebugMode::SurfaceCacheScene },
             { "View mode: Lumen Scene (Lit)", Graphic::DeferredDebugMode::SurfaceCacheSceneLit },
+            { "View mode: Lumen Scene (Direct Lighting)", Graphic::DeferredDebugMode::SurfaceCacheSceneDirect },
+            { "View mode: Lumen Scene (Indirect Lighting)", Graphic::DeferredDebugMode::SurfaceCacheSceneIndirect },
+            { "View mode: Lumen Scene (Radiosity Trace)", Graphic::DeferredDebugMode::SurfaceCacheSceneRadiosityTrace },
             { "View mode: Reflections", Graphic::DeferredDebugMode::Reflections },
             { "View mode: Local Exposure", Graphic::DeferredDebugMode::LocalExposure },
+            { "View mode: Water Foam Mask", Graphic::DeferredDebugMode::WaterFoamMask },
         };
-        static_assert( std::size( kBufferViews ) == static_cast<size_t>( Graphic::DeferredDebugMode::DeformationField ),
+        static_assert( std::size( kBufferViews ) == static_cast<size_t>( Graphic::DeferredDebugMode::WaterFoamMask ),
                        "a DeferredDebugMode without a View mode command cannot be photographed over the channel" );
         for ( const auto& row : kBufferViews )
         {

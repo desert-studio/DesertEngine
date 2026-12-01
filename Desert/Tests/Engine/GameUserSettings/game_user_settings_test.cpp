@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <Audio/AudioMix.hpp>
+#include <Common/Content/AssetGuid.hpp>
 #include <Common/Settings/Scalability.hpp>
 #include <Engine/Core/FramePacer.hpp>
 #include <Engine/Core/Window.hpp>
@@ -130,7 +131,7 @@ namespace
         {
             return nullptr;
         }
-        Common::BoolResultStr PrepareNextFrame() const override
+        Common::BoolResultStr PrepareNextFrame( const Graphic::RendererContext& ) const override
         {
             return Common::MakeSuccess( true );
         }
@@ -149,7 +150,7 @@ namespace
         {
             return nullptr;
         }
-        Common::ResultStr<bool> SetupSwapChain() override
+        Common::ResultStr<bool> SetupSwapChain( const std::shared_ptr<Engine::Device>& ) override
         {
             return Common::MakeSuccess( true );
         }
@@ -157,6 +158,11 @@ namespace
     private:
         std::string m_Title;
     };
+
+    // Three sound class assets: Audio.Classes is keyed by a class asset's GUID text.
+    const Audio::SoundClassId kMusicClass{ 0x83a4bcb307e745bdULL, 0x988ff5990197a205ULL };
+    const Audio::SoundClassId kEffectsClass{ 0xdbce161fc5f74240ULL, 0xaaed494e9648833fULL };
+    const Audio::SoundClassId kVoiceClass{ 0x1ed34d8e8c3c4530ULL, 0xa859d909a178f1a1ULL };
 
     GameUserSettings Sample()
     {
@@ -168,7 +174,10 @@ namespace
                           .FrameRateLimit = 60 };
         s.Scalability = {
              .ViewDistance = 0, .Shadows = 1, .PostProcess = 2, .Textures = 3, .Effects = 1, .Foliage = 0 };
-        s.Audio            = { .Master = 0.8f, .Music = 0.25f, .Effects = 0.5f, .Voice = 0.75f };
+        s.Audio            = { .Master  = 0.8f,
+                               .Classes = { { Common::Content::AssetGuidToText( kMusicClass ), 0.25f },
+                                            { Common::Content::AssetGuidToText( kEffectsClass ), 0.5f },
+                                            { Common::Content::AssetGuidToText( kVoiceClass ), 0.75f } } };
         s.MouseSensitivity = 1.5f;
         s.Language         = "ru";
         return s;
@@ -297,9 +306,9 @@ TEST( GameUserSettingsApply, EveryValueReachesItsConsumer )
 
     const Audio::AudioMix& mix = Audio::AudioMix::Get();
     EXPECT_FLOAT_EQ( mix.MasterVolume(), 0.8f );
-    EXPECT_FLOAT_EQ( mix.ClassVolume( Audio::SoundClass::Music ), 0.25f );
-    EXPECT_FLOAT_EQ( mix.ClassVolume( Audio::SoundClass::Effects ), 0.5f );
-    EXPECT_FLOAT_EQ( mix.ClassVolume( Audio::SoundClass::Voice ), 0.75f );
+    EXPECT_FLOAT_EQ( mix.UserVolume( kMusicClass ), 0.25f );
+    EXPECT_FLOAT_EQ( mix.UserVolume( kEffectsClass ), 0.5f );
+    EXPECT_FLOAT_EQ( mix.UserVolume( kVoiceClass ), 0.75f );
 
     EXPECT_EQ( Localization::Localization::Get().RequestedLanguage().Tag, "ru" );
     const Scal::GroupLevels& levels = Scal::QualityState::Selection().Levels;

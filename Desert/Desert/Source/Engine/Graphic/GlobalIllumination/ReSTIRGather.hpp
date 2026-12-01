@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Engine/Graphic/GlobalIllumination/GILayout.hpp>
 #include <Common/Core/ResultStr.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
@@ -66,18 +67,6 @@ namespace Desert::Graphic::GlobalIllumination
     // view's reservoir history - the temporal pass is not added (ReSTIRGather::AddPasses). ReSTIRGIInitial.shader.
     inline constexpr std::string_view kReSTIRInitialNoHistoryDefine = "RESTIR_INITIAL_NO_HISTORY";
 
-    // std430 — must match `struct ReSTIRParams` in Common/ReSTIRGI.glslh. 96 bytes.
-    struct ReSTIRParamsPayload
-    {
-        glm::uvec4 Extent{ 0u };     // xy = reservoir extent, z = spatial samples, w = 0 (unused)
-        glm::uvec4 Frame{ 0u };      // x = frame index
-        glm::vec4  Tuning{ 0.0f };   // x = temporal M cap, y = spatial radius, z = depth tolerance, w = normal cos
-        glm::vec4  Jitter{ 0.0f };   // xy = this frame's NDC jitter, zw = last frame's
-        glm::vec4  RayClamp{ 0.0f }; // x = the largest radiance a ray carries (absolute)
-        glm::vec4  Validation{ 0.0f }; // x = luminance change, y = hit distance change (relative), z = floor (abs)
-    };
-    static_assert( sizeof( ReSTIRParamsPayload ) == 96 );
-
     // The reservoir extent of a G-buffer extent (rounded up).
     [[nodiscard]] constexpr glm::uvec2 ReSTIRReservoirExtent( const glm::uvec2 extent )
     {
@@ -102,13 +91,15 @@ namespace Desert::Graphic::GlobalIllumination
         ReSTIRGather& operator=( const ReSTIRGather& ) = delete;
 
         // The five programs: Initial, InitialNoHistory (+ kReSTIRInitialNoHistoryDefine) and Spatial under
-        // TracerVariant( @p pipeline ) (re-acquired when it changes), Temporal and Resolve once. A refusal names
-        // the program.
+        // TracerVariant( @p pipeline ) (re-acquired when it changes), Temporal and Resolve once - their shaders'
+        // default programs, by name (no permutation; AcquireVariant refuses the default variant). Every program
+        // is acquired before AddPasses adds a pass, so a refusal - a value naming the program - leaves no half
+        // gather in the graph.
         [[nodiscard]] Common::BoolResultStr EnsurePrograms( const Pipeline& pipeline );
 
         // Every program variant EnsurePrograms can acquire: the tracing three under the hardware entries of
-        // kTracerPermutations (ReSTIRGatherRuns: the gather runs on no other tracer), the other two once. Each is
-        // ShaderVariant::ShippedByCook.
+        // kTracerPermutations (ReSTIRGatherRuns: the gather runs on no other tracer). Each is
+        // ShaderVariant::ShippedByCook. Temporal and Resolve are not listed: default programs ship with their files.
         [[nodiscard]] static std::vector<Core::CookedProgramVariant> ProgramVariants();
 
         // The gather of one frame into @p outputs. @p rayClamp = the screen probes' absolute ray clamp

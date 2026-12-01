@@ -80,7 +80,7 @@ namespace Desert::Editor
             if ( !tex )
                 return nullptr;
             auto* img = static_cast<Graphic::Image2D*>(
-                 Runtime::ResourceRegistry::GetImageService()->Resolve( tex->GetImageHandle() ) );
+                 Runtime::GetImageService()->Resolve( tex->GetImageHandle() ) );
             if ( !img )
                 return nullptr;
             return std::shared_ptr<Graphic::Image2D>( img, []( Graphic::Image2D* ) {} );
@@ -642,11 +642,12 @@ namespace Desert::Editor
         const float rowHeight  = meshSlot ? std::max( kMeshSlotThumbnailSize, ImGui::GetFrameHeight() ) +
                                                 ImGui::GetStyle().ItemSpacing.y
                                           : 0.0f;
-        const bool  rowHovered = Utils::ImGuiUtilities::PropertyRowBackground( rowHeight, differsFromDefault );
+        Utils::ImGuiUtilities::PropertyRowBackground( rowHeight, differsFromDefault );
 
         ImGui::Columns( 2 );
         ImGui::SetColumnWidth( 0, Utils::ImGuiUtilities::PropertyLabelWidth() );
         ImGui::AlignTextToFramePadding();
+        Utils::ImGuiUtilities::PushPropertyLabelClip();
         if ( conditionMet )
             ImGui::TextUnformatted( label.c_str() );
         else
@@ -657,6 +658,7 @@ namespace Desert::Editor
             ImGui::SameLine();
             ImGui::TextDisabled( "(mixed)" );
         }
+        Utils::ImGuiUtilities::PopPropertyLabelClip();
         // Hover the label for help: PROPERTY(Tooltip("...")) when authored, otherwise fall back to
         // revealing the underlying C++ field name (useful when DisplayName is a friendlier alias).
         if ( ImGui::IsItemHovered() )
@@ -670,67 +672,27 @@ namespace Desert::Editor
                 ImGui::SetTooltip( "%s", field.Name.c_str() );
         }
 
-        // Pin (favourite): a pinned field is repeated at the TOP of Details, above every component, so the
-        // two or three values you actually tune are always in reach. Shown while the row is hovered, and
-        // permanently once pinned. Needs a stable identity, so only reflected rows get it.
-        float rightEdge = ImGui::GetColumnWidth();
-        // Skip the whole thing when there is nothing to draw and nothing to look up — otherwise every
-        // row of every component would build a key string each frame just to find an empty list.
-        if ( ownerType && ( rowHovered || !EditorPreferences::Get().FavouriteFields.empty() ) )
-        {
-            const std::string key    = FieldKey( *ownerType, field );
-            const bool        pinned = EditorPreferences::IsFavouriteField( key );
-            if ( pinned || rowHovered )
-            {
-                const float bw = ImGui::GetFrameHeight();
-                rightEdge -= bw + 2.0f;
-                ImGui::SameLine( rightEdge );
-                ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
-                ImGui::PushStyleColor( ImGuiCol_Text, pinned ? ThemeManager::GetSelectedColor()
-                                                             : ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled ) );
-                if ( ImGui::SmallButton( pinned ? ICON_MDI_STAR : ICON_MDI_STAR_OUTLINE ) )
-                    EditorPreferences::ToggleFavouriteField( key );
-                ImGui::PopStyleColor( 2 );
-                if ( ImGui::IsItemHovered() )
-                    ImGui::SetTooltip( pinned ? "Unpin from the top of Details" : "Pin to the top of Details" );
-            }
-        }
-
-        // Reset-to-default: for trivially-copyable value fields (not strings/structs/containers) that DIFFER
-        // from their default, show a revert button right-aligned in the label column (UE-style). memcpy is
-        // safe here because these field types own no heap.
+        // The row's [Reset][Pin] buttons, from the one place every Details row draws them. Only a reflected
+        // row with an owning type has a stable key to pin by.
         //
         // Same `differsFromDefault` the accent tick was painted from, so the mark in the margin and the
-        // control that clears it appear and disappear together. (Mixed selections are included there for
-        // the reason spelled out at its definition: the broadcast below only runs off this row's report.)
-        if ( differsFromDefault )
+        // control that clears it appear and disappear together. memcpy (ResetFieldToDefault) is safe because
+        // the resettable field types own no heap.
+        const std::string_view pinOwner = ownerType ? std::string_view( ownerType->Name ) : std::string_view();
+        if ( DrawRowSlots( pinOwner, field.Name, label, differsFromDefault ) )
         {
-            const float bw = ImGui::GetFrameHeight();
-            // Sits left of the pin when one is showing (rightEdge already stepped past it).
-            ImGui::SameLine( rightEdge - bw - 2.0f );
-            ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
-            ImGui::PushStyleColor( ImGuiCol_Text, ThemeManager::GetSelectedColor() );
-            if ( ImGui::SmallButton( ICON_MDI_BACKUP_RESTORE ) )
-            {
-                // NOT `changed = true`, and this is the defect this flag used to carry: the widget switch
-                // below runs on the SAME frame and every scalar case ASSIGNS
-                // (`changed = ImGui::SliderFloat(...)`), which returns false because the click landed on
-                // this button — so anything set before the switch cannot survive in `changed`. The flag is
-                // OR-ed back in at the single return instead.
-                //
-                // The reset itself is an EDIT and records itself (undo entry + revision bump) — the
-                // widget-commit path below cannot do it, because no widget activates on this click. Before
-                // Д29 the memcpy ran silently: the value snapped back on screen while Ctrl+Z, the unsaved-
-                // changes star, autosave and the save prompt all learned nothing, so the reset evaporated
-                // with the session. `|| mixed`: on a mixed selection the primary may already hold the
-                // default (nothing to record here), but the OTHER objects still need the broadcast, and
-                // the broadcast only runs when this row reports.
-                resetToDefault =
-                     ResetFieldToDefault( object, field, defaultObject, CommandHistory::Get() ) || mixed;
-            }
-            ImGui::PopStyleColor( 2 );
-            if ( ImGui::IsItemHovered() )
-                ImGui::SetTooltip( "Reset to default" );
+            // NOT `changed = true`, and this is the defect this flag used to carry: the widget switch below
+            // runs on the SAME frame and every scalar case ASSIGNS (`changed = ImGui::SliderFloat(...)`),
+            // which returns false because the click landed on the reset button — so anything set before the
+            // switch cannot survive in `changed`. The flag is OR-ed back in at the single return instead.
+            //
+            // The reset itself is an EDIT and records itself (undo entry + revision bump) — the widget-commit
+            // path below cannot do it, because no widget activates on this click. Before Д29 the memcpy ran
+            // silently: the value snapped back on screen while Ctrl+Z, the unsaved-changes star, autosave and
+            // the save prompt all learned nothing, so the reset evaporated with the session. `|| mixed`: on a
+            // mixed selection the primary may already hold the default (nothing to record here), but the
+            // OTHER objects still need the broadcast, and the broadcast only runs when this row reports.
+            resetToDefault = ResetFieldToDefault( object, field, defaultObject, CommandHistory::Get() ) || mixed;
         }
 
         ImGui::NextColumn();
@@ -1895,7 +1857,64 @@ namespace Desert::Editor
 
     std::string PropertyEditorBuilder::FieldKey( const TypeInfo& type, const FieldInfo& field )
     {
-        return type.Name + "." + field.Name;
+        return FieldKey( type.Name, field.Name );
+    }
+
+    std::string PropertyEditorBuilder::FieldKey( std::string_view owner, std::string_view row )
+    {
+        std::string key;
+        key.reserve( owner.size() + 1 + row.size() );
+        key.append( owner ).append( "." ).append( row );
+        return key;
+    }
+
+    bool PropertyEditorBuilder::DrawRowSlots( std::string_view owner, std::string_view row, std::string_view label,
+                                              bool differsFromDefault )
+    {
+        // Both buttons are also the palette's "Details" commands ("Pin: Transform / Rotation", "Reset: ..."),
+        // qualified like "Show field:": a command presses THIS button, so a scenario addresses the row by
+        // its name instead of a pixel that moves with the window size.
+        DetailsNavigation& navigation = GetDetailsNavigation();
+
+        // Pin (favourite): a pinned row is repeated at the TOP of Details, above every component, so the two
+        // or three values you actually tune are always in reach. Every keyed row draws its star (dim outline,
+        // filled accent once pinned) in the fixed Pin slot — a hover-only star hid the feature and made the
+        // reset arrow beside it change place. Needs a stable identity, so only keyed rows get it.
+        using Slot = Utils::ImGuiUtilities::PropertyRowSlot;
+        if ( !owner.empty() )
+        {
+            // The key string is built only when there is a list to look it up in, or on the click itself —
+            // otherwise every row of every component would build one each frame to find an empty list.
+            const bool pinned = !EditorPreferences::Get().FavouriteFields.empty() &&
+                                EditorPreferences::IsFavouriteField( FieldKey( owner, row ) );
+            Utils::ImGuiUtilities::PropertyRowSlotCursor( Slot::Pin );
+            ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
+            ImGui::PushStyleColor( ImGuiCol_Text, pinned ? ThemeManager::GetSelectedColor()
+                                                         : ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled ) );
+            const std::string caption = ( pinned ? "Unpin: " : "Pin: " ) + navigation.FieldLabel( label );
+            if ( ImGui::SmallButton( pinned ? ICON_MDI_STAR : ICON_MDI_STAR_OUTLINE ) ||
+                 TakeDetailsActionRequest( caption ) )
+                EditorPreferences::ToggleFavouriteField( FieldKey( owner, row ) );
+            ImGui::PopStyleColor( 2 );
+            if ( ImGui::IsItemHovered() )
+                ImGui::SetTooltip( pinned ? "Unpin from the top of Details" : "Pin to the top of Details" );
+        }
+
+        // Reset-to-default, UE-style: drawn only while the value differs from its default, in the Reset slot
+        // that is reserved on every row — drawn or not, it never moves the star.
+        bool reset = false;
+        if ( differsFromDefault )
+        {
+            Utils::ImGuiUtilities::PropertyRowSlotCursor( Slot::Reset );
+            ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.0f, 0.0f, 0.0f, 0.0f ) );
+            ImGui::PushStyleColor( ImGuiCol_Text, ThemeManager::GetSelectedColor() );
+            reset = ImGui::SmallButton( ICON_MDI_BACKUP_RESTORE ) ||
+                    TakeDetailsActionRequest( "Reset: " + navigation.FieldLabel( label ) );
+            ImGui::PopStyleColor( 2 );
+            if ( ImGui::IsItemHovered() )
+                ImGui::SetTooltip( "Reset to default" );
+        }
+        return reset;
     }
 
     std::string PropertyEditorBuilder::BuildSummary( const void* object, const TypeInfo& type )

@@ -8,6 +8,7 @@
 #include <Engine/Assets/Common.hpp>
 #include <CoreReflection/ReflectionMacros.hpp>
 
+#include <Water/Public/WaterIce.hpp>
 #include <Water/Public/WaterRiver.hpp>
 
 #include <glm/vec2.hpp>
@@ -21,7 +22,10 @@ namespace Desert::ECS
     {
         REFLECT()
 
+        // An ocean's only (UE IsWaveSupported: a river has no waves of its own; at its mouth it carries the waves of
+        // the ocean it enters, Water::RiverMouth).
         PROPERTY( DisplayName( "Water Waves" ), Category( "Wave" ), Summary, Asset<WaterWavesAsset>,
+                  EditCondition( "Type == Ocean" ),
                   Tooltip( "The wave set of this body (UE WaterWaves) — drag a .dwaves from the Content "
                            "Browser. An empty slot is a flat ocean; a set that cannot be read is refused at "
                            "Play by name." ) )
@@ -31,11 +35,6 @@ namespace Desert::ECS
                   Tooltip( "The footprint of the ocean around the entity, X by Z (UE OceanExtents). A point "
                            "outside it is not in this body." ) )
         glm::vec2 OceanExtents{ 51200.0f, 51200.0f };
-
-        PROPERTY( DisplayName( "Target Wave Mask Depth" ), Category( "Wave" ), Length, Range( 1.0f, 100000.0f ),
-                  Tooltip( "Water depth at which the waves reach their full height; shallower water damps "
-                           "them (UE TargetWaveMaskDepth)." ) )
-        float TargetWaveMaskDepth = 2048.0f;
 
         PROPERTY( DisplayName( "Water Material" ), Category( "Rendering" ), Summary, Asset<MaterialAsset>,
                   Role( WaterMaterial ),
@@ -76,32 +75,36 @@ namespace Desert::ECS
                            "cross-fades to the other phase. Shorter stretches less, longer pulses less." ) )
         float RiverFlowPeriod = 1.0f;
 
-        // The effects at the foot of each of the river's falls, played by the code as transient entities
-        // (Water/WaterFallEffects): as wide as the fall (User.Extent), as dense as the water lands
-        // fast. Empty = none.
-        PROPERTY( DisplayName( "Fall Foam" ), Category( "River" ), Asset<VFXSystemAsset>,
-                  EditCondition( "Type == River" ), Tooltip( "The .dfx on the water where a fall lands" ) )
-        Assets::AssetHandle FallFoam;
+        // The effects of each of the river's falls, played by the code as transient entities
+        // (Water/WaterFallEffects) where the fall lands (Water::FallPlunge): as wide as the fall and its boil
+        // (User.Extent), as dense and loud as the water lands fast. Empty = none. The boil's foam is the water's
+        // own foam field (WaterFoamUpdate), not an effect.
         PROPERTY( DisplayName( "Fall Spray" ), Category( "River" ), Asset<VFXSystemAsset>,
                   EditCondition( "Type == River" ), Tooltip( "The .dfx of the drops a fall throws up" ) )
         Assets::AssetHandle FallSpray;
         PROPERTY( DisplayName( "Fall Mist" ), Category( "River" ), Asset<VFXSystemAsset>,
                   EditCondition( "Type == River" ), Tooltip( "The .dfx of the mist off a fall" ) )
         Assets::AssetHandle FallMist;
+        PROPERTY( DisplayName( "Fall Sound" ), Category( "River" ), Asset<SoundAsset>,
+                  EditCondition( "Type == River" ),
+                  Tooltip( "The looping sound of each of the river's falls, played at the point of the sheet nearest "
+                           "the listener, as loud as the water lands fast. Empty = silent." ) )
+        Assets::AssetHandle FallSound;
 
-        // WATER-BUOYANCY: the fluid this body is, read by every BuoyancyComponent's pontoons in it (the one
-        // source of the water's density - a body floats by the water it is in, not by a value of its own).
-        PROPERTY( DisplayName( "Density" ), Category( "Fluid" ), Range( 1.0f, 20000.0f ), Units( "kg/m3" ),
-                  Tooltip( "The fluid's density, kg/m^3: a floating body is pushed up with the weight of the fluid "
-                           "it displaces (fresh water 1000, sea water 1025, oil about 900). A body denser than "
-                           "its fluid sinks." ) )
-        float Density = 1000.0f;
+        // WATER-NEXTGEN (v4): the liquid this body is, read by every BuoyancyComponent's pontoons in it and by
+        // the surface (its viscosity damps the ripples). A preset asset (Water::WaterLiquid), resolved once per
+        // world by ECS::LiquidOfBody - the one source of the density and drag a body floats by.
+        PROPERTY( DisplayName( "Liquid" ), Category( "Fluid" ), Summary, Asset<WaterLiquidAsset>,
+                  Tooltip( "The liquid of this body - drag a .deliquid from the Content Browser (Water, Oil, "
+                           "Honey...): its density floats the bodies in it, its drag pulls them along, its "
+                           "viscosity damps the ripples. An empty slot is fresh water (1000 kg/m^3, 1 mPa*s); a "
+                           "liquid that cannot be read is refused by name and the body is left out." ) )
+        Assets::AssetHandle Liquid;
 
-        PROPERTY( DisplayName( "Drag" ), Category( "Fluid" ), Range( 0.0f, 100.0f ), Units( "1/s" ),
-                  Tooltip( "How fast the fluid pulls a body in it to its own velocity, per second (a river's "
-                           "current carries a floating body; still water damps its bobbing and spin). The force at "
-                           "a pontoon is -Drag * displaced fluid mass * velocity relative to the fluid." ) )
-        float Drag = 1.5f;
+        // WATER-NEXTGEN (v4): the ice over this body (Water::WaterIceAt is the one mask rule; Coverage 0 = none).
+        PROPERTY( DisplayName( "Ice" ), Category( "Ice" ),
+                  Tooltip( "Ice over this body: grows from the shore with Coverage and breaks into floes." ) )
+        Water::WaterIceData Ice;
     };
 
     /// @p data's RiverSpline as points (a view of the flat floats; a trailing partial triple is ignored).
@@ -113,7 +116,7 @@ namespace Desert::ECS
 
     struct WaterBodyComponent
     {
-        COMPONENT( Key( "WaterBody" ), Block( Data ), Run( SkyAndAtmosphere ) )
+        COMPONENT( Key( "WaterBody" ), Block( Data ), Run( SkyAndAtmosphere ), Version( 4 ) )
         WaterBodyData Data;
     };
 } // namespace Desert::ECS

@@ -3,14 +3,16 @@ setlocal EnableDelayedExpansion
 REM Configure (cmake --preset) and build Desert Engine on Windows with MSVC and Ninja.
 REM
 REM Usage:
-REM   scripts\Windows\BuildWindows.bat [Debug^|Release^|Shipping] [--unity] [--gen-only] [--no-analyze]
+REM   scripts\Windows\BuildWindows.bat [Development^|DebugGame^|Shipping] [--gen-only] [--no-analyze]
 REM                                     [--no-tests] [--project ^<Target^>]...
 REM
 REM Examples:
-REM   scripts\Windows\BuildWindows.bat                  Debug build, static analysis on
-REM   scripts\Windows\BuildWindows.bat Release          Release build
-REM   scripts\Windows\BuildWindows.bat Shipping         what a player gets: no capture, no profiler, no counters
-REM   scripts\Windows\BuildWindows.bat Release --unity  the CI speed build ^(preset windows-msvc-ninja-unity^)
+REM   scripts\Windows\BuildWindows.bat                  Development: module DLLs, unity, static analysis on
+REM   scripts\Windows\BuildWindows.bat DebugGame        unoptimised, debug CRT, for a debugger session
+REM   scripts\Windows\BuildWindows.bat Shipping         what a player gets: static monolith, /LTCG, no instruments
+REM
+REM One configuration per build tree ^(single-config Ninja^): Development -^> preset win-dev, DebugGame -^> win-debug,
+REM Shipping -^> win-ship, each in build\cmake\^<preset^>.
 REM
 REM The test suites are configured unless --no-tests is passed ^(CMakePresets.json `base`: DESERT_WITH_TESTS=ON^).
 REM DESERT_WITH_TESTS is passed on EVERY configure, ON or OFF, so one --no-tests run cannot stick to the
@@ -21,9 +23,9 @@ REM CI's sits in RUNNER_TEMP, off PATH^) is passed as -DBUILDPOOL_CACHE_PROGRAM 
 REM looks for ccache on PATH and its configure line says when there is none. BUILDPOOL_HOME ^(the pool home: slots,
 REM ledger, compile cache^) is read by the module from the environment the same way.
 REM --project ^<Target^> builds that CMake target instead of everything; repeatable ^(BuildMacOS.sh's --project=^).
-REM The MSVC environment comes from vcvars64.bat of the Visual Studio instance vswhere reports when
-REM cl.exe is not already on PATH, so a plain cmd works as well as a Developer Command Prompt.
-REM   scripts\Windows\BuildWindows.bat Debug --no-analyze   skip clang-tidy, and SAY so
+REM The MSVC environment, CMake and Ninja come from scripts\Windows\MsvcEnv.bat ^(vcvars64.bat of the Visual
+REM Studio instance vswhere reports^), so a plain cmd works as well as a Developer Command Prompt.
+REM   scripts\Windows\BuildWindows.bat DebugGame --no-analyze   skip clang-tidy, and SAY so
 REM
 REM THE NAME USED TO BE A LIE, AND FOUR SCRIPTS SHARED THE CONFUSION. BuildWindows.bat once only
 REM generated a solution and built nothing — while CompileWindows.bat was the one
@@ -37,10 +39,8 @@ REM double-click and hangs for ever when another script or CI calls it.
 
 cd /d "%~dp0..\.."
 set "ROOT=%CD%"
-set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 
-set "CONFIG=Debug"
-set "PRESET=windows-msvc-ninja"
+set "CONFIG=Development"
 set "GEN_ONLY=0"
 set "ANALYZE=1"
 set "WITH_TESTS=ON"
@@ -60,15 +60,14 @@ set "ANALYZER=%ROOT%\scripts\CI\CheckTidy.bat"
 
 :parse_args
 if "%~1"=="" goto args_done
-if /I "%~1"=="Debug"        (set "CONFIG=Debug"          & shift & goto parse_args)
-if /I "%~1"=="Release"      (set "CONFIG=Release"        & shift & goto parse_args)
+if /I "%~1"=="Development"  (set "CONFIG=Development"    & shift & goto parse_args)
+if /I "%~1"=="DebugGame"    (set "CONFIG=DebugGame"      & shift & goto parse_args)
 REM SHIPPING WAS REJECTED HERE, ON THE PLATFORM THE GAME SHIPS FOR. The configuration arrived with its
 REM macOS wrapper taught the word (scripts/MacOS/BuildMacOS.sh) and this one not, so
 REM `BuildWindows.bat Shipping` answered "[ERROR] Unknown argument: Shipping" -- while the packager's
 REM own "Runtime binary not found" message is what sends people here to build that configuration.
 REM Two dead ends in a row is how a configuration stops being used at all.
 if /I "%~1"=="Shipping"     (set "CONFIG=Shipping"       & shift & goto parse_args)
-if /I "%~1"=="--unity"      (set "PRESET=windows-msvc-ninja-unity" & shift & goto parse_args)
 if /I "%~1"=="--gen-only"   (set "GEN_ONLY=1"            & shift & goto parse_args)
 if /I "%~1"=="--no-analyze" (set "ANALYZE=0"             & shift & goto parse_args)
 if /I "%~1"=="--no-tests"   (set "WITH_TESTS=OFF"        & shift & goto parse_args)
@@ -80,49 +79,17 @@ if /I "%~1"=="--project" (
     shift & shift & goto parse_args
 )
 echo [ERROR] Unknown argument: %~1 1>&2
-echo         Usage: scripts\Windows\BuildWindows.bat [Debug^|Release^|Shipping] [--unity] [--gen-only] [--no-analyze] [--no-tests] [--project ^<Target^>]... 1>&2
+echo         Usage: scripts\Windows\BuildWindows.bat [Development^|DebugGame^|Shipping] [--gen-only] [--no-analyze] [--no-tests] [--project ^<Target^>]... 1>&2
 exit /b 1
 :args_done
+set "PRESET=win-dev"
+if /I "%CONFIG%"=="DebugGame" set "PRESET=win-debug"
+if /I "%CONFIG%"=="Shipping"  set "PRESET=win-ship"
 
-REM The x64 MSVC environment: kept when cl.exe is already on PATH ^(a Developer Command Prompt, CI's
-REM msvc-dev-cmd^), otherwise vcvars64.bat of the newest Visual Studio with the C++ toolset. Checked by
-REM EXIT CODE, never by scraping the output.
-where cl >NUL 2>&1
-if errorlevel 1 (
-    set "VCVARS="
-    if exist "%VSWHERE%" (
-        for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find VC\Auxiliary\Build\vcvars64.bat 2^>NUL`) do set "VCVARS=%%i"
-    )
-    if not defined VCVARS (
-        echo [ERROR] vcvars64.bat not found. Run scripts\Windows\Setup.bat, which installs the MSVC 1>&2
-        echo         v143 toolset, or open an x64 Developer Command Prompt. 1>&2
-        exit /b 1
-    )
-    call "!VCVARS!" >NUL
-    if errorlevel 1 (
-        echo [ERROR] "!VCVARS!" failed. 1>&2
-        exit /b 1
-    )
-)
-REM CMake and Ninja: PATH first ^(a Developer Command Prompt, CI's msvc-dev-cmd, a standalone install^),
-REM then the copies Visual Studio bundles with its "C++ CMake tools for Windows" component, searched in
-REM EVERY instance vswhere knows ^(any edition, Build Tools and previews included, newest first^).
-REM vcvars64.bat puts them on PATH only for its OWN instance, and the instance that has the C++ toolset
-REM is not necessarily the one that has the CMake component.
-set "VS_CMAKE_REL=Common7\IDE\CommonExtensions\Microsoft\CMake"
-where cmake >NUL 2>&1
-if errorlevel 1 call :find_vs_tool "CMake\bin\cmake.exe"
-where ninja >NUL 2>&1
-if errorlevel 1 call :find_vs_tool "Ninja\ninja.exe"
-for %%t in (cmake ninja) do (
-    where %%t >NUL 2>&1
-    if errorlevel 1 (
-        echo [ERROR] %%t not found: not on PATH and in no Visual Studio instance. Install the Visual Studio 1>&2
-        echo         component "C++ CMake tools for Windows" ^(Microsoft.VisualStudio.Component.VC.CMake.Project: 1>&2
-        echo         CMake 3.28+ and Ninja^); scripts\Windows\Setup.bat installs it. 1>&2
-        exit /b 1
-    )
-)
+REM The build environment ^(x64 MSVC, CMake, Ninja^) is scripts\Windows\MsvcEnv.bat's, the one place that
+REM looks up vswhere and vcvars64.bat; scripts/Dev/_common.sh ^(dev_msvc_env^) enters the same one. It prints
+REM its own named [ERROR] when a toolset is missing.
+call "%ROOT%\scripts\Windows\MsvcEnv.bat" || exit /b 1
 
 REM NO GenVersion.bat CALL HERE, AND THE ABSENCE IS THE FIX. The build identity is generated by a
 REM custom command of the Common target, which runs on every build. Refreshing it here as well would put
@@ -145,10 +112,8 @@ if "%GEN_ONLY%"=="1" (
     exit /b 0
 )
 
-REM Build presets are ^<configure preset^>-^<lowercase config^> ^(CMakePresets.json^).
-set "BUILD_PRESET=%PRESET%-debug"
-if /I "%CONFIG%"=="Release"  set "BUILD_PRESET=%PRESET%-release"
-if /I "%CONFIG%"=="Shipping" set "BUILD_PRESET=%PRESET%-shipping"
+REM The build preset carries the configure preset's name ^(CMakePresets.json^).
+set "BUILD_PRESET=%PRESET%"
 
 echo --- Building ^(%BUILD_PRESET%^)
 echo     Tip: close Editor.exe first — a running one makes the link fail with LNK1168.
@@ -198,8 +163,7 @@ if not exist "%ANALYZER%" (
     REM "Could not run" is transient — a missing binary, a wrong version, a broken database — and it
     REM must refuse, because it is indistinguishable from "ran and found nothing" by output alone.
     REM This is not that. The Windows entry point has never been written. The MSVC compile database
-    REM it needs now exists ^(build\cmake\windows-msvc-ninja\compile_commands.json, filtered to one
-    REM configuration by scripts\CI\GenCompileCommands.sh^); the entry point and clang-tidy's MSVC
+    REM it needs now exists ^(build\cmake\win-dev\compile_commands.json, one configuration per tree^); the entry point and clang-tidy's MSVC
     REM driver mode are what is owed. Refusing until somebody writes it does not produce analysis — it produces a platform whose build always fails, which
     REM is how "--no-analyze" becomes the command everybody types and the gate dies unnoticed.
     REM
@@ -239,18 +203,4 @@ exit /b 1
 REM Reached ONLY by the not-implemented-on-this-platform branch above. The build succeeded and was
 REM not analysed, and the line that says so has already been printed to stderr.
 endlocal
-exit /b 0
-
-:find_vs_tool
-REM %~1: the tool under an instance's bundled CMake directory. The newest instance that has it wins and
-REM its folder is prepended to PATH ^(same environment: a `call :label` has no setlocal of its own^).
-REM The -find path is UNQUOTED on purpose: it has no spaces, and a second quoted pair inside for /f's
-REM backquotes makes cmd strip the outer quotes, so "vswhere.exe" stops being a command.
-set "_VS_TOOL="
-if not exist "%VSWHERE%" exit /b 0
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -all -prerelease -products * -sort -find %VS_CMAKE_REL%\%~1 2^>NUL`) do (
-    if not defined _VS_TOOL set "_VS_TOOL=%%i"
-)
-if defined _VS_TOOL for %%d in ("!_VS_TOOL!") do set "PATH=%%~dpd;!PATH!"
-set "_VS_TOOL="
 exit /b 0

@@ -7,6 +7,7 @@
 #include <Engine/Graphic/DefaultTextures.hpp>
 #include <Engine/Graphic/Materials/SurfaceBlendPipeline.hpp>
 #include <Engine/Graphic/FallbackTextures.hpp>
+#include <Engine/Graphic/Systems/Scene/Translucency/RayTracedTranslucency.hpp>
 #include <Engine/Core/ShaderCompiler/DShader/DShaderParser.hpp>
 
 #include <Common/Core/JobSystem.hpp>
@@ -34,6 +35,7 @@ namespace
         DESERT_SHADER_PARAMETER( StorageBuffer, InstanceTransforms );
         DESERT_SHADER_PARAMETER( Texture, FrontLayerReflectionTexture );
         DESERT_SHADER_PARAMETER( Texture, FrontLayerDepthTexture );
+        DESERT_SHADER_PARAMETER( Texture, TranslucencyRefractionTexture );
         DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
     };
     // The glass declare tests these slots by SceneViewSlot bit: the bit's table name is the parameter's name.
@@ -41,6 +43,8 @@ namespace
                    ::Desert::Graphic::kPassSceneColorTextureName );
     static_assert( MeshForwardShaderParameters::FrontLayerReflectionTexture.Name ==
                    ::Desert::Graphic::kPassFrontLayerReflectionTextureName );
+    static_assert( MeshForwardShaderParameters::TranslucencyRefractionTexture.Name ==
+                   ::Desert::Graphic::System::kTranslucencyRefractionTexture );
 } // namespace
 
 namespace Desert::Graphic::System
@@ -172,7 +176,7 @@ namespace Desert::Graphic::System
                 // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): the handle names this exact
                 // type
                 auto* img = static_cast<Image2D*>(
-                     Runtime::ResourceRegistry::GetImageService()->Resolve( tex->GetImageHandle() ) );
+                     Runtime::GetImageService()->Resolve( tex->GetImageHandle() ) );
                 if ( img == nullptr || material.SetTexture( material.OverrideTextureHandle( index ), name, img ) )
                     continue;
                 if ( logRefused )
@@ -1617,14 +1621,18 @@ namespace Desert::Graphic::System
                                     RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
                           .Sampler( MeshForwardShaderParameters::LinearRepeatSampler,
                                     RDG::SamplerDesc::LinearRepeat() );
-                 // The front layer's reflection where this fragment is the front layer
-                 // (Pass_Forward_Translucent.glslh), fetched by texel through the state its declaration names.
+                 // The front layer's reflection, depth and traced refraction (Pass_Forward_Translucent.glslh,
+                 // TranslucencyRefraction.glslh) under ONE bit: the glass cell declares the three together; a cell
+                 // missing one fails the node by the slot's name ("is not a resource of shader"), never silently.
                  if ( slotted.Slots.Has( SceneViewSlot::FrontLayerReflectionTexture ) )
                      block.Texture( MeshForwardShaderParameters::FrontLayerReflectionTexture,
                                     frontLayer.Reflection, RDG::Access::SampledGraphics,
                                     RDG::SubresourceRange::All() )
                           .Texture( MeshForwardShaderParameters::FrontLayerDepthTexture, frontLayer.Depth,
                                     RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
+                          .Texture( MeshForwardShaderParameters::TranslucencyRefractionTexture,
+                                    frontLayer.Refraction, RDG::Access::SampledGraphics,
+                                    RDG::SubresourceRange::All() )
                           .Sampler( MeshForwardShaderParameters::LinearClampSampler,
                                     RDG::SamplerDesc::LinearClamp() );
              } );
@@ -1775,6 +1783,8 @@ namespace Desert::Graphic::System
         const bool same = entry.Snapshot == ism.Transforms && entry.LocalBounds.Min == localBounds.Min &&
                           entry.LocalBounds.Max == localBounds.Max && entry.Planes == planes &&
                           entry.View.Origin == view.Origin && entry.View.Projection == view.Projection &&
+                          entry.View.DistanceScale == view.DistanceScale &&
+                          entry.View.DrawDistance == view.DrawDistance &&
                           entry.View.Temporal.Active == view.Temporal.Active &&
                           entry.View.Temporal.Origins[0] == view.Temporal.Origins[0] &&
                           entry.View.Temporal.Origins[1] == view.Temporal.Origins[1] &&
@@ -1835,9 +1845,7 @@ namespace Desert::Graphic::System
         // The main view's cull, as BuildStaticDraws asks it (the same frustum and LOD view): the passes' look-ups
         // then find every entry current and cull nothing again this frame.
         const Core::Frustum     frustum = camera->GetFrustum();
-        const Geometry::LODView mainView{ .Origin     = camera->GetPosition(),
-                                          .Projection = camera->GetProjectionMatrix(),
-                                          .Temporal   = m_ViewTemporalLOD };
+        const Geometry::LODView mainView = MainLODView( *camera );
         ++m_IsmViewCullCall;
         m_ViewIsmStale.clear();
         for ( std::size_t f = 0; f < m_InstancedQueue.size(); ++f )
@@ -1898,7 +1906,7 @@ namespace Desert::Graphic::System
                                            const Core::Frustum& frustum )
     {
         DESERT_PROFILE_SCOPE( "Mesh: ISM view cull (rebuilt)" );
-        CollectIsmInstances( *ism.Transforms, entry.LocalBounds, frustum, ism.CullDistance, ism.Wind, entry.View,
+        CollectIsmInstances( *ism.Transforms, ism.InstanceIds.get(), entry.LocalBounds, frustum, ism.CullDistance, ism.Wind, entry.View,
                              entry.View, entry.LodScreenSizes, entry.Visible, entry.Levels, &entry.Indices,
                              &entry.OlderLevels );
         OrderIsmViewCullByLevel( entry );
@@ -3307,9 +3315,7 @@ namespace Desert::Graphic::System
             // instances and draws are the same; ParallelSetup 0 runs the culls inline, in queue order.
             // With the view's temporal LOD samples: an instance in a dithered transition draws both levels
             // (OrderIsmViewCullByLevel), PrepareViewIsmIds' view bit for bit.
-            const Geometry::LODView mainView{ .Origin     = camera->GetPosition(),
-                                              .Projection = camera->GetProjectionMatrix(),
-                                              .Temporal   = m_ViewTemporalLOD };
+            const Geometry::LODView mainView = MainLODView( *camera );
             ++m_IsmViewCullCall;
             scratch.IsmQueued.clear();
             scratch.IsmStale.clear();

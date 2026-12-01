@@ -8,7 +8,8 @@
 //             failed, so only a pixel past the adaptive budget finds none: the same workgroup reads the world
 //             radiance cache for it after its covered pixels (THE UNCOVERED PIXELS);
 //   diffuse   the probes' irradiance SH at the pixel's bent normal times its short-range AO (already / pi; UE
-//             ScreenProbeIntegrateCS with SHORT_RANGE_AO, the ScreenProbeShortRangeAO pass of this frame): the
+//             ScreenProbeIntegrateCS with SHORT_RANGE_AO - here the permutation SP_SHORT_RANGE_AO - reading the
+//             ScreenProbeShortRangeAO pass's target, this frame's AO blended with the view's AO history): the
 //             occluders closer than the probes, which the scalar SSAO misses on thin leaf cards;
 //   specular  UE's rough specular (LumenScreenProbeGather.usf ScreenProbeIntegrateCS, the default
 //             ROUGH_SPECULAR_ALONG_REFLECTION_DIRECTION 0): the diffuse irradiance above (UE `DiffuseLighting / PI`)
@@ -292,8 +293,13 @@ Shader "ScreenProbeIntegrate"
         layout(binding = 11, rgba16f) restrict writeonly uniform image2D ScreenProbeSpecularOutTexture;
         layout(binding = 19, rgba16f) restrict writeonly uniform image2D ScreenProbeBackfaceOutTexture;
 #endif
+#if defined( SP_SHORT_RANGE_AO )
+        // SP_SHORT_RANGE_AO: the permutation of a frame whose ShortRangeAO pass ran (ScreenProbeGather::
+        // IntegrateProgram); without it nothing here reads the AO and the slot is not declared (SSAO occludes the
+        // gather in the composite instead).
         Uniform(20) texture2D ShortRangeAoTexture; // half-res, oct world bent normal + AO (ScreenProbes.glslh)
         #define ShortRangeAoTexture sampler2D(ShortRangeAoTexture, PointClampSampler)
+#endif
         ReadBuffer(12) RadianceCacheParamsUB
         {
             RadianceCacheParams radianceCache;
@@ -467,8 +473,10 @@ Shader "ScreenProbeIntegrate"
         // shortest arc (the normal weight keeps the two within a hemisphere), so the full-resolution normal
         // detail stays and no tangent frame enters. No texel of this surface (thin geometry a pixel wide on the
         // frames that trace its neighbour): unoccluded about this pixel's own normal, never another surface's
-        // AO; the frame that traces the pixel itself always matches (its own texel, weight 1), and the temporal
-        // filter holds it.
+        // AO; the frame that traces the pixel itself always matches (its own texel, weight 1), the AO history
+        // (ScreenProbeShortRangeAO) carries each texel's value between the frames that trace it, and the temporal
+        // filter holds the lighting.
+        // Shared with the half-resolution path (SPIntegratePixel), which weighs its samples the same way.
         #define SP_SHORT_RANGE_AO_PLANE_TOLERANCE 0.03 // the plane distance, relative, that halves a weight
         // The normal weight: max(dot(n_traced, n), 0) ^ 8, as three squarings (a pow is an exp2 of a log2).
         float SPShortRangeAONormalWeight( float facing )
@@ -477,6 +485,7 @@ Shader "ScreenProbeIntegrate"
             const float f4 = f2 * f2;
             return f4 * f4;
         }
+#if defined( SP_SHORT_RANGE_AO )
         // THE TILE'S TRACED TEXELS, LOADED ONCE (UE ScreenProbeIntegrateCS reads its G-buffer once a pixel): an 8x8
         // tile's pixels upsample from the SP_SR_AO_TILE^2 texels starting at (tile origin - offset) / 2, each with
         // its traced pixel's normal and world position. One thread a texel fetches the AO texel, the traced
@@ -499,12 +508,15 @@ Shader "ScreenProbeIntegrate"
         {
             return tileOrigin / 2 - SPShortRangeAOOffset( screenProbeParams.atlas.y );
         }
+#endif // SP_SHORT_RANGE_AO
 
-        // Called by every thread of the group in uniform control flow (it holds the barrier).
-        void SPShortRangeAOLoadTile( ivec2 tileOrigin, bool enabled )
+        // Called by every thread of the group in uniform control flow: it holds the barrier, which also publishes
+        // SPNeighbourhoodLoad, so the permutation without the AO keeps it.
+        void SPShortRangeAOLoadTile( ivec2 tileOrigin )
         {
+#if defined( SP_SHORT_RANGE_AO )
             const uint index = gl_LocalInvocationIndex;
-            if ( enabled && index < uint( SP_SR_AO_TEXELS ) )
+            if ( index < uint( SP_SR_AO_TEXELS ) )
             {
                 const ivec2 extent   = ivec2( giFrame.screen.xy );
                 const ivec2 aoExtent = ( extent + 1 ) / 2;
@@ -526,6 +538,7 @@ Shader "ScreenProbeIntegrate"
                 s_SRAoNormal[index]   = nt;
                 s_SRAoPosition[index] = pt;
             }
+#endif
             barrier();
         }
 
@@ -606,6 +619,7 @@ Shader "ScreenProbeIntegrate"
         }
 #endif
 
+#if defined( SP_SHORT_RANGE_AO )
         // @p tileOrigin: the pixel tile SPShortRangeAOLoadTile loaded.
         void SPShortRangeAOAt( ivec2 pixel, ivec2 tileOrigin, vec3 p, float distance, vec3 n, out vec3 bent,
                                out float ao )
@@ -654,6 +668,7 @@ Shader "ScreenProbeIntegrate"
                 ao = aoSum / total;
             }
         }
+#endif // SP_SHORT_RANGE_AO
 
         // Per pixel, stream and frame (PCG3D, as ScreenProbeTrace's TexelNoise): 96 bits, six 16-bit uniforms
         // (SPPixelNoiseLow / High). @p index below SP_PIXEL_NOISE_STREAMS: each (pixel, index, frame) its own key
@@ -785,7 +800,7 @@ Shader "ScreenProbeIntegrate"
         // cache the probes' own rays end in - and is never black (FOLIAGE-LOOK-2 x1_uncovered: the black leaves).
         // Run by the uncovered pass's second phase (SP_INTEGRATE_UNCOVERED), one lane a listed pixel, with the tile's
         // AO texels in shared memory.
-        void SPIntegrateUncovered( ivec2 pixel, ivec2 tileOrigin, bool shortRangeAO )
+        void SPIntegrateUncovered( ivec2 pixel, ivec2 tileOrigin )
         {
             const vec4  gb       = texelFetch( GBufferBTexture, pixel, 0 );
             const vec2  uv       = ( vec2( pixel ) + 0.5 ) * giFrame.screen.zw;
@@ -797,8 +812,9 @@ Shader "ScreenProbeIntegrate"
             const vec3  r        = reflect( -v, n );
             vec3  bent = n;
             float ao   = 1.0;
-            if ( shortRangeAO )
-                SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#if defined( SP_SHORT_RANGE_AO )
+            SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#endif
             const float roughness   = max( gb.a, 0.04 );
             const float diffuseLerp = SPRoughSpecularDiffuseLerp( roughness );
 
@@ -900,13 +916,13 @@ Shader "ScreenProbeIntegrate"
             // UE (VALID_HISTORY): this frame's amount from the moving share, held at least at the history's.
             const SPHistoryTaps taps = SPUnpackHistoryTaps( texelFetch( ScreenProbeHistoryTaps, pixel, 0 ).xy );
             const vec4 historySpecular = SPHistoryAverage( RoughSpecularIndirectHistory, taps );
-            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving );
+            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving, screenProbeParams.temporal.y );
             const float fastUpdate =
-                 max( fastUpdateOut, min( historySpecular.a, SP_TEMPORAL_MAX_FAST_UPDATE_MODE_AMOUNT ) );
+                 max( fastUpdateOut, min( historySpecular.a, screenProbeParams.temporal.y ) );
             if ( SPHistoryAnyValid( taps ) )
             {
-                frames = min( min( SPHistoryFrames( taps ) + 1.0, SP_TEMPORAL_MAX_FRAMES_ACCUMULATED ),
-                              ( 1.0 - fastUpdate ) * SP_TEMPORAL_MAX_FRAMES_ACCUMULATED );
+                frames = min( min( SPHistoryFrames( taps ) + 1.0, screenProbeParams.temporal.x ),
+                              ( 1.0 - fastUpdate ) * screenProbeParams.temporal.x );
                 const float alpha = 1.0 / ( 1.0 + frames );
                 diffuse  = mix( SPHistoryAverage( DiffuseIndirectHistory, taps ).rgb, diffuse, alpha );
                 specular = mix( historySpecular.rgb, specular, alpha );
@@ -1006,7 +1022,7 @@ Shader "ScreenProbeIntegrate"
         // G-buffer's surfaces). Not called for a pixel the uncovered mask lists (THE UNCOVERED PIXELS: the uncovered
         // pass wrote it). The simple-diffuse permutation calls it only for a pixel none of the tile's half-resolution
         // samples lies on (HALF-RESOLUTION SIMPLE DIFFUSE below).
-        void SPIntegratePixel( ivec2 pixel, ivec2 tileOrigin, bool shortRangeAO )
+        void SPIntegratePixel( ivec2 pixel, ivec2 tileOrigin )
         {
             const vec2 extent = giFrame.screen.xy;
             if ( any( greaterThanEqual( pixel, ivec2( extent ) ) ) )
@@ -1025,8 +1041,9 @@ Shader "ScreenProbeIntegrate"
             const vec3  v        = ( giFrame.camera.xyz - p ) / distance;
             vec3  bent = n;
             float ao   = 1.0;
-            if ( shortRangeAO )
-                SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#if defined( SP_SHORT_RANGE_AO )
+            SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#endif
             const float roughness   = max( gb.a, 0.04 );
             const float diffuseLerp = SPRoughSpecularDiffuseLerp( roughness );
 
@@ -1163,7 +1180,7 @@ Shader "ScreenProbeIntegrate"
 
         // Called by the group's first SP_HALF_SAMPLES lanes after SPShortRangeAOLoadTile (the tile's AO texels and
         // probe neighbourhood in shared memory); the mask @p uncoveredWords is the tile's two words.
-        void SPHalfSampleIntegrate( ivec2 tileOrigin, uint index, bool shortRangeAO, uvec2 uncoveredWords )
+        void SPHalfSampleIntegrate( ivec2 tileOrigin, uint index, uvec2 uncoveredWords )
         {
             const ivec2 pixel = SPHalfSamplePixel( tileOrigin, index );
             const uint  local = uint( pixel.y - tileOrigin.y ) * 8u + uint( pixel.x - tileOrigin.x );
@@ -1184,8 +1201,9 @@ Shader "ScreenProbeIntegrate"
                     const float distance = max( length( p - giFrame.camera.xyz ), 1e-3 );
                     vec3        bent     = n;
                     float       ao       = 1.0;
-                    if ( shortRangeAO )
-                        SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#if defined( SP_SHORT_RANGE_AO )
+                    SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#endif
                     float basis[9];
                     SPSHBasisAll( bent, basis );
                     vec3        diffuse;
@@ -1213,7 +1231,7 @@ Shader "ScreenProbeIntegrate"
 
         // One pixel of a simple-diffuse tile from the half samples (published by a barrier): writes its three
         // outputs. Not called for a pixel the uncovered mask lists.
-        void SPHalfUpsamplePixel( ivec2 pixel, ivec2 tileOrigin, bool shortRangeAO )
+        void SPHalfUpsamplePixel( ivec2 pixel, ivec2 tileOrigin )
         {
             if ( any( greaterThanEqual( pixel, ivec2( giFrame.screen.xy ) ) ) )
                 return;
@@ -1262,13 +1280,14 @@ Shader "ScreenProbeIntegrate"
             if ( total < SP_HALF_MIN_WEIGHT )
             {
                 // No sample of this surface reaches the pixel: its own full-resolution integrate.
-                SPIntegratePixel( pixel, tileOrigin, shortRangeAO );
+                SPIntegratePixel( pixel, tileOrigin );
                 return;
             }
             vec3  bent = n;
             float ao   = 1.0;
-            if ( shortRangeAO )
-                SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#if defined( SP_SHORT_RANGE_AO )
+            SPShortRangeAOAt( pixel, tileOrigin, p, distance, n, bent, ao );
+#endif
             const vec3 diffuse = irradiance * ( ao / total );
             back /= total;
             // A simple-diffuse tile: every pixel's rough specular IS its irradiance (diffuseLerp 1).
@@ -1300,7 +1319,6 @@ Shader "ScreenProbeIntegrate"
         {
             const ivec2 tileOrigin   = ivec2( gl_WorkGroupID.xy ) * 8;
             const ivec2 pixel        = tileOrigin + ivec2( gl_LocalInvocationID.xy );
-            const bool  shortRangeAO = ( screenProbeParams.atlas.z & SP_FLAG_SHORT_RANGE_AO ) != 0u;
             if ( gl_LocalInvocationIndex < 2u )
                 s_UncoveredMask[gl_LocalInvocationIndex] = 0u;
             if ( gl_LocalInvocationIndex == 0u )
@@ -1332,13 +1350,12 @@ Shader "ScreenProbeIntegrate"
                      s_UncoveredMask[gl_LocalInvocationIndex];
             if ( s_UncoveredCount == 0u )
                 return;
-            SPShortRangeAOLoadTile( tileOrigin, shortRangeAO );
+            SPShortRangeAOLoadTile( tileOrigin );
             // The group's first lanes, one a listed pixel (a pixel's result is its own, whichever lane takes it).
             if ( gl_LocalInvocationIndex < s_UncoveredCount )
             {
                 const uint local = s_UncoveredPixels[gl_LocalInvocationIndex];
-                SPIntegrateUncovered( tileOrigin + ivec2( int( local % 8u ), int( local / 8u ) ), tileOrigin,
-                                      shortRangeAO );
+                SPIntegrateUncovered( tileOrigin + ivec2( int( local % 8u ), int( local / 8u ) ), tileOrigin );
             }
         }
 #else
@@ -1360,15 +1377,15 @@ Shader "ScreenProbeIntegrate"
             const ivec2 tileOrigin = ivec2( tile & 0xFFFFu, tile >> 16u ) * 8;
 #endif
             const ivec2 pixel = tileOrigin + ivec2( gl_LocalInvocationID.xy );
-            // Off (Scalability GlobalIllumination.ShortRangeAO 0): the shading normal, unoccluded; SSAO occludes the
-            // gather in the composite instead. The tile's AO texels load before any pixel's work: the whole group
-            // reaches the barriers (the flag and the tile are uniform over it; no lane returns before them).
-            const bool shortRangeAO = ( screenProbeParams.atlas.z & SP_FLAG_SHORT_RANGE_AO ) != 0u;
+            // Without SP_SHORT_RANGE_AO (Scalability GlobalIllumination.ShortRangeAO 0): the shading normal,
+            // unoccluded; SSAO occludes the gather in the composite instead. The tile's AO texels load before any
+            // pixel's work: the whole group reaches the barriers (the tile is uniform over it; no lane returns before
+            // them).
 #if defined( SP_INTERPOLATE_NEIGHBOURHOOD )
-            // Published by the barrier in SPShortRangeAOLoadTile, which every thread reaches whatever the flag.
+            // Published by the barrier in SPShortRangeAOLoadTile, which every thread reaches in both permutations.
             SPNeighbourhoodLoad( tileOrigin );
 #endif
-            SPShortRangeAOLoadTile( tileOrigin, shortRangeAO );
+            SPShortRangeAOLoadTile( tileOrigin );
             const uint word    = gl_LocalInvocationIndex >> 5u;
             const uint bit     = 1u << ( gl_LocalInvocationIndex & 31u );
             const bool covered = ( screenProbeUncoveredMask[SPUncoveredMaskWord( tileOrigin, word )] & bit ) == 0u;
@@ -1376,16 +1393,16 @@ Shader "ScreenProbeIntegrate"
             // HALF-RESOLUTION SIMPLE DIFFUSE: the 16 half samples on the first lanes, then every pixel the uncovered
             // pass did not list from them (the barrier is reached by the whole group: the tile is uniform over it).
             if ( gl_LocalInvocationIndex < SP_HALF_SAMPLES )
-                SPHalfSampleIntegrate( tileOrigin, gl_LocalInvocationIndex, shortRangeAO,
+                SPHalfSampleIntegrate( tileOrigin, gl_LocalInvocationIndex,
                                        uvec2( screenProbeUncoveredMask[SPUncoveredMaskWord( tileOrigin, 0u )],
                                               screenProbeUncoveredMask[SPUncoveredMaskWord( tileOrigin, 1u )] ) );
             barrier();
             if ( covered )
-                SPHalfUpsamplePixel( pixel, tileOrigin, shortRangeAO );
+                SPHalfUpsamplePixel( pixel, tileOrigin );
 #else
             // A pixel the uncovered pass listed is its: this pass integrates every other one.
             if ( covered )
-                SPIntegratePixel( pixel, tileOrigin, shortRangeAO );
+                SPIntegratePixel( pixel, tileOrigin );
 #endif
 #if defined( SP_INTEGRATE_TEMPORAL )
             // The uncovered pass's pixels take the temporal filter here: this pass writes the whole new history.

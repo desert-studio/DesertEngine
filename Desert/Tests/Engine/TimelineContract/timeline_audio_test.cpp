@@ -210,19 +210,22 @@ TEST( TimelineAudio, SoundDocumentRoundTripsAndRefusesByName )
 {
     using Desert::Assets::SoundAsset;
     const decltype( SoundAsset::Parsed::Guid ) guid{ 0x4b929a7a753845f0ULL, 0xbfc66441fce02ab6ULL };
+    // A class asset's GUID: the `.desound` states it as text and Parse reads it back unchanged.
+    const Desert::Audio::SoundClassId soundClass{ 0x1f0c6e2a9b7d4c11ULL, 0x8a3e5d7f2b6c9e40ULL };
 
-    const auto text = SoundAsset::Write( guid, "DesertStudio.wav", Desert::Audio::SoundClass::Music,
-                                         Desert::Audio::SoundLoading::Streamed );
+    const auto text =
+         SoundAsset::Write( guid, "DesertStudio.wav", soundClass, Desert::Audio::SoundLoading::Streamed );
     ASSERT_TRUE( text ) << text.GetError();
     const auto parsed = SoundAsset::Parse( text.GetValue() );
     ASSERT_TRUE( parsed ) << parsed.GetError();
     EXPECT_EQ( parsed.GetValue().Guid, guid );
     EXPECT_EQ( parsed.GetValue().Source, "DesertStudio.wav" );
+    EXPECT_EQ( parsed.GetValue().Class, soundClass );
 
-    EXPECT_FALSE( SoundAsset::Write( {}, "DesertStudio.wav", Desert::Audio::SoundClass::Music,
-                                     Desert::Audio::SoundLoading::Streamed ) );
-    EXPECT_FALSE(
-         SoundAsset::Write( guid, "", Desert::Audio::SoundClass::Music, Desert::Audio::SoundLoading::Streamed ) );
+    EXPECT_FALSE( SoundAsset::Write( {}, "DesertStudio.wav", soundClass, Desert::Audio::SoundLoading::Streamed ) );
+    EXPECT_FALSE( SoundAsset::Write( guid, "", soundClass, Desert::Audio::SoundLoading::Streamed ) );
+    EXPECT_FALSE( SoundAsset::Write( guid, "DesertStudio.wav", Desert::Audio::SoundClassId{},
+                                     Desert::Audio::SoundLoading::Streamed ) ); // no default class
 
     std::string otherKind = text.GetValue();
     otherKind.replace( otherKind.find( "\"Sound\"" ), 7, "\"Video\"" );

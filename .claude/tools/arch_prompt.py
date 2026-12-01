@@ -22,15 +22,29 @@ REMINDER = (
     "2) Варианты: что ещё возможно и почему отброшено; 3) Выбор и чем он платит (мс, МБ). Если эталон не проверен — "
     "назвать ответ «набросок» и запустить разбор, не выдавать идею за решение.")
 
+# Owner 12-01: «когда я ставлю непонятную задачу, ты обязан спросить, что именно и как должно выглядеть».
+TASK = re.compile(r"сделай|сделать|надо|нужно|хочу|добав|почин|исправ|улучш|переделай|доделай|чтобы|лучше|как в ", re.I)
+MEASURED = re.compile(r"\.scn|\d")
+GOAL = (
+    "[goal] Похоже на задачу без измеримой цели. Прежде чем запускать агента или писать дизайн, спроси владельца "
+    "через AskUserQuestion то, чего нет в сообщении: что именно должно быть видно; сцена и проход камеры; эталон "
+    "(кадр, ролик, игра); число и порог; что НЕ входит. Варианты ответов предложи сам. Если задача уже ясна "
+    "(точный баг, точная правка) — напиши одной строкой, как ты её понял, и делай.")
+
 
 def main():
     try:
-        prompt = json.load(sys.stdin).get("prompt", "")
+        prompt = json.loads(sys.stdin.buffer.read().decode("utf-8")).get("prompt", "")  # the hook sends UTF-8; Windows stdin is cp1251
     except (ValueError, OSError):
         return
-    if DESIGN.search(prompt):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": REMINDER}},
-                         ensure_ascii=False))
+    if prompt.startswith("continue (auto"):
+        return
+    notes = [REMINDER] if DESIGN.search(prompt) else []
+    if TASK.search(prompt) and not MEASURED.search(prompt):
+        notes.append(GOAL)
+    if notes:
+        out = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": " ".join(notes)}}
+        sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))  # Windows stdout is cp1251
 
 
 if __name__ == "__main__":

@@ -8,9 +8,10 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 
 ## Where each rule lives (one place each)
 - Numbers and paths of the process (agents, calls, brief and report sizes, builds, board batches): `.claude/tools/limits.py` — documents name the constant, never the value.
+- Goals approved before design: `.claude/GOALS.md`; a new one: skill `desert-engine-spec`.
 - A feature, whole and in one day: skill `desert-engine-feature`; its state: `python .claude/tools/studio.py digest`.
 - Architecture (code reference = C++ patterns): skill `desert-engine-architecture`; `python scripts/Dev/arch_census.py` may only fall.
-- Visible things (reference = UE / AAA look): skill `desert-engine-look`. Definition of done: `desert-engine-contract`. Code conventions and performance: `desert-engine-dev`. Proof: `desert-engine-verify`. Long polish: `desert-engine-gauntlet`.
+- Visible things (reference = real video, games as the bar): skill `desert-engine-look`. Definition of done: `desert-engine-contract`. Code conventions and performance: `desert-engine-dev`. Proof: `desert-engine-verify`. Long polish: `desert-engine-gauntlet`.
 - The lead's procedure: `.claude/LEAD_PROTOCOL.md`, by topic; dated traps: `.claude/LESSONS.md`. Read the section you need.
 - The wrapper checks itself (budgets, stale facts, one rule in one file): `python .claude/tools/wrapper_lint.py`.
 - What the hooks refuse: `.claude/tools/agent_guard.py` (its self-check line at session start is the list).
@@ -26,4 +27,4 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 - No exceptions in tasks or destructors; errors are values.
 - Never commit frames, generated projects (`*.vcxproj*`), `Editor/Resources/Assets/`, `ThirdParty/*` extras, autosaves.
 - Never kill a process by image name. Never `sed -i` on a CRLF file.
-- Notion only through `Agent(subagent_type: "board")`. Tasks and contracts live there, not in `Docs/`.
+- Notion board writes go through `python .claude/tools/studio.py board` (REST via `.claude/tools/notion_board.py`, token in `~/.claude/notion_token`); reads too (`notion_board.py card|find|queue|counts|sync`); only the Wiki through `Agent(subagent_type: "board")`. Tasks and contracts live there, not in `Docs/`.

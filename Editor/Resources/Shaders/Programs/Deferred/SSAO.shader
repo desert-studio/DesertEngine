@@ -10,7 +10,8 @@ Shader "SSAO"
     // (UE r.GTAO.UseNormals 1); a sky texel (reversed-Z depth 0) is skipped by the search instead of being a far
     // plane; the step count is the scalability's AmbientOcclusionSamples (UE GTAO_NUMTAPS by shader quality); the
     // result is the integral itself - no 2/PI storage scale (UE re-multiplies it in the spatial filter, which this
-    // pass has none of: the per-frame rotation is resolved by the temporal AA after the composite) and no
+    // pass has none of: the per-frame rotation, Temporal, turns only on a view whose anti-aliasing keeps a history,
+    // and that history resolves it after the composite; a view without one gets frame 0, a fixed rotation) and no
     // Intensity/Power artist remap (UE defaults 0.5 / 2 halve the occlusion; this is the visibility it measured).
     //
     // WHY GTAO and not the hemisphere point test this replaced: the point test counted samples behind the depth
@@ -53,15 +54,8 @@ Shader "SSAO"
         };
         #endif
 
-        Uniform(0) SSAOUB
-        {
-        	mat4 InvJitteredViewProjection; // the inverse of the matrix the G-buffer depth was rasterised with
-        	mat4 WorldToView;               // the camera's View matrix (right-handed, -z forward)
-        	vec4 Target;                    // xy = AO target size in pixels, zw = 1 / size
-        	vec4 Horizon;                   // x = world radius (cm), y = thickness blend (UE-remapped), z = taps per
-        	                                //     direction, w = pixels per world unit at view depth 1
-        	vec4 Temporal;                  // xy = cos/sin of this frame's slice rotation, z = step offset, w = angles
-        };
+        #include <Generated/Post/SSAOUBData.glslh>
+        Uniform(0) SSAOUB { DESERT_SSAOUBData_MEMBERS };
 
         const float kPiHalf             = 1.5707963;
         const float kPi                 = 3.1415927;

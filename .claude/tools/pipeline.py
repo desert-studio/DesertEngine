@@ -7,7 +7,10 @@
     parse_design / design_errors — used by the architect's hand-in check, `studio.py plan` and the engineer launch;
   * file ownership: owner_of / overlap / violations — used at launch, on every Edit/Write and at accept/merge;
   * who runs now: the run registry (register_launch / mark_stopped / live_runs), written only by agent_guard;
-  * what is in flight: features and their stage, written only by studio.py.
+  * what is in flight: features and their stage, written only by studio.py;
+  * the gates of a complaint (PROCESS-GATES): red_errors (a red scenario before code), size_errors (a package fits
+    one run), topic_refusal / topic_record (tries per scenario path), unlanded_refusal (the unlanded-branch ratchet),
+    ratchet_count (the suite of `Порог` steps only grows) — called by studio.py and agent_guard.
 
 State: limits.PIPELINE (JSON), changed only inside `with locked() as s:`.
   {"v": 1, "night_until": epoch,
@@ -18,6 +21,8 @@ State: limits.PIPELINE (JSON), changed only inside `with locked() as s:`.
                                           "stall": n, "strays": [path]}}}},
    "runs": {agent_id: {"code": str, "type": str, "t0": epoch, "t1": epoch|0, "accepted": epoch|0, "outcome": str}},
    "stalls": {code: {"head": sha, "n": hand-ins without a new commit}},
+   "topics": {"Scenarios/….scn": {"tries": failed tries, "causes": [str], "open": [CODE in flight],
+                                  "log": [{"code", "outcome": open|failed|dropped|landed|seed, "cause", "t"}]}},
    "board_queue": [{"code": str, "status": str, "line": str, "t": epoch, "sent": epoch|0}]}
 Events: limits.EVENTS (CSV: ts, event, code, agent_id, tags), appended only by event().
 """
@@ -29,11 +34,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 import limits
 
-DESIGN_KEYS = ("Эталон", "Отличия", "Архитектура", "Порядок", "Приёмка")
+DESIGN_KEYS = ("Эталон", "Отличия", "Вопросы", "Архитектура", "Порядок", "Приёмка")
 STAGES = ("design", "code", "review", "build", "accept", "land", "done", "dropped")
 NEXT = {"design": "studio.py plan {c} <design.md>",
         "code": "запусти пакеты (studio.py launch {c}); на сдачу — studio.py accept {c}-<ПАКЕТ>",
@@ -41,13 +47,14 @@ NEXT = {"design": "studio.py plan {c} <design.md>",
         "build": "bash .claude/tools/build_land.sh <дерево> <лог>; затем studio.py built ok|fail",
         "accept": "агент acceptance по Scenarios; затем studio.py passed {c}",
         "land": "scripts/Dev/land_dev.sh; затем studio.py landed {c}"}
-NOT_COUNTED = ("explore", "board")
+NOT_COUNTED = ("explore", "board", "observer")  # observer: owner 12-01, one process watcher beside the slots
 WRITERS = ("engineer", "fixer", "general-purpose")  # their hand-in is accepted by `studio.py accept`
 
 _PKG = re.compile(r"^### Пакет ([A-Z])\b[ \t]*(?:[—:–-][ \t]*)?([^\n]*)\n(.*?)(?=^### |^## |\Z)", re.S | re.M)
 _CONTRACT = re.compile(r"^### Контракт[^\n]*\n(.*?)(?=^### |^## |\Z)", re.S | re.M)
 _FILES = re.compile(r"^\s*Файлы:\s*(.+)$", re.M)
 _CLOSES = re.compile(r"^\s*Закрывает:\s*(.+)$", re.M)
+_READS = re.compile(r"^\s*Читает:\s*(.+)$", re.M)
 _ID_RANGE = re.compile(r"([A-ZА-ЯЁ]{1,3})(\d{1,3})(?:\s*[-–—]\s*(?:[A-ZА-ЯЁ]{1,3})?(\d{1,3}))?")
 _DIFF = re.compile(r"^\s*(?:[-*]\s+|\|\s*|#{3,4}\s+)?\*{0,2}([A-ZА-ЯЁ]{1,3}\d{1,3})\b[^\n]*$", re.M)
 _SCN = re.compile(r"Scenarios/[\w./-]+\.scn")
@@ -55,6 +62,17 @@ _FRAME = re.compile(r"\[([\w.-]+)\]")
 # A network scenario names the role first («Тогда A net_bytes …»), so both leading words may be the frame.
 _SCN_STEP = re.compile(r"^\s*(?:Тогда(?:-вид)?|Then(?:-view)?)\s+(\S+)(?:\s+(\S+))?", re.M)
 UNPROVEN = "НЕ ДОКАЗАНО"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+UNLANDED_BASELINE = os.path.join(os.path.dirname(_HERE), "unlanded_baseline")
+TOPIC_OUTCOMES = ("open", "failed", "dropped", "landed")
+_THRESHOLD = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Порог\*{0,2}\s*\[[\w.-]+\]\s*:\s*\S", re.M)  # design / fix brief
+_SCN_THRESHOLD = re.compile(r"^[ \t]*Порог[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+\S+", re.M)       # scenario step
+_RED = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Красный:\*{0,2}\s*`?([^`\s]+)`?", re.M)
+_PROBE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Замер:\*{0,2}[^\n]*\.scn\b", re.M)
+_NOISE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Шум:\*{0,2}[ 	]*(\d+(?:\.\d+)?)\s*<\s*(?:порог\s*)?(\d+(?:\.\d+)?)", re.M)
+_CAUSE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Причина:\*{0,2}[ \t]*(\S[^\n]*)$", re.M)
+_BAR = re.compile(r"[^\s`'\"«»()]*BAR\.md")
+_STEP = re.compile(r"^\s*\d+[.)]\s", re.M)
 TOOLING = (".claude/", "scripts/", "CLAUDE.md")  # a design over these only has no editor scenario
 _PATH = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./*\[\]?+-]*")
 _THEN = re.compile(r"^\s*(?:[-*]\s*)?(?:Тогда|Then)[^\n]*\[[\w.-]+\][^\n]*$", re.M)
@@ -69,6 +87,17 @@ SERIAL = [re.compile(p, re.I) for p in (
 def section(text, name):
     m = re.search(rf"^## {name}[^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     return m.group(1) if m else None
+
+
+def parse_reads(body):
+    """«Читает: path:a-b;c-d, path2:e-f» - the line ranges an engineer reads of an owned file too long to read whole."""
+    m, reads = _READS.search(body), {}
+    for entry in (m.group(1).split(",") if m else []):
+        path, _, spans = entry.strip().strip("`").rpartition(":")
+        got = [[int(a), int(b)] for a, b in re.findall(r"(\d+)-(\d+)", spans)]
+        if path and got:
+            reads.setdefault(norm_pat(path), []).extend(got)
+    return reads
 
 
 def norm_pat(p):
@@ -129,7 +158,7 @@ def parse_design(path):
         files = [norm_pat(x) for x in fm.group(1).split(",") if norm_pat(x)] if fm else []
         cm = _CLOSES.search(body)
         packages[letter] = {"name": name.strip(), "files": files, "body": body.strip(),
-                            "closes": expand_ids(cm.group(1)) if cm else []}
+                            "closes": expand_ids(cm.group(1)) if cm else [], "reads": parse_reads(body)}
     accept = section(text, "Приёмка") or ""
     diffs = {}
     for m in _DIFF.finditer(section(text, "Отличия") or ""):
@@ -173,6 +202,57 @@ def trace_errors(d):
     return errs
 
 
+# Spec Kit `clarify`, ours: a design is planned only when nothing in it is still a guess (GI-TEMPORAL 11-28 went to code
+# with «thresholds unmeasured»; REFR3B..3D failed acceptance on budgets nobody measured before the code).
+_QUESTION = re.compile(r"^\s*[-*]\s+(.+)$", re.M)
+_ANSWERED = re.compile(r"(?:→|->)\s*\S.*\(([^()]*\S[^()]*)\)\s*$")
+_OPEN = re.compile(r"NEEDS CLARIFICATION|TBD|unmeasured|not measured|unread|не\s?замер\w*|не\s?измер\w*|"
+                   r"не\s?прочит\w*|не\s?проверен\w*|уточнить|\?\?", re.I)
+_BEFORE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}До:\*{0,2}\s*`?([^`\s]+)`?", re.M)
+_FLOOR = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Шум:\*{0,2}[^\n\d]*\d", re.M)
+
+
+def clarify_errors(d):
+    """Every question of «## Вопросы» is answered with its source; no guess is left in the plan or the acceptance."""
+    errs = []
+    for q in _QUESTION.findall(section(d["text"], "Вопросы") or ""):
+        if q.strip().lower() in ("нет", "нет.", "none"):
+            continue
+        if not _ANSWERED.search(q):
+            errs.append(f"открытый вопрос: «{q.strip()[:120]}» — ответь «→ ответ (источник: file:line, замер, кадр)» "
+                        "до плана; вопрос владельцу не задаётся, решение — вариант эталона")
+    for key in ("Архитектура", "Порядок", "Приёмка"):
+        for line in (section(d["text"], key) or "").splitlines():
+            m = _OPEN.search(line)
+            if m:
+                errs.append(f"«## {key}» оставляет догадку («{m.group(0)}»: {line.strip()[:100]}) — замерь или прочитай "
+                            "до плана, ответ в «## Вопросы»")
+    return errs
+
+
+def tooling(d):
+    """A design over the wrapper only: it has no editor scenario, so no frames, floor or threshold."""
+    return all(f.startswith(TOOLING) for p in d["packages"].values() for f in p["files"])
+
+
+def floor_errors(d):
+    """A visible design is planned against frames already shot on the current build and their measured noise floor."""
+    if tooling(d):
+        return []
+    accept, errs = section(d["text"], "Приёмка") or "", []
+    m = _BEFORE.search(accept)
+    if not m:
+        errs.append("в «## Приёмка» нет строки «До: <папка кадров>» — сценарий сыгран на текущей сборке до кода")
+    else:
+        path = m.group(1).rstrip(".,;")
+        if not (os.path.isdir(path) or os.path.isdir(os.path.join(limits.LAND_TREE, path))):
+            errs.append(f"«До: {path}» — папки кадров нет: сыграй сценарий (play_scenario.py) и назови её")
+    if not _FLOOR.search(accept):
+        errs.append("в «## Приёмка» нет строки «Шум: <число>» — два прогона, scripts/Dev/frames_triage.py RUN1 RUN2; "
+                    "каждый порог мерится от этого шума")
+    return errs
+
+
 def scenario_errors(d):
     """OpenSpec ties a scenario to its requirement; ours is an executable file, so the tie is a path with one owner."""
     pk = d["packages"]
@@ -199,7 +279,8 @@ def scenario_gaps(feat):
         return []
     have, gaps = set(), []
     for scn in d["scenarios"]:
-        tree = next((p["tree"] for p in feat["packages"].values() if any(matches(scn, f) for f in p["files"])), "")
+        tree = next((p["tree"] for p in feat["packages"].values()
+                     if p["state"] != "dropped" and any(matches(scn, f) for f in p["files"])), limits.LAND_TREE)
         try:
             with open(os.path.join(tree, scn), encoding="utf-8", errors="replace") as f:
                 have.update(w for pair in _SCN_STEP.findall(f.read()) for w in pair if w)
@@ -263,7 +344,205 @@ def design_errors(path):
         errs.append(f"заголовки контракта не написаны целиком в {cdir}/: " + ", ".join(gone[:4]))
     if not d["then"]:
         errs.append("в «## Приёмка» нет строки «Тогда [кадр]: что видно»")
-    return errs + trace_errors(d) + scenario_errors(d)
+    gates = size_errors(d["text"])
+    if not tooling(d) and not planned_before_gates(path):
+        gates += red_errors(d["text"])
+    return errs + trace_errors(d) + scenario_errors(d) + clarify_errors(d) + floor_errors(d) + gates
+
+
+# ---- gates: red scenario, package size, tries per subject, unlanded ratchet (PROCESS-GATES G1-G6) -------------------
+def _in_land(path):
+    path = path.rstrip(".,;")
+    return path if os.path.exists(path) else os.path.join(limits.LAND_TREE, path)
+
+
+def gates_since():
+    """Epoch after which a planned feature answers to red_errors: the end of the day limits.GATES_SINCE."""
+    return time.mktime(time.strptime(limits.GATES_SINCE, "%Y-%m-%d")) + 86400
+
+
+def planned_before_gates(path):
+    """The design of a feature planned on or before limits.GATES_SINCE keeps its acceptance as written."""
+    want = os.path.abspath(path).replace("\\", "/")
+    return any(f.get("design") == want and f.get("t", 0) < gates_since() for f in load()["features"].values())
+
+
+def scenario_of(text):
+    """The subject of a design or brief: the first `Scenarios/….scn` its acceptance names (else the first anywhere)."""
+    for body in (section(text, "Приёмка"), section(text, "Сценарий"), text):
+        m = _SCN.search(body or "")
+        if m:
+            return m.group(0)
+    return None
+
+
+def cause_of(text):
+    m = _CAUSE.search(text)
+    return m.group(1).strip() if m else ""
+
+
+def has_threshold(scn_path):
+    """The scenario file carries a `Порог <frame> <metric> <op> <number>` step: it can go red on its own."""
+    try:
+        with open(scn_path, encoding="utf-8", errors="replace") as f:
+            return bool(_SCN_THRESHOLD.search(f.read()))
+    except OSError:
+        return False
+
+
+def red_errors(text):
+    """G1: done is a number seen RED before code. A design («## Приёмка») or a fix brief («## Сценарий») names a
+    threshold per frame and the run of the scenario on the current build that fails it."""
+    body = section(text, "Приёмка") or section(text, "Сценарий") or text
+    errs = []
+    if not _THRESHOLD.search(body):
+        errs.append("нет строки «Порог [кадр]: метрика оп число» — «готово» это число шага «Порог» сценария, а не слова "
+                    "(«лучше эталона» = расстояние до кадра эталона по метрике)")
+    m = _RED.search(body)
+    if not m:
+        errs.append("нет строки «Красный: <папка прогона>» — сценарий с шагами «Порог» сыгран ДО кода и упал")
+        return errs
+    run = _in_land(m.group(1))
+    try:
+        with open(os.path.join(run, "result.txt"), encoding="utf-8", errors="replace") as f:
+            head = f.read(160).strip()
+    except OSError:
+        errs.append(f"«Красный: {m.group(1)}» — там нет result.txt: сыграй сценарий (play_scenario.py) и назови папку прогона")
+        return errs
+    if not head.startswith("FAIL"):
+        errs.append(f"«Красный: {m.group(1)}» — прогон не красный («{head[:80]}»): порог, который уже проходит, ничего не "
+                    "доказывает; мерь то, на что жалуются")
+    return errs
+
+
+def owned_chars(tree, files, reads=None):
+    """Characters an engineer would read to know its owned files (a directory counts whole, a glob its matches);
+    new files count 0. reads: {file: [[first, last], ...]} - declared line ranges; such a file counts only those."""
+    total = 0
+    for entry in files:
+        entry = entry.strip()
+        root = os.path.join(tree, entry)
+        ranges = (reads or {}).get(entry)
+        if ranges and os.path.isfile(root):
+            with open(root, encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+            total += sum(len(l) for a, b in ranges for l in lines[max(a - 1, 0):b])
+            continue
+        if os.path.isfile(root):
+            total += os.path.getsize(root)
+        elif os.path.isdir(root):
+            for here, _, names in os.walk(root):
+                total += sum(os.path.getsize(os.path.join(here, n)) for n in names)
+        elif _wild(entry) and "/" in re.split(r"[*?\[]", entry)[0]:  # a glob under a named directory
+            for here, _, names in os.walk(os.path.join(tree, re.split(r"[*?\[]", entry)[0].rpartition("/")[0])):
+                rel = os.path.relpath(here, tree).replace("\\", "/")
+                total += sum(os.path.getsize(os.path.join(here, n)) for n in names if matches(f"{rel}/{n}", entry))
+    return total
+
+
+def size_errors(text):
+    """G3: every package of the design fits one engineer run - refused at the architect's hand-in, not at launch."""
+    errs = []
+    for letter, _, body in _PKG.findall(section(text, "Порядок") or ""):
+        fm = _FILES.search(body)
+        files = [norm_pat(x) for x in fm.group(1).split(",") if norm_pat(x)] if fm else []
+        chars = owned_chars(limits.LAND_TREE, files, parse_reads(body))
+        if chars > limits.PACKAGE_READ_CHARS:
+            errs.append(f"пакет {letter}: его файлы {chars // 1000}k знаков > limits.PACKAGE_READ_CHARS "
+                        f"({limits.PACKAGE_READ_CHARS // 1000}k) — раздели пакет или сузь «Файлы:» / «Читает: файл:строки»")
+        steps = len(_STEP.findall(body))
+        if steps > limits.PACKAGE_STEPS:
+            errs.append(f"пакет {letter}: {steps} пунктов > limits.PACKAGE_STEPS ({limits.PACKAGE_STEPS}) — это больше "
+                        "одного захода инженера: раздели пакет")
+    return errs
+
+
+def topic(state, scn):
+    """The record of one subject (a scenario path), created empty."""
+    return state.setdefault("topics", {}).setdefault(scn, {"tries": 0, "causes": [], "open": [], "log": []})
+
+
+def _same(cause):
+    return re.sub(r"\W+", " ", cause).strip().lower()
+
+
+def topic_refusal(state, scn, text):
+    """G2: one counter per scenario path, whatever the attempt is called. Try 1 answers to the «НЕ ДОКАЗАНО» rule;
+    every later try needs a probe (`Замер:`), a noise floor below the bar (`Шум: a < порог b`) and a cause (`Причина:`) no earlier try named; at limits.TOPIC_TRIES
+    the subject goes to the gauntlet (its BAR.md named in the text) or is dropped."""
+    t = (state.get("topics") or {}).get(scn)
+    if not t or not t.get("tries"):
+        return None
+    bar = _BAR.search(text)
+    if bar and os.path.isfile(_in_land(bar.group(0))):
+        return None
+    if t["tries"] >= limits.TOPIC_TRIES:
+        return (f"тема {scn}: уже {t['tries']} неудачных попыток (limits.TOPIC_TRIES = {limits.TOPIC_TRIES}) — ещё один "
+                "план или бриф починки не запускается: либо цикл gauntlet (путь к его BAR.md в тексте), либо "
+                "studio.py drop с измеренным отказом.")
+    if not _PROBE.search(text):
+        return (f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Замер: Scenarios/….scn — что показал» "
+                "(knock-out или замер сценарием), догадка второй раз не запускается.")
+    noise = _NOISE.search(text)
+    if not noise or float(noise.group(1)) >= float(noise.group(2)):
+        return (f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Шум: <разброс двух прогонов неизменного кода> < "
+                "порог <число шага Порог>»; шум не ниже порога = сперва чинится замер, не код (12-01: GRASS судили по шуму).")
+    cause = cause_of(text)
+    if not cause:
+        return f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Причина: …», доказанная замером."
+    if _same(cause) in {_same(c) for c in t.get("causes", [])}:
+        return (f"тема {scn}: «Причина: {cause[:80]}» уже называлась в неудачной попытке — та же причина второй раз "
+                "не чинится; докажи другую или сними тему.")
+    return None
+
+
+def topic_record(state, scn, code, cause, outcome):
+    """open: @p code starts a try on the subject; failed: its acceptance was red (a try is counted, the cause kept);
+    dropped: counted unless its failure already was; landed: closed. Written by studio.py only."""
+    if outcome not in TOPIC_OUTCOMES:
+        raise ValueError(f"topic_record: outcome {outcome!r} is none of {TOPIC_OUTCOMES}")
+    t = topic(state, scn)
+    last = next((e["outcome"] for e in reversed(t["log"]) if e["code"] == code), "")
+    if outcome == "open":
+        if code not in t["open"]:
+            t["open"].append(code)
+    else:
+        if outcome == "failed" or (outcome == "dropped" and last != "failed"):
+            t["tries"] += 1
+            if cause and _same(cause) not in {_same(c) for c in t["causes"]}:
+                t["causes"].append(cause[:200])
+        if outcome != "failed" and code in t["open"]:
+            t["open"].remove(code)
+    t["log"].append({"code": code, "outcome": outcome, "cause": cause[:200], "t": int(time.time())})
+    del t["log"][:-20]
+
+
+def unlanded_refusal(text):
+    """G5: while more stale branches are pushed and not in dev than .claude/unlanded_baseline allows, only a
+    landing («ПОСАДКА: …») starts. The count is not_in_dev.py's; the baseline only falls (`not_in_dev.py --update`)."""
+    if text.lstrip().startswith("ПОСАДКА:"):
+        return None
+    try:
+        with open(UNLANDED_BASELINE, encoding="utf-8") as f:
+            base = int(f.read().strip())
+        r = subprocess.run([sys.executable, os.path.join(_HERE, "not_in_dev.py"), "--count"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=120, cwd=os.path.dirname(_HERE))
+        count = int(r.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return f"счёт непосаженных веток не получен ({e}): python .claude/tools/not_in_dev.py --count и {UNLANDED_BASELINE}"
+    if count > base:
+        return (f"непосаженных веток старше limits.STALE_BRANCH_H ({limits.STALE_BRANCH_H} ч): {count} > {base} "
+                "(.claude/unlanded_baseline) — сначала посади или сними (studio.py drop; список: not_in_dev.py --all); "
+                "запускается только заход, чей текст начинается с «ПОСАДКА:».")
+    return None
+
+
+def ratchet_count(tree, rev="HEAD"):
+    """`Порог` steps of the scenarios committed at @p rev - the size of the ratchet suite (G6); None when git cannot say."""
+    rc, out = git(tree, "grep", "-c", "-E", "-e", "^[[:space:]]*Порог[[:space:]]", rev, "--", "Scenarios")
+    if rc not in (0, 1) or (rc == 1 and out):
+        return None
+    return sum(int(l.rsplit(":", 1)[1]) for l in out.splitlines() if ":" in l and l.rsplit(":", 1)[1].isdigit())
 
 
 # ---- state ----------------------------------------------------------------------------------------------------------
@@ -274,7 +553,7 @@ def load():
     except (OSError, ValueError):
         s = {}
     s.setdefault("v", 1)
-    for k in ("features", "runs", "stalls"):
+    for k in ("features", "runs", "stalls", "topics"):
         s.setdefault(k, {})
     s.setdefault("board_queue", [])
     s.setdefault("night_until", 0)
@@ -481,8 +760,9 @@ def overlap_refusal(s, feat_code, letter):
     return None
 
 
-def plan_refusal(s, code):
-    """Text when a new feature may not enter the pipeline (WIP limit, an old unlanded feature), else None."""
+def plan_refusal(s, code, text=None):
+    """Text when a new feature may not enter the pipeline (WIP limit, an old unlanded feature, and with the design's
+    @p text: its subject is open under another code, out of tries, or the unlanded ratchet is up), else None."""
     flying = {c: f for c, f in in_flight(s).items() if c != code}
     old = sorted(c for c, f in flying.items() if time.time() - f.get("t", 0) > limits.FEATURE_MAX_AGE_H * 3600)
     if old:
@@ -491,7 +771,18 @@ def plan_refusal(s, code):
     if len(flying) >= limits.FEATURES_IN_FLIGHT:
         return (f"в полёте {len(flying)} фич (limits.FEATURES_IN_FLIGHT = {limits.FEATURES_IN_FLIGHT}): "
                 f"{', '.join(sorted(flying))}. Сначала посади одну.")
-    return None
+    if text is None:
+        return None
+    scn = scenario_of(text)
+    if scn:
+        held = sorted(c for c in (s.get("topics") or {}).get(scn, {}).get("open", []) if c != code and c in flying)
+        if held:
+            return (f"тема {scn} уже в полёте под кодом {', '.join(held)}: посади его или сними (studio.py drop <КОД> "
+                    "\"причина\") — вторая попытка по той же жалобе не начинается рядом с непосаженной.")
+        why = topic_refusal(s, scn, text)
+        if why:
+            return why
+    return unlanded_refusal(text)
 
 
 # worktree/merge/checkout touch the whole tree: 60 s timed out on the Windows HDD
@@ -520,7 +811,8 @@ def ownership(s, feat_code, letter):
     feat = s["features"][feat_code]
     pk = feat["packages"][letter]
     bad, stray = [], []
-    for f in changed_files(pk["tree"], feat.get("base") or limits.TRUNK):
+    # a package that merged the int branch into its tree carries its own base (feature base + that int head)
+    for f in changed_files(pk["tree"], pk.get("base") or feat.get("base") or limits.TRUNK):
         owner = owner_of(feat, f)
         if owner is None:
             stray.append(f)
@@ -587,3 +879,28 @@ def digest(s):
     if other:
         lines.append("  идут вне фич: " + " ".join(other[:10]))
     return "\n".join(lines[:15])
+
+
+def observer_due():
+    """Why the process observer should run now, or "" (owner 12-01: an agent watches the process, not the owner).
+    Due when the pipeline moved since its last run and that run is limits.OBSERVE_EVERY_H old, or at once when a
+    scenario path has spent all but one of its tries (G2) - the moment a course correction is still cheap."""
+    last = 0.0
+    try:
+        with open(limits.OBSERVER_LOG, encoding="utf-8") as f:
+            for line in f:
+                last = max(last, json.loads(line).get("t", 0))
+    except (OSError, ValueError):
+        pass
+    worn = [scn for scn, t in load().get("topics", {}).items()
+            if t.get("tries", 0) >= limits.TOPIC_TRIES - 1 and any(e.get("t", 0) > last and e.get("outcome") != "seed" for e in t.get("log", []))]
+    if worn:
+        return f"попытки на исходе: {' '.join(os.path.basename(w) for w in worn[:3])}"
+    if time.time() - last < limits.OBSERVE_EVERY_H * 3600:
+        return ""
+    try:
+        with open(limits.EVENTS, encoding="utf-8") as f:
+            moved = sum(1 for row in csv.DictReader(f) if int(row["ts"]) > last)
+    except (OSError, ValueError, KeyError):
+        moved = 0
+    return f"{moved} событий конвейера с прошлого обзора" if moved else ""

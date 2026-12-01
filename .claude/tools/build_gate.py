@@ -3,12 +3,15 @@
 1000 сборок на день»). LEAD_PROTOCOL «Сборка».
 
 A build is one call of .claude/tools/build_land.sh <land tree> <log> [scn]. The gate allows it when
-  - nothing builds right now (the previous log has no <log>.rc and was written in the last 5 minutes = running), and
+  - no build runs in the same tree, and fewer than limits.BUILD_MAX_PARALLEL builds run on the machine (owner 11-28:
+    two at once, each in its own tree; a log with no <log>.rc written in the last limits.BUILD_RUNNING_S = running).
+    Memory is not the gate's question: every build goes through the machine's one pool home (limits.BUILD_POOL_HOME),
+    whose daemon admits each compile against the one memory budget, and
   - the previous build of the tree failed (compile-fix loop), or there is none, or at least MIN_MERGES merge
     commits landed since its HEAD, or the command carries BUILD_WHY="<reason>" (at most WHY_PER_DAY a day).
 A command is judged by what each shell segment RUNS (its first word), not by the names it mentions: `tail build.log`,
 `ls .claude/tools/build_land.sh` and `python x.py --log build_low.sh` are not builds, wherever they stand in a chain.
-Agents never build. Any other build entry (BuildWindows.bat, cmake --build, MSBuild, ninja, build_low*.sh) is
+Agents never build. Any other build entry (build_win.sh, BuildWindows.bat, cmake --build, MSBuild, ninja, build_low*.sh) is
 refused with the one allowed form. Every allowed build is written to LEDGER with its HEAD, log and reason.
 """
 import json
@@ -26,9 +29,11 @@ LEDGER = limits.BUILD_LEDGER
 MIN_MERGES = limits.BUILD_MIN_MERGES
 WHY_PER_DAY = limits.BUILD_WHY_PER_DAY
 RUNNING_SECONDS = limits.BUILD_RUNNING_S
+MAX_PARALLEL = limits.BUILD_MAX_PARALLEL
+LAND_PREFIX = limits.WORKTREE_ROOT.replace("\\", "/").rstrip("/") + "/LAND-"
 
 ENTRY = re.compile(r"(?:^|[;&|(]\s*|\bbash\s+|\bsh\s+)(?:\S*/)?build_land\.sh\s+(\S+)\s+(\S+)")
-FIRST = re.compile(r"(^|[/\\])(build_land\.sh|build_low(_run)?\.sh|BuildWindows\.bat|MSBuild(\.exe)?|ninja(\.exe)?)$", re.I)
+FIRST = re.compile(r"(^|[/\\])(build_land\.sh|build_win\.sh|build_low(_run)?\.sh|BuildWindows\.bat|MSBuild(\.exe)?|ninja(\.exe)?)$", re.I)
 RUNNERS = re.compile(r"^(bash|sh|cmd|cmd\.exe|powershell|pwsh|start|call|nice|exec|time|env|nohup)$", re.I)
 HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1\b", re.S)
 WHY = re.compile(r"BUILD_WHY=(\"[^\"]+\"|'[^']+'|\S+)")
@@ -105,6 +110,21 @@ def state_of(row):
     return "unknown"
 
 
+def load_pipeline():
+    import pipeline
+    return pipeline.load()
+
+
+def agents_refusal(s, self_id=None):
+    """12-01 audit: coding agents may run beside a build; only the editor (an acceptance run) may not - it needs the binaries."""
+    import pipeline
+    live = [r.get("code", a) for a, r in pipeline.live_runs(s).items() if a != self_id and r.get("type") == "acceptance"]
+    if live:
+        return (f"[build_gate] идут агенты ({', '.join(sorted(live))}): сборка только одна на машине, без агентов "
+                "(SPEND_RULES, PC RAM). Дождись их сдачи.")
+    return None
+
+
 def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") not in ("Bash", "PowerShell"):
@@ -118,21 +138,29 @@ def main():
     if data.get("agent_id") and (data.get("agent_type") or "").lower() != "lander":  # owner 11-27: the lander builds
         emit("deny", "[build_gate] агенты не собирают (LEAD_PROTOCOL «Сборка»): код + push, сборку делает лид "
                      "одной сборкой пачки.")
+    busy = agents_refusal(load_pipeline(), data.get("agent_id"))
+    if busy:
+        emit("deny", busy)
     if not entry:
         emit("deny", "[build_gate] сборка только одной командой: " + form + " (LEAD_PROTOCOL «Сборка»).")
     tree, log = norm(entry.group(1)), entry.group(2).strip("\"'")
-    if tree != norm(LAND_TREE):
-        emit("deny", f"[build_gate] собирается только дерево пачки {LAND_TREE}: ветки агентов сливаются в него, "
+    if tree != norm(LAND_TREE) and not tree.lower().startswith(norm(LAND_PREFIX).lower()):
+        emit("deny", f"[build_gate] собирается только дерево пачки {LAND_TREE} или {LAND_PREFIX}*: ветки агентов сливаются в него, "
                      "сборка одна на пачку (LEAD_PROTOCOL «Сборка»).")
     rows = ledger()
     today = time.strftime("%Y-%m-%d")
     today_rows = [r for r in rows if r.get("day") == today]
-    for r in rows[-6:]:
-        if state_of(r) == "running":
-            emit("deny", f"[build_gate] сборка уже идёт ({r.get('log')}); одна сборка за раз.")
-    rc, head = git(LAND_TREE, "rev-parse", "HEAD")
+    running = [r for r in rows[-6:] if state_of(r) == "running"]
+    same = next((r for r in running if norm(r.get("tree", "")) == tree), None)
+    if same:
+        emit("deny", f"[build_gate] в дереве {tree} сборка уже идёт (лог {same.get('log', '')}); одна сборка на дерево.")
+    if len(running) >= MAX_PARALLEL:
+        emit("deny", f"[build_gate] идут {len(running)} сборки ("
+                     f"{', '.join(r.get('tree', '') + ' -> ' + r.get('log', '') for r in running)}); "
+                     f"предел limits.BUILD_MAX_PARALLEL = {MAX_PARALLEL}.")
+    rc, head = git(tree, "rev-parse", "HEAD")
     if rc != 0:
-        emit("deny", f"[build_gate] не прочитан HEAD {LAND_TREE}.")
+        emit("deny", f"[build_gate] не прочитан HEAD {tree}.")
     prev = next((r for r in reversed(rows) if norm(r.get("tree", "")) == tree), None)
     why_m = WHY.search(cmd)
     why = why_m.group(1).strip("\"'") if why_m else ""
@@ -144,10 +172,10 @@ def main():
         if st in ("failed", "unknown"):
             reason = f"прошлая сборка {st}: цикл исправления"
         else:
-            rc, anc = git(LAND_TREE, "merge-base", "--is-ancestor", prev["head"], head)
+            rc, anc = git(tree, "merge-base", "--is-ancestor", prev["head"], head)
             merges = 0
             if rc == 0:
-                _, n = git(LAND_TREE, "rev-list", "--merges", "--count", f"{prev['head']}..{head}")
+                _, n = git(tree, "rev-list", "--merges", "--count", f"{prev['head']}..{head}")
                 merges = int(n or 0)
             if rc != 0:
                 reason = "HEAD не потомок прошлой сборки"
@@ -166,7 +194,7 @@ def main():
     try:
         os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
         with open(LEDGER, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": time.time(), "day": today, "tree": LAND_TREE, "head": head, "log": log,
+            f.write(json.dumps({"t": time.time(), "day": today, "tree": tree, "head": head, "log": log,
                                 "why": why, "reason": reason}, ensure_ascii=False) + "\n")
     except OSError:
         pass

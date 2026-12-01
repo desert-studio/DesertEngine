@@ -61,6 +61,6 @@ namespace Desert::Editor
         // is what keeps "the editor draws the frame" and "the OS draws the frame" one code path with one
         // condition instead of two builds.
         std::optional<UI::WindowChrome>    m_WindowChrome;
-        std::shared_ptr<ImGui::ImGuiLayer> m_ImGuiLayer;
+        std::shared_ptr<Desert::ImGui::ImGuiLayer> m_ImGuiLayer;
     };
 } // namespace Desert::Editor

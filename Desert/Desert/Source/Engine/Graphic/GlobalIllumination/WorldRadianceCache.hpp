@@ -3,9 +3,11 @@
 #include <Common/Core/ResultStr.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
 #include <Engine/Graphic/GlobalIllumination/RadianceCache.hpp>
+#include <Engine/Graphic/GlobalIllumination/RadianceCacheMarkRequests.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGResources.hpp>
 #include <Engine/Graphic/ShaderBindingLayoutCache.hpp>
+#include <Engine/Graphic/Systems/RayTracing/EmissiveLightsFrame.hpp>
 
 #include <glm/glm.hpp>
 
@@ -22,11 +24,15 @@
 // UE Lumen's LumenRadianceCache.cpp / LumenRadianceCacheUpdate.usf / LumenRadianceCache.usf. Five compute passes
 // a frame (Programs/GlobalIllumination/RadianceCache*.shader); UE's seven steps, the short ones riding the pass
 // before them on the async chain (FPS-RADIANCE-CACHE):
-//   Mark      the cells this frame's readers interpolate are stamped "used": the G-buffer pixels, which are where
-//             the screen probes sit (UE marks from the screen probes; every probe is a G-buffer pixel). Its group
-//             rows past the pixels FREE (UE UpdateCacheForUsedProbes), one thread per probe slot, not per
+//   Mark      the cells this frame's readers interpolate are stamped "used", from three markers (UE marks from
+//             every reader, LumenRadianceCacheMarkCommon.ush): the G-buffer pixels, which are where the screen
+//             probes sit (every screen probe is a G-buffer pixel); MarkPoints, the reflection captures' points read
+//             in the six axis directions; and the MARK REQUESTS the off-screen readers wrote last frame
+//             (RadianceCacheMarkRequests.hpp: the end of a refraction path lit in place), read and cleared here.
+//             Its group rows past the pixels FREE (UE UpdateCacheForUsedProbes), one thread per probe slot, not per
 //             indirection entry: a live probe whose cell the clipmap scrolled past, or whose entry went unread for
-//             kProbeUnusedFramesBeforeFree frames, gives its slot back.
+//             kProbeUnusedFramesBeforeFree frames, gives its slot back; the rows past those walk the request
+//             table, one thread per slot (MarkRequestRows).
 //   Allocate  used empty entries take a slot; every used probe is ranked (new of the coverage, new of the
 //             fallback, lights changed, then age of its last trace) into the priority histogram.
 //   Select    the histogram is cut at ProbesPerFrame; the probes above the cut are this frame's trace list, and
@@ -83,6 +89,12 @@ namespace Desert::Graphic::GlobalIllumination
         RDG::TextureRef   EnvSpecular;  // the sky's radiance cube (or the system black cube)
         TracerFrame       Tracer;       // the active tracer and its reads (GITracing.hpp)
         SurfaceCacheFrame SurfaceCache; // the surface cache a hit reads first (GITracing.hpp)
+        // A probe ray's hit reads its lighting without its own emission (GI_HIT_EXCLUDES_EMISSION): the listed
+        // emitters reach the probe by sampling this list instead (RadianceCacheTrace's candidates). Required.
+        RayTracing::EmissiveLightsFrame Emissive;
+        // The surface cache's Emissive layer (the cards' emission a card hit subtracts); required when the hits
+        // read the cards.
+        RDG::TextureRef SurfaceCacheEmissive;
         RDG::BufferRef    PointLights;
         RDG::BufferRef    SpotLights;
         // The light function atlas the rows' tiles name (ViewLightBuffers::LightFunctionAtlas); invalid = none.
@@ -95,9 +107,10 @@ namespace Desert::Graphic::GlobalIllumination
         std::vector<glm::vec3> MarkPoints;
         glm::vec3              CameraPosition{ 0.0f };
         glm::uvec2             Extent{ 0u };
-        // The directional lights of the frame (the same values GIFrame carries): a significant change from the
-        // lighting the probes were last fully traced under makes this frame a full update (AddUpdatePasses).
-        DirectionalLighting Lighting;
+        // The lighting history key of the frame (lights and sky; the same values GIFrame carries): a significant
+        // change from the key the probes were last fully traced under makes this frame a full update
+        // (AddUpdatePasses).
+        LightingHistoryKey Lighting;
         // The screen probes read this frame's cache with the coarser fallback (Common/RadianceCache.glslh
         // RadianceCacheRadianceAt): Mark also stamps the clipmap past each pixel's coarse end, the level that
         // answers while the coverage clipmap's cells are untraced. False for a cache only the irradiance readers
@@ -117,6 +130,9 @@ namespace Desert::Graphic::GlobalIllumination
         // a screen probe ray that leaves the cache's minimum trace distance without a hit
         // (RadianceCacheRadianceAt).
         RDG::TextureRef Radiance; // "RadianceCacheRadianceAtlasTexture"
+        // kMarkRequestsBinding, written by off-screen readers, read and cleared by next frame's Mark
+        // (RadianceCacheMarkRequests.hpp): the cache's persistent request table, registered with the frame.
+        RDG::BufferRef MarkRequests;
     };
 
     // PROBE-TRACE-COST-3: one frame's radiance cache update in counts - RC_COUNT_* of
@@ -194,9 +210,9 @@ namespace Desert::Graphic::GlobalIllumination
         // is AddFilterPass's, which the caller MUST declare in the same graph before any reader of the returned
         // frame's Indirection, Probes, Irradiance, Depth or Radiance (Params is an upload: readable at once). The
         // cache is (re)built when @p shape differs from the last frame's (a quality change): every probe is traced
-        // again. A significant change of the directional lights (InvalidatesLightingHistory) makes the frame a
-        // FULL UPDATE (UE r.Lumen.RadianceCache.ForceFullUpdate): every used probe is traced in it, its history
-        // dropped.
+        // again. A significant change of the lighting history key (lights and sky; InvalidatesLightingHistory)
+        // makes the frame a FULL UPDATE (UE r.Lumen.RadianceCache.ForceFullUpdate): every used probe is traced in
+        // it, its history dropped.
         // FPS-PROBE-WAIT-2 (UE Lumen: the far-field trace overlaps the cache): the two declarations let the view
         // declare async work that reads nothing of the cache (the screen probes' far field) between Trace and
         // Filter, so the async queue runs it beside the cache's filter instead of after it.
@@ -250,7 +266,7 @@ namespace Desert::Graphic::GlobalIllumination
         };
 
         // std430 RadianceCachePush (WorldRadianceCache.cpp, Common/RadianceCacheState.glslh), carried as bytes.
-        static constexpr size_t kPushBytes = 48;
+        static constexpr size_t kPushBytes = 84;
         // One update's graph resources and dispatch shapes, from AddUpdatePasses to its AddFilterPass.
         struct UpdateDeclaration
         {
@@ -287,10 +303,14 @@ namespace Desert::Graphic::GlobalIllumination
         std::shared_ptr<ShaderResources::StorageBuffer> m_LastUsed;
         std::shared_ptr<ShaderResources::StorageBuffer> m_Probes;
         std::shared_ptr<ShaderResources::StorageBuffer> m_FreeList;
+        // The mark request table (kMarkRequestBytes; RadianceCacheFrame::MarkRequests), made with the state
+        // buffers and zeroed by the first graph that registers it (m_MarkRequestsZeroed).
+        std::shared_ptr<ShaderResources::StorageBuffer> m_MarkRequests;
         RDG::ExternalBuffer                             m_IndirectionImport;
         RDG::ExternalBuffer                             m_LastUsedImport;
         RDG::ExternalBuffer                             m_ProbesImport;
         RDG::ExternalBuffer                             m_FreeListImport;
+        RDG::ExternalBuffer                             m_MarkRequestsImport;
         std::shared_ptr<Image2D>                        m_RadianceAtlas;
         std::shared_ptr<Image2D>                        m_IrradianceAtlas;
         std::shared_ptr<Image2D>                        m_DepthAtlas;
@@ -298,9 +318,11 @@ namespace Desert::Graphic::GlobalIllumination
         RadianceCache::RadianceCacheInputs m_Shape{};
         bool                               m_HasShape   = false;
         bool                               m_Reset      = true;
+        bool                               m_MarkRequestsZeroed = false; // a graph has cleared m_MarkRequests
         uint32_t                           m_FrameIndex = 0;
-        // The directional lighting of the last full update (empty until the first update after a reset).
-        std::optional<DirectionalLighting> m_LitBy;
+        // The lighting history key (lights and sky) of the last full update (empty until the first update after a
+        // reset).
+        std::optional<LightingHistoryKey>  m_LitBy;
         uint32_t                           m_LightingFrame = 0; // FrameIndex of the last full update (0 = none)
         uint32_t m_FullUpdatesInWindow                     = 0; // since the last "[RadianceCache] traced" line
         RadianceCacheUpdateCountsReadback  m_UpdateCounts;

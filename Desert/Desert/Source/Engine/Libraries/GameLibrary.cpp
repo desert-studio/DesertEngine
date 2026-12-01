@@ -2,7 +2,9 @@
 
 #include <Common/Core/Logger.hpp>
 #include <Audio/AudioEngine.hpp>
+#include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 #include <Engine/Core/LevelTravel.hpp>
+#include <Engine/Core/Scene.hpp>
 #include <Engine/Core/TimerManager.hpp>
 #include <Engine/Core/WorldContext.hpp>
 #include <Projects/GameSettings.hpp>
@@ -29,10 +31,18 @@ namespace Desert::Libraries
 
     void AudioLibrary::Play( const std::string& clip, float volume )
     {
-        // A path names no `.desound`, so it states no class or loading: Effects, decoded whole (AUD-API moves
-        // Audio.play to a sound GUID and takes both from the asset).
+        // A path names no `.desound`, so it states no class or loading: the project's default class, decoded
+        // whole (AUD-API moves Audio.play to a sound GUID and takes both from the asset). The table is read per
+        // call: a script one-shot is rare and Config/AudioSettings.json is a few lines, so no copy of it is kept
+        // to go stale beside the file.
+        const auto soundClass = Audio::ProjectSoundClass( Audio::ProjectClassRole::Default );
+        if ( !soundClass.IsSuccess() )
+        {
+            LOG_ERROR( "[Script] Audio.play '{}' refused: {}", clip, soundClass.GetError() );
+            return;
+        }
         Audio::AudioEngine::Get().PlayOneShot(
-             Audio::SoundSource{ clip, Audio::SoundClass::Effects, Audio::SoundLoading::Resident }, volume );
+             Audio::SoundSource{ clip, soundClass.GetValue(), Audio::SoundLoading::Resident }, volume );
     }
 
     void AudioLibrary::StopAll()
@@ -52,8 +62,14 @@ namespace Desert::Libraries
 
     Common::BoolResultStr LevelLibrary::Open( const std::string& level )
     {
-        // Core::OpenLevel logs its refusal; the script hears it as (false, reason).
-        return Core::OpenLevel( level );
+        // The travel logs its refusal; the script hears it as (false, reason).
+        const Core::WorldContext* context = Core::WorldContext::Current();
+        if ( context == nullptr || context->World == nullptr )
+        {
+            LOG_ERROR( "[Script] level.open: no world runs this call" );
+            return Common::MakeError<bool>( "level.open: no world runs this call" );
+        }
+        return context->World->Travel().Open( level );
     }
 
     namespace

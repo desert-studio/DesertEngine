@@ -5,14 +5,16 @@
 #include <Engine/Graphic/DistanceField/GlobalDistanceField.hpp>
 #include <Engine/Graphic/FrameGraphRefs.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
+#include <Engine/Graphic/GlobalIllumination/SurfaceCacheEmissiveLighting.hpp>
 #include <Engine/Graphic/GlobalIllumination/SurfaceCacheScene.hpp>
+#include <Engine/Graphic/Image.hpp>
 #include <Engine/Graphic/Materials/SceneResources.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RenderMethods.hpp>
 #include <Engine/Graphic/ShaderBindingLayoutCache.hpp>
 #include <Engine/Graphic/Systems/RayTracing/EmissiveLightsFrame.hpp>
 
-#include <entt/entt.hpp>
+#include <Common/Core/Entt.hpp>
 #include <glm/glm.hpp>
 
 #include <array>
@@ -28,6 +30,7 @@
 namespace Desert::Graphic
 {
     class ComputePipeline;
+    enum class SurfaceCacheViewLayer : int; // Engine/Graphic/DebugViewState.hpp
     class Framebuffer;
     class GraphicsPipeline;
     class Image;
@@ -52,9 +55,8 @@ namespace Desert::ShaderResources
 namespace Desert::Graphic::SurfaceCache
 {
     // ONE PER SCENE (UE: FScene's FLumenSceneData - the Lumen scene is the scene's, a view owns no cards):
-    // Core::Scene::GetSurfaceCache, read by every view of that scene (the editor viewports, PIE, which plays in
-    // the edited Scene). A reflection capture's face views stand at one capture point and keep one of their own
-    // (ReflectionCaptureRenderer::m_FaceSurfaceCache, SceneRenderer::ShareSurfaceCache).
+    // owned by Graphic::SceneRenderState (GetSurfaceCache), read by every view of that scene (the editor viewports,
+    // PIE, which plays in the edited Scene). A reflection capture's face views run none (ViewProfile::SceneCapture).
     class SurfaceCacheRenderer
     {
     public:
@@ -76,6 +78,15 @@ namespace Desert::Graphic::SurfaceCache
         // The captured layers this renderer owns (SurfaceCache::Layer Depth..Subsurface).
         static constexpr std::array<Layer, 6> kCapturedLayers{ Layer::Depth,  Layer::Albedo,   Layer::Opacity,
                                                                Layer::Normal, Layer::Emissive, Layer::Subsurface };
+        // The Emissive layer's slot in kCapturedLayers (and so in m_Layers).
+        static constexpr std::size_t kEmissiveLayerSlot = []
+        {
+            for ( std::size_t i = 0; i < kCapturedLayers.size(); ++i )
+                if ( kCapturedLayers[i] == Layer::Emissive )
+                    return i;
+            return kCapturedLayers.size();
+        }();
+        static_assert( kEmissiveLayerSlot < kCapturedLayers.size(), "the Emissive layer is a captured layer" );
         // The lit layers: the direct lighting (GI-SURFACE-CACHE-4), the indirect lighting off the world radiance
         // cache (GI-CARD-LOOKUP) and their combine. The radiosity count arrives with the radiosity probes.
         static constexpr std::array<Layer, 3> kLitLayers{ Layer::DirectLighting, Layer::IndirectLighting,
@@ -113,7 +124,8 @@ namespace Desert::Graphic::SurfaceCache
             glm::vec4                       Light1Color{ 0.0f };
             GlobalIllumination::TracerFrame Tracer;
             // The scene's emissive triangles as lights (GI-EMISSIVE-LIGHTS; RayTracing::EmissiveLightsFrame, the
-            // path tracer's one list): required (Valid) under either GI tracer, whose programs sample them;
+            // path tracer's one list): required (Valid) under either GI tracer, whose emissive lighting pass
+            // (GI-TEMPORAL, EmissiveLighting::kPassName) samples them into its layer ahead of the direct lighting;
             // the list is built from the scene's meshes, a TLAS only adds its hit lookup.
             RayTracing::EmissiveLightsFrame Emissive;
             // The indirect lighting runs this frame (AddIndirectLightingPass after the radiance cache update): a
@@ -156,6 +168,7 @@ namespace Desert::Graphic::SurfaceCache
             RDG::TextureRef                       GBufferDepth;
             RDG::TextureRef                       GBufferA;
             RDG::TextureRef                       GBufferEmissive;
+            RDG::TextureRef                       GBufferShadingWord;
             // GPU-GI-CRITPATH (Scalability GlobalIllumination.SurfaceCacheAsyncRadiosity): true = the radiosity
             // trace and the integration run as compute on the async compute queue, in the segment of the radiance
             // cache's update they read and the screen probes' trace that reads their FinalLighting (UE: Lumen
@@ -240,15 +253,15 @@ namespace Desert::Graphic::SurfaceCache
         // scene - hands back the frame's records with Updated false and reads the same atlases (UE: one Lumen
         // scene update per scene render, read by all its views). A second update in the frame would capture and
         // relight over what the frame's earlier graph reads.
-        // @p lighting is the frame's directional lights: a significant change from those the lit pages were last
-        // fully relit under (GlobalIllumination::InvalidatesLightingHistory) relights every visible page this
-        // frame. @p localLighting is the frame's point and spot lights (ascending Key,
+        // @p lighting is the frame's lighting history key (lights and sky): a significant change from the key the
+        // lit pages were last fully relit under (GlobalIllumination::InvalidatesLightingHistory) relights every
+        // visible page this frame. @p localLighting is the frame's point and spot lights (ascending Key,
         // SceneRenderer::GatherFrameLocalLighting): one that changed significantly since its region was last relit
         // (GlobalIllumination::UpdateLocalLightingHistory) relights every visible page its region - before and
         // after the change - reaches, this frame; a frame where no light changed relights only the budget's.
         [[nodiscard]] Common::ResultStr<SceneUpdate>
         UpdateScene( std::span<const SceneGroup> groups, uint64_t engineFrame,
-                     const GlobalIllumination::DirectionalLighting&     lighting,
+                     const GlobalIllumination::LightingHistoryKey&      lighting,
                      std::span<const GlobalIllumination::LocalLighting> localLighting );
         // The scene's tables (rows by placement, the row of an instance). Its frame update is UpdateScene's.
         [[nodiscard]] const SurfaceCacheScene& GetScene() const
@@ -279,6 +292,16 @@ namespace Desert::Graphic::SurfaceCache
         // What a traced hit reads of this frame's cache (GIHitRadiance): @p buffers and the atlas layers.
         [[nodiscard]] GlobalIllumination::SurfaceCacheFrame HitReads( const ImportImage&  import,
                                                                       const FrameBuffers& buffers ) const;
+        // The captured Emissive layer as a graph import, under the layer's own Tag ("SurfaceCache.Emissive"): what
+        // a radiance cache probe's card hit subtracts when its emission comes from the listed emitters
+        // (GI-TEMPORAL2 D). Not configured: no layer, as HitReads (SurfaceCacheFrameMissing names it).
+        [[nodiscard]] RDG::TextureRef EmissiveLayer( const ImportImage& import ) const
+        {
+            if ( m_AtlasSize == 0 )
+                return {};
+            const std::shared_ptr<Image2D>& layer = m_Layers[kEmissiveLayerSlot];
+            return import( layer, layer->GetImageSpecification().Tag );
+        }
         // UE LumenSceneDirectLighting's card tiles (SpliceCardPagesIntoTiles): the 8x8 tiles of the frame's
         // LightingPages that hold a captured texel, listed on the async compute queue into @p buffers'
         // LightingTileArgs / LightingTiles, which the three async lighting passes dispatch over. The async path
@@ -286,6 +309,8 @@ namespace Desert::Graphic::SurfaceCache
         [[nodiscard]] Common::BoolResultStr AddLightingTilesPass( RDG::Builder& graph, const ImportImage& import,
                                                                   const SceneFrame& frame, FrameBuffers& buffers );
         // UE LumenSceneDirectLighting: the frame's LightingPages relit into DirectLighting and FinalLighting.
+        // Recorded first, on the same queue (GI-TEMPORAL): the emissive lighting pass (EmissiveLighting::kPassName),
+        // the emissive triangles' estimate blended into its own layer's history, which the direct lighting reads.
         [[nodiscard]] Common::BoolResultStr AddDirectLightingPass( RDG::Builder& graph, const ImportImage& import,
                                                                    const SceneFrame&           frame,
                                                                    const FrameBuffers&         buffers,
@@ -300,11 +325,13 @@ namespace Desert::Graphic::SurfaceCache
         [[nodiscard]] Common::BoolResultStr AddAtlasViewPass( RDG::Builder& graph, const ImportImage& import,
                                                               RDG::TextureRef target );
         // "Lumen Scene": the scene drawn from its cards alone - every captured card's surface (its depth layer
-        // placed back into the world) shaded with its albedo, or with its FinalLighting when @p lit ("Lumen Scene
-        // (Lit)", scaled by the view's @p preExposure as scene colour is), depth-tested against the other cards.
+        // placed back into the world) shaded with the cache layer @p layer, depth-tested against the other cards.
+        // Albedo is shown as is; the four radiance layers (FinalLighting, DirectLighting, IndirectLighting,
+        // RadiosityTrace) raw, scaled by the view's @p preExposure as scene colour is (UE LumenVisualize.usf reads
+        // the layer's atlas the same way). A layer outside the enumeration is refused by name.
         [[nodiscard]] Common::BoolResultStr AddSceneViewPass( RDG::Builder& graph, const ImportImage& import,
                                                               RDG::TextureRef target, const SceneFrame& frame,
-                                                              const FrameBuffers& buffers, bool lit,
+                                                              const FrameBuffers& buffers, SurfaceCacheViewLayer layer,
                                                               const glm::mat4& viewProjection,
                                                               const glm::vec3& cameraPosition, float preExposure );
 
@@ -321,13 +348,23 @@ namespace Desert::Graphic::SurfaceCache
         // the raster one, or with @p async the compute one (SurfaceCacheRadiosityTraceAsync.shader).
         [[nodiscard]] Common::BoolResultStr EnsureRadiosityProgram( const GlobalIllumination::Pipeline& tracer,
                                                                     bool                                async );
-        // Every variant EnsureLightingProgram and EnsureRadiosityProgram can acquire (GlobalIllumination::
-        // TracerProgramVariants of SurfaceCacheDirectLighting, SurfaceCacheDirectLightingAsync,
-        // SurfaceCacheRadiosityTrace and SurfaceCacheRadiosityTraceAsync), cooked by the package (PackageCook
-        // CookShaderVariants).
+        // The emissive lighting's program and pipeline for @p tracer's permutation (its shadow rays), built on the
+        // first call for it: the raster one (EmissiveLighting::kShaderName), or with @p async the compute one
+        // (kAsyncShaderName). EnsureLightingProgram asks it, so a permutation that does not build refuses the
+        // methods it serves as the direct lighting's does.
+        [[nodiscard]] Common::BoolResultStr EnsureEmissiveProgram( const GlobalIllumination::Pipeline& tracer,
+                                                                   bool                                async );
+        // Every variant EnsureLightingProgram, EnsureEmissiveProgram and EnsureRadiosityProgram can acquire
+        // (GlobalIllumination::TracerProgramVariants of SurfaceCacheDirectLighting, SurfaceCacheDirectLightingAsync,
+        // SurfaceCacheEmissiveLighting, SurfaceCacheEmissiveLightingAsync, SurfaceCacheRadiosityTrace and
+        // SurfaceCacheRadiosityTraceAsync), cooked by the package (PackageCook CookShaderVariants).
         [[nodiscard]] static std::vector<Core::CookedProgramVariant> ProgramVariants();
 
     private:
+        // The emissive lighting pass over the frame's LightingPages (AddDirectLightingPass records it first; its
+        // checks and programs are that pass's): the estimate blended into m_EmissiveLighting.
+        void AddEmissiveLightingPass( RDG::Builder& graph, const ImportImage& import, const SceneFrame& frame,
+                                      const FrameBuffers& buffers, const DirectLightingInputs& inputs );
         [[nodiscard]] Common::ResultStr<std::shared_ptr<GraphicsPipeline>>
         ViewPipeline( std::map<std::pair<int, uint32_t>, std::shared_ptr<GraphicsPipeline>>& cache,
                       const std::shared_ptr<Shader>& shader, Core::Formats::ImageFormat format, uint32_t samples,
@@ -364,8 +401,8 @@ namespace Desert::Graphic::SurfaceCache
         std::optional<FrameViews>  m_FrameViews; // BeginFrame's, the latest frame
         // The tracers whose lighting program did not build (RefuseLightingTracer): BeginFrame resolves under them.
         ProgramRefusals m_Refusals;
-        // The directional lighting of the last full relight (empty until the first update).
-        std::optional<GlobalIllumination::DirectionalLighting>                m_LitBy;
+        // The lighting history key (lights and sky) of the last full relight (empty until the first update).
+        std::optional<GlobalIllumination::LightingHistoryKey>                 m_LitBy;
         // Each local light as its region was last relit (ascending Key; UpdateLocalLightingHistory), the next
         // frame's history being made and the regions to relight this frame - kept, so a frame allocates nothing.
         std::vector<GlobalIllumination::LocalLighting>                        m_LocalLitBy;
@@ -377,8 +414,21 @@ namespace Desert::Graphic::SurfaceCache
         // The radiosity probes' traced radiance, one hemisphere stratum per atlas texel (UE
         // RadiosityTraceRadianceAtlas, PF_FloatR11G11B10), blended with its history.
         std::shared_ptr<Image2D> m_RadiosityTrace;
-        // The directional lights changed this frame (a full relight): the radiosity keeps no history.
+        // The lighting history key (lights and sky) changed this frame (a full relight): the radiosity keeps no
+        // history.
         bool                     m_ResetRadiosity = true;
+        // THE EMISSIVE LIGHTING LAYER (GI-TEMPORAL, EmissiveLighting::kLayerName; RGBA16F, the atlas' side): the
+        // emissive triangles' light on each texel, accumulated over relights. One writer (the emissive lighting
+        // pass), one reader (the direct lighting). Its history is dropped on an event: a new layer (Configure),
+        // the full relight that resets the radiosity, and another emissive list (m_EmissiveKey).
+        std::shared_ptr<Image2D> m_EmissiveLighting;
+        // The emissive passes still to run without history (push EmissiveFrame.y = 1): one for an event whose full
+        // relight is in the same frame, two for another emissive list (its full relight is the next frame's).
+        uint32_t                 m_EmissiveResetPasses = 1u;
+        // The emissive list the layer's history was accumulated under (EmissiveLightsFrame::StaticParams,
+        // DynamicParams; not EmissiveLightsFrame::Hash, which also hashes the dynamic rows' poses and the TLAS
+        // order and would drop the history every frame); empty until the first pass.
+        std::optional<std::pair<glm::uvec4, glm::uvec4>> m_EmissiveKey;
         std::shared_ptr<Framebuffer>                                          m_CaptureBuffer;
         std::shared_ptr<Shader>                                               m_CopyShader;
         std::shared_ptr<ComputePipeline>                                      m_CopyPipeline;
@@ -418,6 +468,15 @@ namespace Desert::Graphic::SurfaceCache
         mutable ShaderBindingLayoutCache                                      m_RadiosityAsyncLayout;
         std::shared_ptr<ComputePipeline>                                      m_RadiosityAsyncPipeline;
         GlobalIllumination::Pipeline                                          m_RadiosityAsyncProgramFor{};
+        // The emissive lighting (EnsureEmissiveProgram): the raster program and its compute twin, per tracer.
+        std::shared_ptr<Shader>                                               m_EmissiveShader;
+        mutable ShaderBindingLayoutCache                                      m_EmissiveLayout;
+        std::shared_ptr<GraphicsPipeline>                                     m_EmissivePipeline;
+        GlobalIllumination::Pipeline                                          m_EmissiveProgramFor{};
+        std::shared_ptr<Shader>                                               m_EmissiveAsyncShader;
+        mutable ShaderBindingLayoutCache                                      m_EmissiveAsyncLayout;
+        std::shared_ptr<ComputePipeline>                                      m_EmissiveAsyncPipeline;
+        GlobalIllumination::Pipeline                                          m_EmissiveAsyncProgramFor{};
         std::map<std::pair<int, uint32_t>, std::shared_ptr<GraphicsPipeline>> m_AtlasViewPipelines;
         std::map<std::pair<int, uint32_t>, std::shared_ptr<GraphicsPipeline>> m_SceneViewPipelines;
     };
