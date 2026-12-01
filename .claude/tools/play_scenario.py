@@ -12,7 +12,10 @@ Line format (one step per line, `#` comments; the first comment is the title):
   Тогда-вид|Then-view <frame> <text…>     same, the 3D viewport only
   Когда-файл|When-file touch <path>      bump the file's mtime (path relative to the .deproj folder): an edit made
                                           outside the editor, picked up by the asset hot-reload poll
-  Ожидать|Expect …                        RESERVED until the owner turns tests back on (today the proof is frames)
+  Порог <frame> <metric> <op> <number>    the number the run must hold: <metric> of the frame a `Тогда` line shot,
+                                          measured after the last step by scripts/Dev/frames_metric.py (its docstring
+                                          lists the metrics: mean, max, ref:, flicker:, profile:); <op> is one of
+                                          < <= > >= == !=. Russian only: the ratchet counts these lines by this word.
   Проект|Project <x.deproj> [editor args…] BEFORE any step: the project the editor opens (UE's `UnrealEditor
                                           <x.uproject> <Map>`) and its launch args, e.g. `--scene Content/Scenes/A.desce`.
                                           The path is absolute, or relative to the tree, or to the tree's parent
@@ -22,9 +25,12 @@ A fresh editor is started through run_capped (one GPU slot per machine, it queue
 sleeps: every DesertCtl reply means the step finished — the first refused step stops the run and shoots fail.png,
 then the editor is quit. Output: <scratch>/<CODE>/frames/scn-<time>/ with every frame, index.txt (frame → what it
 must show), result.txt, editor.log and a copy of the scenario; scn-latest points at it. The digest is ≤ 3 lines.
+result.txt starts with PASS or FAIL; a `Порог` that does not hold (or cannot be measured) makes it FAIL and adds one
+line each: `FAIL порог <frame> <metric> got <x> need <op> <number>`.
 --hold leaves the editor running after a passing run for inspection (quit it yourself: DesertCtl --socket <s> quit 0).
 """
 import hashlib
+import operator
 import os
 import shlex
 import subprocess
@@ -62,7 +68,9 @@ def dev_config(tree):
     sys.exit(f"SCENARIO: {path} has no row for {host}")
 GIVEN = {"дано", "given", "когда", "when"}
 THEN = {"тогда": "shot-window", "then": "shot-window", "тогда-вид": "shot-viewport", "then-view": "shot-viewport"}
-EXPECT = {"ожидать", "expect"}
+THRESHOLD = {"порог"}
+OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
+METRIC = os.path.join(REPO, "scripts", "Dev", "frames_metric.py")
 FILESTEP = {"когда-файл", "when-file"}
 PROJECT = {"проект", "project"}
 
@@ -179,9 +187,11 @@ def main():
     while not os.path.exists(sock) and proc.poll() is None:
         time.sleep(1)
 
-    steps = frames = thens = 0
+    steps = frames = thens = dumps = 0
     fail = ""
     index = []
+    thresholds = []  # (frame, metric, op, number as written)
+    dump_at = {}     # frame -> profile-dump steps answered before it was shot: the dump a profile metric reads
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -196,6 +206,17 @@ def main():
             if steps or frames:
                 fail = f"line {n}: «{kw}» after the first step — the editor is already open on another project"
             continue
+        if key in THRESHOLD:
+            words = rest.split()
+            try:
+                number = float(words[-1]) if len(words) >= 4 and words[-2] in OPS else None
+            except ValueError:
+                number = None
+            if number is None:
+                fail = f"line {n}: «{kw}» takes `<frame> <metric> <op> <number>`, <op> one of {' '.join(OPS)}"
+            else:
+                thresholds.append((words[0], " ".join(words[1:-2]), words[-2], words[-1]))
+            continue
         if key in GIVEN:
             args = shlex.split(rest)
             # `Когда N frames render`: one DesertCtl `frames N`, answered after N presented frames (UE latent wait).
@@ -205,6 +226,7 @@ def main():
             if not ok:
                 fail = f"line {n} ({kw} {rest}): {msg[-1]}"
                 continue
+            dumps += args[0] == "profile-dump"
             # a reply the Тогда lines read (state, profile-dump) is kept in the run folder: line_NNN_<op>.txt
             if len(msg) > 1 or args[0] in ("state", "profile-dump", "properties"):
                 with open(os.path.join(out, f"line_{n:03d}_{args[0].lstrip('-')}.txt"), "w", encoding="utf-8") as f:
@@ -216,6 +238,7 @@ def main():
                 fail = f"line {n} (shot {name}): {msg[-1]}"
                 continue
             index.append(f"{name}.png\t{text.strip()}")
+            dump_at[name] = dumps
             frames += 1
         elif key in FILESTEP:
             words = shlex.split(rest)
@@ -229,11 +252,8 @@ def main():
             stamp = max(time.time(), os.path.getmtime(path) + 2.0)  # a stamp the watcher must see as new
             os.utime(path, (stamp, stamp))
             time.sleep(1.5)  # > 2 x AssetHotReload poll interval (0.7 s): the poll is wall-clock, no ctl wait exists
-        elif key in EXPECT:
-            fail = f"line {n}: «Ожидать» is reserved until tests are back (owner 10-22: proof = frames)"
-            continue
         else:
-            fail = f"line {n}: unknown keyword «{kw}» (Дано/Когда/Когда-файл/Тогда/Тогда-вид)"
+            fail = f"line {n}: unknown keyword «{kw}» (Дано/Когда/Когда-файл/Тогда/Тогда-вид/Порог)"
             continue
         steps += 1
 
@@ -258,13 +278,37 @@ def main():
                     or "Scene file does not exist" in l), None)
     if refused and not fail:
         fail = f"editor.log: {refused[:200]}"
-    res = f"FAIL {fail}" if fail else f"PASS {steps} steps, {frames}/{thens} frames"
+    # Thresholds are judged on a run whose steps all answered: a refused step already is the FAIL, its frames are missing.
+    broken = []
+    for name, metric, op, need in ([] if fail else thresholds):
+        if name not in dump_at:
+            got = f"n/a (no `Тогда {name}` line shot this frame)"
+        else:
+            m = subprocess.run([sys.executable, METRIC, out, name, metric, "--dump", str(dump_at[name]), "--root", tree],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            said = (m.stdout.strip() or m.stderr.strip() or f"frames_metric exited {m.returncode}").splitlines()[-1]
+            try:
+                value = float(said) if m.returncode == 0 else None
+            except ValueError:
+                value = None
+            if value is not None and OPS[op](value, float(need)):
+                continue
+            got = said if value is not None else f"n/a ({said})"
+        broken.append(f"FAIL порог {name} {metric} got {got} need {op} {need}")
+    if fail:
+        res = f"FAIL {fail}"
+    elif broken:
+        res = f"FAIL {len(broken)} of {len(thresholds)} thresholds not held"
+    else:
+        res = f"PASS {steps} steps, {frames}/{thens} frames, {len(thresholds)} thresholds held"
     res += f"; editor.log errors {errs}"
     with open(os.path.join(out, "result.txt"), "w", encoding="utf-8") as f:
-        f.write(res + "\n")
+        f.write("\n".join([res] + broken) + "\n")
     print(f"SCENARIO {code}: {res}")
+    for line in broken:
+        print(f"  {line}")
     print(f"frames: {out}  (look at every one: index.txt says what each must show)")
-    sys.exit(1 if fail else 0)
+    sys.exit(1 if fail or broken else 0)
 
 
 if __name__ == "__main__":

@@ -76,6 +76,7 @@ namespace Desert::Water
     /* x = alive particles (HUD only), y = MaxParticles, z = obstacle rows, w = source rows */                    \
     X( glm::uvec4, Counts, "FlowCounts", glm::uvec4( 0u ) )
     /// Std140: set 1 WATER_FLOW_WINDOW_BINDING of every water surface draw, and binding 0 of every solver pass.
+    /// The GLSL block (and the name the RDG binds by) is WaterFlowWindowUB: WaterFlowWindow is the generated struct.
     DESERT_SHADER_STRUCT( WaterFlowWindowData, "WaterFlowWindow", Std140, DESERT_WATER_FLOW_WINDOW_FIELDS );
 #undef DESERT_WATER_FLOW_WINDOW_FIELDS
     static_assert( kFlowLevels == 2, "WaterFlowWindowData carries one Level row per level" );
@@ -125,8 +126,12 @@ namespace Desert::Water
          .Structs      = kWaterFlowFieldStructs,
     };
 
-    /// Fixed-point scale of the accumulation grid: cm^3 and cm^4/s per uint step (WATER_FLOW_FIXED_SCALE).
+    /// Fixed-point scale of the accumulation grid (WATER_FLOW_FIXED_SCALE): steps per cm of column depth (particle
+    /// volume / texel area), per cm^2/s of depth * velocity (x, z) and per cm of depth * turbulence; two's
+    /// complement in the uint. Never volume: cm^4/s leaves int32 on level 1 (50 cm texel, 1 m deep, 3 m/s = 1.9e10).
     inline constexpr float kFlowFixedScale = 256.0f;
+    /// The largest |depth * velocity| one texel of the grid holds (cm^2/s): int32 over the scale, 8.39e6.
+    inline constexpr float kFlowGridMaxMomentumCm2S = 2147483648.0f / kFlowFixedScale;
     /// Bytes of the accumulation grid (4 uints per texel per level) - part of the flow's memory budget.
     [[nodiscard]] constexpr std::uint64_t FlowGridBytes( const WaterFlowDesc& d ) noexcept
     {
