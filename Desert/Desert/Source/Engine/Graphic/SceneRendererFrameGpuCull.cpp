@@ -11,6 +11,7 @@
 #include <Engine/Graphic/GpuDriven/InstanceCulling.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/SceneRendererFrame.hpp>
 #include <Engine/Graphic/Systems/Scene/Deferred/HZBRenderer.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
@@ -231,6 +232,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameDrawBins( RDG::Builder& graph, FrameTextures& textures,
                                               const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Culling );
         m_FrameGpuSceneTables.reset();
         m_FrameDrawBins.reset();
         m_FrameFurthestHzb = {};
@@ -520,6 +522,7 @@ namespace Desert::Graphic
                                                            System::MeshRenderer* meshRenderer,
                                                            const ViewFrame&      frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Culling );
         if ( !m_FrameDrawBins || meshRenderer == nullptr || meshRenderer->GetDrawCommandCache() == nullptr ||
              !m_GBuffer )
             return;
@@ -622,6 +625,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameGpuCull( RDG::Builder& graph, FrameTextures& textures, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Culling );
         // Logged once per distinct message: the gate is a debug view held on for many frames.
         const auto refuse = [this]( std::string message )
         {
@@ -859,6 +863,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameVirtualGeometry( RDG::Builder& graph, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Culling );
         m_FrameVirtualGeometry.reset();
         m_VirtualGeometryInstances = 0;
         auto* meshes = m_Systems.Mesh.get();
@@ -1060,6 +1065,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameVirtualGeometryPostOcclusion( RDG::Builder& graph, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Culling );
         auto* meshes = m_Systems.Mesh.get();
         if ( !m_FrameVirtualGeometry || !m_FrameVirtualGeometry->OccludedCandidates.IsValid() ||
              !m_FrameDrawBins || !m_VirtualGeometry || !m_ClusterCutCounts || meshes == nullptr ||
@@ -1110,6 +1116,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameVirtualGeometryShadowPages( RDG::Builder&                        graph,
                                                                 const System::VirtualShadowMapFrame& pages )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         auto*               meshes = m_Systems.Mesh.get();
         const Core::Camera* camera = GetMainCamera();
         // The VG candidates exist only when the draw bins appended some this frame (a VG mesh in the queue) and
