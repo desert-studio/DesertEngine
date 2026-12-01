@@ -421,7 +421,7 @@ namespace Desert::Editor
             m_ShotFailed = true;
         }
         if ( shot.GpuProfile )
-            ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer() );
+            ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
         if ( shot.FlightRoute && !profiler.FinishFlight() )
             MarkFailed();
         return Finish();

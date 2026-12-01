@@ -139,7 +139,7 @@ namespace Desert::Water
         [[nodiscard]] static std::optional<float> StillLevelAt( const std::vector<StillWater>& waters, glm::vec2 xz );
 
         [[nodiscard]] std::shared_ptr<WaterFlowFrame> NextFrame();
-        /// A process-wide counter (std::atomic, from 1): the epoch of a new flow life, never repeated.
+        /// A fresh identity (Common::UUID::Generate), never 0: the epoch of a new flow life, never repeated.
         [[nodiscard]] static std::uint64_t NextEpoch() noexcept;
         void GatherObstacles( entt::registry& registry, WaterFlowFrame& frame, float seconds );
         void GatherSources( entt::registry& registry, WaterFlowFrame& frame );

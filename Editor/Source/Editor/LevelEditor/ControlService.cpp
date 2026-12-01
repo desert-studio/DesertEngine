@@ -1685,7 +1685,7 @@ namespace Desert::Editor
                 // UE ProfileGPU from a live session: the one writer of the per-pass table, the same call a
                 // headless --shot ends with (ShotDirector::EndFrame), so both runs log identical rows. The table
                 // goes to editor.log; the reply only says it was written.
-                ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer() );
+                ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
                 return Control::Response::Success( request.Id );
             }
 
