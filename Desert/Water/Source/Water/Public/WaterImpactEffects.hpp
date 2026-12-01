@@ -29,11 +29,19 @@ namespace Desert::Water
      * A system is read once per handle and held, so an edit of the `.dfx` is followed (Duration is read from the
      * held asset every time). A system that cannot be read, or that loops (a crown plays once: a looping one would
      * never end), is refused with LOG_ERROR once, naming the file and the reason; its liquid throws no crown.
+     *
+     * The read happens in Refresh, serially in the module's Prepares step after ECS::WaterLiquids::Refresh, when the
+     * world's bodies changed (WaterBodyRevision): the systems of the bodies' liquids are held before any body enters,
+     * so the frame of the first crown reads no file. SecondsOf reads a handle Refresh has not seen (a liquid whose
+     * EntrySplash a hot reload changed) by the same Resolve.
      */
     class WaterEntrySplashes final
     {
     public:
         explicit WaterEntrySplashes( std::weak_ptr<Assets::AssetManager> assets ) noexcept;
+
+        /// Reads the EntrySplash systems of the world's bodies' liquids not held yet; only when the bodies changed.
+        void Refresh( entt::registry& world );
 
         /// Seconds one crown of @p system plays, or nullopt when the system is refused (logged once).
         [[nodiscard]] std::optional<float> SecondsOf( const Assets::AssetHandle& system );
@@ -45,8 +53,12 @@ namespace Desert::Water
             bool                                  LoopLogged = false;
         };
 
+        /// Creates and reads @p system once; a refusal is logged and held as a null Asset.
+        Entry& Resolve( const Assets::AssetHandle& system );
+
         std::weak_ptr<Assets::AssetManager>                                  m_Assets;
         std::unordered_map<Assets::AssetHandle, Entry, std::hash<Common::UUID>> m_Systems;
+        std::uint64_t m_BodiesRevision = 0; // WaterBodyRevision last walked at
     };
 
     /**

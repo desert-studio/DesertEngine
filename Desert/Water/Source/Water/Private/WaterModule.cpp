@@ -471,6 +471,11 @@ namespace Desert::Water
                           std::make_shared<ECS::WaterLiquids>( std::weak_ptr<Assets::AssetManager>{} ) );
                  // Before the wave record: the gathers read the liquids resolved here, serially.
                  r.ctx<std::shared_ptr<ECS::WaterLiquids>>()->Refresh( r );
+                 // Then the entry VFX systems of those liquids, so the first crown's frame reads no file. Only a
+                 // drawn world has the row (WaterEntrySplashes world system).
+                 if ( const auto* const splashes = r.try_ctx<std::shared_ptr<WaterEntrySplashes>>();
+                      splashes != nullptr && *splashes )
+                     ( *splashes )->Refresh( r );
                  // Once a frame, serially and before any system: the record every reader of the frame sees - a
                  // paste, an undo and a scene without a zone are validated here like a load.
                  const auto& sources = r.ctx<std::shared_ptr<ECS::WaterWaveSources>>();

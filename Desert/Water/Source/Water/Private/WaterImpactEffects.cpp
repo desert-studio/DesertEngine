@@ -1,7 +1,10 @@
 #include <Water/Public/WaterImpactEffects.hpp>
 
+#include <Water/Public/WaterBodyComponent.hpp>
+#include <Water/Public/WaterBodyGather.hpp>
 #include <Water/Public/WaterEntrySplash.hpp>
 #include <Water/Public/WaterImpact.hpp>
+#include <Water/Public/WaterLiquidAsset.hpp>
 
 #include <Engine/Assets/AssetManager.hpp>
 #include <Engine/Assets/RegistryDiscovery.hpp>
@@ -27,27 +30,52 @@ namespace Desert::Water
     {
     }
 
-    std::optional<float> WaterEntrySplashes::SecondsOf( const Assets::AssetHandle& system )
+    WaterEntrySplashes::Entry& WaterEntrySplashes::Resolve( const Assets::AssetHandle& system )
     {
         auto [found, isNew] = m_Systems.try_emplace( system );
         Entry& entry        = found->second;
-        if ( isNew )
+        if ( !isNew )
+            return entry;
+        auto created = Assets::CreateFromRegistryRow<Assets::VFXSystemAsset>( m_Assets, system,
+                                                                              Common::Content::ContentKind::VFXSystem );
+        if ( !created )
         {
-            auto created = Assets::CreateFromRegistryRow<Assets::VFXSystemAsset>(
-                 m_Assets, system, Common::Content::ContentKind::VFXSystem );
-            if ( !created )
-            {
-                LOG_ERROR( "[Water] a liquid's EntrySplash is refused, its bodies make no crown: {}",
-                           created.GetError() );
-                return std::nullopt;
-            }
-            // Held even when it does not read: a fixed file is read again by the module's hot reload.
-            entry.Asset = created.GetValue();
-            if ( !entry.Asset->IsReadyForUse() )
-                if ( auto loaded = entry.Asset->LoadFromFile(); !loaded )
-                    LOG_ERROR( "[Water] a liquid's EntrySplash '{}' does not read, its bodies make no crown: {}",
-                               entry.Asset->GetMetadata().Filepath.string(), loaded.GetError() );
+            LOG_ERROR( "[Water] a liquid's EntrySplash is refused, its bodies make no crown: {}", created.GetError() );
+            return entry;
         }
+        // Held even when it does not read: a fixed file is read again by the module's hot reload.
+        entry.Asset = created.GetValue();
+        if ( !entry.Asset->IsReadyForUse() )
+            if ( auto loaded = entry.Asset->LoadFromFile(); !loaded )
+                LOG_ERROR( "[Water] a liquid's EntrySplash '{}' does not read, its bodies make no crown: {}",
+                           entry.Asset->GetMetadata().Filepath.string(), loaded.GetError() );
+        return entry;
+    }
+
+    void WaterEntrySplashes::Refresh( entt::registry& world )
+    {
+        const std::uint64_t bodies = ECS::WaterBodyRevisionOf( world );
+        if ( bodies == m_BodiesRevision )
+            return;
+        m_BodiesRevision          = bodies;
+        const auto* const liquids = world.try_ctx<std::shared_ptr<ECS::WaterLiquids>>();
+        if ( liquids == nullptr || !*liquids )
+            return;
+        const auto view = world.view<const ECS::WaterBodyComponent>();
+        for ( const entt::entity entity : view )
+        {
+            const ECS::WaterBodyComponent& body = view.get<const ECS::WaterBodyComponent>( entity );
+            if ( body.Data.Liquid.IsNull() )
+                continue;
+            const std::optional<WaterLiquid> liquid = ( *liquids )->Find( body.Data.Liquid );
+            if ( liquid && !liquid->EntrySplash.IsNull() )
+                Resolve( liquid->EntrySplash );
+        }
+    }
+
+    std::optional<float> WaterEntrySplashes::SecondsOf( const Assets::AssetHandle& system )
+    {
+        Entry& entry = Resolve( system );
         if ( !entry.Asset || !entry.Asset->IsReadyForUse() )
             return std::nullopt;
         const Assets::Serialization::VFXSystemData& data = entry.Asset->GetData();
