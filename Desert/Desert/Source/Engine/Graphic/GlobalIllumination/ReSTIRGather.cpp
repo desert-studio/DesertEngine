@@ -236,7 +236,7 @@ namespace Desert::Graphic::GlobalIllumination
 
         ReSTIRParamsPayload params;
         params.Extent = glm::uvec4( reservoirs, kReSTIRSpatialSamples, 0u );
-        params.Frame = glm::uvec4( ++m_FrameIndex, 0u, 0u, 0u );
+        params.Frame = glm::uvec4( inputs.NoiseIndex, 0u, 0u, 0u ); // the view's noise frame (FrameDeterminism.hpp)
         params.Tuning =
              glm::vec4( kReSTIRTemporalMaxM, kReSTIRSpatialRadius, kReSTIRDepthTolerance, kReSTIRNormalTolerance );
         params.Jitter   = glm::vec4( inputs.JitterNdc, inputs.PrevJitterNdc );

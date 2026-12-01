@@ -445,7 +445,8 @@ namespace Desert::Graphic::GlobalIllumination
              graph.CreateBuffer( RDG::BufferDesc{ 6u * sizeof( uint32_t ) }, "RadianceCache.DispatchArgs" );
 
         ShaderPush::RadianceCachePush push;
-        push.FrameIndex = ++m_FrameIndex;
+        push.FrameIndex = ++m_FrameIndex; // the cache's clock: stamps, ages, parity
+        push.NoiseIndex = inputs.NoiseIndex; // every trace seed (FrameDeterminism.hpp)
         push.Reset      = m_Reset ? 1u : 0u;
         push.MaxProbes  = RadianceCache::MaxProbes( shape );
         push.Width      = inputs.Extent.x;

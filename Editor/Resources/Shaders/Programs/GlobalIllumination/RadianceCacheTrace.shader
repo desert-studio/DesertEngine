@@ -166,7 +166,7 @@ Shader "RadianceCacheTrace"
             rcCandidateContrib[candidate] = vec4( 0.0 );
             if ( EmissiveLightsTotal( EmissiveCounts, EmissiveDynamicCounts ) <= 0.0 )
                 return;
-            const uvec3 h        = CandidateHash( probe, FrameIndex, candidate );
+            const uvec3 h        = CandidateHash( probe, NoiseIndex, candidate );
             const vec3  u        = vec3( h & 0xFFFFFFu ) / 16777216.0;
             const uint  cell     = EmissiveGridCell( position );
             const uint  triangle = EmissiveGridPick( cell, u.x, EmissiveCounts, EmissiveDynamicCounts );
@@ -240,7 +240,7 @@ Shader "RadianceCacheTrace"
                 // radianceCache.sampling.w = 0 (GlobalIllumination.RadianceCacheTexelJitter 0) traces the texel's
                 // centre every time, as UE's radiance cache does (LumenRadianceCache.usf, JITTER_TRACE_DIRECTION 0).
                 const vec2  jitter =
-                     mix( vec2( 0.5 ), TexelJitter( probe, texel, FrameIndex ), radianceCache.sampling.w );
+                     mix( vec2( 0.5 ), TexelJitter( probe, texel, NoiseIndex ), radianceCache.sampling.w );
                 const vec2  o = ( vec2( t ) + jitter ) / float( traceRes ) * 2.0 - 1.0;
                 GITraceInput ray;
                 ray.origin    = position;

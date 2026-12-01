@@ -40,7 +40,7 @@ Uniform(28) texture2D AtlasSubsurfaceTexture;
 
 PushConstant SurfaceEmissiveLightingPush
 {
-    uvec4 EmissiveFrame;         // x = frame index (the seed), y = 1: no history (weight 1 everywhere)
+    uvec4 EmissiveFrame;         // x = the view's noise frame (the seed), y = 1: no history (weight 1 everywhere)
     vec4  EmissiveWeights;       // x = the new estimate's weight against the history
     uvec4 EmissiveCounts;        // RayTracing::EmissiveLightsFrame::StaticParams()
     uvec4 EmissiveDynamicCounts; // RayTracing::EmissiveLightsFrame::DynamicParams()

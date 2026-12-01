@@ -613,6 +613,8 @@ namespace Desert::Graphic
         inputs.GBufferEmissive = gbuffer[3];
         inputs.GBufferShadingWord = gbuffer[2];
         inputs.EnvSpecular     = SceneViewInputsOf( refs ).EnvSpecular;
+        // The probes' trace seeds (RadianceCachePush::NoiseIndex): the view's noise frame, never the cache's clock.
+        inputs.NoiseIndex      = static_cast<uint32_t>( frame.NoiseIndex & 0xFFFFFFFFu ); // ungated: GI filters its own history
         inputs.Tracer          = MakeTracerFrame( graph, textures, m_GIPipeline );
         // The cards, the emissive list and the cards' Emissive layer (AddFrameSurfaceCache); none = refused, not stale.
         inputs.SurfaceCache         = m_SurfaceCacheFrame ? m_SurfaceCacheFrame->Hits : GlobalIllumination::SurfaceCacheFrame{};
@@ -779,6 +781,8 @@ namespace Desert::Graphic
         gather.Velocity         = t.Velocity;
         gather.JitterNdc        = frame.JitterNdc;
         gather.PrevJitterNdc    = frame.PrevJitterNdc;
+        // The gather's and ReSTIR's seeds (tile jitter, Atlas.y, Frame.x): the view's noise frame.
+        gather.NoiseIndex       = static_cast<uint32_t>( frame.NoiseIndex & 0xFFFFFFFFu ); // ungated: GI filters its own history
         gather.ViewHistoryValid = frame.HistoryValid();
         // The gather denoises on every temporal method, Ray Reconstruction too: its noise is the screen probes'
         // - probe-sized, spatially correlated - which RR (made for per-pixel ray noise) keeps as dark blobs that
