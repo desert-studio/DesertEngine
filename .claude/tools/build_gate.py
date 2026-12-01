@@ -116,9 +116,9 @@ def load_pipeline():
 
 
 def agents_refusal(s, self_id=None):
-    """SPEND_RULES 11-27: a build runs alone on the machine - never beside working agents (the lander's own run aside)."""
+    """12-01 audit: coding agents may run beside a build; only the editor (an acceptance run) may not - it needs the binaries."""
     import pipeline
-    live = [r.get("code", a) for a, r in pipeline.live_runs(s).items() if a != self_id and r.get("type") != "lander"]
+    live = [r.get("code", a) for a, r in pipeline.live_runs(s).items() if a != self_id and r.get("type") == "acceptance"]
     if live:
         return (f"[build_gate] идут агенты ({', '.join(sorted(live))}): сборка только одна на машине, без агентов "
                 "(SPEND_RULES, PC RAM). Дождись их сдачи.")

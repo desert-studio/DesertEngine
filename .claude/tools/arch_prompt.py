@@ -43,8 +43,8 @@ def main():
     if TASK.search(prompt) and not MEASURED.search(prompt):
         notes.append(GOAL)
     if notes:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": " ".join(notes)}},
-                         ensure_ascii=False))
+        out = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": " ".join(notes)}}
+        sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))  # Windows stdout is cp1251
 
 
 if __name__ == "__main__":

@@ -428,7 +428,7 @@ def lead_launch_refusal(tin, s, disk_gb=None):
         return (f"на диске деревьев ({limits.WORKTREE_ROOT}) свободно {gb:.1f} ГБ < limits.MIN_FREE_DISK_GB "
                 f"({limits.MIN_FREE_DISK_GB}). Сначала studio.py landed для севших фич.")
     building = build_running()
-    if building and kind != "lander":
+    if building and kind == "acceptance":
         return f"идёт сборка ({building}): сборка идёт одна на машине, без агентов (SPEND_RULES). Дождись её .rc."
     live = P.live_runs(s)
     cap = limits.NIGHT_MAX_AGENTS if P.night(s) else limits.MAX_AGENTS
@@ -893,10 +893,10 @@ def self_check():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
             if verdict:
                 failed.append("REFUSED a legal call: " + name + " — " + verdict[1][:120])
-        two = {"subagent_type": "acceptance", "prompt": "You are agent F-ACC\nplay Scenarios/F/A.scn and Scenarios/F/B.scn"}
+        two = {"subagent_type": "acceptance", "prompt": "You are agent F-ACC\nplay Scenarios/F/A.scn, Scenarios/F/B.scn and Scenarios/F/C.scn"}
         if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(two, s) or ""):
             failed.append("acceptance with two scenario runs")
-        if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn x2"), s) or ""):
+        if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn x3"), s) or ""):
             failed.append("acceptance with a repeated run")
         if "ACCEPTANCE_RUNS" in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn"), s) or ""):
             failed.append("REFUSED a legal call: acceptance with one run")
@@ -915,7 +915,7 @@ def self_check():
             globals()["remainder_commits"] = real_rc
         real_br, globals()["build_running"] = build_running, lambda: "C:/aftmp/build_x.log"
         try:
-            if not lead_launch_refusal(launch("X-6", fix("X-6", "1. a\n"), "fixer")["tool_input"], s):
+            if not lead_launch_refusal({"subagent_type": "acceptance", "prompt": "You are agent X-ACC\nplay Scenarios/F/A.scn"}, s):
                 failed.append("agent while a build runs")
         finally:
             globals()["build_running"] = real_br
@@ -950,7 +950,7 @@ def self_check():
         finally:
             globals()["unlanded_refusal"] = lambda prompt: None
         import build_gate
-        if not build_gate.agents_refusal(s):
+        if not build_gate.agents_refusal({"runs": {"acc": {"code": "X-ACC", "type": "acceptance", "t0": time.time()}}}):
             failed.append("build beside agents")
         long_report = {"hook_event_name": "SubagentStop", "agent_type": "engineer", "agent_id": "x",
                        "last_assistant_message": "\n".join("line" for _ in range(limits.REPORT_MAX_LINES + 5))}

@@ -38,7 +38,7 @@ FEATURES_IN_FLIGHT = 3    # features between `plan` and `landed`
 FEATURE_MAX_AGE_H = 24    # owner 11-26: nothing is stretched over days; an older unlanded feature stops new plans
 STALL_PASSES = 2          # owner 10-22: hand-ins without a new commit before «## Пересмотр» is demanded
 TOPIC_TRIES = 3           # owner 12-01 (G2): failed tries on one scenario path (plans and fix briefs together) before the gauntlet or a drop
-RUNS_BEFORE_BUILD = 2     # owner 11-25: hand-ins of one code before a build must have seen it
+RUNS_BEFORE_BUILD = 1     # 12-01 audit: build after the first hand-in; was 2 (owner 11-25): hand-ins of one code before a build must have seen it
 STALE_BRANCH_H = 24       # owner 10-29: no new step on a branch whose oldest commit not in dev is older
 OBSERVE_EVERY_H = 1       # owner 12-01: hours between two runs of the process observer (a fable agent) while the pipeline moved; 3 -> 1 owner 12-01 evening
 RATCHET_MINUTES = 30      # owner 12-01 (G6): wall time of `studio.py ratchet` above which it reports the suite as too long (never skips)
@@ -46,7 +46,7 @@ GATES_SINCE = "2026-12-01"  # PROCESS-GATES landing day: a feature planned on or
 MAX_BEHIND = 40           # commits behind dev at which a day-old task branch may not be pushed
 
 # ---- build (build_gate.py) ------------------------------------------------------------------------------------------
-BUILD_MIN_MERGES = 2      # owner 11-05: merge commits since the last good build before the next one
+BUILD_MIN_MERGES = 1      # 12-01 audit: build after the first hand-in; was 2 (owner 11-05): merge commits since the last good build before the next one
 BUILD_WHY_PER_DAY = 3     # builds a day that may be forced with BUILD_WHY="reason"
 BUILD_RUNNING_S = 300     # a build log without .rc written within this many seconds = a build is running
 BUILD_MAX_PARALLEL = 2    # owner 11-28: two builds may run at once, never more, each in its own tree
@@ -129,4 +129,4 @@ LEAD_FLOOR = 30_000        # TOKEN-AUDIT2 11-27: the lead context right after /c
 CLEAR_AT = LEAD_FLOOR + 150_000  # owner 12-01 audit: the lead clears after a landing, not every ~20 requests; was +25k. TOKEN-AUDIT2: /clear when the history passes 25k above the floor; one /clear (~49k) pays back in ~11 requests
 
 # SPEND 11-27: one acceptance agent plays one scenario run; a repeat or a second scenario is a fresh agent.
-ACCEPTANCE_RUNS = 1
+ACCEPTANCE_RUNS = 2  # 12-01 audit: two unchanged runs measure the noise; was 1
