@@ -138,7 +138,7 @@ float WaterWindRippleScale( vec3 worldPosition, float maxGain )
 
 // THE WATER FOAM MASK VIEW (DeferredDebugMode::WaterFoamMask; UE VMI_VisualizeBuffer): the foam map's share
 // itself, 0 water .. 1 foam, as a display-referred buffer value. The scene target is pre-exposed, so the value is
-// written times the view's pre-exposure and the buffer visualization's composite (SceneComposite operator 2)
+// written times the view's pre-exposure and the buffer visualization's composite (SceneComposite TonemapOperator 3)
 // divides it back out: the shown number is `amount`, whatever the frame's exposure, never scaled for taste.
 vec3 WaterFoamMaskColor( float amount, float preExposure )
 {
