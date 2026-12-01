@@ -31,15 +31,17 @@ CONTINUE_MAX = 50                # owner 11-23: SendMessage to an agent past thi
 LEAD_OUTPUT_CAP = 6000           # characters one lead command may print (owner 11-25)
 
 # ---- one feature --------------------------------------------------------------------------------------------------
-PACKAGE_READ_CHARS = 250_000  # owner 11-27 SPEND_RULES: an engineer package's owned files, read volume at launch
+PACKAGE_READ_CHARS = 120_000  # owner 12-01 (PROCESS-GATES G3; was 250k, SUPREME A hit the context cap twice): a package's owned files, read volume checked at design hand-in
+PACKAGE_STEPS = 8         # owner 12-01 (G3): numbered items of one «### Пакет» of a design
 MAX_PACKAGES = 4          # owner 11-26: a design is 1..4 PARALLEL engineer runs over disjoint files
 FEATURES_IN_FLIGHT = 3    # features between `plan` and `landed`
 FEATURE_MAX_AGE_H = 24    # owner 11-26: nothing is stretched over days; an older unlanded feature stops new plans
 STALL_PASSES = 2          # owner 10-22: hand-ins without a new commit before «## Пересмотр» is demanded
-FIXES_BEFORE_REVIEW = 2   # owner 11-26: BRIEF_FIX<N>.md above this needs the architect's DESIGN_REVIEW.md beside it
-ARCH_RUNS_BEFORE_PROBE = 2  # spend 12-01: architect runs of one feature before the next must cite a probe scenario (`Замер:`)
+TOPIC_TRIES = 3           # owner 12-01 (G2): failed tries on one scenario path (plans and fix briefs together) before the gauntlet or a drop
 RUNS_BEFORE_BUILD = 2     # owner 11-25: hand-ins of one code before a build must have seen it
 STALE_BRANCH_H = 24       # owner 10-29: no new step on a branch whose oldest commit not in dev is older
+RATCHET_MINUTES = 30      # owner 12-01 (G6): wall time of `studio.py ratchet` above which it reports the suite as too long (never skips)
+GATES_SINCE = "2026-12-01"  # PROCESS-GATES landing day: a feature planned on or before it keeps its design without «Порог»/«Красный:»
 MAX_BEHIND = 40           # commits behind dev at which a day-old task branch may not be pushed
 
 # ---- build (build_gate.py) ------------------------------------------------------------------------------------------
@@ -67,6 +69,7 @@ DOC_BUDGET = {            # path: (lines, characters)
     ".claude/skills/desert-engine-dev/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-verify/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-gauntlet/SKILL.md": (55, 4800),
+    ".claude/SPEND_RULES.md": (30, 4000),
     "agent": (40, 4000),      # every .claude/agents/*.md
 }
 DUP_LINE_CHARS = 60       # a normalised line this long may appear in ONE document only

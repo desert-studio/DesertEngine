@@ -19,11 +19,15 @@ Log: limits.STUDIO_HOME/auto_compact.log.  Off switch: touch <that folder>/auto_
 Windows: console_type.py writes into the input buffer of the claude.exe console (no focus needed, unlike SendKeys).
 Owner 11-27: both machines type /compact, /clear and the continue prompt themselves; the lead tells the owner one line.
 /clear only when the lead asked for it with --clear, after writing the handover (LEAD_PROTOCOL «Контекст лида»).
+Owner 12-01: a /clear typed right after an answer took the answer off the screen. Nothing is typed while the last
+text the lead wrote in the turn is longer than limits.SILENT_TEXT_MAX (an answer the owner is reading); the flags stay,
+so the command goes out at the end of the next turn that ends silent.
 """
 import json, os, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import limits
+import silence_guard  # text_of / is_tool_result: one reading of a transcript row's content
 
 THRESHOLD = 130_000
 COOLDOWN = 900
@@ -47,8 +51,8 @@ def log(msg):
         f.write(time.strftime("%m-%d %H:%M:%S ") + msg + "\n")
 
 
-def context_tokens(path):
-    # The last assistant message's usage = what the next request re-reads.
+def tail_rows(path):
+    """The lead's own rows of the transcript's last 2 MB, newest first (agents' sidechain rows are skipped)."""
     with open(path, "rb") as f:
         f.seek(0, 2)
         f.seek(max(0, f.tell() - 2_000_000))
@@ -58,8 +62,26 @@ def context_tokens(path):
             rec = json.loads(line)
         except ValueError:
             continue
-        if rec.get("isSidechain"):
-            continue
+        if isinstance(rec, dict) and not rec.get("isSidechain"):
+            yield rec
+
+
+def last_lead_text(path):
+    """The last text the lead wrote in the turn that just ended, '' when the turn wrote none."""
+    for rec in tail_rows(path):
+        content = (rec.get("message") or {}).get("content")
+        if rec.get("type") == "assistant":
+            text = silence_guard.text_of(content).strip()
+            if text:
+                return text
+        elif rec.get("type") == "user" and not silence_guard.is_tool_result(content) and silence_guard.text_of(content).strip():
+            break  # the message that started the turn: older text belongs to an earlier turn
+    return ""
+
+
+def context_tokens(path):
+    # The last assistant message's usage = what the next request re-reads.
+    for rec in tail_rows(path):
         u = (rec.get("message") or {}).get("usage")
         if rec.get("type") == "assistant" and u:
             return u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
@@ -238,6 +260,11 @@ def main():
                 return
         except OSError:
             pass
+    said = len(last_lead_text(data.get("transcript_path", "")))
+    if said > limits.SILENT_TEXT_MAX:
+        # stamp and flags untouched: the Stop of the next turn that ends silent types it
+        log(f"context {ctx//1000}k: {cmd} held back, the turn ended with {said} characters of text (an answer on screen)")
+        return
     tty = claude_tty()
     if not tty:
         log(f"context {ctx//1000}k but no claude tty found")
