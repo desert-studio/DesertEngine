@@ -581,7 +581,7 @@ namespace Desert::Graphic::GlobalIllumination
         uint32_t                                m_AtlasRows  = 0;
         uint32_t                                m_AtlasProbesRow    = 0;
         uint32_t                                m_ImageTracedTexels = 0;
-        uint32_t                                m_FrameIndex = 0;
+        uint32_t                                m_ReadbackFrame = 0; // the readback rings' clock (seeds: inputs.NoiseIndex)
         // The one-time "[GI] ScreenProbes: no history" line was logged (the first frame without the view's
         // history).
         bool m_LoggedNoHistory = false;
