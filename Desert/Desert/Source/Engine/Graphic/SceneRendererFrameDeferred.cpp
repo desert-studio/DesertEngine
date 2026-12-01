@@ -2536,7 +2536,7 @@ namespace Desert::Graphic
         // Build time, after Prepare: the exec runs after the frame was built and must not consult a stamp a later
         // frame may have written.
         const bool                         sceneHistoryReadable = screenTrace.SceneHistoryReadable;
-        const uint32_t                     seed                 = ssr.NextTraceSeed();
+        const uint32_t                     seed                 = System::SSRRenderer::TraceSeed( frame );
         System::SSRRenderer::TraceSettings settings;
         settings.RaysPerPixel = m_SSRRaysPerPixel;
         settings.Iterations   = m_SSRMaxSteps;

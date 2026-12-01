@@ -173,6 +173,8 @@ TEST( ControlProtocol, EveryKnownOperationParses )
             line += R"(,"subject":"document","property":"RoughnessFactor","value":[0.25])";
         if ( spec.Operation == Op::Quit )
             line += R"(,"code":0)";
+        if ( spec.Operation == Op::Measure )
+            line += R"(,"value":"on")";
         if ( IsShot( spec.Operation ) )
             line += R"(,"path":"/tmp/shot.png")";
         if ( spec.Operation == Op::Drag )

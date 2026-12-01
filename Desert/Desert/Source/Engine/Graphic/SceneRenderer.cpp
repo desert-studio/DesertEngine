@@ -4238,7 +4238,8 @@ namespace Desert::Graphic
                                                        .CameraPosition = frame.CameraPosition,
                                                        .Width          = frame.Split.Render.Width,
                                                        .Height         = frame.Split.Render.Height,
-                                                       .FrameIndex     = frame.FrameIndex };
+                                                       .FrameIndex     = frame.FrameIndex,
+                                                       .NoiseIndex     = SceneResources::ViewNoiseFrame( frame ) };
         // The sun only when the scene has a directional light (a night scene's map holds its lamps alone), and only
         // from a G-buffer: the forward path's sun reads its cascades.
         // `composite`: the deferred composite reads this frame's masks; a forward view has no G-buffer, its depth

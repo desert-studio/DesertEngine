@@ -282,6 +282,7 @@ set(DESERT_SOURCES
     "Editor/LevelEditor/AssetEditorRegistrations.hpp"
     "Editor/LevelEditor/ControlService.cpp"
     "Editor/LevelEditor/ControlService.hpp"
+    "Editor/LevelEditor/ControlServiceNnCheck.cpp"
     "Editor/LevelEditor/DockLayout.cpp"
     "Editor/LevelEditor/DockLayout.hpp"
     "Editor/LevelEditor/DocumentHost.cpp"
