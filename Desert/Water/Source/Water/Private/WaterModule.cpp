@@ -5,6 +5,7 @@
 #include <Water/Public/WaterBodyQuery.hpp>
 #include <Water/Public/WaterFallEffects.hpp>
 #include <Water/Public/WaterImpact.hpp>
+#include <Water/Public/WaterImpactEffects.hpp>
 #include <Water/Public/WaterLiquidAsset.hpp>
 #include <Water/Public/WaterRenderer.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
@@ -31,6 +32,7 @@
 #include <PhysicsCore/PhysicsWorld.hpp>
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <filesystem>
 #include <algorithm>
@@ -146,28 +148,49 @@ namespace Desert::Water
             };
 
             // The disturbance @p buoyant made this frame, or none: out of every water and staying out, or floating
-            // at rest with the liquid. Read from the physics body after the steps and the water body it is over.
+            // at rest with the liquid. Read from the physics body after the steps and from the holds of its own
+            // pontoons: the water the body is in is answered where the pontoons ask it, at their lowest points, and
+            // nowhere else (a body whose centre sits on the surface is in the water as soon as its bottom is). The
+            // deepest pontoon's hold names the water body, its current and its surface. A pontoon without a valid
+            // hold (no water under it this step, or a surface whose first answer is not ready yet) gives nothing.
             [[nodiscard]] std::optional<WaterImpact> ImpactOf( const Buoyant& buoyant ) const
             {
                 if ( buoyant.SubmergedShare <= 0.0f && buoyant.SubmergedWas <= 0.0f )
                     return std::nullopt;
-                const glm::vec3                    position = m_World.GetPosition( buoyant.Body );
-                const std::optional<WaterQueryHit> hit      = m_Water.Query( position, true );
-                if ( !hit )
+                const glm::vec3    position = m_World.GetPosition( buoyant.Body );
+                const glm::quat    rotation = m_World.GetRotation( buoyant.Body );
+                const PontoonHold* deepest  = nullptr;
+                float              depth    = 0.0f;
+                for ( std::size_t i = buoyant.FirstPontoon; i < buoyant.FirstPontoon + buoyant.PontoonCount; ++i )
+                {
+                    const PontoonHold& hold = m_Holds[i];
+                    if ( !hold.Valid )
+                        continue;
+                    const glm::vec4& pontoon = m_Pontoons[i];
+                    const float      bottom  = ( position + rotation * glm::vec3( pontoon ) ).y - pontoon.w;
+                    const float      under   = hold.SurfaceY - bottom;
+                    if ( deepest == nullptr || under > depth )
+                    {
+                        deepest = &hold;
+                        depth   = under;
+                    }
+                }
+                if ( deepest == nullptr )
                     return std::nullopt;
                 const glm::vec3 velocity = m_World.GetLinearVelocity( buoyant.Body );
                 // The liquid's own horizontal velocity at the body (a river's current, a body's drift): it carries
                 // the field. The body's velocity relative to it is the slide: a body held against a current and a
                 // body towed through still water make the same wake.
-                const glm::vec2   flow = glm::vec2( hit->Result.Velocity.x, hit->Result.Velocity.z );
+                const glm::vec2   flow = glm::vec2( deepest->Velocity.x, deepest->Velocity.z );
                 const WaterImpact impact{ .PositionXZ   = glm::vec2( position.x, position.z ),
                                           .RadiusCm     = buoyant.RadiusCm,
                                           .SpeedCmS     = -velocity.y,
                                           .SlideXZ      = glm::vec2( velocity.x, velocity.z ) - flow,
                                           .FlowXZ       = flow,
-                                          .Body         = m_Water.Bodies()[hit->Body].Id,
+                                          .Body         = deepest->Body,
                                           .SubmergedNow = buoyant.SubmergedShare,
-                                          .SubmergedWas = buoyant.SubmergedWas };
+                                          .SubmergedWas = buoyant.SubmergedWas,
+                                          .SurfaceY     = deepest->SurfaceY };
                 // A floating body jitters by float noise every step: below these it is at rest, not a disturbance.
                 constexpr float kStillShare = 1.0e-3f; // of the body's volume
                 constexpr float kStillSlide = 1.0f;    // cm/s
@@ -468,6 +491,9 @@ namespace Desert::Water
         // The spray, mist and sound of every river's falls.
         hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
                                      { return std::make_unique<WaterFallEffects>(); } );
+        // The crown a body throws on entering a liquid: its liquid's EntrySplash VFX system (WaterImpactEffects).
+        hooks.SceneStates.push_back( []( entt::registry& /*registry*/ ) -> std::unique_ptr<Core::ISceneModuleState>
+                                     { return std::make_unique<WaterImpactEffects>(); } );
         // The water zones and the bodies inside them (WATER-W6): one command per zone.
         // The world's liquids (ECS::WaterLiquids), before the zones that draw them; a dedicated server floats
         // bodies too. The asset manager is optional: without one every non-empty Liquid slot is refused by name.

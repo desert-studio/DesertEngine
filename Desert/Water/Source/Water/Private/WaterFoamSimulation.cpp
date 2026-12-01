@@ -1,5 +1,6 @@
 #include <Water/Public/WaterRenderer.hpp>
 #include <Water/Private/WaterLayout.hpp>
+#include <Water/Public/WaterEntrySplash.hpp> // kCrownEntrySpeedCmS: FoamCrown.x and the crown rule read one value
 
 // THE FOAM OF ONE VIEW (Water/WaterFoamField.glslh, Programs/Water/WaterFoamUpdate.shader): a clipmap that remembers
 // where the waves broke, where the beach is wet and what the currents carried.
@@ -76,8 +77,6 @@ namespace Desert::Graphic::System
         constexpr float kSurfaceDriftOfWind = 0.03f;
         constexpr Core::Formats::ImageFormat kInteractionFormat = Core::Formats::ImageFormat::RG16F;
         constexpr float                      kGravityCmS2       = 981.0f;
-        // A crown rises where the body enters faster than this (cm/s).
-        constexpr float kCrownEntrySpeedCmS = 150.0f;
 
         // The fullscreen raster both updates draw with (one colour target, no depth, no blend).
         GraphicsPipelineSpecification FullscreenUpdateSpec( const char* name, decltype( GraphicsPipelineSpecification::Shader ) shader,

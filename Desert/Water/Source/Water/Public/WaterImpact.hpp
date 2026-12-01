@@ -26,6 +26,8 @@ namespace Desert::Water
         std::uint32_t Body         = 0;    // WaterBodyState::Id of the water hit
         float         SubmergedNow = 0.0f; // 0..1 share of the body under water this step
         float         SubmergedWas = 0.0f; // the same one step earlier: Now - Was > 0 is an entry
+        float         SurfaceY     = 0.0f; // the water's surface height at the body, world cm (waves included);
+                                           // CPU only: the GPU row above does not carry it
     };
 
     // Lives in the world's registry context (one per world; a PIE server and client never share it).
@@ -37,9 +39,18 @@ namespace Desert::Water
 
         void Push( const WaterImpact& impact ); // keeps the kMaxPerFrame strongest by |SpeedCmS| + |SlideXZ|
         [[nodiscard]] std::span<const WaterImpact> Pending() const noexcept { return m_Pending; }
-        void Clear() noexcept { m_Pending.clear(); } // the drain's last call; storage is kept
+        void Clear() noexcept // the drain's last call; storage is kept
+        {
+            m_Pending.clear();
+            ++m_Drains;
+        }
+        // How many times the queue was drained. A reader that is not the drain (WaterImpactEffects) acts on
+        // Pending() only when this number moved since its last look: a world whose queue is never drained
+        // (no zone system, a dedicated server) does not replay the same impacts every frame.
+        [[nodiscard]] std::uint64_t Drains() const noexcept { return m_Drains; }
 
     private:
         std::vector<WaterImpact> m_Pending;
+        std::uint64_t            m_Drains = 0;
     };
 } // namespace Desert::Water
