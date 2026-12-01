@@ -14,6 +14,15 @@ the printed number itself. METRIC is one of:
                               is not a measure of a resolve, a block of them is
   flickerblockmin:<first>     the smallest flicker over the same pairs: a duplicate shot anywhere in the block (a
                               capture of a frame an earlier shot already saw) reads near 0 and lowers flickerblock
+  hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
+                              percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
+  hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
+  hdr-flickerblock:<first>    the worst such percentage between consecutive PFMs of the run, from <first>.pfm to
+                              FRAME.pfm in the order they were shot (the files' write times)
+                              every hdr- metric takes a region suffix `#x0,y0,x1,y1` (fractions of the width and
+                              height from the top-left), e.g. hdr-flicker:still_0#0.011,0.152,0.129,0.913
+  profile:gpu-system:<System> GPU ms of a system (RDG::GpuStat name: Shadows, GlobalIllumination, ...) in that dump's
+                              «GPU per system» table; a system with no row is an error, not a zero
   profile:frame-ms            wall ms of a frame in the `profile-dump` taken before FRAME was shot
   profile:gpu-frame-ms        GPU ms of a frame in that dump
   profile:device-local-mb     device-local memory in that dump, MB
@@ -31,6 +40,8 @@ import re
 import sys
 
 DUMP_BEGIN = "[Profiler] ---- per-pass breakdown"
+GPU_SYSTEM_TABLE = "GPU per system"  # the header of the per-system table that follows «GPU per pass» in a dump
+GPU_SYSTEM_ROW = re.compile(r"^\s*([A-Za-z]+)\s+([0-9.]+)\s*$")
 DUMP_TABLES_END = "[Profiler] ---- "  # the next section (GPU per pass) or `---- end ----` closes the first table
 MARK = "[Profiler] "
 FRAME_LEVEL = {
@@ -74,6 +85,88 @@ def image_metric(run, frame, kind, arg, root):
     return float(d[1] if kind.endswith("max") else d[0])
 
 
+def hdr_metric(run, frame, kind, arg, root):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load_pfm, hdr_delta, parse_region
+
+    arg, _, region_text = arg.partition("#")
+    if not arg:
+        raise Refused(f"metric «{kind}» needs an argument: {kind}:<{'path' if kind == 'hdr-ref' else 'frame'}>")
+    try:
+        region = parse_region(region_text) if region_text else None
+    except ValueError as e:
+        raise Refused(str(e))
+
+    def pfm(path):
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist (a linear frame is shot by `Тогда-вид` under `Мерило`)")
+        try:
+            return load_pfm(path)
+        except ValueError as e:
+            raise Refused(str(e))
+
+    def percent(a_path, b_path):
+        try:
+            d = hdr_delta(pfm(a_path), pfm(b_path), region)
+        except ValueError as e:
+            raise Refused(f"{b_path}: {e}")
+        if d is None:
+            raise Refused(f"{a_path} and {b_path} differ in size")
+        return d
+
+    mine = os.path.join(run, frame + ".pfm")
+    if kind == "hdr-ref":
+        path = arg if os.path.isabs(arg) else os.path.join(root, arg)
+        if os.path.isdir(path):
+            path = os.path.join(path, frame + ".pfm")
+        return percent(mine, path)
+    if arg == frame:
+        raise Refused(f"{kind} of {frame} against itself is always 0")
+    if kind == "hdr-flicker":
+        return percent(mine, os.path.join(run, arg + ".pfm"))
+    shot = sorted((n for n in os.listdir(run) if n.lower().endswith(".pfm")),
+                  key=lambda n: os.path.getmtime(os.path.join(run, n)))
+    names = [n[:-4] for n in shot]
+    if arg not in names or frame not in names:
+        raise Refused(f"hdr-flickerblock needs {arg}.pfm and {frame}.pfm in {run}")
+    first, last = names.index(arg), names.index(frame)
+    if first >= last:
+        raise Refused(f"{arg}.pfm was not shot before {frame}.pfm")
+    block = names[first:last + 1]
+    return max(percent(os.path.join(run, a + ".pfm"), os.path.join(run, b + ".pfm")) for a, b in zip(block, block[1:]))
+
+
+def gpu_systems(log_path, k=None):
+    """{system: GPU ms} of the K-th profile dump's «GPU per system» table in log_path (k None = the last dump)."""
+    tables, rows, inside = [], None, False
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if DUMP_BEGIN in line:
+                tables.append({})
+                rows, inside = tables[-1], False
+                continue
+            if rows is None or MARK not in line:
+                continue
+            text = line.split(MARK, 1)[1].rstrip()
+            if GPU_SYSTEM_TABLE in text:
+                inside = True
+                continue
+            if inside:
+                m = GPU_SYSTEM_ROW.match(text)
+                if m:
+                    rows[m.group(1)] = float(m.group(2))
+                elif rows:
+                    inside = False
+    if not tables:
+        raise Refused(f"{log_path} holds no profile dump")
+    if k is not None and not 1 <= k <= len(tables):
+        raise Refused(f"{log_path} holds {len(tables)} profile dump(s), dump {k} was asked")
+    table = tables[-1 if k is None else k - 1]
+    if not table:
+        raise Refused(f"dump {len(tables) if k is None else k} has no «{GPU_SYSTEM_TABLE}» table")
+    return table
+
+
 def dump_lines(run, k):
     """The lines (text after `[Profiler] `) of the K-th profile-dump's header and per-pass table in RUN_DIR/editor.log."""
     path = os.path.join(run, "editor.log")
@@ -102,6 +195,16 @@ def dump_lines(run, k):
 def profile_metric(run, arg, k):
     lines = dump_lines(run, k)
     column, _, scope = arg.partition(":")
+    if column == "gpu-system":
+        if k < 1:
+            raise Refused("no `profile-dump` step before this frame (a profile metric reads the dump taken before it)")
+        path = os.path.join(run, "editor.log")
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist")
+        table = gpu_systems(path, k)
+        if scope not in table:
+            raise Refused(f"system «{scope}» has no row in dump {k} ({', '.join(table)})")
+        return table[scope]
     if not scope:
         rx = FRAME_LEVEL.get(column)
         if rx is None:
@@ -156,7 +259,10 @@ def measure(run, frame, metric, k, root):
         if kind in ("mean", "max") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, profile:)")
+    if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
+        return hdr_metric(run, frame, kind, arg, root)
+    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
+                  "hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
 
 
 def main(argv):

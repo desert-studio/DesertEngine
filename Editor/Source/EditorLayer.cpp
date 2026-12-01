@@ -729,10 +729,27 @@ namespace Desert::Editor
         // per scene so a secondary viewport is a full, independent render — not a static snapshot.
         // (SceneWorkspace::TickWorlds; UE: UEditorEngine::Tick's loop over the WorldContexts.)
         DESERT_PROFILE_PHASE( phases, "Editor: Tick worlds" );
-        if ( auto ticked = m_Workspace.TickWorlds( frameTs, m_Play, m_Shots.RecordingThisFrame(),
-                                                   m_Control.DrivenPreviewCounting() );
-             !ticked )
-            return ticked;
+        // THE LINEAR CAPTURE (SceneRenderer::RequestLinearCapture) is asked of view 0 for the frame about to be
+        // recorded: under the measure (every counted frame, so a later shot reads the last one), for a
+        // `shot.viewport --hdr`, and on a `--shot-hdr` capture's recorded frames (its last one is written).
+        if ( const auto& scene = m_Workspace.ActiveScene();
+             scene && scene->GetViewCount() > 0 &&
+             ( m_Control.WantsLinearCapture() ||
+               ( !ShotOptions::Get().HdrOutput.empty() && m_Shots.RecordingThisFrame() ) ) )
+        {
+            if ( auto* view0 = scene->GetViewRenderer( 0 ) )
+                view0->RequestLinearCapture();
+        }
+        // UNDER THE MEASURE a frame outside `frames N` is not built (ControlService::MeasureHoldsFrame): the
+        // worlds neither tick nor render, and the viewport keeps the last counted frame's image, so a shot taken
+        // between steps shows exactly the frame the count ended on.
+        if ( !m_Control.MeasureHoldsFrame() )
+        {
+            if ( auto ticked = m_Workspace.TickWorlds( frameTs, m_Play, m_Shots.RecordingThisFrame(),
+                                                       m_Control.DrivenPreviewCounting() );
+                 !ticked )
+                return ticked;
+        }
 
         // Runs a queued "Convert to Skinned" (rig builder) here, outside ImGui component iteration — the swap
         // removes the StaticMeshComponent the Details panel is drawing, so it must not happen mid-render.
@@ -807,15 +824,18 @@ namespace Desert::Editor
         std::optional<ShotDirector::RecordedFrame> shot  = m_Shots.TakePendingFrame();
         // THE SHOT'S OWN COPY (UE FScreenshotRequest), IN BOTH MODES: a job in this frame's order, after its views
         // and interface and before its submit and present (Application::Run captures before enqueueing them),
-        // records the copy of THIS frame's final image - and on `--shot-hdr`'s last frame view 0's scene colour -
-        // into the frame's own command buffer. The announcement then writes those pixels, whatever frame the live
-        // images show by then (D1/D3, NET-PAWN-TELEPORT-FRAME). The images are taken here, on the game thread;
-        // the job touches only them. Nothing is allocated on a frame that writes no picture. A `shot.viewport`
-        // waiting for its effect gets the same: its own copy of this frame's final image (BuiltFrame::ViewportCopy).
+        // records the copy of THIS frame's final image - and on `--shot-hdr`'s last frame view 0's linear capture
+        // (SceneRenderer::GetLinearCaptureImage, with its pre-exposure) - into the frame's own command buffer. The
+        // announcement then writes those pixels, whatever frame the live images show by then (D1/D3,
+        // NET-PAWN-TELEPORT-FRAME). The final image is taken here, on the game thread; the linear capture inside
+        // the job, since this frame's views make it on the render task. Nothing is allocated on a frame that
+        // writes no picture.
+        // A `shot.viewport` waiting for its effect gets its own copy of this frame's final image (BuiltFrame::ViewportCopy).
         struct Copies
         {
             ShotDirector::FrameCopy Pixels;
             ShotDirector::FrameCopy SceneColor;
+            float                   PreExposure = 1.0f; ///< the linear capture's, divided out by the PFM writer
         };
         std::shared_ptr<Copies> copies; // null: this frame writes no picture
         const bool              wantsPixels     = shot && ShotDirector::WantsPixels( *shot );
@@ -828,8 +848,7 @@ namespace Desert::Editor
         {
             copies = std::make_shared<Copies>();
             std::shared_ptr<Graphic::Image2D> finalImage;
-            std::shared_ptr<Graphic::Image2D> sceneColor;
-            const auto&                       scene = m_Workspace.ActiveScene();
+            const auto                        scene = m_Workspace.ActiveScene();
             if ( wantsPixels || viewportCopy )
             {
                 finalImage = scene ? scene->GetFinalImage() : nullptr;
@@ -839,28 +858,16 @@ namespace Desert::Editor
                 if ( !finalImage && viewportCopy )
                     viewportCopy->Refusal = kNoImage;
             }
-            if ( wantsSceneColor )
-            {
-                const Graphic::SceneRenderer* view0 = scene ? scene->GetViewRenderer( 0 ) : nullptr;
-                sceneColor                          = view0 ? view0->GetSceneColorImage() : nullptr;
-                if ( !sceneColor )
-                    copies->SceneColor.Refusal = "view 0 has no scene colour target";
-                else if ( const auto format = sceneColor->GetImageSpecification().Format;
-                          format != ::Desert::Core::Formats::ImageFormat::RGBA16F )
-                {
-                    copies->SceneColor.Refusal =
-                         std::format( "the scene colour is not RGBA16F (format {}); the PFM writer reads RGBA16F",
-                                      static_cast<int>( format ) );
-                    sceneColor.reset();
-                }
-            }
-            if ( finalImage || sceneColor )
+            if ( wantsSceneColor && !( scene && scene->GetViewRenderer( 0 ) ) )
+                copies->SceneColor.Refusal = "the active scene has no view 0 to take the linear capture of";
+            const bool linear = wantsSceneColor && copies->SceneColor.Refusal.empty();
+            if ( finalImage || linear )
             {
                 const ::Desert::Engine::RenderTask::ScopedOwner frameWork(
                      ::Desert::Engine::RenderTask::FrameOwner() );
                 ::Desert::Engine::RenderTask::Get().Enqueue(
                      "Editor: shot copy",
-                     [copies, finalImage, sceneColor, wantsPixels, viewportCopy]() -> Common::BoolResultStr
+                     [copies, finalImage, scene, linear, wantsPixels, viewportCopy]() -> Common::BoolResultStr
                      {
                          // A refusal is the shot's, named by its writer (WriteShotPng, WriteSceneColorPfm); not
                          // the frame's.
@@ -882,8 +889,26 @@ namespace Desert::Editor
                              record( finalImage, false, copies->Pixels );
                          if ( finalImage && viewportCopy )
                              record( finalImage, false, *viewportCopy );
-                         if ( sceneColor )
-                             record( sceneColor, true, copies->SceneColor );
+                         if ( !linear )
+                             return BOOLSUCCESS;
+                         // View 0's linear capture of THIS frame (asked before TickWorlds), read after its views.
+                         const Graphic::SceneRenderer* view0 = scene->GetViewRenderer( 0 );
+                         const auto                    image = view0->GetLinearCaptureImage();
+                         if ( !image )
+                         {
+                             copies->SceneColor.Refusal = "view 0 made no linear capture this frame";
+                             return BOOLSUCCESS;
+                         }
+                         if ( const auto format = image->GetImageSpecification().Format;
+                              format != ::Desert::Core::Formats::ImageFormat::RGBA16F )
+                         {
+                             copies->SceneColor.Refusal = std::format(
+                                  "the linear capture is not RGBA16F (format {}); the PFM writer reads RGBA16F",
+                                  static_cast<int>( format ) );
+                             return BOOLSUCCESS;
+                         }
+                         copies->PreExposure = view0->GetLinearCapturePreExposure();
+                         record( image, true, copies->SceneColor );
                          return BOOLSUCCESS;
                      } );
             }
@@ -896,6 +921,7 @@ namespace Desert::Editor
             ShotDirector::RecordedFrame frame = *shot;
             frame.Pixels                      = copies->Pixels;
             frame.SceneColor                  = copies->SceneColor;
+            frame.PreExposure                 = copies->PreExposure;
             return frame;
         };
         // Inline (serial mode, the overlap off) nothing records under the announcement: the census is read

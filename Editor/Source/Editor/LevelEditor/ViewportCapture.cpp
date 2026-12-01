@@ -77,6 +77,34 @@ namespace Desert::Editor
                            rowBytes );
             return static_cast<bool>( out );
         }
+
+        // A linear capture's raw RGBA16F texels (top row first, tightly packed) as float RGB in ABSOLUTE radiance:
+        // each texel divided by the frame's @p preExposure (SceneRenderer::GetLinearCapturePreExposure), so two
+        // frames compare in one unit whatever exposure each was rendered at.
+        Common::ResultStr<std::vector<float>> AbsoluteRGBFromHalfRGBA( const std::vector<uint8_t>& texels,
+                                                                       uint32_t w, uint32_t h, float preExposure )
+        {
+            const size_t     count       = static_cast<size_t>( w ) * h;
+            constexpr size_t kTexelBytes = 4 * sizeof( uint16_t );
+            if ( texels.size() != count * kTexelBytes )
+                return Common::MakeFormattedError<std::vector<float>>(
+                     "the linear capture is {} bytes, expected {}x{}x{} = {}", texels.size(), w, h, kTexelBytes,
+                     count * kTexelBytes );
+            if ( !( preExposure > 0.0f ) )
+                return Common::MakeFormattedError<std::vector<float>>(
+                     "the linear capture's pre-exposure is {}; radiance cannot be recovered from it",
+                     preExposure );
+            const float        toRadiance = 1.0f / preExposure;
+            std::vector<float> rgb( count * 3 );
+            for ( size_t texel = 0; texel < count; ++texel )
+            {
+                uint16_t halves[3] = {};
+                std::memcpy( halves, texels.data() + texel * kTexelBytes, sizeof( halves ) );
+                for ( size_t c = 0; c < 3; ++c )
+                    rgb[texel * 3 + c] = glm::unpackHalf1x16( halves[c] ) * toRadiance;
+            }
+            return Common::MakeSuccess( std::move( rgb ) );
+        }
     } // namespace
 
     // The LIVE readback, after a device-idle wait: only for a picture that belongs to no frame (the project
@@ -265,28 +293,57 @@ namespace Desert::Editor
             return false;
         }
         // RGBA16F, refused otherwise when the copy was recorded (EditorLayer::CaptureFramePresented).
-        const std::vector<uint8_t>& texels      = bytes.GetValue();
-        const uint32_t              w           = copy.Width;
-        const uint32_t              h           = copy.Height;
-        const size_t                count       = static_cast<size_t>( w ) * h;
-        constexpr size_t            kTexelBytes = 4 * sizeof( uint16_t );
-        if ( texels.size() != count * kTexelBytes )
+        const auto rgb = AbsoluteRGBFromHalfRGBA( bytes.GetValue(), copy.Width, copy.Height, frame.PreExposure );
+        if ( !rgb.IsSuccess() )
         {
-            LOG_ERROR( "[Shot] scene colour readback is {} bytes, expected {}x{}x{} = {} ('{}')", texels.size(), w,
-                       h, kTexelBytes, count * kTexelBytes, path );
+            LOG_ERROR( "[Shot] game frame {}: {} ('{}')", frame.GameFrame, rgb.GetError(), path );
             return false;
         }
-        std::vector<float> rgb( count * 3 );
-        for ( size_t texel = 0; texel < count; ++texel )
-        {
-            uint16_t halves[3] = {};
-            std::memcpy( halves, texels.data() + texel * kTexelBytes, sizeof( halves ) );
-            for ( size_t c = 0; c < 3; ++c )
-                rgb[texel * 3 + c] = glm::unpackHalf1x16( halves[c] );
-        }
-        const bool written = WritePfmRGB32F( path, w, h, rgb );
-        LOG_INFO( "[Shot] {} -> {} ({}x{} HDR scene colour)", written ? "wrote" : "FAILED to write", path, w, h );
+        const bool written = WritePfmRGB32F( path, copy.Width, copy.Height, rgb.GetValue() );
+        LOG_INFO( "[Shot] {} -> {} ({}x{} linear radiance, pre-exposure {} divided out)",
+                  written ? "wrote" : "FAILED to write", path, copy.Width, copy.Height, frame.PreExposure );
         return written;
+    }
+
+    Common::BoolResultStr ViewportCapture::WriteViewportPfm( const std::string& path )
+    {
+        const auto&                   scene = m_Workspace.ActiveScene();
+        const Graphic::SceneRenderer* view0 =
+             scene && scene->GetViewCount() > 0 ? scene->GetViewRenderer( 0 ) : nullptr;
+        if ( !view0 )
+            return Common::MakeError<bool>( "the active scene has no view 0 to read the linear capture of" );
+
+        Graphic::Renderer::GetInstance().WaitDeviceIdle();
+        const auto image = view0->GetLinearCaptureImage();
+        if ( !image )
+            return Common::MakeError<bool>( "view 0 has made no linear capture (no frame asked for one since it "
+                                            "opened; the measure and shot.viewport --hdr ask before the frame)" );
+        if ( const auto format = image->GetImageSpecification().Format;
+             format != ::Desert::Core::Formats::ImageFormat::RGBA16F )
+            return Common::MakeFormattedError<bool>( "the linear capture is not RGBA16F (format {})",
+                                                     static_cast<int>( format ) );
+        auto readback = image->BeginReadbackBytes();
+        if ( !readback.IsSuccess() )
+            return Common::MakeFormattedError<bool>( "linear capture readback refused: {}", readback.GetError() );
+        const std::shared_ptr<Graphic::ImageReadback> copy = readback.ExtractValue();
+        if ( const auto waited = copy->Wait(); !waited.IsSuccess() )
+            return Common::MakeFormattedError<bool>( "linear capture readback did not complete: {}",
+                                                     waited.GetError() );
+        const auto bytes = copy->ReadBytes();
+        if ( !bytes.IsSuccess() )
+            return Common::MakeFormattedError<bool>( "linear capture readback failed: {}", bytes.GetError() );
+        const float preExposure = view0->GetLinearCapturePreExposure();
+        const auto  rgb =
+             AbsoluteRGBFromHalfRGBA( bytes.GetValue(), image->GetWidth(), image->GetHeight(), preExposure );
+        if ( !rgb.IsSuccess() )
+            return Common::MakeError<bool>( rgb.GetError() );
+        if ( !CreateParentDirectory( path ) )
+            return Common::MakeFormattedError<bool>( "could not create the directory of '{}'", path );
+        if ( !WritePfmRGB32F( path, image->GetWidth(), image->GetHeight(), rgb.GetValue() ) )
+            return Common::MakeFormattedError<bool>( "could not write '{}'", path );
+        LOG_INFO( "[Shot] wrote -> {} ({}x{} linear radiance, pre-exposure {} divided out)", path,
+                  image->GetWidth(), image->GetHeight(), preExposure );
+        return BOOLSUCCESS;
     }
 
     // The record half of a window capture, on the frame the control channel's gate named (see

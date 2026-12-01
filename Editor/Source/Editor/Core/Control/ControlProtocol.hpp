@@ -86,6 +86,8 @@ namespace Desert::Editor::Control
         Lua, ///< run a Luau chunk in the open (or played) scene's world, as the editor's Lua console does
         Spawn, ///< place an asset (a mesh or a prefab) at a world point as a new entity, through the viewport's
                ///< own drop body (one undo step), under the UUID the caller names (UE Remote Control SpawnActor)
+        Measure, ///< the measuring mode on/off: frozen per-frame sequences, the world and the camera step only on
+                 ///< counted frames (`frames N`), GPU timing on, every viewport shot also writes its linear PFM
     };
 
     /**
@@ -148,6 +150,7 @@ namespace Desert::Editor::Control
          { "select", Op::Select, RequiresReady::Yes },
          { "lua", Op::Lua, RequiresReady::Yes },
          { "spawn", Op::Spawn, RequiresReady::Yes },
+         { "measure", Op::Measure, RequiresReady::Yes },
     };
 
     /// The longest `advance`. Its reply waits behind the settle gate (ControlPipeline.hpp
@@ -285,6 +288,11 @@ namespace Desert::Editor::Control
         /// Op::ShotWindow / Op::ShotViewport — where the PNG goes. Op::Spawn — the asset placed, as the Content
         /// Browser names it (Content/... or a path under the project); Value holds the world point (x, y, z, cm).
         std::string Path;
+        /// Op::ShotViewport — also write the scene's linear radiance (absolute, pre-exposure divided out) beside
+        /// the PNG as <path without .png>.pfm. Optional field "hdr"; absent = false.
+        bool Hdr = false;
+        /// Op::Measure — "value": "on" (true) or "off" (false).
+        bool MeasureOn = false;
 
         /// Op::State — which sections to include. Empty means all of them.
         std::vector<std::string> Sections;
@@ -690,6 +698,25 @@ namespace Desert::Editor::Control
                          "a shot needs a 'path' to write the PNG to. A capture with nowhere to go would "
                          "report success and leave no evidence." );
                 }
+                if ( const auto hdr = fields.Find( "hdr" ) )
+                {
+                    const auto flag = hdr->AsBool();
+                    if ( !flag )
+                        return Common::MakeError<Request>( "'hdr' is true or false." );
+                    if ( flag.GetValue() && spec->Operation == Op::ShotWindow )
+                        return Common::MakeError<Request>(
+                             "'hdr' is the 3D view's linear radiance; shot.window holds the interface, use "
+                             "shot.viewport." );
+                    request.Hdr = flag.GetValue();
+                }
+                break;
+            }
+            case Op::Measure:
+            {
+                const std::string value = ReadString( fields, "value" );
+                if ( value != "on" && value != "off" )
+                    return Common::MakeError<Request>( "'measure' needs 'value' \"on\" or \"off\"." );
+                request.MeasureOn = value == "on";
                 break;
             }
             case Op::State:
