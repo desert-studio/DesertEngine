@@ -5,14 +5,15 @@
 //
 // THE INCLUDER (Programs/PathTracing/PathTracer.shader) declares before this file: PathTracingMediaUB with an
 // anonymous instance (Counts.z = the water records), SceneTlas, the ray payload, PathTracingTraceMaterialMasked,
-// PathTracingSurfaceTransmittance (the occluders and translucent sheets of a straight light ray) and
-// PathTracingFresnelDielectric; Common/PathTracingVolumes.glslh gives PathTracingAirTransmittance. This file declares
+// PathTracingSurfaceTransmittance (the occluders and translucent sheets of a straight light ray),
+// PathTracingFresnelDielectric and kPathTracingNoMedium; Common/PathTracingVolumes.glslh gives PathTracingAirTransmittance. This file declares
 // the one resource it alone reads: the water records at DESERT_PT_MEDIA_SLOT_WATER_BODIES (block
 // PathTracingWaterBodiesUB, the name PathTracer.hpp binds).
 //
-// THE MEDIUM: a water surface instance (kPathTracingMaskWater, Water/WaterRayTracing.hpp) names its record by its
-// TLAS instance index; the record holds the body's material coefficients in 1/cm (PathTracingWaterGather.hpp) - the
-// medium the path carries behind that surface (UE PathTracingCore.ush 543-597; PathTracingMaterialHitShader.usf
+// THE MEDIUM: a water surface instance (kPathTracingMaskWater alone, Water/WaterRayTracing.hpp) names its record by
+// its scene row - the TLAS custom index, DesertRayPayloadSceneRow(payload.Flags) - kPathTracingWaterRowFirst plus the
+// body's index, so the lookup is one subtraction; the record holds the body's material coefficients in 1/cm
+// (PathTracingWaterGather.hpp) - the medium the path carries behind that surface (UE PathTracingCore.ush 543-597; PathTracingMaterialHitShader.usf
 // 1050-1075: SingleLayerWater's Scattering, Absorption and PhaseG).
 //
 // THE SUN CAUSTICS (Hanika, Droske, Fascione 2015, "Manifold Next Event Estimation", section 4, one specular vertex):
@@ -35,7 +36,7 @@ layout(std430, binding = DESERT_PT_MEDIA_SLOT_WATER_BODIES) readonly buffer Path
     PathTracingWaterRecord ptWaterBodies[];
 };
 
-// No water instance: the path is in the air or in glass.
+// No water row: the path is in the air or in glass.
 const uint kPathTracingNoWater = 0xFFFFFFFFu;
 // The Newton steps of the solve (Hanika 2015: a smooth interface converges in a handful).
 const uint kPathTracingMneeIterations = 8u;
@@ -48,42 +49,38 @@ const float kPathTracingMneeProbeDepth = 500.0;
 // The legs' rays leave the surface and stop short of it by this (cm).
 const float kPathTracingMneeOffset = 0.05;
 
-bool PathTracingWaterMedium(uint instanceIndex, out PathTracingMedium medium, out float ior)
+bool PathTracingWaterMedium(uint sceneRow, out PathTracingMedium medium, out float ior)
 {
-    medium           = PathTracingMedium(vec3(0.0), vec3(0.0), 0.0);
+    medium           = kPathTracingNoMedium;
     ior              = 1.0;
-    const uint count = min(Counts.z, uint(ptWaterBodies.length()));
-    for (uint i = 0u; i < count; ++i)
-    {
-        if (ptWaterBodies[i].Instance.x != instanceIndex)
-            continue;
-        medium = PathTracingMedium(ptWaterBodies[i].SigmaA_PhaseG.xyz, ptWaterBodies[i].SigmaS_Ior.xyz,
-                                   ptWaterBodies[i].SigmaA_PhaseG.w);
-        ior    = ptWaterBodies[i].SigmaS_Ior.w;
-        return true;
-    }
-    return false;
+    const uint index = sceneRow - kPathTracingWaterRowFirst; // wraps past the count for a row below the first
+    if (index >= min(Counts.z, uint(ptWaterBodies.length())))
+        return false;
+    const PathTracingWaterRecord record = ptWaterBodies[index];
+    medium = PathTracingMedium(record.SigmaA_PhaseG.xyz, record.SigmaS_Ior.xyz, record.SigmaA_PhaseG.w, 0.0, 0.0);
+    ior    = record.SigmaS_Ior.w;
+    return true;
 }
 
-// The surface of @p waterInstance above the horizontal point @p u, met by a vertical ray of the water mask rising
+// The surface of the body @p waterRow above the horizontal point @p u, met by a vertical ray of the water mask rising
 // from the height @p fromY: the point and its upward normal. false: the body has no surface there.
-bool PathTracingWaterSurfaceAbove(vec2 u, float fromY, uint waterInstance, out vec3 point, out vec3 normal)
+bool PathTracingWaterSurfaceAbove(vec2 u, float fromY, uint waterRow, out vec3 point, out vec3 normal)
 {
     PathTracingTraceMaterialMasked(vec3(u.x, fromY, u.y), 0.0, vec3(0.0, 1.0, 0.0), 0.0, 1.0e9,
                                    kPathTracingMaskWater);
     point  = vec3(u.x, fromY + max(payload.HitT, 0.0), u.y);
     normal = payload.Normal.y < 0.0 ? -payload.Normal : payload.Normal;
-    return payload.HitT >= 0.0 && payload.InstanceIndex == waterInstance && normal.y > 1.0e-3;
+    return payload.HitT >= 0.0 && DesertRayPayloadSceneRow(payload.Flags) == waterRow && normal.y > 1.0e-3;
 }
 
 // C(u) of the header for the vertex @p x: false when the surface is missing above u or the refracted light does not
 // descend.
-bool PathTracingMneeConstraint(vec2 u, vec3 x, vec3 sunDirection, float eta, uint waterInstance, out vec2 c,
+bool PathTracingMneeConstraint(vec2 u, vec3 x, vec3 sunDirection, float eta, uint waterRow, out vec2 c,
                                out vec3 y, out vec3 n, out vec3 t)
 {
     c = vec2(0.0);
     t = vec3(0.0, -1.0, 0.0);
-    if (!PathTracingWaterSurfaceAbove(u, x.y - kPathTracingMneeProbeDepth, waterInstance, y, n))
+    if (!PathTracingWaterSurfaceAbove(u, x.y - kPathTracingMneeProbeDepth, waterRow, y, n))
         return false;
     t = refract(-sunDirection, n, eta);
     if (t.y > -1.0e-4)
@@ -93,7 +90,7 @@ bool PathTracingMneeConstraint(vec2 u, vec3 x, vec3 sunDirection, float eta, uin
 }
 
 // J = dC/du at u (C(u) = @p c), by forward differences.
-bool PathTracingMneeJacobian(vec2 u, vec2 c, vec3 x, vec3 sunDirection, float eta, uint waterInstance, out mat2 J)
+bool PathTracingMneeJacobian(vec2 u, vec2 c, vec3 x, vec3 sunDirection, float eta, uint waterRow, out mat2 J)
 {
     J = mat2(1.0);
     vec2 cx;
@@ -101,30 +98,30 @@ bool PathTracingMneeJacobian(vec2 u, vec2 c, vec3 x, vec3 sunDirection, float et
     vec3 y;
     vec3 n;
     vec3 t;
-    if (!PathTracingMneeConstraint(u + vec2(kPathTracingMneeStep, 0.0), x, sunDirection, eta, waterInstance, cx, y, n,
+    if (!PathTracingMneeConstraint(u + vec2(kPathTracingMneeStep, 0.0), x, sunDirection, eta, waterRow, cx, y, n,
                                    t) ||
-        !PathTracingMneeConstraint(u + vec2(0.0, kPathTracingMneeStep), x, sunDirection, eta, waterInstance, cz, y, n,
+        !PathTracingMneeConstraint(u + vec2(0.0, kPathTracingMneeStep), x, sunDirection, eta, waterRow, cz, y, n,
                                    t))
         return false;
     J = mat2((cx - c) / kPathTracingMneeStep, (cz - c) / kPathTracingMneeStep);
     return true;
 }
 
-bool PathTracingWaterCausticSun(vec3 position, vec3 sunDirection, uint waterInstance, inout uint rng,
+bool PathTracingWaterCausticSun(vec3 position, vec3 sunDirection, uint waterRow, inout uint rng,
                                 out vec3 lightDir, out vec3 weight)
 {
     lightDir = sunDirection;
     weight   = vec3(0.0);
     PathTracingMedium medium;
     float             ior;
-    if (sunDirection.y <= 0.0 || !PathTracingWaterMedium(waterInstance, medium, ior) || ior <= 1.0)
+    if (sunDirection.y <= 0.0 || !PathTracingWaterMedium(waterRow, medium, ior) || ior <= 1.0)
         return false;
     const float eta = 1.0 / ior;
 
     // The flat surface's answer: the surface above the vertex, the light refracted by its horizontal plane.
     vec3 above;
     vec3 aboveNormal;
-    if (!PathTracingWaterSurfaceAbove(position.xz, position.y - kPathTracingMneeProbeDepth, waterInstance, above,
+    if (!PathTracingWaterSurfaceAbove(position.xz, position.y - kPathTracingMneeProbeDepth, waterRow, above,
                                       aboveNormal) ||
         above.y <= position.y)
         return false;
@@ -139,7 +136,7 @@ bool PathTracingWaterCausticSun(vec3 position, vec3 sunDirection, uint waterInst
     bool solved = false;
     for (uint i = 0u; i <= kPathTracingMneeIterations; ++i)
     {
-        if (!PathTracingMneeConstraint(u, position, sunDirection, eta, waterInstance, c, y, n, t))
+        if (!PathTracingMneeConstraint(u, position, sunDirection, eta, waterRow, c, y, n, t))
             return false;
         if (length(c) < kPathTracingMneeTolerance)
         {
@@ -147,7 +144,7 @@ bool PathTracingWaterCausticSun(vec3 position, vec3 sunDirection, uint waterInst
             break;
         }
         if (i == kPathTracingMneeIterations ||
-            !PathTracingMneeJacobian(u, c, position, sunDirection, eta, waterInstance, J))
+            !PathTracingMneeJacobian(u, c, position, sunDirection, eta, waterRow, J))
             return false;
         const float det = determinant(J);
         if (abs(det) < 1.0e-6)
@@ -159,7 +156,7 @@ bool PathTracingWaterCausticSun(vec3 position, vec3 sunDirection, uint waterInst
     const vec3 surfacePoint  = y;
     const vec3 surfaceNormal = n;
     const vec3 refracted     = t;
-    if (!solved || !PathTracingMneeJacobian(u, c, position, sunDirection, eta, waterInstance, J))
+    if (!solved || !PathTracingMneeJacobian(u, c, position, sunDirection, eta, waterRow, J))
         return false;
     const float det  = abs(determinant(J));
     const float cosI = dot(surfaceNormal, sunDirection);

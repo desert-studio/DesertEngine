@@ -61,6 +61,10 @@ namespace Desert::Graphic::RayTracing
     // opaque leg traces kMaskShadowCaster - a primitive with CastShadows off never shadows a path-traced light,
     // exactly as it never enters a shadow map.
     inline constexpr uint8_t kMaskTranslucentShadowCaster = 1u << 3;
+    // A water surface (Water/Public/WaterRayTracing.hpp, PathTracingMedia.glslh kPathTracingMaskWater): it carries THIS
+    // bit and no other. It enters the TLAS only in a path-traced view; the raster tracers' 0xFF masks never meet it
+    // there, and the path tracer's camera, bounce and MNEE rays trace it while its light transmittance does not.
+    inline constexpr uint8_t kMaskWater = 1u << 4;
 
     struct RayTracingProgramHit; // RayTracingProgramHit.hpp
 
@@ -144,6 +148,8 @@ namespace Desert::Graphic::RayTracing
         bool        CastShadows = true;
         // Every section the primitive draws is BlendMode Translucent / Additive: kMaskTranslucent alone.
         bool Translucent = false;
+        // A water surface (WaterRayTracing): kMaskWater alone, whatever CastShadows and Translucent say.
+        bool Water = false;
         // Hidden: bit i = submesh i hidden, Geometry already leaves it out. NonOpaque: submesh i's section
         // material is Masked, Geometry's segment is not opaque. Both are the BLAS key (RayTracingSubmeshMasks).
         RayTracingSubmeshMasks Submeshes;
@@ -408,7 +414,8 @@ namespace Desert::Graphic::RayTracing
         instance.CustomIndex        = primitive.GpuSceneRow;
         instance.FirstSegmentRecord = primitive.FirstSegmentRecord;
         instance.Mask =
-             primitive.Translucent
+             primitive.Water ? kMaskWater
+             : primitive.Translucent
                   ? static_cast<uint8_t>( kMaskTranslucent | ( primitive.CastShadows ? kMaskTranslucentShadowCaster : 0u ) )
                   : static_cast<uint8_t>( kMaskOpaque | ( primitive.CastShadows ? kMaskShadowCaster : 0u ) );
         return instance;

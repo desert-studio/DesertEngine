@@ -1,0 +1,286 @@
+#ifndef DESERT_PATH_TRACING_SUBSURFACE_GLSLH
+#define DESERT_PATH_TRACING_SUBSURFACE_GLSLH
+
+// THE SUBSURFACE RANDOM WALK (NG-PT-REF package A; the contract is Common/PathTracingMedia.glslh
+// PathTracingSubsurfaceWalk). A port of UE's ProcessSubsurfaceRandomWalk (PathTracingCore.ush 1209-1440) and its
+// helpers (ComputeDwivediScale, SampleGuidedSpectralTransmittance, EvaluateGuidedSpectralTransmittanceHit/Miss,
+// SampleDwivediPhaseFunction: 1031-1208; TraceSSSProbeRay: 966-1024):
+//  - the path enters the surface by a diffuse event (a cosine direction about -N) and walks a homogeneous medium of
+//    the profile's mean free path: SigmaT = 1 / max(MFP, kPathTracingSubsurfaceMinRadius), SigmaS = Albedo SigmaT,
+//    with the single-scattering albedo remapped from the surface colour (Hyperion, Chiang et al. 2016, section
+//    4.4.2, the internal-reflection fit), and Albedo / (1 - G (1 - Albedo)) for the phase's anisotropy G;
+//  - every flight is guided (Dwivedi; d'Eon and Krivanek 2020 "Zero-Variance Theory for Efficient Subsurface
+//    Scattering") toward the slab the entry point approximates, or toward its back when a probe finds it thin
+//    (slides 37-39), with the classic flight as the other half of a one-sample MIS (UE's SSSGuidingRatio);
+//  - a probe that meets the surface from inside reflects with the Fresnel of an IOR 1.4 boundary (the internal
+//    reflection), otherwise the walk leaves there: the exit is a white Lambert surface whose normal points out of
+//    the object, and the walk's weight carries the colour.
+// The probe rays see only the hit's own primitive (its scene row, the TLAS custom index): interface counting (UE,
+// after "A Hero Beneath the Surface" 6.3.2) skips the inner faces of overlapping shells of it, and a hit of another
+// primitive is passed through - the walk stays in the object that scattered it.
+//
+// THE INCLUDER (Programs/PathTracing/PathTracer.shader) declares before this file: the ray payload,
+// PathTracingTraceMaterialMasked, PathTracingFresnelDielectric, PathTracingBasis, PathTracingHenyeyGreenstein,
+// PathTracingSampleHenyeyGreenstein, PathTracingRandom / PathTracingRandom2 and PI.
+
+// UE MaxSSSBounces (r.PathTracing.MaxSSSBounces, default 256): the scattering events of one walk.
+const uint kPathTracingSubsurfaceMaxBounces = 256u;
+// UE SSSGuidingRatio (r.PathTracing.SSSGuidingRatio, default 0.5): the guided share of the flights and directions.
+const float kPathTracingSubsurfaceGuidingRatio = 0.5;
+// The phase's anisotropy (UE FSSSRandomWalkInfo.G; the profile carries none): isotropic, the guiding's best case.
+const float kPathTracingSubsurfacePhaseG = 0.0;
+// UE's floor of the walk's radius (cm): the walk moves forward and SigmaT stays finite.
+const float kPathTracingSubsurfaceMinRadius = 0.0009;
+// The boundary's IOR for the internal reflection (UE SSS_USE_TIR: FresnelReflectance(cos, 1 / 1.4)).
+const float kPathTracingSubsurfaceIor = 1.4;
+// The faces one probe ray may pass (other primitives and the inner shells of this one) before the walk is lost.
+const uint kPathTracingSubsurfaceProbeHits = 16u;
+// The probe rays: every opaque primitive (RayTracingScene.hpp kMaskOpaque).
+const uint kPathTracingSubsurfaceMask = 0x01u;
+// The bias off a surface (cm), plus 8 float ulps of the position so it holds far from the origin.
+const float kPathTracingSubsurfaceBias = 0.001;
+// 32-bit float just before 1.0 (UE OneMinusEpsilon).
+const float kPathTracingSubsurfaceOneMinusEpsilon = 0.99999994;
+
+// UE RescaleRandomNumber: @p x in [lo, hi) mapped back onto [0, 1).
+float PathTracingSubsurfaceRescale(float x, float lo, float hi)
+{
+    return clamp((x - lo) / (hi - lo), 0.0, kPathTracingSubsurfaceOneMinusEpsilon);
+}
+
+// The walk's mean free path (cm) from the profile's DIFFUSE mean free path (the atlas column
+// SSSS_DIFFUSE_MEAN_FREE_PATH): UE DecodeSSSProfileRadius (PathTracingMaterialHitShader.usf 152-165) passes it through
+// GetMFPFromDMFPApprox (BurleyNormalizedSSSCommon.ush, absent from the local clone), the ratio of Christensen and
+// Burley 2015's scaling factors: the perpendicular one of the albedo walked, 1.85 - A + 7 |A - 0.8|^3, over the
+// searchlight one of the profile's surface albedo, 3.5 + 100 (A - 0.33)^4, times UE's fitted 0.6.
+vec3 PathTracingSubsurfaceMeanFreePath(vec3 diffuseMeanFreePathCm, vec3 surfaceAlbedo, vec3 albedo)
+{
+    const vec3 offPeak       = abs(albedo - 0.8);
+    const vec3 perpendicular = 1.85 - albedo + 7.0 * offPeak * offPeak * offPeak;
+    const vec3 searchOff     = surfaceAlbedo - 0.33;
+    const vec3 searchLight   = 3.5 + 100.0 * searchOff * searchOff * searchOff * searchOff;
+    return 0.6 * perpendicular / searchLight * diffuseMeanFreePathCm;
+}
+
+// UE ComputeDwivediScale (d'Eon and Krivanek 2020, Eq. 67).
+vec3 PathTracingSubsurfaceDwivediScale(vec3 albedo)
+{
+    const vec3 a = clamp(albedo, vec3(0.001), vec3(0.999));
+    return inversesqrt(1.0 - pow(a, 2.44294 - 0.0215813 * a + 0.578637 / a));
+}
+
+// One probe ray of the walk from @p origin over [0, @p distance): the face of the walk's primitive at which the
+// interface count @p interfaces returns to 0 (UE TraceSSSProbeRay). hitT < 0: no such face on the segment; false:
+// more than kPathTracingSubsurfaceProbeHits faces were passed, the walk is lost.
+bool PathTracingSubsurfaceProbe(vec3 origin, vec3 direction, float distance, uint sceneRow, inout int interfaces,
+                                out float hitT, out vec3 hitNormal, out bool hitFront)
+{
+    hitT      = -1.0;
+    hitNormal = -direction;
+    hitFront  = false;
+    float start = 0.0;
+    for (uint i = 0u; i < kPathTracingSubsurfaceProbeHits; ++i)
+    {
+        PathTracingTraceMaterialMasked(origin, start, direction, 0.0, distance, kPathTracingSubsurfaceMask);
+        if (payload.HitT < 0.0)
+            return true;
+        const bool front = (payload.Flags & kDesertRayPayloadFrontFace) != 0u;
+        if (DesertRayPayloadSceneRow(payload.Flags) == sceneRow)
+        {
+            interfaces += front ? 1 : -1;
+            if (interfaces == 0)
+            {
+                hitT      = payload.HitT;
+                hitNormal = payload.Normal; // faces the walker (RayTracingPayload.glslh)
+                hitFront  = front;
+                return true;
+            }
+        }
+        start = payload.HitT + kPathTracingSubsurfaceBias + 1.0e-6 * length(origin);
+    }
+    return false;
+}
+
+// The guided transmittance's weight at a flight of @p t (UE EvaluateGuidedSpectralTransmittanceHit when
+// @p scattered, ...Miss when the flight was cut by the boundary at t): the transmittance over the MIS density of the
+// classic and the guided flights, the channels drawn by @p channelPdf.
+vec3 PathTracingSubsurfaceFlightWeight(bool scattered, float t, float slabCosine, vec3 dwivedi, float guiding,
+                                       vec3 sigma, vec3 probT, vec3 channelPdf)
+{
+    channelPdf /= channelPdf.x + channelPdf.y + channelPdf.z;
+    const vec3 transmittance = exp(-t * sigma);
+    const vec3 sigmaFront    = (1.0 - slabCosine / dwivedi) * sigma;
+    const vec3 sigmaBack     = (1.0 + slabCosine / dwivedi) * sigma;
+    const vec3 front         = exp(-t * sigmaFront);
+    const vec3 back          = exp(-t * sigmaBack);
+    const vec3 classic       = scattered ? sigma * transmittance : transmittance;
+    const vec3 guided        = scattered ? mix(sigmaFront * front, sigmaBack * back, probT) : mix(front, back, probT);
+    const float pdf          = dot(channelPdf, mix(classic, guided, guiding));
+    return pdf > 0.0 ? transmittance / pdf : vec3(0.0);
+}
+
+// UE SampleGuidedSpectralTransmittance: a flight distance, guided with probability @p guiding (toward the slab's
+// front, or its back with the channel's probT), classic otherwise; < 0 when no channel carries energy.
+float PathTracingSubsurfaceSampleFlight(float u, float slabCosine, vec3 dwivedi, float guiding, vec3 sigma,
+                                        vec3 probT, vec3 channelPdf)
+{
+    const vec3 cdf = vec3(channelPdf.x, channelPdf.x + channelPdf.y, channelPdf.x + channelPdf.y + channelPdf.z);
+    if (cdf.z <= 0.0)
+        return -1.0;
+    if (u < guiding)
+        u = PathTracingSubsurfaceRescale(u, 0.0, guiding);
+    else
+    {
+        slabCosine = 0.0;
+        u          = PathTracingSubsurfaceRescale(u, guiding, 1.0);
+    }
+    const float q      = u * cdf.z;
+    const uint  c      = q < cdf.x ? 0u : (q < cdf.y ? 1u : 2u);
+    const float u1     = PathTracingSubsurfaceRescale(q, c == 0u ? 0.0 : cdf[c - 1u], cdf[c]);
+    const bool  toBack = u1 < probT[c];
+    const float u2     = toBack ? PathTracingSubsurfaceRescale(u1, 0.0, probT[c])
+                                : PathTracingSubsurfaceRescale(u1, probT[c], 1.0);
+    const float cosine = toBack ? -slabCosine : slabCosine;
+    return -log(1.0 - u2) / (sigma[c] * (1.0 - cosine / dwivedi[c]));
+}
+
+// UE SampleDwivediPhaseFunction: the next direction (xyz) and its phase over the MIS density (w). The guided
+// half draws the cosine to the slab normal from the Dwivedi density of a channel, toward the front or the back;
+// the classic half samples the phase. Both halves' densities are evaluated at the SIGNED cosine of the direction
+// taken (UE evaluates the guided half at the unsigned one, which swaps the front and back terms of a back draw).
+vec4 PathTracingSubsurfaceSamplePhase(vec3 channelPdf, vec3 dwivedi, float guiding, vec3 probT, vec3 slabNormal,
+                                      vec3 dir, float g, vec2 u)
+{
+    const vec3 cdf = vec3(channelPdf.x, channelPdf.x + channelPdf.y, channelPdf.x + channelPdf.y + channelPdf.z);
+    if (cdf.z <= 0.0)
+        return vec4(0.0);
+    const vec3 phaseLog = log((dwivedi + 1.0) / (dwivedi - 1.0));
+    vec3       next;
+    if (u.x < guiding)
+    {
+        const float q       = PathTracingSubsurfaceRescale(u.x, 0.0, guiding) * cdf.z;
+        const uint  c       = q < cdf.x ? 0u : (q < cdf.y ? 1u : 2u);
+        const float u1      = PathTracingSubsurfaceRescale(q, c == 0u ? 0.0 : cdf[c - 1u], cdf[c]);
+        const bool  toBack  = u1 < probT[c];
+        const float u2      = toBack ? PathTracingSubsurfaceRescale(u1, 0.0, probT[c])
+                                     : PathTracingSubsurfaceRescale(u1, probT[c], 1.0);
+        const float cosineZ = dwivedi[c] - (dwivedi[c] + 1.0) * exp(-u2 * phaseLog[c]);
+        const float sineZ   = sqrt(clamp(1.0 - cosineZ * cosineZ, 0.0, 1.0));
+        const float phi     = 2.0 * PI * u.y;
+        next = normalize(PathTracingBasis(slabNormal) *
+                         vec3(sineZ * cos(phi), sineZ * sin(phi), toBack ? -cosineZ : cosineZ));
+    }
+    else
+        next = PathTracingSampleHenyeyGreenstein(dir, g, vec2(PathTracingSubsurfaceRescale(u.x, guiding, 1.0), u.y));
+    const float cosine    = dot(next, slabNormal);
+    const vec3  guidedPdf = mix(1.0 / ((dwivedi - cosine) * phaseLog * (2.0 * PI)),
+                                1.0 / ((dwivedi + cosine) * phaseLog * (2.0 * PI)), probT);
+    const float misPdf    = dot(channelPdf / cdf.z, guidedPdf);
+    const float phase     = PathTracingHenyeyGreenstein(dot(dir, next), g);
+    return vec4(next, phase / mix(phase, misPdf, guiding));
+}
+
+// The contract's walk. PRECONDITION: the payload still holds the hit at @p position (no ray traced since): its
+// front-face flag starts the interface count, as UE's walk starts it from the entering payload.
+bool PathTracingSubsurfaceWalk(vec3 position, vec3 normal, vec3 dir, vec3 albedo, vec3 meanFreePathCm, uint sceneRow,
+                               inout uint rng, out vec3 exitPosition, out vec3 exitNormal, out vec3 weight)
+{
+    exitPosition   = position;
+    exitNormal     = normal;
+    weight         = vec3(0.0);
+    int interfaces = (payload.Flags & kDesertRayPayloadFrontFace) != 0u ? 1 : -1;
+
+    // Enter by a diffuse event.
+    const float bias  = kPathTracingSubsurfaceBias + 1.0e-6 * length(position);
+    const vec2  entry = PathTracingRandom2(rng);
+    const float r     = sqrt(entry.x);
+    const float phi   = 2.0 * PI * entry.y;
+    vec3 rayDir    = PathTracingBasis(-normal) * vec3(r * cos(phi), r * sin(phi), sqrt(max(1.0 - entry.x, 0.0)));
+    vec3 rayOrigin = position - normal * bias;
+
+    const float g          = kPathTracingSubsurfacePhaseG;
+    const vec3  radius     = max(meanFreePathCm, vec3(kPathTracingSubsurfaceMinRadius));
+    vec3        walkAlbedo = 1.0 - exp(albedo * (-11.43 + albedo * (15.38 - 13.91 * albedo)));
+    walkAlbedo             = walkAlbedo / (1.0 - g * (1.0 - walkAlbedo));
+    const vec3  dwivedi    = PathTracingSubsurfaceDwivediScale(walkAlbedo);
+    const float guiding    = kPathTracingSubsurfaceGuidingRatio * (1.0 - pow(clamp(abs(g * 4.0), 0.0, 1.0), 0.0625));
+    const vec3  sigmaT     = 1.0 / radius;
+    const vec3  sigmaS     = walkAlbedo * sigmaT;
+    const float maxRadius  = max(radius.x, max(radius.y, radius.z));
+    vec3        slabNormal    = normal;
+    vec3        slabOrigin    = position;
+    bool        slabSearch    = guiding > 0.0;
+    float       slabThickness = -1.0;
+    vec3        throughput    = vec3(1.0);
+    for (uint i = 0u; i < kPathTracingSubsurfaceMaxBounces; ++i)
+    {
+        const vec3  channelPdf = throughput * walkAlbedo;
+        const float slabCosine = dot(rayDir, slabNormal);
+        if (slabSearch)
+        {
+            // The thin-slab probe: the object's thickness under the slab, within ten radii.
+            int   probeInterfaces = interfaces;
+            float thickness;
+            vec3  thicknessNormal;
+            bool  thicknessFront;
+            slabThickness = PathTracingSubsurfaceProbe(rayOrigin, -slabNormal, 10.0 * maxRadius, sceneRow,
+                                                       probeInterfaces, thickness, thicknessNormal, thicknessFront)
+                                ? thickness
+                                : -1.0;
+            slabSearch = false;
+        }
+        // The share of the flights guided toward the slab's back (the video presentation's slide 37, optical depths).
+        const float slabZ = slabThickness > 0.0 ? clamp(dot(slabOrigin - rayOrigin, slabNormal), 0.0, slabThickness)
+                                                : 0.0;
+        const vec3 probT = slabThickness > 0.0
+                               ? 1.0 / (1.0 + exp(sigmaT * (slabThickness - 2.0 * slabZ) / dwivedi))
+                               : vec3(0.0);
+        const float flight = PathTracingSubsurfaceSampleFlight(PathTracingRandom(rng), slabCosine, dwivedi, guiding,
+                                                               sigmaT, probT, channelPdf);
+        if (flight < 0.0)
+            return false;
+        float hitT;
+        vec3  hitNormal;
+        bool  hitFront;
+        if (!PathTracingSubsurfaceProbe(rayOrigin, rayDir, flight, sceneRow, interfaces, hitT, hitNormal, hitFront))
+            return false;
+        if (hitT < 0.0)
+        {
+            // A scattering event inside: the transmittance and SigmaS to it, then a new direction.
+            rayOrigin += rayDir * flight;
+            throughput *= sigmaS * PathTracingSubsurfaceFlightWeight(true, flight, slabCosine, dwivedi, guiding, sigmaT,
+                                                                     probT, channelPdf);
+            const vec4 phase = PathTracingSubsurfaceSamplePhase(channelPdf, dwivedi, guiding, probT, slabNormal, rayDir,
+                                                                g, PathTracingRandom2(rng));
+            rayDir      = phase.xyz;
+            throughput *= phase.w;
+            if (all(lessThanEqual(throughput, vec3(0.0))))
+                return false;
+            continue;
+        }
+        // The boundary: the transmittance to it, then the internal reflection or the exit.
+        throughput *= PathTracingSubsurfaceFlightWeight(false, hitT, slabCosine, dwivedi, guiding, sigmaT, probT,
+                                                        channelPdf);
+        const vec3 boundary = rayOrigin + rayDir * hitT;
+        if (PathTracingRandom(rng) <
+            PathTracingFresnelDielectric(abs(dot(rayDir, hitNormal)), kPathTracingSubsurfaceIor))
+        {
+            // Reflected inside (the weight and the probability cancel): a new slab at this boundary, its normal out
+            // of the object; the count restarts as if the walk had just entered through this face.
+            rayDir        = reflect(rayDir, hitNormal);
+            slabOrigin    = boundary;
+            slabNormal    = -hitNormal;
+            slabSearch    = guiding > 0.0;
+            rayOrigin     = boundary + hitNormal * (kPathTracingSubsurfaceBias + 1.0e-6 * length(boundary));
+            interfaces    = hitFront ? -1 : 1;
+            continue;
+        }
+        exitPosition = boundary;
+        exitNormal   = -hitNormal;
+        weight       = throughput;
+        return any(greaterThan(weight, vec3(0.0)));
+    }
+    return false;
+}
+
+#endif

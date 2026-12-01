@@ -34,17 +34,19 @@
 // FresnelDielectric): a BlendMode Translucent surface's hit group writes its transmittance colour and IOR into the
 // payload (Common/RayTracingPayload.glslh, the inputs the raster's glass pass reads). There the path picks reflection
 // by the exact dielectric Fresnel term and otherwise refracts by the IOR (IOR 1: a thin sheet, straight through and
-// tinted at each crossing); behind a solid interface the path carries the solid's medium (THE MEDIA below). The
+// tinted at each crossing); a solid's tint is a thin absorbing layer paid where the path enters it (the hit carries
+// no thickness or mean free path of its material), and the solid behind it is clear. The
 // interface is a delta lobe: no light sample there. Light rays walk the translucent primitives (kMaskTranslucent) and
 // are attenuated by them in a straight line instead of blocked (UE's shadow any-hit transmittance); a material ray
 // that refracted keeps the MIS state of the vertex it left, so it and that vertex's attenuated light sample stay one
 // weighed pair.
 //
 // THE MEDIA (Common/PathTracingMedia.glslh; UE PathTracingCore.ush 543-597 and 715-770): the path state carries the
-// medium behind the last refractive interface it entered - a water body's coefficients (Common/PathTracingWater.glslh),
-// solid glass's absorption - and every segment is a free flight through it, or through the air media (height fog,
-// clouds, volumes: Common/PathTracingVolumes.glslh) outside any body. A collision is a medium vertex whose material is
-// the Henyey-Greenstein phase function: it samples the lights, and its phase as a surface its BSDF. Light rays are
+// medium behind the last water surface it entered - the body's coefficients, named by the surface's scene row (the
+// TLAS custom index; Common/PathTracingWater.glslh) - and every segment is a free flight through it, or through the
+// air media (height fog, volumes: Common/PathTracingVolumes.glslh; the clouds: Common/PathTracingClouds.glslh) outside
+// any body. A collision is a medium vertex whose material is the medium's phase function (PathTracingMediumPhase: one
+// Henyey-Greenstein lobe, or the clouds' two): it samples the lights, and its phase as a surface its BSDF. Light rays are
 // attenuated by the vertex's medium to its boundary and by the air past it. A vertex under water is lit by a
 // directional light only through the refraction point on the water surface (MNEE, PathTracingWaterCausticSun): the
 // caustics. A subsurface hit walks under its surface (PathTracingSubsurfaceWalk) and every opaque hit takes its decals
@@ -218,9 +220,12 @@ Shader "PathTracer"
                 vec3          Tangent;         // the base lobe's tangent (any one around N for an isotropic lobe)
                 vec3          Transmission;    // the transmitted albedo (two-sided foliage; 0 for any other model)
                 float         TransmissionProbability; // the mixture's fourth weight: the cosine lobe around -N
-                bool          Phase;           // a medium vertex: its BSDF is the Henyey-Greenstein phase of PhaseG
-                float         PhaseG;
+                bool          Phase;           // a medium vertex: its BSDF is the phase function of Medium
+                PathTracingMedium Medium;      // the scattering medium of a phase vertex (Common/PathTracingMedia.glslh)
             };
+
+            // No medium: the path is in the air or behind a thin sheet.
+            const PathTracingMedium kPathTracingNoMedium = PathTracingMedium(vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0);
 
             // The surface and the unit light a model is evaluated with, made as the raster makes them
             // (DesertMakeSurface: unit N and V, the roughness floor); the shadow is the light ray's, already
@@ -245,7 +250,7 @@ Shader "PathTracer"
                 PathTracingMaterial m;
                 m.Position      = P;
                 m.Phase         = false;
-                m.PhaseG        = 0.0;
+                m.Medium        = kPathTracingNoMedium;
                 m.BaseColor     = payload.BaseColor;
                 m.Metallic      = payload.Metallic;
                 m.Roughness     = max(payload.Roughness, kDesertMinRoughness);
@@ -342,17 +347,17 @@ Shader "PathTracer"
                 m.Transmission            = vec3(0.0);
                 m.TransmissionProbability = 0.0;
                 m.Phase                   = false;
-                m.PhaseG                  = 0.0;
+                m.Medium                  = kPathTracingNoMedium;
                 return m;
             }
 
             // A medium vertex at @p P (UE PathTracingVolume: the phase function is the vertex's BSDF): V is the
             // reversed propagation direction, @p N the same (no surface).
-            PathTracingMaterial PathTracingPhaseOf(vec3 P, vec3 N, float g)
+            PathTracingMaterial PathTracingPhaseOf(vec3 P, vec3 N, PathTracingMedium medium)
             {
                 PathTracingMaterial m = PathTracingLambertOf(P, N);
                 m.Phase               = true;
-                m.PhaseG              = g;
+                m.Medium              = medium;
                 return m;
             }
 
@@ -362,6 +367,17 @@ Shader "PathTracer"
             {
                 const float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 1.0e-12);
                 return (1.0 - g * g) / (4.0 * PI * denom * sqrt(denom));
+            }
+
+            // The contract's phase of a medium (Common/PathTracingMedia.glslh): one Henyey-Greenstein lobe of PhaseG,
+            // or, with PhaseBlend > 0, the two-lobe mix of the clouds (CloudPhaseDualLobe; UE
+            // PathTracingVolume DualHenyeyGreenstein): mix(HG(PhaseG), HG(PhaseG2), PhaseBlend).
+            float PathTracingMediumPhase(PathTracingMedium medium, float cosTheta)
+            {
+                const float first = PathTracingHenyeyGreenstein(cosTheta, medium.PhaseG);
+                if (medium.PhaseBlend <= 0.0)
+                    return first;
+                return mix(first, PathTracingHenyeyGreenstein(cosTheta, medium.PhaseG2), medium.PhaseBlend);
             }
 
             // UE ImportanceSampleHenyeyGreenstein: a propagation direction after a collision, about @p forward.
@@ -377,6 +393,17 @@ Shader "PathTracer"
                 const float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
                 const float phi      = 2.0 * PI * u.y;
                 return PathTracingBasis(forward) * vec3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+            }
+
+            // A direction drawn from PathTracingMediumPhase: lobe 2 with probability PhaseBlend (u.x rescaled to stay
+            // uniform), so the density is the mixed phase itself.
+            vec3 PathTracingSampleMediumPhase(PathTracingMedium medium, vec3 dir, vec2 u)
+            {
+                if (medium.PhaseBlend > 0.0 && u.x < medium.PhaseBlend)
+                    return PathTracingSampleHenyeyGreenstein(dir, medium.PhaseG2, vec2(u.x / medium.PhaseBlend, u.y));
+                if (medium.PhaseBlend > 0.0)
+                    u.x = (u.x - medium.PhaseBlend) / (1.0 - medium.PhaseBlend);
+                return PathTracingSampleHenyeyGreenstein(dir, medium.PhaseG, u);
             }
 
             // The specular lobe's share of the last PathTracingBsdfCos, per channel (Common/PathTracingDenoise.glslh
@@ -401,7 +428,7 @@ Shader "PathTracer"
             vec3 PathTracingEvaluateCos(PathTracingMaterial m, vec3 N, vec3 V, vec3 L)
             {
                 if (m.Phase)
-                    return vec3(PathTracingHenyeyGreenstein(dot(-V, L), m.PhaseG));
+                    return vec3(PathTracingMediumPhase(m.Medium, dot(-V, L)));
                 return DesertEvaluateShadingModel(m.Model, PathTracingUnitLight(L), PathTracingSurfaceOf(m, N, V),
                                                   m.Payload);
             }
@@ -443,7 +470,7 @@ Shader "PathTracer"
             float PathTracingBsdfPdf(PathTracingMaterial m, vec3 N, vec3 V, vec3 L)
             {
                 if (m.Phase)
-                    return PathTracingHenyeyGreenstein(dot(-V, L), m.PhaseG);
+                    return PathTracingMediumPhase(m.Medium, dot(-V, L));
                 const float NoL = dot(N, L);
                 if (NoL <= 0.0)
                     return m.TransmissionProbability * max(-NoL, 0.0) / PI;
@@ -479,7 +506,7 @@ Shader "PathTracer"
                 const vec2  u     = PathTracingRandom2(rng);
                 const float pick  = PathTracingRandom(rng);
                 if (m.Phase)
-                    return PathTracingSampleHenyeyGreenstein(-V, m.PhaseG, u);
+                    return PathTracingSampleMediumPhase(m.Medium, -V, u);
                 if (pick < m.LobeProbability.y + m.LobeProbability.z)
                 {
                     vec2 alphas = m.Alphas;
@@ -537,17 +564,6 @@ Shader "PathTracer"
                 const float rs   = (eta * cosI - cosT) / (eta * cosI + cosT);
                 const float rp   = (cosI - eta * cosT) / (cosI + eta * cosT);
                 return 0.5 * (rs * rs + rp * rp);
-            }
-
-            // Solid glass as the medium the path carries behind its interface (the PathTracingMedium a water body
-            // gives): absorption alone, sigma_a = -ln(tint) / the depth the tint names. The hit carries no thickness
-            // or mean free path of its material (UE's slab MeanFreePath), so the tint is the colour seen through
-            // kPathTracingGlassTintDepth centimetres of it.
-            const float kPathTracingGlassTintDepth = 100.0;
-            PathTracingMedium PathTracingGlassMedium(vec3 tint)
-            {
-                return PathTracingMedium(-log(clamp(tint, vec3(1.0e-4), vec3(1.0))) / kPathTracingGlassTintDepth,
-                                         vec3(0.0), 0.0);
             }
 
             // Free flight through a homogeneous medium over [0, segment) (UE SampleSpectralTransmittance, its
@@ -629,8 +645,9 @@ Shader "PathTracer"
             // The light ray's transmittance: 0 when an opaque shadow caster blocks it (any hit of that mask ends
             // the ray; the any-hit stages still cut masked holes, and the miss stage writes HitT < 0, so an unchanged
             // HitT means occluded); otherwise the product over the translucent shadow casters on the segment, walked
-            // nearest first: a thin sheet's tint, a solid's Fresnel transmission at each interface and its
-            // absorption between entering and leaving it.
+            // nearest first: a thin sheet's tint, a solid's Fresnel transmission at each interface and its tint where
+            // the ray enters it (glass is a thin absorbing layer at its front face, as the path's refraction carries
+            // it: PathTracingTracePath; a ray starting inside a solid paid the tint where its path entered).
             vec3 PathTracingSurfaceTransmittance(vec3 origin, vec3 direction, float distance)
             {
                 payload.HitT = 1.0;
@@ -640,7 +657,6 @@ Shader "PathTracer"
                     return vec3(0.0);
                 vec3  transmittance = vec3(1.0);
                 float start         = 0.0;
-                float entered       = 0.0; // where the ray entered the solid it is in (0: it starts inside one)
                 for (uint layer = 0u; layer < kPathTracingMaxTranslucentLayers; ++layer)
                 {
                     PathTracingTraceMaterialMasked(origin, start, direction, 0.0, distance,
@@ -658,9 +674,7 @@ Shader "PathTracer"
                         const float cosI = abs(dot(payload.Normal, direction));
                         transmittance *= 1.0 - PathTracingFresnelDielectric(cosI, front ? 1.0 / payload.Ior : payload.Ior);
                         if (front)
-                            entered = payload.HitT;
-                        else
-                            transmittance *= exp(-PathTracingGlassMedium(payload.Transmission).SigmaA * (payload.HitT - entered));
+                            transmittance *= payload.Transmission;
                     }
                     if (all(lessThanEqual(transmittance, vec3(0.0))))
                         return vec3(0.0);
@@ -672,23 +686,25 @@ Shader "PathTracer"
             // The bodies of the media contract (Common/PathTracingMedia.glslh), after the rays they trace with.
             #include <Common/PathTracingWater.glslh>
             #include <Common/PathTracingVolumes.glslh>
+            #include <Common/PathTracingClouds.glslh>
             #include <Common/PathTracingSurfaceExt.glslh>
+            #include <Common/PathTracingSubsurface.glslh>
 
             // The medium the current vertex is in (PathTracingTracePath's path state, set before the vertex samples
             // the lights): its light rays start in it.
-            bool              gPathTracingInMedium      = false;
-            PathTracingMedium gPathTracingMedium        = PathTracingMedium(vec3(0.0), vec3(0.0), 0.0);
-            uint              gPathTracingWaterInstance = kPathTracingNoWater;
+            bool              gPathTracingInMedium = false;
+            PathTracingMedium gPathTracingMedium   = kPathTracingNoMedium;
+            uint              gPathTracingWaterRow = kPathTracingNoWater;
 
             // The media's transmittance of a light ray from the vertex: Beer's law through the vertex's water body to
             // its surface, which the ray leaves unrefracted with the Fresnel transmission (a directional light under
-            // water is PathTracingWaterCausticSun's), then the air media past it (ratio tracking). Glass's absorption
+            // water is PathTracingWaterCausticSun's), then the air media past it (ratio tracking). Glass's tint
             // is the translucent walk's (PathTracingSurfaceTransmittance).
             vec3 PathTracingMediaTransmittance(vec3 origin, vec3 direction, float distance, inout uint rng)
             {
                 vec3  transmittance = vec3(1.0);
                 float airStart      = 0.0;
-                if (gPathTracingInMedium && gPathTracingWaterInstance != kPathTracingNoWater)
+                if (gPathTracingInMedium && gPathTracingWaterRow != kPathTracingNoWater)
                 {
                     PathTracingTraceMaterialMasked(origin, 0.0, direction, 0.0, distance, kPathTracingMaskWater);
                     const bool  leaves = payload.HitT >= 0.0;
@@ -699,7 +715,7 @@ Shader "PathTracer"
                     const float       cosI = abs(dot(payload.Normal, direction));
                     PathTracingMedium body;
                     float             ior;
-                    PathTracingWaterMedium(gPathTracingWaterInstance, body, ior);
+                    PathTracingWaterMedium(gPathTracingWaterRow, body, ior);
                     transmittance *= 1.0 - PathTracingFresnelDielectric(cosI, ior);
                     airStart = inside;
                 }
@@ -935,13 +951,13 @@ Shader "PathTracer"
                         L        = PathTracingBasis(toLight) * vec3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
                         lightPdf = 1.0 / (2.0 * PI * oneMinusCos);
                     }
-                    if (gPathTracingWaterInstance != kPathTracingNoWater)
+                    if (gPathTracingWaterRow != kPathTracingNoWater)
                     {
                         // Under water the light reaches the vertex only through the refracting surface: the one
                         // connection MNEE solves (a material ray from here skips the discs, PathTracingMissRadiance).
                         vec3 refracted;
                         vec3 caustic;
-                        if (!PathTracingWaterCausticSun(origin, L, gPathTracingWaterInstance, rng, refracted, caustic) ||
+                        if (!PathTracingWaterCausticSun(origin, L, gPathTracingWaterRow, rng, refracted, caustic) ||
                             !PathTracingReaches(m, dot(N, refracted)))
                             return vec3(0.0);
                         return PathTracingBsdfCos(m, N, V, refracted) * PathTracingDirectionalRadiance(d) * caustic /
@@ -1139,7 +1155,8 @@ Shader "PathTracer"
             // What a material ray that left the scene sees: the sky, and each directional light's disc when it has a
             // size. Weighted against the light sampler of the vertex it left (lightPickSky / lightPickDirectional: that
             // vertex's choice probabilities, x the sun, y light 1; bsdfPdf < 0: a camera ray, nothing to weigh). The air media
-            // between are the free flight's (PathTracingSampleAirMedium). !@p directionalDiscs: the ray left a vertex
+            // between, the clouds among them, are the free flight's (PathTracingSampleAirMedium): the camera's cube carries
+            // no clouds in a path-traced view, so they are not counted twice. !@p directionalDiscs: the ray left a vertex
             // under water, whose directional light is MNEE's connection alone (PathTracingWaterCausticSun).
             vec3 PathTracingMissRadiance(vec3 direction, float bsdfPdf, float lightPickSky, vec2 lightPickDirectional,
                                          bool directionalDiscs)
@@ -1316,19 +1333,21 @@ Shader "PathTracer"
                 // MNEE is the directional light's one connection).
                 bool              pastGlass        = false;
                 bool              inMedium         = false;
-                PathTracingMedium medium           = PathTracingMedium(vec3(0.0), vec3(0.0), 0.0);
-                uint              waterInstance    = kPathTracingNoWater;
+                PathTracingMedium medium           = kPathTracingNoMedium;
+                uint              waterRow         = kPathTracingNoWater;
                 bool              directionalDiscs = true;
                 if (Counts.z > 0u)
                 {
-                    // A camera under water meets the surface above it from its back face.
+                    // A camera under water meets the surface above it from its back face; the surface names its
+                    // body by its scene row (the TLAS custom index, PathTracingMedia.glslh).
                     PathTracingTraceMaterialMasked(origin, 0.0, vec3(0.0, 1.0, 0.0), 0.0, 1.0e9, kPathTracingMaskWater);
-                    float ior;
+                    const uint row = DesertRayPayloadSceneRow(payload.Flags);
+                    float      ior;
                     if (payload.HitT >= 0.0 && (payload.Flags & kDesertRayPayloadFrontFace) == 0u &&
-                        PathTracingWaterMedium(payload.InstanceIndex, medium, ior))
+                        PathTracingWaterMedium(row, medium, ior))
                     {
                         inMedium         = true;
-                        waterInstance    = payload.InstanceIndex;
+                        waterRow         = row;
                         directionalDiscs = false;
                     }
                 }
@@ -1406,16 +1425,16 @@ Shader "PathTracer"
             #if PATH_TRACING_NRC
                     nrcSegment += flight;
             #endif
-                    const vec3 P = origin + dir * flight;
-                    vec3       N = scattered ? -dir : payload.Normal;
-                    const vec3 V = -dir;
+                    vec3 P = origin + dir * flight; // a subsurface walk moves the vertex to its exit
+                    vec3 N = scattered ? -dir : payload.Normal;
+                    vec3 V = -dir;
                     coneWidth += SunParams.y * flight;
                     // The next rays leave the surface by an offset that grows with the distance travelled, so they do
                     // not meet the triangle they start on.
                     const float offset = 0.05 + 1.0e-5 * length(P - cameraUB.CameraPos);
                     PathTracingMaterial m;
                     if (scattered)
-                        m = PathTracingPhaseOf(P, N, scatterer.PhaseG);
+                        m = PathTracingPhaseOf(P, N, scatterer);
                     else
                     {
                     const bool interface = PathTracingIsTransmissive();
@@ -1446,16 +1465,20 @@ Shader "PathTracer"
                     {
                         // A glass or water interface: reflect with the Fresnel probability, otherwise transmit; each
                         // choice's weight is its probability, so the throughput keeps only the tint. A refraction
-                        // through the front face enters the medium behind it, through the back face leaves it.
+                        // through the front face enters the medium behind it, through the back face leaves it. A
+                        // water surface names its body's medium by its scene row; glass is a thin absorbing layer at
+                        // its front face (its tint paid on entering, a clear medium behind it): the hit carries no
+                        // thickness or mean free path of its material.
                         if (bounce >= PathCounts.w)
                             break;
                         const bool        front = (payload.Flags & kDesertRayPayloadFrontFace) != 0u;
+                        const uint        row   = DesertRayPayloadSceneRow(payload.Flags);
                         PathTracingMedium behind;
                         float             ior;
-                        const bool        water = PathTracingWaterMedium(payload.InstanceIndex, behind, ior);
+                        const bool        water = PathTracingWaterMedium(row, behind, ior);
                         if (!water)
                         {
-                            behind = PathTracingGlassMedium(payload.Transmission);
+                            behind = kPathTracingNoMedium;
                             ior    = payload.Ior;
                         }
                         const bool  thin  = ior <= 1.0;
@@ -1477,15 +1500,62 @@ Shader "PathTracer"
                         }
                         else
                         {
-                            dir           = refract(dir, N, eta);
-                            origin        = P - N * offset;
-                            inMedium      = front;
-                            medium        = behind;
-                            waterInstance = front && water ? payload.InstanceIndex : kPathTracingNoWater;
+                            if (front && !water)
+                                throughput *= payload.Transmission;
+                            dir      = refract(dir, N, eta);
+                            origin   = P - N * offset;
+                            inMedium = front && water;
+                            medium   = behind;
+                            waterRow = front && water ? row : kPathTracingNoWater;
                         }
                         continue;
                     }
                     m = PathTracingMaterialOf(P, N, V);
+                    // SUBSURFACE (UE ProcessSubsurfaceRandomWalk; Common/PathTracingSubsurface.glslh): a hit with a
+                    // subsurface profile, when the media turn it on, takes its diffuse lobe as a random walk inside
+                    // the object - with the cosine lobe's probability p the walk replaces the vertex by its exit (a
+                    // white Lambert surface, the walk's weight times the share the specular leaves, over p);
+                    // otherwise the vertex shades its specular lobes alone, over 1 - p. The walk reads the payload
+                    // the hit left (its front face), so it runs before any other ray.
+                    const uint profile = DesertSubsurfaceProfileIndex(m.Model, m.Payload);
+                    if (Counts.w == 1u && profile != 255u)
+                    {
+                        const uint  column = profile * SSSS_ATLAS_WIDTH;
+                        const vec3  dmfp   = profileAtlas[column + SSSS_DIFFUSE_MEAN_FREE_PATH].rgb;
+                        const float p      = m.LobeProbability.x;
+                        if (any(greaterThan(dmfp, vec3(0.0))) && any(greaterThan(m.BaseColor, vec3(0.0))) && p > 0.0)
+                        {
+                            if (PathTracingRandom(rng) < p)
+                            {
+                                const DesertSlab slab =
+                                    DesertShadingModelSlab(m.Model, PathTracingSurfaceOf(m, N, V), m.Payload);
+                                const vec3 diffuseShare =
+                                    (1.0 - m.Metallic) * (vec3(1.0) - DesertSlabFresnel(slab, max(dot(N, V), 0.0)));
+                                const vec3 mfp = PathTracingSubsurfaceMeanFreePath(
+                                    dmfp, profileAtlas[column + SSSS_SURFACE_ALBEDO].rgb, m.BaseColor);
+                                vec3 exitPosition;
+                                vec3 exitNormal;
+                                vec3 walkWeight;
+                                if (!PathTracingSubsurfaceWalk(P, N, dir, m.BaseColor, mfp,
+                                                               DesertRayPayloadSceneRow(payload.Flags), rng,
+                                                               exitPosition, exitNormal, walkWeight))
+                                    break;
+                                throughput *= diffuseShare * walkWeight / p;
+                                P = exitPosition;
+                                N = exitNormal;
+                                V = exitNormal;
+                                m = PathTracingLambertOf(P, N);
+                            }
+                            else
+                            {
+                                throughput /= 1.0 - p;
+                                // The walk carries the diffuse and the light through the object; the lobes keep
+                                // their densities, so the estimator stays the mixture's.
+                                m.BaseColor    = vec3(0.0);
+                                m.Transmission = vec3(0.0);
+                            }
+                        }
+                    }
                     }
                     const bool firstSurface = !guided && !scattered;
                     if (firstSurface)
@@ -1550,7 +1620,7 @@ Shader "PathTracer"
                     const vec3  next  = scattered ? P : P + N * offset;
                     gPathTracingInMedium      = inMedium;
                     gPathTracingMedium        = medium;
-                    gPathTracingWaterInstance = waterInstance;
+                    gPathTracingWaterRow      = waterRow;
                     const PathTracingLightChoice choice = PathTracingChooseLights(m, P, N, V, rng);
                     // Each light sample is shared between the lobes by its own direction's f * cos (a sampler that
                     // returns before evaluating the BSDF returns nothing, so the reset share is never used).
@@ -1580,7 +1650,7 @@ Shader "PathTracer"
                     const vec3 L = PathTracingSampleBsdf(m, N, V, rng);
                     bsdfPdf      = PathTracingBsdfPdf(m, N, V, L);
                     pastGlass        = false;
-                    directionalDiscs = waterInstance == kPathTracingNoWater;
+                    directionalDiscs = waterRow == kPathTracingNoWater;
             #if PATH_TRACING_NRC
                     nrcPdf = bsdfPdf;
             #endif
