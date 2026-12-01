@@ -438,7 +438,8 @@ namespace Desert::Editor
         if ( m_FrameBuildBegun )
             ++m_FrameIndex;
         m_FrameBuildBegun = true;
-        m_MeasureCounted  = false;
+        m_FrameCounted    = false;
+        m_FrameAdvances   = false;
         if ( !m_ControlSocket.IsListening() )
             return;
 
@@ -456,22 +457,26 @@ namespace Desert::Editor
                       std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count() );
         }
 
-        // Camera.Spin / Camera.Glide: outside the measure the turn and the walk advance once per frame, before any
-        // request of this frame is read, so a `profile-dump` taken while they run measures a camera that moved
-        // every frame. UNDER THE MEASURE they advance only on a counted frame (inside `frames N`, read after this
-        // frame's request), so `frames N` is exactly N steps of the camera and of the world's clock
-        // (DrivenPreviewCounting) whatever the runner's poll cost between steps.
-        if ( !m_Measure )
-            AdvanceDrivenCamera();
         ServiceRequest();
+        // ONE RULE FOR THE PREVIEW CLOCK AND THE CAMERA DRIVE (UE Movie Render Queue evaluates its camera per
+        // rendered frame): both move only on a counted frame - inside `frames N`, read after this frame's request
+        // - so `frames N` is exactly N steps of the camera and of the world's clock (DrivenPreviewCounting)
+        // whatever the runner's poll cost between steps. An idle frame between two requests moves neither: a
+        // camera that stepped on them gave two plays of one pan different frames (GRASS-T0 D1). Inside a frame
+        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up.
+        m_FrameCounted  = m_FramesUntil.has_value();
+        m_FrameAdvances = m_FrameCounted;
+        if ( m_Burst && m_FrameCounted )
+            if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
+                m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
+        if ( m_FrameAdvances )
+            if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
+                m_CameraDrive.Step( *camera );
         if ( !m_Measure )
             return;
-        m_MeasureCounted = m_FramesUntil.has_value();
-        if ( m_MeasureCounted )
-            AdvanceDrivenCamera();
         // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
         // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for.
-        const bool settling = !m_MeasureCounted && !m_FrameQuiescence.Settled();
+        const bool settling = !m_FrameCounted && !m_FrameQuiescence.Settled();
         if ( settling && !m_MeasureSettling )
             LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
                       "held until it is.",
@@ -487,39 +492,70 @@ namespace Desert::Editor
         m_MeasureSettling = settling;
     }
 
-    void ControlService::AdvanceDrivenCamera()
+    std::optional<uint32_t> ControlService::BurstFrameOf( const uint64_t serial ) const
     {
-        if ( m_CameraSpinDegreesPerFrame != 0.0f || m_CameraGlideCmPerFrame != 0.0f ||
-             m_CameraTiltDegreesPerFrame != 0.0f )
-        {
-            if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
-            {
-                const float     angle   = glm::radians( m_CameraSpinDegreesPerFrame );
-                const float     c       = std::cos( angle );
-                const float     s       = std::sin( angle );
-                const glm::vec3 forward = camera->GetDirection();
-                glm::vec3       turned( c * forward.x + s * forward.z, forward.y, -s * forward.x + c * forward.z );
-                const glm::vec2 turnedHeading( turned.x, turned.z );
-                if ( m_CameraTiltDegreesPerFrame != 0.0f && glm::length( turnedHeading ) > 1e-4f )
-                {
-                    // Pitch is measured from the ground plane, so the heading is kept and only the elevation moves.
-                    const float     limit = glm::radians( kViewportCameraMaxPitch );
-                    const float     pitch = std::asin( glm::clamp( glm::normalize( turned ).y, -1.0f, 1.0f ) );
-                    const float     next  = glm::clamp( pitch + glm::radians( m_CameraTiltDegreesPerFrame ), -limit,
-                                                        limit );
-                    const glm::vec2 flat  = glm::normalize( turnedHeading ) * std::cos( next );
-                    turned                = glm::vec3( flat.x, std::sin( next ), flat.y );
-                }
-                glm::vec3       position = camera->GetPosition();
-                const glm::vec2 heading( forward.x, forward.z );
-                if ( glm::length( heading ) > 1e-4f )
-                {
-                    const glm::vec2 step = glm::normalize( heading ) * m_CameraGlideCmPerFrame;
-                    position += glm::vec3( step.x, 0.0f, step.y );
-                }
-                PlaceEditorCamera( *camera, position, turned );
-            }
-        }
+        if ( !m_Burst || serial < m_Burst->FirstSerial )
+            return std::nullopt;
+        const uint64_t frame = serial - m_Burst->FirstSerial;
+        if ( frame >= m_Burst->Burst.TotalFrames() )
+            return std::nullopt;
+        return static_cast<uint32_t>( frame );
+    }
+
+    bool ControlService::BurstWritesFrame( const uint64_t serial ) const
+    {
+        const std::optional<uint32_t> frame = BurstFrameOf( serial );
+        return frame && m_Burst->Burst.WritesOn( *frame );
+    }
+
+    void ControlService::WriteBurstImage( const BuiltFrame& built )
+    {
+        if ( !BurstWritesFrame( built.Serial ) || !m_Burst->Error.empty() )
+            return;
+        // The pose's last frame, its own copy, written after its own fence (WriteFrameCopyPng) - the frames after
+        // it keep rendering meanwhile, as `shot.viewport` does.
+        const uint32_t    frame = *BurstFrameOf( built.Serial );
+        const uint32_t    pose  = static_cast<uint32_t>( m_Burst->Burst.PoseOfFrame( frame ) );
+        const std::string path  = m_Burst->Burst.ImagePath( pose );
+        if ( m_Capture.WriteViewportPng( path, built.ViewportCopy.get() ) )
+            ++m_Burst->Written;
+        else
+            m_Burst->Error = std::format(
+                 "image {} of the series ('{}') could not be written; the log has the reason.", pose, path );
+    }
+
+    Control::Response ControlService::FinishBurst( const Control::Response& reply )
+    {
+        const RunningBurst burst = std::move( *m_Burst );
+        m_Burst.reset();
+        if ( !reply.Ok() )
+            return reply;
+        if ( !burst.Error.empty() )
+            return Control::Response::Failure( reply.Id(), burst.Error );
+        if ( burst.Written != burst.Burst.Poses )
+            return Control::Response::Failure(
+                 reply.Id(),
+                 std::format( "the series '{}' ended with {} of its {} images written; the log has the "
+                              "frames that had no copy.",
+                              burst.Burst.Series, burst.Written, burst.Burst.Poses ) );
+        rfl::Generic::Object payload;
+        payload["series"] = rfl::Generic( burst.Burst.Series );
+        payload["images"] = rfl::Generic( static_cast<int64_t>( burst.Written ) );
+        return Control::Response::Success( reply.Id(), std::move( payload ) );
+    }
+
+    void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
+    {
+        // A PLACED POSE IS A TELEPORT, so it is a camera cut for every view this camera feeds (UE
+        // FEditorViewportClient::SetIsCameraCut -> FSceneView::bCameraCut, as a bookmark jump makes it): the
+        // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
+        // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
+        // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
+        if ( const auto& scene = m_Workspace.ActiveScene() )
+            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                if ( scene->GetViewCamera( view ).get() == &camera )
+                    if ( auto* renderer = scene->GetViewRenderer( view ) )
+                        renderer->ResetTemporalHistory();
     }
 
     void ControlService::ServiceRequest()
@@ -688,6 +724,7 @@ namespace Desert::Editor
         m_ControlInFlight.reset();
         m_ControlPendingReply.reset();
         m_ControlInFlightClient = 0;
+        m_Burst.reset();
         return true;
     }
 
@@ -702,16 +739,14 @@ namespace Desert::Editor
     {
         if ( !m_ControlSocket.IsListening() || m_Play.InPlayMode() )
             return std::nullopt;
-        // Under the measure the frame's own verdict, taken in ServiceChannel before SampleFrameQuiescence may end
-        // the wait: the last counted frame steps the clock too, so `frames N` is N steps.
-        if ( m_Measure )
-            return m_MeasureCounted;
-        return m_FramesUntil.has_value();
+        // The frame's own verdict, taken in ServiceChannel before SampleFrameQuiescence may end the wait: the last
+        // counted frame steps the clock too, so `frames N` is N steps; the camera drive steps on the same frames.
+        return m_FrameAdvances;
     }
 
     bool ControlService::MeasureHoldsFrame() const
     {
-        return m_Measure && !m_MeasureCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
+        return m_Measure && !m_FrameCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
     }
 
     bool ControlService::WantsLinearCapture() const
@@ -987,6 +1022,11 @@ namespace Desert::Editor
         if ( AbandonControlRequestIfItsAskerIsGone() )
             return std::nullopt;
 
+        // A frame burst writes each pose's image on the frame that ends the pose, before this frame is judged: the
+        // last image is on disk when the frame that ends the wait answers it.
+        if ( m_Burst )
+            WriteBurstImage( built );
+
         // WHICH OF THE TWO WAITS this frame is being judged for, sampled BEFORE the verdict: a discharge
         // clears the subject, so asking afterwards would always answer "nothing".
         const Control::GateSubject holding = m_ControlGate.Holding();
@@ -1088,6 +1128,10 @@ namespace Desert::Editor
                      error.empty() ? "the capture could not be written; the log has the reason." : error );
             }
         }
+
+        // A frame burst answers with its images, or with the first one that could not be written.
+        if ( m_Burst )
+            reply = FinishBurst( reply );
 
         m_ControlSocket.SendResponseLine( Control::FormatResponse( reply ) );
         m_ControlInFlight.reset();
@@ -1250,12 +1294,11 @@ namespace Desert::Editor
                          request.Id,
                          Control::PropertiesToJson(
                               Control::kSubjects[static_cast<std::size_t>( Control::Subject::Viewport )].Name,
-                              DescribeViewportCamera( viewCamera->GetPosition(), forward, viewCamera->GetFOV(),
-                                                      debugView.ValidateGpuCulling,
-                                                      debugView.ForceVirtualGeometryCutRefusal,
-                                                      debugView.ForceVirtualGeometryPostCutRefusal,
-                                                      m_CameraSpinDegreesPerFrame, m_CameraGlideCmPerFrame,
-                                                      m_CameraTiltDegreesPerFrame ) ) );
+                              DescribeViewportCamera(
+                                   viewCamera->GetPosition(), forward, viewCamera->GetFOV(),
+                                   debugView.ValidateGpuCulling, debugView.ForceVirtualGeometryCutRefusal,
+                                   debugView.ForceVirtualGeometryPostCutRefusal, m_CameraDrive.SpinDegreesPerFrame,
+                                   m_CameraDrive.GlideCmPerFrame, m_CameraDrive.TiltDegreesPerFrame ) ) );
                 }
 
                 if ( request.Whose == Control::Subject::Tool )
@@ -1615,7 +1658,20 @@ namespace Desert::Editor
             {
                 // The scenario's frame wait (UE FWaitForFrames): the frame being built now is the first of the
                 // asked count; nothing is sent to the editor, unlike the zero-length `drag` it replaces.
-                m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Value[0] );
+                if ( !request.Burst )
+                    m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Value[0] );
+                else
+                {
+                    // A FRAME BURST (Common::FrameBurst, UE Movie Render Queue): the editor camera's views are cut
+                    // as a placed pose cuts them, then every frame of the burst is counted - none renders between
+                    // two of them - so two plays of one burst give the same images.
+                    ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera();
+                    if ( camera == nullptr )
+                        return Control::Response::Failure( request.Id, NoEditorCameraReason() );
+                    CutViewsOf( *camera );
+                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex };
+                    m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
+                }
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump
                 // after it averages these frames (a whole 360-frame turn), not the last 0.5 s bucket.
                 ::Common::Profiling::Profiler::Get().BeginCapture();
@@ -1972,21 +2028,21 @@ namespace Desert::Editor
         {
             if ( camera == nullptr )
                 return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-            m_CameraGlideCmPerFrame = request.Value[0];
+            m_CameraDrive.GlideCmPerFrame = request.Value[0];
             return Control::Response::Success( request.Id );
         }
         if ( which.GetValue() == ViewportCameraWrite::Spin )
         {
             if ( camera == nullptr )
                 return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-            m_CameraSpinDegreesPerFrame = request.Value[0];
+            m_CameraDrive.SpinDegreesPerFrame = request.Value[0];
             return Control::Response::Success( request.Id );
         }
         if ( which.GetValue() == ViewportCameraWrite::Tilt )
         {
             if ( camera == nullptr )
                 return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-            m_CameraTiltDegreesPerFrame = request.Value[0];
+            m_CameraDrive.TiltDegreesPerFrame = request.Value[0];
             return Control::Response::Success( request.Id );
         }
 
@@ -2022,16 +2078,7 @@ namespace Desert::Editor
                                         : camera->GetDirection();
 
         PlaceEditorCamera( *camera, position, forward );
-        // A PLACED POSE IS A TELEPORT, so it is a camera cut for every view this camera feeds (UE
-        // FEditorViewportClient::SetIsCameraCut -> FSceneView::bCameraCut, as a bookmark jump makes it): the
-        // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
-        // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
-        // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->ResetTemporalHistory();
+        CutViewsOf( *camera );
 
         // INPUT IS NOT DISABLED, and the difference from the capture path is deliberate. `--shot` turns it
         // off because nothing may nudge the camera between the placement and the readback, and there is no
@@ -2040,426 +2087,6 @@ namespace Desert::Editor
         // never asked for and could not undo. The ordering guarantee already covers the capture case: the
         // reply is released only after a frame rendered from this pose.
         return Control::Response::Success( request.Id );
-    }
-
-    Control::EditorSnapshot ControlService::TakeEditorSnapshot() const
-    {
-        Control::EditorSnapshot snapshot;
-
-        snapshot.SceneName = m_Workspace.ActiveScene() ? m_Workspace.ActiveScene()->GetSceneName() : std::string();
-        snapshot.SceneHasUnsavedChanges = m_SceneFiles.HasUnsavedChanges();
-        snapshot.InPlayMode             = m_Play.InPlayMode();
-        snapshot.SceneRenderDirty =
-             m_Workspace.ActiveScene() ? m_Workspace.ActiveScene()->GetRenderStateDirtyCount() : 0;
-
-        for ( const Common::UUID& uuid : Core::SelectionManager::GetSelection() )
-        {
-            Control::EntitySnapshot entity;
-            entity.Uuid = uuid.ToString();
-            if ( m_Workspace.ActiveScene() )
-            {
-                for ( const auto& candidate : m_Workspace.ActiveScene()->GetAllEntities() )
-                {
-                    if ( !candidate.HasComponent<ECS::UUIDComponent>() )
-                        continue;
-                    if ( candidate.GetComponent<ECS::UUIDComponent>().UUID != uuid )
-                        continue;
-                    if ( candidate.HasComponent<ECS::TagComponent>() )
-                        entity.Tag = candidate.GetComponent<ECS::TagComponent>().Tag;
-                    break;
-                }
-            }
-            snapshot.Selection.push_back( std::move( entity ) );
-        }
-
-        // MOST RECENTLY USED ORDER, which is the order the well lists and Ctrl+Tab walks. Reporting the
-        // storage order instead would be a second sequence for the same documents, and a client reading
-        // it would predict a different answer from Ctrl+Tab than the editor gives.
-        for ( const SubjectId& subject : m_Documents.Well().MostRecentOrder() )
-        {
-            const ISubjectDocument* document = m_Documents.Documents().Find( subject );
-            if ( document == nullptr )
-                continue;
-
-            Control::DocumentSnapshot entry;
-            entry.Name              = DocumentDisplayName( document->GetName() );
-            entry.Type              = m_Documents.SubjectEditors().TypeName( subject );
-            entry.Subject           = subject.ToString();
-            entry.HoldsView         = document->HoldsView();
-            entry.ClaimsView        = document->ClaimsView();
-            entry.ViewForecastBytes = document->ViewForecastBytes();
-            entry.Focused           = ( subject == m_Documents.FocusedDocument() );
-
-            // The three states, asked of the document itself. Written out as words here rather than
-            // exported as enums, because the wire is read by clients that have none of our headers.
-            entry.EditModel =
-                 ( document->GetEditModel() == ISubjectDocument::EditModel::Staged ) ? "staged" : "write-through";
-            entry.HasUnappliedEdits = document->HasUnappliedEdits();
-            switch ( document->GetDiskState() )
-            {
-                case ISubjectDocument::DiskState::Clean:
-                    entry.DiskState = "clean";
-                    break;
-                case ISubjectDocument::DiskState::Dirty:
-                    entry.DiskState = "dirty";
-                    break;
-                case ISubjectDocument::DiskState::Untracked:
-                    // NOT "clean". A document that took no snapshot has no evidence about its file, and a
-                    // client that read the two as one would report an unsaved edit as saved.
-                    entry.DiskState = "untracked";
-                    break;
-            }
-
-            snapshot.Documents.push_back( std::move( entry ) );
-        }
-
-        snapshot.DocumentWellOpen = m_Documents.Well().IsWindowOpen();
-        for ( const ClosedDocument& closed : m_Documents.Well().RecentlyClosed() )
-        {
-            Control::ClosedDocumentSnapshot entry;
-            entry.Name    = closed.DisplayName;
-            entry.Type    = m_Documents.SubjectEditors().TypeName( closed.Subject );
-            entry.Subject = closed.Subject.ToString();
-            snapshot.RecentlyClosed.push_back( std::move( entry ) );
-        }
-
-        // TOOLS ONLY, and by construction: m_Panels is a PanelRegistry, which cannot hold a document.
-        // A client reading this list is reading exactly what the View menu lists.
-        for ( const auto& panel : m_Panels )
-        {
-            Control::PanelSnapshot entry;
-            entry.Name = panel->GetName();
-            if ( const auto hash = entry.Name.find( "##" ); hash != std::string::npos )
-                entry.Name.erase( hash );
-            entry.Visible    = panel->GetVisibility();
-            entry.Pinned     = panel->Pinned();
-            entry.Contextual = panel->IsContextual();
-            entry.Relevant   = panel->IsRelevant();
-            snapshot.Panels.push_back( std::move( entry ) );
-        }
-
-        {
-            // The same reading and holdings a refusal is decided on (Graphic::ReadViewBudget), so the state a
-            // client reads and the verdict the editor gives cannot disagree.
-            const auto holdings = Graphic::SceneRenderer::LiveHoldings();
-            snapshot.ViewsLive  = static_cast<uint32_t>( holdings.size() );
-            for ( const Engine::ViewBudget::HeldView& view : holdings )
-                snapshot.ViewBytes += view.Bytes;
-            snapshot.PendingViewBytes                 = PendingViewBytes( m_Documents.Documents().Documents() );
-            const Engine::ViewBudget::Reading reading = Graphic::ReadViewBudget();
-            snapshot.BudgetBytes                      = reading.CeilingBytes;
-            snapshot.UsageBytes                       = reading.UsageBytes;
-            snapshot.IsmInstancesDrawn                = m_Workspace.PrimaryRenderer() != nullptr
-                                                             ? m_Workspace.PrimaryRenderer()->GetIsmInstancesDrawn()
-                                                             : 0u;
-            const Graphic::GeometryPoolStats pool = Graphic::GeometryPool::Get().GetStats();
-            snapshot.GeometryPoolBinds            = pool.Binds;
-            snapshot.GeometryPoolMeshBinds        = pool.MeshBinds;
-            if ( const auto* primary = m_Workspace.PrimaryRenderer(); primary != nullptr )
-            {
-                const Graphic::System::ForwardPrepassStats prepass = primary->GetForwardPrepassStats();
-                {
-                    using namespace Common::Scalability;
-                    const Graphic::RenderMethods& methods = primary->GetRenderMethods();
-                    snapshot.ShadowsRequested =
-                         kShadowMethodNames[static_cast<std::size_t>( methods.Shadows.Requested )];
-                    snapshot.ShadowsEffective =
-                         kShadowMethodNames[static_cast<std::size_t>( methods.Shadows.Effective )];
-                    snapshot.ShadowsVisibility =
-                         methods.Shadows.Effective == ShadowMethod::Stochastic
-                              ? kStochasticVisibilityNames[static_cast<std::size_t>( methods.Visibility )]
-                              : std::string_view{};
-                    snapshot.ShadowsSmrtSamplesLocal = primary->GetVirtualShadowQuality().SmrtSamplesPerRayLocal;
-                    for ( const Graphic::StochasticLightMethod& light : primary->GetStochasticLightMethods() )
-                        snapshot.ShadowsLights.push_back(
-                             { .Source    = light.SourceId,
-                               .Requested = std::string(
-                                    kLightShadowMethodNames[static_cast<std::size_t>( light.Requested )] ),
-                               .Effective = std::string(
-                                    kStochasticVisibilityNames[static_cast<std::size_t>( light.Effective )] ) } );
-                }
-                snapshot.ForwardPrepass = { .Draws            = prepass.Draws,
-                                            .Cells            = prepass.Cells,
-                                            .GpuSections      = prepass.GpuSections,
-                                            .DepthWriteInBase = prepass.DepthWriteInBase };
-                const Graphic::ExposureReadout exposure       = primary->GetExposureReadout();
-                snapshot.Exposure                             = { .Auto          = exposure.Auto,
-                                                                  .AdaptedEV100  = exposure.AdaptedEV100,
-                                                                  .MeasuredEV100 = exposure.MeasuredEV100,
-                                                                  .Exposure      = exposure.Exposure,
-                                                                  .LowPercent    = exposure.LowPercent,
-                                                                  .HighPercent   = exposure.HighPercent };
-                const Graphic::System::VsmPageStats& vsmPages = primary->GetVirtualShadowPageStats();
-                snapshot.VsmPagesDrawn                        = vsmPages.Drawn;
-                snapshot.VsmPagesStaticRedrawn                = vsmPages.StaticRedrawn;
-                snapshot.VsmPagesMovableRedrawn               = vsmPages.MovableRedrawn;
-                snapshot.VsmPagesOverflow                     = vsmPages.Overflow;
-                for ( const Graphic::System::VsmLocalLightStats& light : primary->GetVirtualShadowLocalStats() )
-                    snapshot.VsmLocalLights.push_back( { .Source    = light.SourceId,
-                                                         .Views     = light.Views,
-                                                         .Requested = light.Requested,
-                                                         .Rendered  = light.Rendered,
-                                                         .Cached    = light.Cached,
-                                                         .Coarse    = light.Coarse,
-                                                         .Receivers = light.Receivers } );
-            }
-            // GpuDriven::MeshPass order (DrawCounters.hpp kCountedMeshPasses), named by MeshPassStateName.
-            static_assert( Graphic::kCountedMeshPasses == Graphic::GpuDriven::kMeshPassCount );
-            const Graphic::GpuDriven::DrawCommandCache* const cache =
-                 m_Workspace.PrimaryRenderer() != nullptr ? m_Workspace.PrimaryRenderer()->GetDrawCommandCache()
-                                                          : nullptr;
-            snapshot.MeshPasses.clear();
-            for ( uint32_t pass = 0; pass < Graphic::kCountedMeshPasses; ++pass )
-            {
-                const Graphic::MeshPassDrawCounters counted = Graphic::DrawCounter::LastFrameMeshPass( pass );
-                Control::MeshPassDrawSnapshot       item{ .Name          = Graphic::GpuDriven::MeshPassStateName(
-                                                               static_cast<Graphic::GpuDriven::MeshPass>( pass ) ),
-                                                          .CpuDraws      = counted.CpuDraws,
-                                                          .IndirectCalls = counted.IndirectCalls,
-                                                          .BinsIssued    = counted.BinsIssued };
-                if ( cache != nullptr )
-                {
-                    const Graphic::GpuDriven::PassDrawTable& table =
-                         cache->Pass( static_cast<Graphic::GpuDriven::MeshPass>( pass ) );
-                    item.CachedBins  = static_cast<uint32_t>( table.Bins.size() );
-                    item.CachedSlots = static_cast<uint32_t>( table.DrawSlots.size() );
-                    for ( uint32_t reason = 0; reason < Graphic::GpuDriven::kBinFallbackCount; ++reason )
-                        if ( table.Fallbacks[reason] > 0u )
-                            item.CpuFallbacks.emplace_back(
-                                 Graphic::GpuDriven::BinFallbackName(
-                                      static_cast<Graphic::GpuDriven::BinFallback>( reason ) ),
-                                 table.Fallbacks[reason] );
-                }
-                snapshot.MeshPasses.push_back( std::move( item ) );
-            }
-            snapshot.DrawBinViews.clear();
-            if ( m_Workspace.PrimaryRenderer() != nullptr )
-                for ( const Graphic::GpuDriven::CullPhaseViewCount& view :
-                      m_Workspace.PrimaryRenderer()->GetDrawBinPhaseCounts() )
-                    snapshot.DrawBinViews.push_back(
-                         Control::DrawBinViewSnapshot{ .Name        = view.Name,
-                                                       .Phase1      = view.Phase1,
-                                                       .Phase2      = view.Phase2,
-                                                       .Occluded    = view.Occluded,
-                                                       .Phase2Total = view.Phase2Total } );
-            snapshot.VirtualGeometry = {};
-            if ( m_Workspace.PrimaryRenderer() != nullptr )
-            {
-                const Graphic::SceneRenderer::VirtualGeometryCounts vg =
-                     m_Workspace.PrimaryRenderer()->GetVirtualGeometryCounts();
-                snapshot.VirtualGeometry =
-                     Control::VirtualGeometrySnapshot{ .Instances            = vg.Instances,
-                                                       .ClustersVisible      = vg.ClustersVisible,
-                                                       .ClustersDrawn        = vg.ClustersDrawn,
-                                                       .ShadowClustersDrawn  = vg.ShadowClustersDrawn,
-                                                       .VsmClustersDrawn     = vg.VsmClustersDrawn,
-                                                       .VsmRefusedGroups     = vg.VsmRefusedGroups,
-                                                       .VsmFallbackSubmeshes = vg.VsmFallbackSubmeshes,
-                                                       .Overflow             = vg.Overflow,
-                                                       .OccludedClusters     = vg.OccludedClusters,
-                                                       .BinnedVgInstances    = vg.BinnedVgInstances,
-                                                       .HwClusters           = vg.HwClusters,
-                                                       .SwClusters           = vg.SwClusters };
-            }
-            // The scene-owned GI pools: one per live scene that brought each up, never one per view.
-            for ( const ::Desert::Core::Scene* scene : ::Desert::Core::Scene::LiveScenes() )
-            {
-                ++snapshot.Scenes;
-                // A scene made without renderer state (no SceneRenderState maker ran for it) owns no GI pool;
-                // it is named, not dereferenced, as EditorStartup::ReflectionCapturesFilling checks the same.
-                if ( scene->GetRenderState() == nullptr )
-                {
-                    LOG_ERROR( "[Control] scene '{}' has no renderer state - its GI pools are not counted",
-                               scene->GetSceneName() );
-                    continue;
-                }
-                Graphic::SceneRenderState& renderState = Graphic::RenderStateOf( *scene );
-                const Graphic::DistanceField::DistanceFieldSceneData& fields = renderState.GetDistanceFields();
-                if ( fields.GetBrickAtlas() != nullptr )
-                    ++snapshot.DistanceFieldPools;
-                // One R8 voxel is one byte: the atlas's bricks times a brick's voxels are its bytes.
-                snapshot.DistanceFieldAtlasBytes += static_cast<uint64_t>( fields.GetStats().CapacityBricks ) *
-                                                    ::Desert::Assets::kDistanceFieldBrickVoxels;
-                if ( renderState.GetSurfaceCache().IsConfigured() )
-                    ++snapshot.SurfaceCaches;
-            }
-        }
-
-        // The effects of every live scene, from the world's one debug answer (VFXWorld::GetDebugStats - what the
-        // Particle Debugger and the viewport overview draw); no readback of its own.
-        for ( const ::Desert::Core::Scene* scene : ::Desert::Core::Scene::LiveScenes() )
-        {
-            const VFX::VFXDebugStats stats = ::Desert::VFX::VFXWorld::Of( *scene ).GetDebugStats();
-            if ( stats.Systems.empty() )
-                continue;
-            Control::VFXSceneSnapshot& out = snapshot.Vfx.emplace_back();
-            out.Scene                      = scene->GetSceneName();
-            out.Active                     = m_Workspace.ActiveScene().get() == scene;
-            out.TickSerial                 = stats.TickSerial;
-            out.Step                       = stats.Step;
-            out.Frozen                     = stats.Frozen;
-            out.GpuCounts                  = stats.GpuCounts;
-            for ( const VFX::VFXSystemDebugStats& system : stats.Systems )
-            {
-                Control::VFXSystemSnapshot& row = out.Systems.emplace_back();
-                row.EntityUuid                  = system.EntityUuid;
-                const auto  entity              = static_cast<entt::entity>( system.EntityId );
-                const auto& registry            = scene->GetRegistry();
-                if ( registry.valid( entity ) )
-                    if ( const ECS::TagComponent* tag = registry.try_get<ECS::TagComponent>( entity ) )
-                        row.Entity = tag->Tag;
-                for ( const VFX::VFXEmitterDebugStats& e : system.Emitters )
-                    row.Emitters.push_back( Control::VFXEmitterSnapshot{ .Emitter   = e.Emitter,
-                                                                         .Name      = e.Name,
-                                                                         .Runs      = e.Runs,
-                                                                         .Capacity  = e.Capacity,
-                                                                         .Steps     = e.Steps,
-                                                                         .Spawned   = e.Spawned,
-                                                                         .NextId    = e.NextId,
-                                                                         .GpuRead   = e.GpuRead,
-                                                                         .Alive     = e.Alive,
-                                                                         .Free      = e.Free,
-                                                                         .FramesOld = e.FramesOld,
-                                                                         .Events    = e.Events } );
-            }
-        }
-
-        {
-            // The NN layer's device facts and kernel path (Engine::GpuCapabilities::Neural), as chosen at
-            // start-up.
-            const Engine::GpuCapabilities& capabilities = EngineContext::GetInstance().GetCapabilities();
-            const Engine::NeuralComputeCaps&  neural       = capabilities.Neural;
-            Control::DeviceSnapshot&          device       = snapshot.Device;
-            device.Name                                    = capabilities.Name;
-            device.NnPath                                  = Engine::NeuralKernelPathName( neural.Path );
-            device.NnTile                                  = neural.Path == Engine::NeuralKernelPath::CoopMatFp16
-                                                                  ? Engine::FormatCooperativeMatrixShape( neural.Tile )
-                                                                  : std::string{};
-            device.NnReason                                = neural.Reason;
-            device.NnLastCheck                             = m_NnLastCheck;
-            device.NnShaderFloat16                         = neural.ShaderFloat16;
-            device.NnShaderInt8                            = neural.ShaderInt8;
-            device.NnStorageBuffer16BitAccess              = neural.StorageBuffer16BitAccess;
-            device.NnStorageBuffer8BitAccess               = neural.StorageBuffer8BitAccess;
-            device.NnSubgroupSizeControl                   = neural.SubgroupSizeControl;
-            device.NnCooperativeMatrix                     = neural.CooperativeMatrix;
-            device.NnCooperativeMatrixCompute              = neural.CooperativeMatrixInCompute;
-            device.NnMemoryModel                           = neural.MemoryModel;
-            device.NnComputeRequiredSubgroupSize           = neural.ComputeSubgroupSizeRequirable;
-            device.NnSubgroupSize                          = neural.SubgroupSize;
-            device.NnMinSubgroupSize                       = neural.MinSubgroupSize;
-            device.NnMaxSubgroupSize                       = neural.MaxSubgroupSize;
-            device.NnMaxPushConstantsSize                  = neural.MaxPushConstantsSize;
-            device.NnMaxComputeSharedMemorySize            = neural.MaxComputeSharedMemorySize;
-            for ( const Engine::CooperativeMatrixShape& shape : neural.CooperativeMatrixShapes )
-                device.NnCooperativeMatrixShapes.push_back( Engine::FormatCooperativeMatrixShape( shape ) );
-
-            const Graphic::Denoise::OidnStatus oidn = Graphic::Denoise::OidnDenoiser::Status();
-            device.OidnCreated                      = oidn.Created;
-            device.OidnDevice                       = oidn.Device;
-            device.OidnReason                       = oidn.Reason;
-            device.OidnError                        = oidn.Error;
-            device.OidnRuns                         = oidn.Runs;
-            device.OidnLastPaths                    = oidn.LastPaths;
-            device.OidnLastWidth                    = oidn.LastWidth;
-            device.OidnLastHeight                   = oidn.LastHeight;
-            device.OidnLastMilliseconds             = oidn.LastMilliseconds;
-
-            // Ray tracing: the catalog's modes (what every RT consumer branches on), why rt is off, and what the
-            // main viewport resolved to - its SceneRenderer's RenderMethods, the rows its overlay and the log
-            // print.
-            const Common::Scalability::CapabilityCatalog& catalog = capabilities.Catalog;
-            const bool rtOffered = std::any_of( catalog.RayTracingModes.begin(), catalog.RayTracingModes.end(),
-                                                []( Common::Scalability::RayTracingMode m )
-                                                { return m != Common::Scalability::RayTracingMode::None; } );
-            device.BufferDeviceAddress = capabilities.SupportsBufferDeviceAddress;
-            device.Rt = rtOffered ? "on" : ( capabilities.RayTracingHidden ? "hidden" : "off" );
-            for ( const Common::Scalability::RayTracingMode mode : catalog.RayTracingModes )
-                device.RtModes.emplace_back(
-                     Common::Scalability::kRayTracingModeNames[static_cast<std::size_t>( mode )] );
-            device.PathTracingRefusal = std::string( Graphic::PathTracingRefusal( catalog ) );
-            if ( const Graphic::SceneRenderer* renderer = m_Workspace.PrimaryRenderer() )
-            {
-                const Graphic::RenderMethods& methods = renderer->GetRenderMethods();
-                device.MethodRows                     = Graphic::FormatRenderMethods( methods );
-                device.PathTracingActive              = Graphic::PathTraced( methods );
-                const auto name                       = []( const auto& names, const auto method )
-                { return std::string( names[static_cast<std::size_t>( method )] ); };
-                device.GIMethod =
-                     name( Common::Scalability::kGIMethodNames, methods.GlobalIllumination.Effective );
-                device.ReflectionsMethod =
-                     name( Common::Scalability::kReflectionMethodNames, methods.Reflections.Effective );
-                device.ShadowsMethod = name( Common::Scalability::kShadowMethodNames, methods.Shadows.Effective );
-                const Graphic::SceneRenderer::EmissiveLightCounters emissive = renderer->GetEmissiveLightCounters();
-                device.EmissiveGatherFullRebuilds = emissive.GatherFullRebuilds;
-                device.EmissiveGatherMoves        = emissive.GatherMoves;
-                device.EmissiveListFullRebuilds   = emissive.ListFullRebuilds;
-                device.EmissiveListMoves          = emissive.ListMoves;
-                device.EmissiveGpuFullRebuilds    = emissive.GpuFullRebuilds;
-                device.EmissiveGpuMoves           = emissive.GpuMoves;
-                device.EmissiveGpuMovesRetried    = emissive.GpuMovesRetried;
-                device.TlasFullBuilds             = emissive.TlasFullBuilds;
-                device.TlasUpdates                = emissive.TlasUpdates;
-                device.TlasMovedRows              = emissive.TlasMovedRows;
-            }
-        }
-
-        // The main view's neural radiance cache (System::PathTracer's read-back), absent = inactive.
-        if ( const Graphic::SceneRenderer* renderer = m_Workspace.PrimaryRenderer() )
-        {
-            const auto status = renderer->GetRadianceCacheStatus();
-            const auto name   = []( const Common::Scalability::PathTracingRadianceCacheMethod method ) {
-                return std::string(
-                     Common::Scalability::kPathTracingRadianceCacheNames[static_cast<size_t>( method )] );
-            };
-            snapshot.Nrc.Requested = name( status.Requested );
-            snapshot.Nrc.Status    = name( status.Effective );
-            snapshot.Nrc.Reason    = status.Reason;
-            snapshot.Nrc.RetryOn   = status.RetryOn;
-            snapshot.Nrc.Rebuilds  = status.Rebuilds;
-            for ( const auto& stamp : status.ProgramGenerations )
-                snapshot.Nrc.ProgramGenerations.emplace_back( stamp.Program, stamp.Generation );
-            if ( const Engine::Neural::NrcStats* stats = renderer->GetRadianceCacheStats() )
-            {
-                Control::NrcSnapshot& nrc = snapshot.Nrc;
-                nrc.Active                = stats->Active;
-                nrc.KernelPath            = stats->KernelPath;
-                nrc.TrainingSteps         = stats->TrainingSteps;
-                nrc.TrainingSamples       = stats->TrainingSamples;
-                nrc.TrainingPaths         = stats->TrainingPaths;
-                nrc.SelfQueries           = stats->SelfQueries;
-                nrc.RenderQueries         = stats->RenderQueries;
-                nrc.QueryCapacity         = stats->QueryCapacity;
-                nrc.QueryMemoryBytes      = stats->QueryMemoryBytes;
-                nrc.TrainLoss             = stats->TrainLoss;
-                nrc.FirstTrainLoss        = stats->FirstTrainLoss;
-                nrc.LossHistory           = stats->LossHistory;
-                nrc.Error                 = stats->Error;
-            }
-        }
-
-        snapshot.LogInfoCount    = LogsPanel::InfoCount();
-        snapshot.LogWarningCount = LogsPanel::WarningCount();
-        snapshot.LogErrorCount   = LogsPanel::ErrorCount();
-        snapshot.LogTail         = LogsPanel::Tail( 40 );
-
-        // 07 §14.2's mode, so a window capture of the overlay can be read with a number beside it.
-        {
-            const auto& authoring     = Core::ActiveAuthoringContext();
-            snapshot.Authoring.Mode   = Core::AuthoringModeName( authoring.Mode() );
-            snapshot.Authoring.Holder = authoring.Holder().Describe();
-            snapshot.Authoring.Entity =
-                 authoring.Entity().IsNull() ? std::string() : authoring.Entity().ToString();
-            snapshot.Authoring.SelectedBone = authoring.SelectedBoneIndex();
-            snapshot.Authoring.SelectedControl =
-                 authoring.SelectedControl() ? static_cast<int>( *authoring.SelectedControl() ) : -1;
-            snapshot.Authoring.ShowBoneNames    = authoring.ShowBoneNames();
-            snapshot.Authoring.PreviewsBindPose = authoring.PreviewsBindPose();
-        }
-
-        snapshot.UIKeyboard = Core::UIKeyboardHolderName( Core::UIPreview::Get().Keyboard );
-        snapshot.Quiescence = m_FrameQuiescence;
-        return snapshot;
     }
 
     bool ControlService::WindowShotPending() const
@@ -2609,8 +2236,7 @@ namespace Desert::Editor
                 if ( request.MeasureOn )
                     renderer->ReleaseWorldResources();
             }
-            m_Measure         = request.MeasureOn;
-            m_MeasureCounted  = false;
+            m_Measure               = request.MeasureOn;
             m_MeasureSettling = false;
             m_MeasureSettlingFrames = 0;
             LOG_INFO( "[Control] measure {} ({} view(s))", m_Measure ? "on" : "off", scene->GetViewCount() );
