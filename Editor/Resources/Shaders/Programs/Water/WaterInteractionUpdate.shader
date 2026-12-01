@@ -191,8 +191,13 @@ Shader "WaterInteractionUpdate"
                 // the body's, so a 2 s pulse leaves as three rings and more. A ring under two stamp widths would fold
                 // over the centre: ringR >= 2 w. Every window draws it at that ringR, wHere wide, scaled by w / wHere:
                 // the crest lobe |v| < 1/sqrt(2) holds 2 pi ringR w sqrt(2) e^-0.5 of the amplitude, so the windows'
-                // lobes hold one volume and the vertex and the pixel find one ring whichever window they read.
+                // lobes hold one volume and the vertex and the pixel find one ring whichever window they read. A
+                // window whose stamp is wider than half the ring (ringR < 2 wHere) cannot hold it: there the stamp
+                // folds over the centre and its volume is no longer zero (a standing hump for seconds), so that window
+                // draws no ring and no wake of this body - the body is smaller than its texels resolve.
                 const float ringR = max( radius, 2.0 * w );
+                if ( ringR < 2.0 * wHere )
+                    continue;
                 if ( abs( d - ringR ) > 3.0 * wHere )
                     continue;
                 const float v        = ( d - ringR ) / wHere;
