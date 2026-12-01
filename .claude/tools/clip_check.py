@@ -29,7 +29,8 @@ def check(run, stem):
     bad = [int(i) for i in np.where(per > 0.03)[0]]
     print(f"[clip_check] {stem}: {n} frames; tile flicker p99 {np.percentile(dev, 99):.4f} max {dev.max():.4f} "
           f"(frame {int(dev.reshape(n, -1).max(1).argmax())}); frames over 0.03: {len(bad)} {bad[:8]}; "
-          f"sparkle median {int(np.median(sp))} max {int(sp.max())} (frame {int(sp.argmax()) + 1})")
+          f"sparkle median {int(np.median(sp))} max {int(sp.max())} (frame {int(sp.argmax()) + 1}); "
+          f"frames with > 50 sparkles: {int((sp > 50).sum())} of {n - 2} - shimmer, tiles average it out")
 
 def main(argv):
     if not argv:
