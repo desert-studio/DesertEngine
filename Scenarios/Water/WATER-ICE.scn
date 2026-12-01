@@ -1,20 +1,23 @@
-# WATER-ICE (WATER-NEXTGEN D10, D11, D13): the analytic ice mask of the ocean at three coverages, the ice crate's
-# draft, and one 850 kg/m3 crate in three liquids. Ice frames with the clock stopped («Realtime: Off» + frames 64).
-# Crate_Ice_917 (100 cm, 917 kg/m3) in water 1000: draft 91.7 cm, so its centre sits at level - 41.7 cm (8.3 cm above).
-# Crate 850 kg/m3: draft 850/1000 = 85 % in water, 850/900 = 94 % in oil, 850/1400 = 61 % in honey.
+# WATER-ICE (WATER-ICE-RETHINK D1, D9, D10, D12): the ice mask of the ocean at three coverages, the ice crate's draft
+# seen at its waterline, and one 850 kg/m3 crate in three liquids. Clocks stopped on every frame: Simulate + advance,
+# or «Realtime: Off» + frames 64. Two runs of one build differ by up to 9.57 on open water (its phase is not frozen).
+# Crate_Ice_917 (x = +300, 100 cm, 917 kg/m3) in water 1000: draft 91.7 cm, its top 8.3 cm above the surface.
+# Crate 850 kg/m3: draft 850/1000 = 85 % in water, 850/900 = 94 % in oil (top 5.6 cm above), 850/1400 = 61 % in honey.
+# Draft is proven by the side frames (the properties reply prints no Transform).
+# Water_Density's Pool Floor (top y = -300) fills what lies below the horizon behind the puddles; a higher camera
+# (0,600,-1800 at 0,-0.35,1, 45 deg horizontal FOV) still shows the ground beyond the puddles' far edge (z = 1000)
+# between 6 and 12 deg below the horizon, so the floor, not the camera, closes the dark strip.
 # Scene edits (Ice.Coverage) come last: no scene is opened over an edited one.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce
 Дано run View "View mode: Lit"
-Дано --subject viewport set Camera.Position -300,110,-520
-Дано --subject viewport set Camera.Direction 0,-0.12,1
+Дано --subject viewport set Camera.Position 300,30,-350
+Дано --subject viewport set Camera.Direction 0,-0.05,1
 Когда run Action "Simulate"
 Когда advance 2
 Когда advance 2
 Когда advance 2
 Когда advance 2
-# The reply (kept as line_NNN_properties.txt in the run folder) prints the Transform of Crate_Ice_917.
-Когда properties 4300000000000000003
-Тогда-вид 4_ice_crate ледяной ящик 100 см выступает над водой на 8 ± 2 см (Y центра = уровень − 41.7 ± 2 см, напечатано шагом properties)
+Тогда-вид 4_ice_crate ледяной ящик 100 см в центре кадра, над водой его верх на 8 ± 2 см (по пикселям: высота надводной части / ширина ящика = 0.08 ± 0.02)
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Density.desce"
 Дано run View "View mode: Lit"
@@ -25,10 +28,11 @@
 Когда advance 2
 Когда advance 2
 Когда advance 2
-Когда properties 4300000000000000022
-Когда properties 4300000000000000023
-Когда properties 4300000000000000025
-Тогда-вид 5_density ящик 850 кг в масле (в центре) сидит глубже, чем в воде (справа) (94 % против 85 %), в мёде (слева) — выше обоих (61 %)
+Тогда-вид 5_density три лужи, ящик в мёде (слева) выше всех, в масле (в центре) ниже, чем в воде (справа); тёмной полосы за лужами нет
+Дано --subject viewport set Camera.Position 0,20,-350
+Дано --subject viewport set Camera.Direction 0,-0.03,1
+Когда advance 0.5
+Тогда-вид 5_oil_side ящик 850 кг в масле виден сбоку, над поверхностью его верх на 6 ± 2 см, поверхность над ним не поднята
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_Ocean.desce"
 Дано run View "View mode: Lit"
@@ -39,10 +43,10 @@
 Тогда-вид 0_no_ice эталон для 1_open: вода без льда
 Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 0
 Когда frames 64
-Тогда-вид 1_open Coverage 0 — открытая вода, кадр равен кадру без льда 0_no_ice (разность не больше 2.0)
+Тогда-вид 1_open Coverage 0 — открытая вода, льда нет нигде (разность с 0_no_ice не больше 9.6 — шум двух прогонов)
 Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 0.5
 Когда frames 64
-Тогда-вид 2_floes Coverage 0.5 — у берега сплошной лёд, дальше отдельные льдины с тёмной водой в трещинах; льдины качаются целыми плитами
+Тогда-вид 2_floes Coverage 0.5 — у берега сплошной припай без швов, дальше льдины неправильной формы, ни одного прямого шва через две льдины, между льдинами тёмная вода шириной с заметную долю льдины
 Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 1
 Когда frames 64
-Тогда-вид 3_sheet Coverage 1 — сплошной матово-белый лёд с голубизной, волн и пены нет, отражение размытое
+Тогда-вид 3_sheet Coverage 1 — сплошной матовый лёд с голубизной (в кадре B заметно больше R), в нём размытое отражение берега; лёд доходит до сухого песка, полосы голого мокрого дна между льдом и берегом нет
