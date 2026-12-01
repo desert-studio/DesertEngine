@@ -75,7 +75,6 @@ namespace Desert::Editor::Control
                         ///< yet
         EditorHLODs, ///< a saved HLOD the editor wants drawn is still being read or made (its cell is drawn empty)
         WindowCapture,  ///< a `shot.window` waits and the frame holds no copy of the window to answer it with
-        ViewportRedraw, ///< a `shot.*` waits and the frame's viewport is not drawn after the request
         Count
     };
 
@@ -108,8 +107,6 @@ namespace Desert::Editor::Control
          "a saved HLOD the editor shows is still being read (the viewport draws its cell without it)",
          "the frame holds no copy of the window to answer 'shot.window' with (the copy is recorded on a frame "
          "expected to settle, one at a time)",
-         "the viewport has not drawn a frame since the shot was requested (a shot is never the picture an earlier "
-         "request already saw)",
     };
 
     static_assert( std::size( kPendingWorkNames ) == static_cast<std::size_t>( PendingWork::Count ),

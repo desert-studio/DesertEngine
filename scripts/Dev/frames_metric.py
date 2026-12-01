@@ -12,6 +12,8 @@ the printed number itself. METRIC is one of:
   flickerblock:<first>        mean of flicker over the consecutive pairs of a block, <first> to FRAME (<name>_<i> to
                               <name>_<j>, i < j: the j - i pairs <name>_<k> against <name>_<k-1>); one pair's flicker
                               is not a measure of a resolve, a block of them is
+  flickerblockmin:<first>     the smallest flicker over the same pairs: a duplicate shot anywhere in the block (a
+                              capture of a frame an earlier shot already saw) reads near 0 and lowers flickerblock
   profile:frame-ms            wall ms of a frame in the `profile-dump` taken before FRAME was shot
   profile:gpu-frame-ms        GPU ms of a frame in that dump
   profile:device-local-mb     device-local memory in that dump, MB
@@ -127,7 +129,7 @@ def profile_metric(run, arg, k):
     raise Refused(f"scope «{want}» is not in dump {k}: it did not execute, or the name differs from editor.log's")
 
 
-def block_metric(run, frame, first, root):
+def block_metric(run, frame, first, root, kind):
     def split(name):
         stem, _, index = name.rpartition("_")
         if not stem or not index.isdigit():
@@ -137,24 +139,24 @@ def block_metric(run, frame, first, root):
     stem, last = split(frame)
     first_stem, start = split(first)
     if first_stem != stem or start >= last:
-        raise Refused(f"flickerblock needs <first> before {frame} in the same block, got «{first}»")
+        raise Refused(f"{kind} needs <first> before {frame} in the same block, got «{first}»")
     pairs = [image_metric(run, f"{stem}_{i}", "flicker", f"{stem}_{i - 1}", root) for i in range(start + 1, last + 1)]
-    return sum(pairs) / len(pairs)
+    return min(pairs) if kind == "flickerblockmin" else sum(pairs) / len(pairs)
 
 
 def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
     if kind == "profile":
         return profile_metric(run, arg, k)
-    if kind == "flickerblock":
+    if kind in ("flickerblock", "flickerblockmin"):
         if not arg:
-            raise Refused("metric «flickerblock» needs an argument: flickerblock:<first>")
-        return block_metric(run, frame, arg, root)
+            raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
+        return block_metric(run, frame, arg, root, kind)
     if kind in ("mean", "max", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, flickerblock:, profile:)")
+    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, profile:)")
 
 
 def main(argv):
