@@ -30,7 +30,7 @@ struct WaterIce
 };
 
 WaterInteraction WaterInteractionSample( vec2 worldXZ );
-WaterIce         WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm );
+WaterIce         WaterIceSample( int body, vec2 worldXZ ); // reads the shore at the floes' sites (WaterShoreAt)
 
 // The row of one drawn body (body = int( WaterTileRow.Body.w + 0.5 ), the frame body index). The buffer on
 // WATER_ICE_ROWS_BINDING is declared and named in WaterInteractionField.glslh; the surface only calls this.

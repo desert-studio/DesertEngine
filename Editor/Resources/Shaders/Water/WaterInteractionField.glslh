@@ -131,8 +131,21 @@ WaterInteraction WaterInteractionSample( vec2 worldXZ )
 const float kWaterIceRoughness = 0.35;
 
 #ifndef WATER_INTERACTION_FIELD_NO_ICE
+#include <Water/WaterDepthField.glslh> // WaterShoreAt: the shore distance at a floe's site
+
+// One cell judged as a whole, at its site (sdX of Water::WaterIceAt), never at the sample point.
+// x: fast( X ), y: ice( X ).
+bvec2 WaterIceJudgeCell( ivec2 cell, vec2 site, float size, float bias, float coverage, uint seed )
+{
+    const float sd   = WaterShoreAt( site * size ).ShoreDistanceCm;
+    const bool  fast = sd < coverage * bias * kWaterIceFastShare;
+    const bool  ice  = fast || WaterIceCellUnit( cell, seed ) <
+                                   coverage + ( 1.0 - coverage ) * clamp( 1.0 - sd / bias, 0.0, 1.0 );
+    return bvec2( fast, ice );
+}
+
 // The body's ice at a world point (Water::WaterIceAt, the same lines in the same order).
-WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
+WaterIce WaterIceSample( int body, vec2 worldXZ )
 {
     const WaterIceRow row       = WaterIceRowOf( body );
     const float       coverage  = row.CoverageThicknessFloeBias.x;
@@ -166,20 +179,21 @@ WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
     WaterIce ice = WaterIce( 0.0, 0.0, 0.0, siteA * size );
     if ( coverage <= 0.0 )
         return ice;
-    if ( coverage >= 1.0 || shoreDistanceCm < coverage * shoreBias * kWaterIceFastShare )
+    if ( coverage >= 1.0 )
     {
-        ice.Mask        = 1.0; // the whole sheet, or the shore-fast ice: no leads
+        ice.Mask        = 1.0; // the whole sheet: no leads
         ice.ThicknessCm = thickness;
         return ice;
     }
-    const float bias  = ( 1.0 - coverage ) * clamp( 1.0 - shoreDistanceCm / shoreBias, 0.0, 1.0 );
-    const float limit = coverage + bias;
-    if ( WaterIceCellUnit( cellA, seed ) >= limit )
+    const bvec2 judgeA = WaterIceJudgeCell( cellA, siteA, size, shoreBias, coverage, seed );
+    if ( !judgeA.y )
         return ice;
-    // A floe: a lead of open water along the bisector with B when B is a floe too, wider the less the cover.
-    const float edge = ( dB * dB - dA * dA ) / ( 2.0 * max( length( siteB - siteA ), 1e-3 ) );
+    // A floe: a lead of open water along the bisector with B when B is a floe too (judged at its own site), wider
+    // the less the cover; two shore-fast floes are one sheet.
+    const bvec2 judgeB   = WaterIceJudgeCell( cellB, siteB, size, shoreBias, coverage, seed );
+    const float edge     = ( dB * dB - dA * dA ) / ( 2.0 * max( length( siteB - siteA ), 1e-3 ) );
     const float leadHalf = mix( kWaterIceLeadOpen, kWaterIceLeadClosed, coverage );
-    const bool  lead = WaterIceCellUnit( cellB, seed ) < limit && edge < leadHalf;
+    const bool  lead     = judgeB.y && !( judgeA.x && judgeB.x ) && edge < leadHalf;
     ice.Mask        = lead ? 0.0 : 1.0;
     ice.Crack       = lead ? 1.0 : 0.0;
     ice.ThicknessCm = thickness * ice.Mask;

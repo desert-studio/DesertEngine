@@ -246,8 +246,21 @@ namespace Desert::Water
             at = SampleWaterShoreField( *shore, glm::vec2( point.x, point.z ) );
         result.PlaneDepth   = result.PlaneLocation.y - at.GroundCm;
         result.SurfaceDepth = result.PlaneDepth;
-        // The ice: the one mask rule (WaterIceAt) at the same shore distance the renderer samples.
-        result.IceThicknessCm = WaterIceAt( body.Ice, glm::vec2( point.x, point.z ), at.ShoreDistanceCm ).ThicknessCm;
+        // The ice: the one mask rule (WaterIceAt) over the very field the renderer samples, read at the floes'
+        // sites. A world without its field yet is the open sea: the one-texel field the bake makes of a world
+        // without ground (BakeWaterShoreField), never a constant beside it.
+        const glm::vec2 xz( point.x, point.z );
+        if ( shore != nullptr )
+            result.IceThicknessCm = WaterIceAt( body.Ice, xz, *shore ).ThicknessCm;
+        else
+        {
+            const WaterBodyLevel level{ glm::vec4( xz, xz ), result.PlaneLocation.y, true };
+            const auto           openSea =
+                 BakeWaterShoreField( {}, std::span<const WaterBodyLevel>( &level, 1 ), 1.0f, nullptr );
+            // Fails only on no body or a bad landscape spacing, neither of which a groundless one-body bake has; a
+            // failure is reported by GetValue, never answered with a made-up shore.
+            result.IceThicknessCm = WaterIceAt( body.Ice, xz, *openSea.GetValue() ).ThicknessCm;
+        }
 
         Waves waves = WavesOver( body, glm::vec2( point.x, point.z ), result.PlaneLocation.y, time, shore,
                                  shore != nullptr && body.Type != WaterBodyType::River ? shore->BeachSlope : 0.0f );

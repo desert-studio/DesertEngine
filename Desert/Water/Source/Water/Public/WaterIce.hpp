@@ -10,6 +10,8 @@
 
 namespace Desert::Water
 {
+    struct WaterShoreField; // Water/Public/WaterShoreField.hpp: the field the rule reads the shore distance from
+
     // Reflected (the pattern of AI::Perception::SightConfig): WaterBodyData::Ice is a nested reflected block; an
     // unreflected struct would be a null type link the serializer skips. `uint32_t` is spelled bare for the header tool.
     struct WaterIceData
@@ -83,16 +85,22 @@ namespace Desert::Water
     //   Over the 3 x 3 cells around base, in the order z = -1..1 outer, x = -1..1 inner: A = the cell whose
     //   WaterIceCellSite is nearest to p (distance dA), B = the second nearest (dB); a tie keeps the earlier cell.
     //   FloeCentreXZ = site( A ) * size.
-    //   Coverage <= 0: Mask 0 everywhere (no shore ice at 0). Coverage >= 1: Mask 1 everywhere, no leads.
-    //   Shore-fast ice: shoreDistanceCm < Coverage * max( ShoreBiasCm, 1 ) * kWaterIceFastShare -> Mask 1, no leads.
-    //   bias = ( 1 - Coverage ) * clamp( 1 - shoreDistanceCm / max( ShoreBiasCm, 1 ), 0, 1 );
-    //   a cell is ice when WaterIceCellUnit( cell.x, cell.y, Seed ) < Coverage + bias. A not ice: Mask 0.
-    //   edge = ( dB * dB - dA * dA ) / ( 2 * max( length( site( B ) - site( A ) ), 1e-3 ) )  (cells to the bisector);
-    //   half = mix( kWaterIceLeadOpen, kWaterIceLeadClosed, Coverage );
-    //   B is ice too (judged with the SAME shoreDistanceCm) and edge < half: Mask 0 - a lead of open water between
-    //   two floes; otherwise Mask 1 (a floe next to open water ends at the bisector itself).
-    //   ThicknessCm = ice.ThicknessCm * Mask.
-    // Pure; implemented in Private/WaterIce.cpp.
+    //   Coverage <= 0: Mask 0 everywhere (no shore ice at 0). Coverage >= 1: Mask 1 everywhere, no leads. Both
+    //   return before any shore read.
+    //   A cell is judged as a whole, at its site, never at the sample point (Worley 1996: a property of a cell is
+    //   a function of the cell), so land-fast ice and the freeze end along floe outlines, not on a shore iso-line:
+    //     bias = max( ShoreBiasCm, 1 ); sdX = SampleWaterShoreField( shore, site( X ) * size ).ShoreDistanceCm;
+    //     fast( X ) = sdX < Coverage * bias * kWaterIceFastShare;
+    //     ice( X )  = fast( X ) || WaterIceCellUnit( X.x, X.y, Seed ) < Coverage + ( 1 - Coverage ) *
+    //                 clamp( 1 - sdX / bias, 0, 1 ).
+    //   A not ice: Mask 0.
+    //   edge = ( dB * dB - dA * dA ) / ( 2 * max( length( site( B ) - site( A ) ), 1e-3 ) )  (cells to the
+    //   bisector); half = mix( kWaterIceLeadOpen, kWaterIceLeadClosed, Coverage ); lead = ice( B ) && !( fast( A )
+    //   && fast( B ) ) && edge < half: Mask 0 - a lead of open water between two floes (two shore-fast floes are
+    //   one sheet); otherwise Mask 1 (a floe next to open water ends at the bisector). ThicknessCm =
+    //   ice.ThicknessCm * Mask.
+    // Pure; implemented in Private/WaterIce.cpp. @p shore: the world's field (a world without one is the open sea,
+    // the one-texel field BakeWaterShoreField makes of a world without ground).
     [[nodiscard]] WaterIceSample WaterIceAt( const WaterIceData& ice, const glm::vec2& worldXZ,
-                                             float shoreDistanceCm ) noexcept;
+                                             const WaterShoreField& shore ) noexcept;
 } // namespace Desert::Water

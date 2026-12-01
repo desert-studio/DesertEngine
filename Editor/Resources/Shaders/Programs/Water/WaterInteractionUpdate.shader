@@ -270,7 +270,7 @@ Shader "WaterInteractionUpdate"
             // stills a ring in a second, water hardly at all. The gravity branch decays at kGravityDecayS on top.
             field *= exp( -( WaterViscousDecayOf( body, 3.14159265 / texel ) + 1.0 / kGravityDecayS ) * dt );
             // Ice holds the surface: nothing moves under it, the shore's extra ice (ShoreBiasCm) included.
-            if ( WaterIceSample( body, world, WaterShoreAt( world ).ShoreDistanceCm ).Mask > 0.5 )
+            if ( WaterIceSample( body, world ).Mask > 0.5 )
                 field = vec2( 0.0 );
             o_Field = vec4( clamp( field.r, -kMaxHeightCm, kMaxHeightCm ), clamp( field.g, -kMaxRateCmS, kMaxRateCmS ), 0.0, 0.0 );
         }

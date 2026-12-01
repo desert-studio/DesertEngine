@@ -137,7 +137,7 @@ void main()
     // itself), tilted by their slope there. The cover calms the body's waves as a whole: none under a closed sheet.
     const int         body    = int( t.Body.w + 0.5 );
     const WaterIceRow iceRow  = WaterIceRowOf( body );
-    const WaterIce    ice     = WaterIceSample( body, restXZ, water.ShoreDistance );
+    const WaterIce    ice     = WaterIceSample( body, restXZ );
     const float       iceCalm = 1.0 - clamp( iceRow.CoverageThicknessFloeBias.x, 0.0, 1.0 );
     // The plate is the whole Voronoi cell, its side of a lead too (Mask is 0 there): the floe's edge never dents.
     const float plateShare = max( ice.Mask, ice.Crack );

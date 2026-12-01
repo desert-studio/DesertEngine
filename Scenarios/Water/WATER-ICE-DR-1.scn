@@ -1,0 +1,30 @@
+# WATER-ICE-DR-1 (probe, not acceptance): are the straight cuts of 2_floes the shore term of the freeze draw?
+# Knock-out: ShoreBiasCm 3000 -> 1 removes bias and shore-fast ice (WaterInteractionField.glslh:169,174); FloeSizeCm
+# 800 and Seed 7 tell a world-locked floe-field seam from a mesh tile edge. Top-down camera shows the lattice.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Ocean.desce
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано set 2646278175089776126 WaterBodyData.Ice.Coverage 0.5
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда frames 64
+Тогда-вид a_base_persp acceptance camera, ShoreBiasCm 3000
+Дано --subject viewport set Camera.Position 0,5000,-300
+Дано --subject viewport set Camera.Direction 0,-1,0.01
+Когда frames 64
+Тогда-вид a_base_top top-down, ShoreBiasCm 3000
+Дано set 2646278175089776126 WaterBodyData.Ice.ShoreBiasCm 1
+Когда frames 64
+Тогда-вид b_nobias_top top-down, ShoreBiasCm 1: shore term knocked out
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда frames 64
+Тогда-вид b_nobias_persp acceptance camera, ShoreBiasCm 1
+Дано set 2646278175089776126 WaterBodyData.Ice.ShoreBiasCm 3000
+Дано set 2646278175089776126 WaterBodyData.Ice.FloeSizeCm 800
+Когда frames 64
+Тогда-вид c_size800_persp acceptance camera, FloeSizeCm 800
+Дано set 2646278175089776126 WaterBodyData.Ice.FloeSizeCm 400
+Дано set 2646278175089776126 WaterBodyData.Ice.Seed 7
+Когда frames 64
+Тогда-вид d_seed7_persp acceptance camera, Seed 7

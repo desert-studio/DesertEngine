@@ -57,7 +57,7 @@ void main()
         // The ice as the single layer sees it (Pass_SingleLayerWater.glslh): the cover calms the waves under it, and
         // the slab's plate normal and matte top are what the reflection trace leaves from.
         const int      body    = int( WaterFragmentTile( i.VertexColor ).Body.w + 0.5 );
-        const WaterIce ice     = WaterIceSample( body, i.UV1, field.ShoreDistance );
+        const WaterIce ice     = WaterIceSample( body, i.UV1 );
         const float    iceCalm = 1.0 - clamp( WaterIceRowOf( body ).CoverageThicknessFloeBias.x, 0.0, 1.0 );
         iceMask                = ice.Mask;
         field.Slope    *= iceCalm;

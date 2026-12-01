@@ -212,7 +212,7 @@ void main()
     // The body's ice at this particle (a pure function of the point, the CPU's WaterIceAt), and the plate's normal the
     // vertex stage tilted the whole floe by (Vertex_WaterMesh.glslh: every vertex of a floe carries the same one).
     const WaterIce ice    = fall ? WaterIce( 0.0, 0.0, 0.0, i.UV1 )
-                                 : WaterIceSample( body, i.UV1, field.ShoreDistance );
+                                 : WaterIceSample( body, i.UV1 );
     // The ice cover calms the waves under it as the vertex stage does (Vertex_WaterMesh.glslh): one factor for the
     // whole body, so the open water between the floes moves as the floes do.
     const float iceCalm   = 1.0 - clamp( WaterIceRowOf( body ).CoverageThicknessFloeBias.x, 0.0, 1.0 );
