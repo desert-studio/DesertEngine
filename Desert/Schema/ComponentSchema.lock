@@ -922,13 +922,14 @@ VolumeResolution: int32_t
 WindOffset: vec3
 Drift: bool
 
-[WaterBody] Version 4
+[WaterBody] Version 5
 WaterWaves: AssetHandle
 OceanExtents: vec2
 WaterMaterial: AssetHandle
 Type: enum WaterBodyType {Ocean=0, River=1}
 RiverSpline: vector<float>
 RiverWidth: float
+RiverDepth: float
 RiverFlowSpeed: float
 RiverFlowPeriod: float
 FallSpray: AssetHandle
