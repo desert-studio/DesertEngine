@@ -375,6 +375,7 @@ namespace Desert::Graphic::System
             FFTPipelinesMissing,
             FFTReadbackUnreadable,
             FlowReadbackUnreadable,
+            FlowSourcesOverCap,
             UnderwaterMediumMissing,
             UnderwaterPipelineMissing,
             FoamMissing,

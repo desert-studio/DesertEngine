@@ -11,6 +11,7 @@ Shader "WaterFlowReadback"
         // turbulence the box mean. Row index = (level * side + z) * side + x, as WaterFlowReadback::Texels.
         LocalSize(8, 8, 1);
 
+        #extension GL_EXT_samplerless_texture_functions : require // texelFetch / textureSize, no sampler
         #include <Water/WaterFlowContract.glslh>
 
         layout( set = 0, binding = 7 ) uniform texture2DArray WaterFlowTexture; // this step's atlas (Resolve)

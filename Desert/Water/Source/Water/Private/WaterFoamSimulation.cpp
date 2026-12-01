@@ -150,6 +150,9 @@ namespace Desert::Graphic::System
         // WATER_FLOW_GROUP (particle passes) and LocalSize(8, 8, 1) (texel passes).
         constexpr uint32_t kFlowGroup = 64;
         constexpr uint32_t kFlowTile  = 8;
+        // Particle slots one source's lane owns per step: WaterFlowInject.shader's kFlowSpawnPerLane (4) x
+        // kFlowProbes (8). Its slots stay distinct only while sources x this x kFlowGroup <= MaxParticles.
+        constexpr uint32_t kFlowSlotsPerSourceLane = 4u * 8u;
 
         // One compute pass of the flow: @p fill declares its bindings on the pass's block, @p groups its dispatch.
         template <typename Fill>
@@ -717,14 +720,22 @@ namespace Desert::Graphic::System
         const uint32_t particleGroups = ( desc.MaxParticles + kFlowGroup - 1 ) / kFlowGroup;
         const uint32_t tileGroups     = desc.Size / kFlowTile;
 
-        // 1. Inject: one group per source row (none: no pass).
-        if ( !frame.Sources.empty() )
+        // 1. Inject: one group per source row (none: no pass), as many as own distinct particle slots.
+        const size_t sourceCap   = desc.MaxParticles / ( kFlowSlotsPerSourceLane * kFlowGroup );
+        const size_t sourceCount = std::min( frame.Sources.size(), sourceCap );
+        if ( sourceCount < frame.Sources.size() )
+            WarnOnce( Assets::AssetHandle::Null(), WaterWarning::FlowSourcesOverCap,
+                      std::format( "[Water] the flow has {} sources, its {} particles hold {}: the sources past "
+                                   "the first {} inject nothing (raise the flow's MaxParticles)",
+                                   frame.Sources.size(), desc.MaxParticles, sourceCap, sourceCap ) );
+        if ( sourceCount > 0 )
         {
-            const RDG::BufferRef sources =
-                 UploadRows( graph, std::span<const Water::WaterFlowSource>( frame.Sources ), "Water.FlowSources" );
+            const RDG::BufferRef sources = UploadRows(
+                 graph, std::span<const Water::WaterFlowSource>( frame.Sources ).first( sourceCount ),
+                 "Water.FlowSources" );
             FlowPass& inject = m_FlowPasses[kFlowInject];
             AddFlowCompute( graph, "Water: Flow Inject", inject.Pipeline, inject.Layout,
-                            glm::uvec3( static_cast<uint32_t>( frame.Sources.size() ), 1u, 1u ),
+                            glm::uvec3( static_cast<uint32_t>( sourceCount ), 1u, 1u ),
                             [&]( RDG::BindingBlockBuilder& b )
                             {
                                 b.Uniform( P::WaterFlowWindowUB, win )

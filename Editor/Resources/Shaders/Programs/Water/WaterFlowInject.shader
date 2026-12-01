@@ -44,7 +44,8 @@ Shader "WaterFlowInject"
 
         // Particles one lane may release per step: the probe index m * kFlowProbes + p stays below
         // kFlowSpawnPerLane * kFlowProbes, so every (lane, probe) slot is distinct while
-        // kFlowSpawnPerLane * kFlowProbes * sources * WATER_FLOW_GROUP <= MaxParticles (128 sources at 262144).
+        // kFlowSpawnPerLane * kFlowProbes * sources * WATER_FLOW_GROUP <= MaxParticles (128 sources at 262144);
+        // WaterFoamSimulation.cpp kFlowSlotsPerSourceLane is their product and caps the sources dispatched.
         const uint kFlowSpawnPerLane = 4u;
         const uint kFlowProbes       = 8u;
         // The surf: one surge every kSurfPeriodS, its crest line running along the shore over kSurfAlongCm.
