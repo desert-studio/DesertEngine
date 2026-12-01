@@ -1,0 +1,145 @@
+#ifndef DESERT_PATH_TRACING_CLOUDS_GLSLH
+#define DESERT_PATH_TRACING_CLOUDS_GLSLH
+
+// THE PATH TRACER'S CLOUDS (NG-PT-REF rev 2, package B): the raster's cloud field - Common/CloudField.glslh and the
+// medium it includes (Generated/CloudMedium.glslh, or the material's own through the trace variant's virtual
+// source, PathTracer.hpp TraceVariant) - read at a world point, so the path-traced deck is the deck the screen
+// march draws, not a second model. UE reference: Volume/PathTracingClouds.ush:61 (the cloud medium sampled by the
+// path tracer's tracking, not marched).
+//
+// The resource set is the one Programs/Compute/BakeProceduralSky.shader binds for its cloud march (CloudEnvironmentBake,
+// PathTracingAirInputs::Clouds), at the path tracer's own slots DESERT_PT_CLOUD_SLOT_* (Common/PathTracingMedia.glslh),
+// ALWAYS bound, fallbacks included: a declared sampler with no image is an invalid set and the dispatch is skipped.
+// Every fetch is textureLod: a ray tracing stage has no derivatives.
+//
+// Differences from the screen march, each on purpose:
+//   * no tracing start / view distance / near fade (CloudMarchSegment, CloudFadeParams): those are measured from
+//     the camera and describe how the screen draws the deck; a path vertex is anywhere, and the medium is the shell;
+//   * the extinction factor is bounded by CLOUD_MATERIAL_FACTOR (the field's own bound, CloudField.glslh), so the
+//     majorant CloudMarch.w x CLOUD_MATERIAL_FACTOR_MAX bounds every medium a material can author.
+// Units: the field works in planet-centred kilometres (CloudPlanetOriginKm's frame); this file converts at its
+// boundary, centimetres and 1/cm outside it (CLOUD_WORLD_UNITS_PER_KM = 1e5).
+
+#include <Common/PathTracingMedia.glslh>
+#include <Common/CloudNoise.glslh>
+#include <Common/CloudGeometry.glslh>
+
+// The cloud set's own sampler (repeat, as the bake's LinearRepeatSampler): bound by PathTracer.hpp under this name.
+Uniform sampler PathTracingCloudSampler;
+Uniform(58) texture3D PathTracingCloudNoise0Texture; // DESERT_PT_CLOUD_SLOT_NOISE0
+#define PathTracingCloudNoise0Texture sampler3D(PathTracingCloudNoise0Texture, PathTracingCloudSampler)
+Uniform(59) texture3D PathTracingCloudNoise1Texture;
+#define PathTracingCloudNoise1Texture sampler3D(PathTracingCloudNoise1Texture, PathTracingCloudSampler)
+Uniform(60) texture3D PathTracingCloudNoise2Texture;
+#define PathTracingCloudNoise2Texture sampler3D(PathTracingCloudNoise2Texture, PathTracingCloudSampler)
+Uniform(61) texture3D PathTracingCloudNoise3Texture;
+#define PathTracingCloudNoise3Texture sampler3D(PathTracingCloudNoise3Texture, PathTracingCloudSampler)
+Uniform(62) texture3D PathTracingCloudModellingTexture; // DESERT_PT_CLOUD_SLOT_MODELLING
+#define PathTracingCloudModellingTexture sampler3D(PathTracingCloudModellingTexture, PathTracingCloudSampler)
+Uniform(63) texture3D PathTracingCloudAuthoredAtlasTexture; // DESERT_PT_CLOUD_SLOT_AUTHORED_ATLAS
+#define PathTracingCloudAuthoredAtlasTexture sampler3D(PathTracingCloudAuthoredAtlasTexture, PathTracingCloudSampler)
+Uniform(64) texture2D PathTracingCloudFarWeatherTexture; // DESERT_PT_CLOUD_SLOT_FAR_WEATHER
+#define PathTracingCloudFarWeatherTexture sampler2D(PathTracingCloudFarWeatherTexture, PathTracingCloudSampler)
+Uniform(65) texture2D PathTracingCloudLayoutPatternTexture; // DESERT_PT_CLOUD_SLOT_LAYOUT_PATTERN
+#define PathTracingCloudLayoutPatternTexture sampler2D(PathTracingCloudLayoutPatternTexture, PathTracingCloudSampler)
+Uniform(66) texture2D PathTracingCloudLayoutMaskTexture; // DESERT_PT_CLOUD_SLOT_LAYOUT_MASK
+#define PathTracingCloudLayoutMaskTexture sampler2D(PathTracingCloudLayoutMaskTexture, PathTracingCloudSampler)
+
+// The four-way select (a sampler is not indexable in this dialect); the CPU deduplicates the slots exactly as for
+// the screen march (Graphic::ResolveCloudNoiseVolumes).
+vec4 PtCloudFetchNoise(int slot, vec3 p)
+{
+    if (slot == 1)
+        return textureLod(PathTracingCloudNoise1Texture, p, 0.0);
+    if (slot == 2)
+        return textureLod(PathTracingCloudNoise2Texture, p, 0.0);
+    if (slot == 3)
+        return textureLod(PathTracingCloudNoise3Texture, p, 0.0);
+    return textureLod(PathTracingCloudNoise0Texture, p, 0.0);
+}
+
+#define CLOUD_SAMPLE_NOISE(s, p) PtCloudFetchNoise((s), (p))
+#define CLOUD_SAMPLE_MODELLING(p) textureLod(PathTracingCloudModellingTexture, (p), 0.0)
+#define CLOUD_SAMPLE_WEATHER(uv) textureLod(PathTracingCloudFarWeatherTexture, (uv), 0.0).r
+#define CLOUD_SAMPLE_LAYOUT_PATTERN(uv) textureLod(PathTracingCloudLayoutPatternTexture, (uv), 0.0)
+#define CLOUD_SAMPLE_LAYOUT_MASK(uv) textureLod(PathTracingCloudLayoutMaskTexture, (uv), 0.0).r
+#define CLOUD_SAMPLE_AUTHORED(p) textureLod(PathTracingCloudAuthoredAtlasTexture, (p), 0.0)
+
+// The instance list (block CloudAuthoredBuffer) before the field, whose authored producer reads it.
+#define CLOUD_AUTHORED_BUFFER_BINDING 57 // DESERT_PT_CLOUD_SLOT_AUTHORED
+#include <Common/CloudAuthored.glslh>
+
+#include <Common/CloudField.glslh>
+
+// The layer block (CloudParamsBuffer) after the field: CloudUnpackFieldParams returns the field's CloudFieldParams.
+#define CLOUD_PARAMS_BINDING 56 // DESERT_PT_CLOUD_SLOT_PARAMS
+#include <Common/CloudParams.glslh>
+
+// A world point (cm) in the field's planet-centred kilometres (Common/CloudSceneDepth.glslh CloudPlanetOriginKm).
+vec3 PtCloudKm(CloudLayer layer, vec3 positionCm)
+{
+    const vec3 km = positionCm * (1.0 / CLOUD_WORLD_UNITS_PER_KM);
+    return vec3(km.x, km.y + layer.PlanetRadiusKm, km.z);
+}
+
+// The cloud medium's phase (CloudPhaseDualLobe: mix(HG(forward), HG(backward), blend), the screen march's lobes).
+PathTracingMedium PtCloudMedium(float extinction, vec3 albedo)
+{
+    return PathTracingMedium(extinction * (vec3(1.0) - albedo), extinction * albedo, CloudWind.w, CloudPhase.x,
+                             CloudPhase.y);
+}
+
+// The screen march's sample (Programs/Clouds/CloudRaymarch.shader: SampleCloudField, CloudSampleDensity,
+// CloudSampleExtinctionFactor, CloudSampleAlbedo, CloudSampleEmissive) at a world point. `emissive` is radiance per
+// cm of path (the medium's emission per km, CloudRaymarch's per-kilometre source), so sigma_t x E of the collision
+// estimator is `emissive` itself.
+void PathTracingCloudSample(vec3 position, out float extinction, out vec3 albedo, out vec3 emissive)
+{
+    extinction = 0.0;
+    albedo     = vec3(0.0);
+    emissive   = vec3(0.0);
+    if (Clouds.x == 0u)
+        return;
+    const CloudLayer layer    = CloudUnpackLayer();
+    const vec3       p        = PtCloudKm(layer, position);
+    const float      altitude = length(p) - layer.BottomRadiusKm;
+    if (altitude < 0.0 || length(p) > layer.TopRadiusKm)
+        return;
+    const vec3             fieldPos = vec3(p.x, altitude, p.z);
+    const CloudFieldParams params   = CloudUnpackFieldParams();
+    const CloudFieldSample field    = SampleCloudField(params, CloudHeightFraction(layer, p), fieldPos);
+    if (field.Profile <= 0.0)
+        return;
+    const float density = clamp(CloudSampleDensity(params, field, fieldPos), 0.0, 1.0);
+    if (density <= 0.0)
+        return;
+    const float perKm = density * max(CloudMarch.w, 0.0) *
+                        CLOUD_MATERIAL_FACTOR(CloudSampleExtinctionFactor(params, field, fieldPos));
+    extinction = perKm / CLOUD_WORLD_UNITS_PER_KM;
+    albedo     = clamp(CloudSampleAlbedo(params, field, fieldPos, clamp(CloudAlbedo.rgb, vec3(0.0), vec3(1.0))),
+                       vec3(0.0), vec3(1.0));
+    emissive   = max(CloudSampleEmissive(params, field, fieldPos), vec3(0.0)) / CLOUD_WORLD_UNITS_PER_KM;
+}
+
+// The layer's shell on origin + dir * t (dir unit length, t in cm), clipped to [0, tMax), and its bound: the
+// density is at most 1 and the factor at most CLOUD_MATERIAL_FACTOR_MAX (PathTracingCloudSample clamps both).
+bool PathTracingCloudInterval(vec3 origin, vec3 dir, float tMax, out float t0, out float t1, out float majorant)
+{
+    t0       = 0.0;
+    t1       = 0.0;
+    majorant = 0.0;
+    if (Clouds.x == 0u || CloudMarch.w <= 0.0)
+        return false;
+    const CloudLayer layer   = CloudUnpackLayer();
+    const vec2       segment = CloudLayerIntersect(layer, PtCloudKm(layer, origin), dir);
+    if (!(segment.y > segment.x))
+        return false;
+    t0 = max(segment.x * CLOUD_WORLD_UNITS_PER_KM, 0.0);
+    t1 = min(segment.y * CLOUD_WORLD_UNITS_PER_KM, tMax);
+    if (!(t1 > t0))
+        return false;
+    majorant = CloudMarch.w * CLOUD_MATERIAL_FACTOR_MAX / CLOUD_WORLD_UNITS_PER_KM;
+    return true;
+}
+
+#endif // DESERT_PATH_TRACING_CLOUDS_GLSLH

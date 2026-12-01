@@ -19,24 +19,38 @@
 //     double (one exp2 step of the falloff along the ray), and each piece is tracked against its own bound. The
 //     tracking is memoryless, so restarting at a piece boundary is exact, and a ray that leaves the scene never
 //     meets the unbounded density far below the fog floor in one piece.
-//   * The volumes' density is Common/HeterogeneousVolume.glslh's procedural source - the same text the raster
-//     march and its lighting cache read - so the path-traced smoke is the raster's smoke, not a second model.
+//   * The volumes' medium is Common/HeterogeneousVolume.glslh's HvMedium - procedural or baked (sparse, through the
+//     raster's page table and brick atlas) - the same text the raster march and its lighting cache read, so the
+//     path-traced smoke is the raster's smoke, not a second model.
+//   * The fog has two layers (UE SecondFogData), each closed-form and summed; the clouds are the raster's field
+//     (Common/PathTracingClouds.glslh), tracked inside the layer's shell against their own bound.
 //
 // Units: centimetres, coefficients in 1/cm.
 //
 // THE INCLUDER (PathTracer.shader) includes Common/PathTracingMedia.glslh and declares PathTracingMediaUB at
 // DESERT_PT_MEDIA_SLOT_UNIFORMS with an anonymous instance, so its members (FogDensityFalloff, Counts, ...) are
-// names here. This file declares the one resource it alone reads: the volume records at DESERT_PT_MEDIA_SLOT_VOLUMES
-// (block PathTracingVolumesUB, the name PathTracer.hpp binds).
+// names here. This file declares the resources it alone reads, by the names PathTracer.hpp binds: the volume
+// records (PathTracingVolumesUB, DESERT_PT_MEDIA_SLOT_VOLUMES), the baked sources' page table
+// (PathTracingSparsePagesUB) and brick atlas (PathTracingSparseAtlasTexture) - and, as the INCLUDER that declares
+// those two, it defines HETEROGENEOUS_VOLUME_MEDIUM (HeterogeneousVolume.glslh's medium block needs both).
 
 #include <Common/PathTracingMedia.glslh>
 #include <Common/PathTracingRandom.glslh>
-#include <Common/HeterogeneousVolume.glslh>
+#include <Common/PathTracingClouds.glslh>
 
 layout(std430, binding = DESERT_PT_MEDIA_SLOT_VOLUMES) readonly buffer PathTracingVolumesUB
 {
     PathTracingVolumeRecord ptVolumes[];
 };
+layout(std430, binding = DESERT_PT_MEDIA_SLOT_SPARSE_PAGES) readonly buffer PathTracingSparsePagesUB
+{
+    uint hvPages[];
+};
+Uniform sampler PathTracingSparseAtlasSampler; // linear clamp, PathTracer.hpp
+Uniform(55) texture3D PathTracingSparseAtlasTexture; // DESERT_PT_MEDIA_SLOT_SPARSE_ATLAS, RG16F
+#define SparseVolumeAtlasTexture sampler3D(PathTracingSparseAtlasTexture, PathTracingSparseAtlasSampler)
+#define HETEROGENEOUS_VOLUME_MEDIUM
+#include <Common/HeterogeneousVolume.glslh>
 
 // Bound on the pieces and tentative collisions one tracking walks: a ray through a dense box ends long before it,
 // and a ray that reaches it has a transmittance below any 8-bit frame step (the bound only caps a pathological
@@ -50,61 +64,93 @@ layout(std430, binding = DESERT_PT_MEDIA_SLOT_VOLUMES) readonly buffer PathTraci
 
 // ---- Height fog (UE PathTracingFog.ush, in the raster's exp2 form)
 
+bool PtFogLayerOn(vec4 layer)
+{
+    return layer.w > 0.5;
+}
+
 bool PtFogOn()
 {
-    return FogDensityFalloff.w > 0.5;
+    return PtFogLayerOn(FogDensityFalloff) || PtFogLayerOn(FogSecondDensityFalloff);
 }
 
-// Extinction (1/cm) at world height y: sigma(FogHeight) x exp2(-falloff x (y - FogHeight)), clamped to exp2's
+// One layer's extinction (1/cm) at world height y: sigma(height) x exp2(-falloff x (y - height)), clamped to exp2's
 // finite domain exactly as Common/HeightFog.glslh clamps it.
+float PtFogLayerSigma(vec4 layer, float y)
+{
+    if (!PtFogLayerOn(layer))
+        return 0.0;
+    return layer.x * exp2(clamp(-layer.y * (y - layer.z), -125.0, 126.0));
+}
+
 float PtFogSigma(float y)
 {
-    return FogDensityFalloff.x * exp2(clamp(-FogDensityFalloff.y * (y - FogDensityFalloff.z), -125.0, 126.0));
+    return PtFogLayerSigma(FogDensityFalloff, y) + PtFogLayerSigma(FogSecondDensityFalloff, y);
 }
 
-// Optical depth of the fog on [t0, t1] of origin + dir * t, closed form (UE FogGetTransmittance without its density
+// One layer's optical depth on [t0, t1] of origin + dir * t, closed form (UE FogGetTransmittance without its density
 // clamp, which our raster fog does not have): s0 * (1 - exp2(-k L)) / (k ln 2), k = falloff * dir.y.
-float PtFogOpticalDepth(vec3 origin, vec3 dir, float t0, float t1)
+float PtFogLayerDepth(vec4 layer, vec3 origin, vec3 dir, float t0, float t1)
 {
-    if (!PtFogOn() || t1 <= t0)
+    if (!PtFogLayerOn(layer) || t1 <= t0)
         return 0.0;
-    const float s0 = PtFogSigma(origin.y + dir.y * t0);
+    const float s0 = PtFogLayerSigma(layer, origin.y + dir.y * t0);
     if (s0 <= 0.0)
         return 0.0;
     const float len = t1 - t0;
-    const float k   = FogDensityFalloff.y * dir.y;
+    const float k   = layer.y * dir.y;
     const float x   = k * len;
     if (abs(x) < 1e-4)
         return s0 * len * (1.0 - 0.5 * PT_AIR_LN2 * x);
     return s0 * (1.0 - exp2(clamp(-x, -125.0, 126.0))) / (k * PT_AIR_LN2);
 }
 
-// The fog's bound on [t0, t1]: the density is monotonic in height, so its larger end (UE FogGetDensityBounds).
+float PtFogOpticalDepth(vec3 origin, vec3 dir, float t0, float t1)
+{
+    return PtFogLayerDepth(FogDensityFalloff, origin, dir, t0, t1) +
+           PtFogLayerDepth(FogSecondDensityFalloff, origin, dir, t0, t1);
+}
+
+// The fog's bound on [t0, t1]: each layer's density is monotonic in height, so its larger end (UE
+// FogGetDensityBounds), summed over the layers.
 float PtFogMajorant(vec3 origin, vec3 dir, float t0, float t1)
 {
-    if (!PtFogOn())
-        return 0.0;
-    return max(PtFogSigma(origin.y + dir.y * t0), PtFogSigma(origin.y + dir.y * t1));
+    const float y0 = origin.y + dir.y * t0;
+    const float y1 = origin.y + dir.y * t1;
+    return max(PtFogLayerSigma(FogDensityFalloff, y0), PtFogLayerSigma(FogDensityFalloff, y1)) +
+           max(PtFogLayerSigma(FogSecondDensityFalloff, y0), PtFogLayerSigma(FogSecondDensityFalloff, y1));
 }
 
-// The length along the ray over which the fog's density changes by at most a factor of two (one exp2 step).
+// The length along the ray over which no layer's density changes by more than a factor of two (one exp2 step).
 float PtFogPieceLength(vec3 dir)
 {
-    const float rate = FogDensityFalloff.y * abs(dir.y);
-    return (PtFogOn() && rate > 0.0) ? 1.0 / rate : 1e30;
+    float len = 1e30;
+    if (PtFogLayerOn(FogDensityFalloff) && FogDensityFalloff.y * abs(dir.y) > 0.0)
+        len = min(len, 1.0 / (FogDensityFalloff.y * abs(dir.y)));
+    if (PtFogLayerOn(FogSecondDensityFalloff) && FogSecondDensityFalloff.y * abs(dir.y) > 0.0)
+        len = min(len, 1.0 / (FogSecondDensityFalloff.y * abs(dir.y)));
+    return len;
 }
 
-// ---- Heterogeneous volumes (Common/HeterogeneousVolume.glslh, procedural source)
+// Whether a layer thickens along the ray (its density grows with t).
+bool PtFogLayerThickens(vec4 layer, vec3 dir)
+{
+    return PtFogLayerOn(layer) && layer.y * dir.y <= 0.0;
+}
+
+// ---- Heterogeneous volumes (Common/HeterogeneousVolume.glslh: HvMedium, procedural or baked)
 
 uint PtVolumeCount()
 {
     return min(Counts.x, uint(ptVolumes.length()));
 }
 
-// The raster's per-volume block rebuilt from a record, so HvProceduralDensity01 / HvAuthoredTemperature / HvEmission
-// read exactly the fields they read in the march. The half size is the inverse length of WorldToLocal's rows: the
-// record's box is LocalToWorld = world x diag(extent) (PackHeterogeneousVolume), orthogonal axes, whose inverse has
-// rows of length 1 / (axis length). The record's wind is already the frame's offset (cm), so the clock is 1.
+// The raster's per-volume block rebuilt from a record, so HvMedium / HvEmission read exactly the fields they read in
+// the march. The half size is the inverse length of WorldToLocal's rows: the record's box is LocalToWorld = world x
+// diag(extent) (PackHeterogeneousVolume), orthogonal axes, whose inverse has rows of length 1 / (axis length). The
+// record's wind is already the frame's offset (cm), so the clock is 1. A baked record (Sparse.x = 1) becomes the
+// raster's sparse block: Sparse.x = its first page, yzw = pages per axis = ceil(resolution / HV_BRICK_SIZE)
+// (Assets::SparseVolumeData::Pages), SparseScale = (resolution, peak temperature) as the raster packs it.
 HeterogeneousVolumeGpu PtVolumeGpu(PathTracingVolumeRecord r)
 {
     HeterogeneousVolumeGpu v;
@@ -119,8 +165,9 @@ HeterogeneousVolumeGpu PtVolumeGpu(PathTracingVolumeRecord r)
     v.Wind         = vec4(r.Wind_Time.xyz, 1.0);
     v.Emissive     = r.Emissive_Temperature;
     v.Blackbody    = vec4(r.Wind_Time.w, 0.0, 0.0, 0.0);
-    v.Sparse       = uvec4(0u); // procedural: the gather refuses a baked (sparse) volume
-    v.SparseScale  = vec4(0.0);
+    v.Sparse       = r.Sparse.x == 1u ? uvec4(r.Sparse.y, uvec3(ceil(r.SparseScale.xyz / float(HV_BRICK_SIZE))))
+                                      : uvec4(0u);
+    v.SparseScale  = r.Sparse.x == 1u ? r.SparseScale : vec4(0.0);
     return v;
 }
 
@@ -132,23 +179,28 @@ vec2 PtVolumeInterval(uint i, vec3 origin, vec3 dir)
     return HvIntersectUnitBox((w2l * vec4(origin, 1.0)).xyz, (w2l * vec4(dir, 0.0)).xyz);
 }
 
-// Extinction (1/cm) of volume i at a world point.
+// Volume i's extinction (1/cm) at a world point; zero outside its box.
 float PtVolumeSigma(uint i, vec3 position)
 {
     const vec3 local = (ptVolumes[i].WorldToLocal * vec4(position, 1.0)).xyz;
     if (any(greaterThan(abs(local), vec3(1.0))))
         return 0.0;
     const PathTracingVolumeRecord r = ptVolumes[i];
-    return HvProceduralDensity01(PtVolumeGpu(r), local) * r.Extinction_Coverage.x;
+    return HvDensity01(PtVolumeGpu(r), local) * r.Extinction_Coverage.x;
 }
 
-// ---- The pieces of a ray (THE MAJORANT IS PIECEWISE, above)
+// ---- The pieces of a ray (THE MAJORANT IS PIECEWISE, above). `cloud` is the cloud shell on the ray
+// (PathTracingCloudInterval; x > y when there is none).
 
-// The end of the piece starting at t: the nearest box face past t, the fog's doubling length, or tMax. When `fog` is
-// false only the boxes cut the ray (the shadow transmittance takes the fog in closed form).
-float PtAirPieceEnd(vec3 origin, vec3 dir, float t, float tMax, bool fog)
+// The end of the piece starting at t: the nearest box face or shell boundary past t, the fog's doubling length, or
+// tMax. When `fog` is false the fog does not cut the ray (the shadow transmittance takes it in closed form).
+float PtAirPieceEnd(vec3 origin, vec3 dir, float t, float tMax, bool fog, vec2 cloud)
 {
     float end = fog ? min(tMax, t + PtFogPieceLength(dir)) : tMax;
+    if (cloud.x > t)
+        end = min(end, cloud.x);
+    else if (cloud.y > t)
+        end = min(end, cloud.y);
     const uint count = PtVolumeCount();
     for (uint i = 0u; i < count; ++i)
     {
@@ -163,11 +215,11 @@ float PtAirPieceEnd(vec3 origin, vec3 dir, float t, float tMax, bool fog)
     return end;
 }
 
-// The boxes' bound on a piece starting at t: every box the piece is inside contributes its extinction at density 1
-// (HvProceduralDensity01 never exceeds 1).
-float PtVolumesMajorant(vec3 origin, vec3 dir, float t)
+// The boxes' and the clouds' bound on a piece starting at t: every box the piece is inside contributes its
+// extinction at density 1 (HvMedium's density never exceeds 1), the shell its own majorant.
+float PtMediaMajorant(vec3 origin, vec3 dir, float t, vec2 cloud, float cloudMajorant)
 {
-    float majorant = 0.0;
+    float majorant = (cloud.x <= t && t < cloud.y) ? cloudMajorant : 0.0;
     const uint count = PtVolumeCount();
     for (uint i = 0u; i < count; ++i)
     {
@@ -180,15 +232,17 @@ float PtVolumesMajorant(vec3 origin, vec3 dir, float t)
 
 bool PtAirEmpty()
 {
-    return !PtFogOn() && PtVolumeCount() == 0u;
+    return !PtFogOn() && PtVolumeCount() == 0u && Clouds.x == 0u;
 }
 
-// Whether nothing can scatter past t: the fog thins along the ray from here on (or is off) and no box lies ahead. An
+// Whether nothing can scatter past t: no fog layer thickens along the ray, no box and no cloud shell lies ahead. An
 // empty piece that answers true ends the walk - a ray climbing out of the fog toward the sky stops there instead of
 // stepping its halving pieces to the step bound.
-bool PtAirNothingAhead(vec3 origin, vec3 dir, float t)
+bool PtAirNothingAhead(vec3 origin, vec3 dir, float t, vec2 cloud)
 {
-    if (PtFogOn() && FogDensityFalloff.y * dir.y <= 0.0)
+    if (PtFogLayerThickens(FogDensityFalloff, dir) || PtFogLayerThickens(FogSecondDensityFalloff, dir))
+        return false;
+    if (cloud.x <= cloud.y && cloud.y > t)
         return false;
     const uint count = PtVolumeCount();
     for (uint i = 0u; i < count; ++i)
@@ -200,11 +254,24 @@ bool PtAirNothingAhead(vec3 origin, vec3 dir, float t)
     return true;
 }
 
+// The cloud shell on the ray and its bound; (1, 0) and 0 when there is none.
+vec2 PtCloudSpan(vec3 origin, vec3 dir, float tMax, out float majorant)
+{
+    float t0;
+    float t1;
+    if (!PathTracingCloudInterval(origin, dir, tMax, t0, t1, majorant))
+    {
+        majorant = 0.0;
+        return vec2(1.0, 0.0);
+    }
+    return vec2(t0, t1);
+}
+
 // ---- The contract's functions (Common/PathTracingMedia.glslh)
 
-// Delta tracking (UE VolumeSampleDistance) over the fog and the volumes. At a real collision ONE medium answers,
-// picked in proportion to its extinction there: `medium` is its coefficients and phase g, and `weight` its single-
-// scattering albedo sigma_s / sigma_t - the expected throughput of the collision (sum over the media of
+// Delta tracking (UE VolumeSampleDistance) over the fog, the clouds and the volumes. At a real collision ONE medium
+// answers, picked in proportion to its extinction there: `medium` is its coefficients and phase, and `weight` its
+// single-scattering albedo sigma_s / sigma_t - the expected throughput of the collision (sum over the media of
 // sigma_t,i / sigma_t x albedo_i = sigma_s / sigma_t). Reaching tMax returns false with weight 1: the probability of
 // getting there is the transmittance.
 bool PathTracingSampleAirMedium(vec3 origin, vec3 dir, float tMax, inout uint rng, out float t,
@@ -212,19 +279,22 @@ bool PathTracingSampleAirMedium(vec3 origin, vec3 dir, float tMax, inout uint rn
 {
     t      = tMax;
     weight = vec3(1.0);
-    medium = PathTracingMedium(vec3(0.0), vec3(0.0), 0.0);
+    medium = PathTracingMedium(vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0);
     if (PtAirEmpty() || tMax <= 0.0)
         return false;
 
+    float      cloudMajorant;
+    const vec2 cloud = PtCloudSpan(origin, dir, tMax, cloudMajorant);
     const uint count = PtVolumeCount();
     float      at    = 0.0;
     for (int piece = 0; piece < PT_AIR_MAX_STEPS && at < tMax; ++piece)
     {
-        const float end      = PtAirPieceEnd(origin, dir, at, tMax, true);
-        const float majorant = PtFogMajorant(origin, dir, at, end) + PtVolumesMajorant(origin, dir, at);
+        const float end = PtAirPieceEnd(origin, dir, at, tMax, true, cloud);
+        const float majorant =
+             PtFogMajorant(origin, dir, at, end) + PtMediaMajorant(origin, dir, at, cloud, cloudMajorant);
         if (majorant < PT_AIR_EMPTY_SIGMA)
         {
-            if (PtAirNothingAhead(origin, dir, end))
+            if (PtAirNothingAhead(origin, dir, end, cloud))
                 break;
             at = end;
             continue;
@@ -237,9 +307,14 @@ bool PathTracingSampleAirMedium(vec3 origin, vec3 dir, float tMax, inout uint rn
         }
         at = next;
 
-        const vec3  position = origin + dir * at;
-        const float fog      = PtFogOn() ? PtFogSigma(position.y) : 0.0;
-        float       sigma    = fog;
+        const vec3  position    = origin + dir * at;
+        const float fog         = PtFogSigma(position.y);
+        float       cloudSigma  = 0.0;
+        vec3        cloudAlbedo = vec3(0.0);
+        vec3        cloudEmissive;
+        if (cloud.x <= at && at < cloud.y)
+            PathTracingCloudSample(position, cloudSigma, cloudAlbedo, cloudEmissive);
+        float sigma = fog + cloudSigma;
         for (uint i = 0u; i < count; ++i)
             sigma += PtVolumeSigma(i, position);
         if (PathTracingRandom(rng) * majorant >= sigma)
@@ -248,21 +323,29 @@ bool PathTracingSampleAirMedium(vec3 origin, vec3 dir, float tMax, inout uint rn
         // A real collision: which medium answers.
         float pick = PathTracingRandom(rng) * sigma;
         t          = at;
-        if (pick < fog || count == 0u)
+        if (pick < fog)
         {
             const vec3 albedo = FogAlbedoPhaseG.xyz;
-            medium = PathTracingMedium(fog * (vec3(1.0) - albedo), fog * albedo, FogAlbedoPhaseG.w);
+            medium = PathTracingMedium(fog * (vec3(1.0) - albedo), fog * albedo, FogAlbedoPhaseG.w, 0.0, 0.0);
             weight = albedo;
             return true;
         }
         pick -= fog;
+        if (pick < cloudSigma || count == 0u)
+        {
+            medium = PtCloudMedium(cloudSigma, cloudAlbedo);
+            weight = cloudAlbedo;
+            return true;
+        }
+        pick -= cloudSigma;
         for (uint i = 0u; i < count; ++i)
         {
             const float s = PtVolumeSigma(i, position);
             if (pick < s || i + 1u == count)
             {
                 const vec3 albedo = ptVolumes[i].Albedo_PhaseG.xyz;
-                medium = PathTracingMedium(s * (vec3(1.0) - albedo), s * albedo, ptVolumes[i].Albedo_PhaseG.w);
+                medium = PathTracingMedium(s * (vec3(1.0) - albedo), s * albedo, ptVolumes[i].Albedo_PhaseG.w, 0.0,
+                                           0.0);
                 weight = albedo;
                 return true;
             }
@@ -273,19 +356,23 @@ bool PathTracingSampleAirMedium(vec3 origin, vec3 dir, float tMax, inout uint rn
     return false;
 }
 
-// The fog in closed form times ratio tracking through the boxes (UE VolumeGetTransmittance: the analytic fog, the
-// tracked heterogeneous volumes). Below PT_AIR_ROULETTE_T a path survives with odds 1/2 and is doubled.
+// The fog in closed form times ratio tracking through the clouds and the boxes (UE VolumeGetTransmittance: the
+// analytic fog, the tracked heterogeneous media). Below PT_AIR_ROULETTE_T a path survives with odds 1/2 and is
+// doubled.
 vec3 PathTracingAirTransmittance(vec3 origin, vec3 dir, float tMax, inout uint rng)
 {
     if (PtAirEmpty() || tMax <= 0.0)
         return vec3(1.0);
-    float transmittance = exp(-PtFogOpticalDepth(origin, dir, 0.0, tMax));
-    const uint count = PtVolumeCount();
-    float      at    = 0.0;
-    for (int piece = 0; piece < PT_AIR_MAX_STEPS && at < tMax && count > 0u && transmittance > 0.0; ++piece)
+    float      transmittance = exp(-PtFogOpticalDepth(origin, dir, 0.0, tMax));
+    float      cloudMajorant;
+    const vec2 cloud   = PtCloudSpan(origin, dir, tMax, cloudMajorant);
+    const uint count   = PtVolumeCount();
+    const bool tracked = count > 0u || cloud.x <= cloud.y;
+    float      at      = 0.0;
+    for (int piece = 0; piece < PT_AIR_MAX_STEPS && at < tMax && tracked && transmittance > 0.0; ++piece)
     {
-        const float end      = PtAirPieceEnd(origin, dir, at, tMax, false);
-        const float majorant = PtVolumesMajorant(origin, dir, at);
+        const float end      = PtAirPieceEnd(origin, dir, at, tMax, false, cloud);
+        const float majorant = PtMediaMajorant(origin, dir, at, cloud, cloudMajorant);
         if (majorant < PT_AIR_EMPTY_SIGMA)
         {
             at = end;
@@ -300,6 +387,12 @@ vec3 PathTracingAirTransmittance(vec3 origin, vec3 dir, float tMax, inout uint r
         at = next;
         const vec3 position = origin + dir * at;
         float      sigma    = 0.0;
+        if (cloud.x <= at && at < cloud.y)
+        {
+            vec3 albedo;
+            vec3 emissive;
+            PathTracingCloudSample(position, sigma, albedo, emissive);
+        }
         for (uint i = 0u; i < count; ++i)
             sigma += PtVolumeSigma(i, position);
         transmittance *= max(1.0 - sigma / majorant, 0.0);
@@ -314,14 +407,22 @@ vec3 PathTracingAirTransmittance(vec3 origin, vec3 dir, float tMax, inout uint r
 }
 
 // What a real collision of PathTracingSampleAirMedium at `position` adds to the path, times the path's throughput
-// BEFORE that collision's weight: the media's emission per unit extinction (HvEmission: the authored emissive and the
-// blackbody of the raster's temperature field) averaged by extinction, sum_i sigma_t,i E_i / sigma_t - the collision
-// estimator of the emission integral. The fog emits nothing (the gather refuses an emissive fog).
+// BEFORE that collision's weight: the media's emission averaged by extinction, sum_i sigma_t,i E_i / sigma_t - the
+// collision estimator of the emission integral. E_i: the fog's FogEmissive (per unit extinction, as the raster
+// froxels add VfEmissive x extinction), the clouds' CloudSampleEmissive (already per cm of path, sigma_t E itself),
+// the volumes' HvEmission at HvMedium's temperature (the authored emissive and the blackbody, procedural or baked).
 vec3 PathTracingAirEmission(vec3 position)
 {
+    const float fog   = PtFogSigma(position.y);
+    float       sigma = fog;
+    vec3        sum   = fog * FogEmissive.xyz;
+    float       cloudSigma;
+    vec3        cloudAlbedo;
+    vec3        cloudEmissive;
+    PathTracingCloudSample(position, cloudSigma, cloudAlbedo, cloudEmissive);
+    sigma += cloudSigma;
+    sum += cloudEmissive;
     const uint count = PtVolumeCount();
-    float      sigma = PtFogOn() ? PtFogSigma(position.y) : 0.0;
-    vec3       sum   = vec3(0.0);
     for (uint i = 0u; i < count; ++i)
     {
         const vec3 local = (ptVolumes[i].WorldToLocal * vec4(position, 1.0)).xyz;
@@ -329,10 +430,10 @@ vec3 PathTracingAirEmission(vec3 position)
             continue;
         const PathTracingVolumeRecord r = ptVolumes[i];
         const HeterogeneousVolumeGpu  v = PtVolumeGpu(r);
-        const float d01 = HvProceduralDensity01(v, local);
-        const float s   = d01 * r.Extinction_Coverage.x;
+        const vec2  medium = HvMedium(v, local);
+        const float s      = medium.x * r.Extinction_Coverage.x;
         sigma += s;
-        sum   += s * HvEmission(v, HvAuthoredTemperature(v, local, d01));
+        sum   += s * HvEmission(v, medium.y);
     }
     return sigma > 0.0 ? sum / sigma : vec3(0.0);
 }
