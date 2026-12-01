@@ -476,6 +476,14 @@ namespace Desert::Editor
             LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
                       "held until it is.",
                       m_FrameQuiescence.Describe() );
+        if ( settling )
+            ++m_MeasureSettlingFrames;
+        else if ( m_MeasureSettling )
+            LOG_INFO( "[Control] measure: settled after {} uncounted frame(s) rendered (a history two runs may not "
+                      "share).",
+                      m_MeasureSettlingFrames );
+        if ( !settling )
+            m_MeasureSettlingFrames = 0;
         m_MeasureSettling = settling;
     }
 
@@ -2577,9 +2585,11 @@ namespace Desert::Editor
         const auto& scene = m_Workspace.ActiveScene();
         if ( !scene )
             return Control::Response::Failure( request.Id, "no open scene to measure." );
-        if ( request.MeasureOn != m_Measure )
+        // Every `measure on` freezes and resets every view of the scene active NOW (a scene opened since the last
+        // one is covered too); `off` acts only on a measure that is on.
+        if ( request.MeasureOn || m_Measure )
         {
-            if ( request.MeasureOn )
+            if ( request.MeasureOn && !m_Measure )
                 m_MeasureGpuBefore = { profiler.GpuEnabled(), profiler.GpuPassScopes() };
             const bool gpu    = request.MeasureOn || m_MeasureGpuBefore.first;
             const bool scopes = request.MeasureOn || m_MeasureGpuBefore.second;
@@ -2604,6 +2614,7 @@ namespace Desert::Editor
             m_Measure         = request.MeasureOn;
             m_MeasureCounted  = false;
             m_MeasureSettling = false;
+            m_MeasureSettlingFrames = 0;
             LOG_INFO( "[Control] measure {} ({} view(s))", m_Measure ? "on" : "off", scene->GetViewCount() );
         }
         rfl::Generic::Object payload;

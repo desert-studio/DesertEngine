@@ -306,6 +306,7 @@ namespace Desert::Editor
         bool                  m_Measure          = false;
         bool                  m_MeasureCounted   = false;
         bool                  m_MeasureSettling  = false;
+        uint32_t              m_MeasureSettlingFrames = 0; ///< uncounted frames rendered in this settling stretch
         std::pair<bool, bool> m_MeasureGpuBefore = { false, false };
 
         // The playing scene's simulated seconds; empty outside Play or without a physics world.
