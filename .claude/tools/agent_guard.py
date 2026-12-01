@@ -386,6 +386,22 @@ def free_gb():
         return float(limits.MIN_FREE_DISK_GB)
 
 
+ARCH_RERUN_SUFFIX = re.compile(r"(-(ARCH|DR|RESIZE)\d*)+$")
+PROBE_CITED = re.compile(r"Замер:.*\.scn\b")
+
+
+def arch_rerun_refusal(code, prompt, s):
+    """Spend 12-01: GI-RTPT-FINISH ran six architects and SPLASH five without converging. Past
+    limits.ARCH_RUNS_BEFORE_PROBE runs of one feature the next design starts from a measurement, not a re-read."""
+    base = ARCH_RERUN_SUFFIX.sub("", code)
+    n = sum(1 for r in s.get("runs", {}).values()
+            if r.get("type") == "architect" and ARCH_RERUN_SUFFIX.sub("", r.get("code") or "") == base)
+    if n >= limits.ARCH_RUNS_BEFORE_PROBE and not PROBE_CITED.search(prompt):
+        return (f"{code}: уже {n} архитекторов по {base} без схождения (limits.ARCH_RUNS_BEFORE_PROBE). Следующий — только "
+                "после дешёвой пробы (knock-out/замер сценарием): строка «Замер: Scenarios/….scn — что показал» в промпте.")
+    return None
+
+
 def lead_launch_refusal(tin, s, disk_gb=None):
     kind = (tin.get("subagent_type") or "general-purpose").lower()
     prompt = str(tin.get("prompt") or "")
@@ -423,6 +439,10 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     twin = [a for a, r in live.items() if r["code"] == code]
     if twin:
         return f"заход {code} ещё идёт ({twin[0]}): второй агент с тем же кодом правит то же дерево. Параллельная работа — другой пакет."
+    if kind == "architect":
+        why = arch_rerun_refusal(code, prompt, s)
+        if why:
+            return why
     if kind in READ_ONLY_AGENTS:
         return None
     if tin.get("isolation"):
@@ -442,6 +462,10 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     # fixes the next one is written from an architect's review of the whole path, not from the last symptom.
     fix_n = re.search(r"BRIEF_FIX(\d+)\.md$", found.group(0))
     review = os.path.join(os.path.dirname(found.group(0)), "DESIGN_REVIEW.md")
+    if fix_n and int(fix_n.group(1)) > limits.FIXES_BEFORE_REVIEW and os.path.exists(review):
+        if not PROBE_CITED.search(open(review, encoding="utf-8").read()):
+            return (f"{code}: {review} без замера — после {limits.FIXES_BEFORE_REVIEW} неудачных починок разбор опирается "
+                    "на пробу: строка «Замер: Scenarios/….scn — что показал» (spend 12-01: ICE-B FIX2/FIX3 на догадках).")
     if fix_n and int(fix_n.group(1)) > limits.FIXES_BEFORE_REVIEW and not os.path.exists(review):
         return (f"{code}: починка {fix_n.group(1)} без разбора — после {limits.FIXES_BEFORE_REVIEW} неудачных починок "
                 f"сначала Agent(architect) пишет {review} (причина file:line + дешёвая проверка), бриф — из него.")
@@ -822,7 +846,9 @@ def self_check():
                                          "B": dict(pk(["Desert/B/"]), tree=f"{tmp}/wt/F-B")}},
                       "G": {"stage": "code", "t": time.time(), "contract": [], "base": "x",
                             "packages": {"A": dict(pk(["Desert/A/Sub/"]), tree=f"{tmp}/wt/G-A")}}},
-         "runs": {"live1": {"code": "F-A", "type": "engineer", "t0": time.time(), "t1": 0}}}
+         "runs": {"live1": {"code": "F-A", "type": "engineer", "t0": time.time(), "t1": 0},
+                  "arch1": {"code": "ARCHY", "type": "architect", "t0": 1, "t1": 2},
+                  "arch2": {"code": "ARCHY-DR2", "type": "architect", "t0": 1, "t1": 2}}}
     serial_no = iter(range(1000))  # one file per case: two cases of one code must not share a brief
     brief = lambda code, design, extra="": write(f"{next(serial_no)}-{code}-BRIEF.md", f"## Дизайн\n{design}\n## Пакет\nКод: {code}\n## Сценарий\n"
                                                  f"Тогда [f]: x\n## Сделать\n1. a\n{extra}")
@@ -848,6 +874,7 @@ def self_check():
         "fat fix brief": launch("X-2", fix("X-2", "1. a\n2. b\n3. c\n"), "fixer"),
         "fix brief without a scenario": launch("X-3", write("X-3-BRIEF.md", "## Сделать\n1. a\n"), "fixer"),
         "stalled code without a rethink": launch("STUCK", fix("STUCK", "1. a\n"), "fixer"),
+        "architect rerun without a probe": {"tool_name": "Agent", "tool_input": {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign."}},
         "sonnet": launch("X-4", fix("X-4", "1. a\n"), "fixer", model="sonnet"),
         "lead cuts a merge with timeout": {"tool_name": "Bash", "tool_input": {"command": "timeout 100 git merge --no-ff x"}},
         "lead reads a whole diff": {"tool_name": "Bash", "tool_input": {"command": "cd x && git diff -U2 a..b -- '*.cpp'"}},
