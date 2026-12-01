@@ -183,6 +183,23 @@ bool PtAirEmpty()
     return !PtFogOn() && PtVolumeCount() == 0u;
 }
 
+// Whether nothing can scatter past t: the fog thins along the ray from here on (or is off) and no box lies ahead. An
+// empty piece that answers true ends the walk - a ray climbing out of the fog toward the sky stops there instead of
+// stepping its halving pieces to the step bound.
+bool PtAirNothingAhead(vec3 origin, vec3 dir, float t)
+{
+    if (PtFogOn() && FogDensityFalloff.y * dir.y <= 0.0)
+        return false;
+    const uint count = PtVolumeCount();
+    for (uint i = 0u; i < count; ++i)
+    {
+        const vec2 span = PtVolumeInterval(i, origin, dir);
+        if (span.x <= span.y && span.y > t)
+            return false;
+    }
+    return true;
+}
+
 // ---- The contract's functions (Common/PathTracingMedia.glslh)
 
 // Delta tracking (UE VolumeSampleDistance) over the fog and the volumes. At a real collision ONE medium answers,
@@ -207,6 +224,8 @@ bool PathTracingSampleAirMedium(vec3 origin, vec3 dir, float tMax, inout uint rn
         const float majorant = PtFogMajorant(origin, dir, at, end) + PtVolumesMajorant(origin, dir, at);
         if (majorant < PT_AIR_EMPTY_SIGMA)
         {
+            if (PtAirNothingAhead(origin, dir, end))
+                break;
             at = end;
             continue;
         }
