@@ -85,3 +85,4 @@
 - Навык gauntlet велел коммитить «два-три кадра» при жёстком правиле «кадры в git не идут» — правило в двух местах разошлось за месяц.
 - 12-01 наблюдатель: две половины одного механизма, говорящие через биндинги (WATER-SUPREME A — проходы C++, B — шейдеры), — один пакет, либо имена, биндинги и размеры dispatch лежат в контракте на `plan`; иначе 9 заходов на 4 пакета и 0 принятых.
 - 12-01 WATER-SUPREME: 10 запусков на 4 пакета, ни одного «код готов». Повторный заход пакета идёт по REMAINDER «## NEXT» с диапазонами и не перечитывает дизайн. Причина: заход A потратил контекст на дизайн (25k) и свои файлы целиком.
+- 12-01 (observer): a continuation of an unlanded feature is planned from the head carrying its code (`studio.py plan ... --base ng6build`), never from dev: WATER-RIVER-CHANNEL cut from dev left 12 foreign files in D and pushed every package to merge ng6build.
