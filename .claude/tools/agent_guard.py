@@ -275,8 +275,11 @@ def unbuilt_refusal(s, code):
             since = max((json.loads(line).get("t", 0) for line in f if line.strip()), default=0)
     except (OSError, ValueError):
         pass
+    # Only hand-ins count (observer 12-01): a run cut by the context cap (wip/stuck/died) left nothing whole to build,
+    # and an architect run writes no code; counting them locked every package of WATER-SUPREME with zero code done.
     runs = [r for r in s["runs"].values() if r.get("t1", 0) > since and base_code(r.get("code")) == base_code(code)
-            and r.get("type") not in READ_ONLY_AGENTS]
+            and r.get("type") not in READ_ONLY_AGENTS and r.get("type") != "architect"
+            and r.get("outcome") not in ("wip", "stuck", "died")]
     if len(runs) < limits.RUNS_BEFORE_BUILD:
         return None
     return (f"{base_code(code)}: сдано {len(runs)} захода после последней сборки (limits.RUNS_BEFORE_BUILD) — следующий только "
