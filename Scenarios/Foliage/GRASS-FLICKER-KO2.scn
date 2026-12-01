@@ -1,0 +1,49 @@
+# GRASS-FLICKER-KO2: with no history (AA None, wind off, camera still) every lighting term is the same every frame - Lit, Albedo, Shadow Factor, Ambient Occlusion, Lit without contact shadow; three shots one frame apart each. Judged by S:/aftmp/GRASS-FLICKER/ko.py <frames>: d of each block <= 0.10 (Albedo 0.00). Writes machine.json (AA): restore it after the play.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 200
+Когда frames 40
+Тогда-вид nlit_0 AA None, Lit: at rest, shot 0
+Когда frames 1
+Тогда-вид nlit_1 AA None, Lit: at rest, shot 1
+Когда frames 1
+Тогда-вид nlit_2 AA None, Lit: at rest, shot 2 - pixel for pixel nlit_0's (ko.py nlit d <= 0.10)
+Когда run View "View mode: Albedo"
+Когда frames 40
+Тогда-вид nalb_0 AA None, Albedo: at rest, shot 0
+Когда frames 1
+Тогда-вид nalb_1 AA None, Albedo: at rest, shot 1
+Когда frames 1
+Тогда-вид nalb_2 AA None, Albedo: at rest, shot 2 - d 0.00 as before
+Когда run View "View mode: Shadow Factor"
+Когда frames 40
+Тогда-вид nshf_0 AA None, Shadow Factor: at rest, shot 0
+Когда frames 1
+Тогда-вид nshf_1 AA None, Shadow Factor: at rest, shot 1
+Когда frames 1
+Тогда-вид nshf_2 AA None, Shadow Factor: at rest, shot 2 - the same as shot 0 (ko.py nshf d <= 0.10), the blades' shadows not blurred (hf >= 50.4)
+Когда run View "View mode: Lit"
+Когда run View "View mode: Ambient Occlusion"
+Когда frames 40
+Тогда-вид nao_0 AA None, Ambient Occlusion: at rest, shot 0
+Когда frames 1
+Тогда-вид nao_1 AA None, Ambient Occlusion: at rest, shot 1
+Когда frames 1
+Тогда-вид nao_2 AA None, Ambient Occlusion: at rest, shot 2 - the same as shot 0 (ko.py nao d <= 0.10)
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: Shadows.ContactShadowSteps 0"
+Когда frames 40
+Тогда-вид nc0_0 AA None, Lit, contact shadow steps 0: at rest, shot 0
+Когда frames 1
+Тогда-вид nc0_1 AA None, Lit, contact shadow steps 0: at rest, shot 1
+Когда frames 1
+Тогда-вид nc0_2 AA None, Lit, contact shadow steps 0: at rest, shot 2 - the same as shot 0 (d <= 0.10)
+Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"

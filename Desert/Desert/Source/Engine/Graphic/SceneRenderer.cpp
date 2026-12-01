@@ -5921,11 +5921,12 @@ namespace Desert::Graphic
     {
         // The projection's [1][1] is 1 / tan(fovY / 2), signed by the Y flip. The view's PostProcess Contact
         // Shadows (m_RenderMethods.ContactShadows) gates the march for every light, as UE's r.ContactShadows does;
-        // each light's ContactShadowLength then says how far it reaches (0 = none).
+        // each light's ContactShadowLength then says how far it reaches (0 = none). The march's start cycles on the
+        // view's noise frame: 0 for a view without temporal history (SceneResources::ViewNoiseFrame).
         return SceneResources::ContactShadowSettings{
              .Steps                  = hasOpaqueDepth && m_RenderMethods.ContactShadows ? m_ContactShadowSteps : 0,
              .TanHalfFovY            = 1.0f / std::max( std::abs( frame.Projection[1][1] ), 1e-6f ),
-             .DitherFrame            = static_cast<uint32_t>( frame.FrameIndex % 8u ),
+             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) % 8u ),
              .SunLength              = m_SunContactShadowLength,
              .SunInWorldSpace        = m_SunContactShadowLengthInWorldSpace,
              .SunCastingIntensity    = m_SunContactShadowCastingIntensity,

@@ -8,14 +8,22 @@
   studio.py merge CODE [CODE...]           merge the accepted packages into the land tree (ownership re-proven, the
                                            scenario shoots every «Тогда [кадр]» of the design)
   studio.py built ok|fail [note]           the batch build's verdict for every feature at stage `build`
-  studio.py passed CODE                    acceptance passed -> stage `land`
+  studio.py ratchet TREE                   play every scenario of the tree that has a `Порог` step (no agent); the
+                                           verdict goes to limits.STUDIO_HOME/ratchet-<head>.txt
+  studio.py passed CODE                    acceptance is GREEN -> stage `land`: the feature's scenario result is PASS
+                                           and newer than the build, and the ratchet of this head is green
+  studio.py failed CODE [note]             acceptance is red: one try on the feature's subject (its scenario path) is
+                                           counted; `failed CODE Scenarios/….scn "cause"` for a fix that is no feature
+  studio.py topic [seed Scenarios/….scn N] tries per subject; seed sets the tries of attempts made before the counter
   studio.py landed CODE                    the branches are in dev: trees and branches removed, the design archived
                                            (limits.ARCHIVE), card queued as done with the Wiki line
-  studio.py drop CODE[-PKG] "reason"       take a feature (or one not started package) out of flight honestly
+  studio.py drop CODE[-PKG] "reason"       take a feature (or one not started package) out of flight honestly: a try is
+                                           counted, its branches are tagged archive/<name> and deleted on origin
   studio.py board                          ONE batched request for the board agent (all queued card updates)
   studio.py night on [HH:MM] | off         night mode (ceiling and floor from limits)
   studio.py wait FILE [--marker TEXT]      block <= limits.WAIT_SLICE s on a background job's output file
   studio.py report                         spend and lead-time per tag
+  studio.py observe [record "<line>"]       the process observer's facts; record closes its run (owner 12-01)
   studio.py migrate [--dry-run]            one-time move of the old ~/.claude state files into limits.STUDIO_HOME
 
 Replaces ~/.claude/tools/accept.sh, ledger.py, process_event.py and .claude/tools/night_mode.sh.
@@ -25,7 +33,9 @@ import csv
 import glob
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -114,7 +124,7 @@ def cmd_plan(args):
     s = P.load()
     if code in P.in_flight(s):
         refuse(f"{code} уже в полёте (стадия {s['features'][code]['stage']}): studio.py digest")
-    why = P.plan_refusal(s, code)
+    why = P.plan_refusal(s, code, d["text"])
     if why:
         refuse(why)
     if free_gb() < limits.MIN_FREE_DISK_GB:
@@ -164,6 +174,9 @@ def cmd_plan(args):
     with P.locked() as s:
         s["features"][code] = {"stage": "code", "t": time.time(), "design": design, "base": base, "branch": branch,
                                "contract": d["contract"], "packages": packages, "note": ""}
+        scn = P.scenario_of(d["text"])
+        if scn:
+            P.topic_record(s, scn, code, P.cause_of(d["text"]), "open")
         P.queue_board(s, code, "В работе", f"дизайн {design}; пакетов {len(packages)}; ветка {branch}")
     event("plan", code, "", f"packages={len(packages)}")
     print(f"[studio] {code}: контракт {base[:9]} ({len(d['contract'])} файл(ов)), пакетов {len(packages)}. Запусти ВСЕ одним "
@@ -327,6 +340,122 @@ def cmd_accept(args):
 
 
 # ---- merge / build / accept / land ----------------------------------------------------------------------------------
+# ---- gates: green acceptance, the ratchet suite, the subject of a feature (PROCESS-GATES G2, G4-G6) -----------------
+def build_stamp(land):
+    """When the tree's editor was built (the newest config, as play_scenario.py picks it); 0 = no build."""
+    exe = ".exe" if os.name == "nt" else ""
+    return max((os.path.getmtime(p) for p in glob.glob(f"{land}/build/Bin/*/Editor{exe}")), default=0)
+
+
+def result_of(scn):
+    """(first line of result.txt, its mtime) of the scenario's latest run; ("", 0) when it never ran."""
+    path = f"{limits.SCRATCH}/{os.path.splitext(os.path.basename(scn))[0]}/frames/scn-latest/result.txt"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.readline().strip(), os.path.getmtime(path)
+    except OSError:
+        return "", 0
+
+
+def ratchet_path(land):
+    _, head = P.git(land, "rev-parse", "--short=9", "HEAD")
+    return f"{limits.STUDIO_HOME}/ratchet-{head}.txt"
+
+
+def subject_of(feat):
+    """(scenario path, cause line) of a feature's design - its subject in the topics map; ("", "") without one."""
+    try:
+        with open(feat.get("design") or "", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return "", ""
+    return P.scenario_of(text) or "", P.cause_of(text)
+
+
+def green_refusal(feat):
+    """G4: why the feature is not accepted yet, else None. A design over the wrapper only has no scenario."""
+    try:
+        d = P.parse_design(feat.get("design") or "")
+    except OSError:
+        return f"дизайн {feat.get('design')} не читается"
+    if P.tooling(d):
+        return None
+    land = limits.LAND_TREE
+    built = build_stamp(land)
+    if not built:
+        return f"в {land} нет собранного редактора"
+    if not d["scenarios"]:
+        return "дизайн не называет сценарий в «## Приёмка»"
+    for scn in d["scenarios"]:
+        res, when = result_of(scn)
+        if not res:
+            return f"{scn} не сыгран: python .claude/tools/play_scenario.py {land} {scn}"
+        if not res.startswith("PASS"):
+            return f"{scn}: {res[:160]}"
+        if when < built:
+            return f"{scn}: прогон старше сборки пачки — сыграй на этой сборке"
+    path = ratchet_path(land)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            verdict = f.readline().strip()
+        if os.path.getmtime(path) < built:
+            return f"ратчет {path} старше сборки: python .claude/tools/studio.py ratchet {land}"
+    except OSError:
+        return f"ратчет на этой сборке не сыгран: python .claude/tools/studio.py ratchet {land} (в фоне)"
+    if not verdict.startswith("PASS"):
+        return f"ратчет красный ({path}): {verdict[:160]} — пачка сломала закрытую жалобу"
+    return None
+
+
+def suite_refusal(land, feats):
+    """G6: a merged feature's scenario can go red on its own, and the suite of thresholds never shrinks."""
+    for code, feat in sorted(feats.items()):
+        if feat.get("t", 0) < P.gates_since():
+            continue
+        try:
+            d = P.parse_design(feat.get("design") or "")
+        except OSError:
+            return f"{code}: дизайн {feat.get('design')} не читается"
+        bare = [scn for scn in d["scenarios"] if not P.has_threshold(os.path.join(land, scn))]
+        if bare:
+            return f"{code}: в сценарии {', '.join(bare)} нет ни одного шага «Порог <кадр> <метрика> <оп> <число>»"
+    have, was = P.ratchet_count(land, "HEAD"), P.ratchet_count(land, limits.TRUNK)
+    if have is None or was is None:
+        return f"шаги «Порог» не сосчитаны (git grep в {land}, HEAD и {limits.TRUNK})"
+    if have < was:
+        return f"шагов «Порог» в дереве {have} < {was} в {limits.TRUNK}: набор закрытых жалоб только растёт"
+    return None
+
+
+def archive_branches(feat):
+    """A dropped feature leaves the unlanded list but its work is kept: every branch is tagged archive/<name>, the tag
+    pushed, and only then the branch deleted on origin. Returns (tags, what could not be done)."""
+    land, tags, left = limits.LAND_TREE, [], []
+    for br in [feat["branch"]] + [p["branch"] for p in feat["packages"].values()]:
+        ref = next((r for r in (br, "origin/" + br)
+                    if P.git(land, "rev-parse", "--verify", "--quiet", r + "^{commit}")[0] == 0), "")
+        if not ref:
+            continue  # never created or already removed
+        _, sha = P.git(land, "rev-parse", "--short=9", ref)
+        tag = "archive/" + br.split("/", 1)[-1]
+        rc, at = P.git(land, "rev-parse", "--short=9", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
+        if rc == 0 and at != sha:
+            tag += "-" + sha  # an earlier attempt under the same code keeps its own tag
+        if (rc != 0 or at != sha) and P.git(land, "tag", tag, ref)[0] != 0:
+            left.append(f"{br}: тег {tag} не создан — ветка оставлена")
+            continue
+        rc, out = P.git(land, "push", "origin", f"refs/tags/{tag}")
+        if rc:
+            left.append(f"{br}: тег {tag} не отправлен ({out[-120:]}) — ветка на origin оставлена")
+            continue
+        tags.append(tag)
+        if P.git(land, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{br}")[0] == 0:
+            rc, out = P.git(land, "push", "origin", "--delete", br)
+            if rc:
+                left.append(f"{br}: на origin не удалена ({out[-120:]})")
+    return tags, left
+
+
 def cmd_merge(args):
     if not args:
         refuse("studio.py merge CODE [CODE...]")
@@ -361,7 +490,13 @@ def cmd_merge(args):
                           "Разреши конфликт руками (пакеты не пересекаются по файлам — конфликт значит чужую правку) и повтори.")
                     sys.exit(2)
                 merged.append(pk["branch"])
-            feat["stage"] = "build"
+        why = suite_refusal(land, {c: s["features"][c] for c in args})
+        if why:
+            print(f"[studio] ОТКАЗ: {why}\nвлиты: {' '.join(merged) or 'ничего'}; стадии не сдвинуты. Допиши шаги «Порог» "
+                  f"коммитом в {land} и повтори studio.py merge {' '.join(args)}")
+            sys.exit(2)
+        for code in args:
+            s["features"][code]["stage"] = "build"
             P.queue_board(s, code, "На проверке", "все пакеты влиты, идёт сборка пачки")
             event("merge", code)
     print(f"[studio] влито {len(merged)} веток в {land}. ОДНА сборка пачки (в фоне): "
@@ -388,9 +523,90 @@ def cmd_passed(args):
         feat = s["features"].get(args[0] if args else "")
         if not feat or feat["stage"] != "accept":
             refuse("studio.py passed CODE — фича должна быть на стадии accept")
+        why = green_refusal(feat)
+        if why:
+            refuse(f"{args[0]}: приёмка не зелёная — {why}. «Код готов» значит «к сборке»; сделано = зелёный сценарий "
+                   f"(красный прогон: studio.py failed {args[0]})")
         feat["stage"] = "land"
         event("passed", args[0])
     print(f"[studio] {args[0]}: приёмка пройдена → scripts/Dev/land_dev.sh, затем studio.py landed {args[0]}")
+
+
+def cmd_failed(args):
+    usage = 'studio.py failed CODE [что показал прогон]  |  studio.py failed CODE Scenarios/….scn "причина"'
+    if not args:
+        refuse(usage)
+    code = args[0]
+    with P.locked() as s:
+        feat = s["features"].get(code)
+        if feat:
+            scn, cause = subject_of(feat)
+            if not scn:
+                refuse(f"{code}: дизайн {feat.get('design')} не называет сценарий — темы нет, считать нечего")
+            if feat["stage"] in ("accept", "land"):
+                feat["stage"], feat["note"] = "accept", ("приёмка красная: " + " ".join(args[1:]))[:200]
+        elif len(args) >= 3 and P.scenario_of(args[1]) == args[1]:
+            scn, cause = args[1], " ".join(args[2:])
+        else:
+            refuse(usage)
+        P.topic_record(s, scn, code, cause, "failed")
+        tries = s["topics"][scn]["tries"]
+        event("failed", code, "", scn)
+    print(f"[studio] {code}: неудачная попытка по теме {scn} — {tries} из limits.TOPIC_TRIES ({limits.TOPIC_TRIES}). " +
+          ("Дальше только gauntlet (BAR.md в тексте) или studio.py drop." if tries >= limits.TOPIC_TRIES else
+           "Следующей нужны «Замер: Scenarios/….scn — …» и новая «Причина: …»."))
+
+
+def cmd_topic(args):
+    if len(args) == 3 and args[0] == "seed" and args[2].isdigit() and P.scenario_of(args[1]) == args[1]:
+        with P.locked() as s:
+            t = P.topic(s, args[1])
+            t["tries"] = int(args[2])
+            t["log"].append({"code": "", "outcome": "seed", "cause": f"tries = {args[2]}", "t": int(time.time())})
+        print(f"[studio] тема {args[1]}: попыток {args[2]} (limits.TOPIC_TRIES = {limits.TOPIC_TRIES})")
+        return
+    if args:
+        refuse("studio.py topic [seed Scenarios/<Подсистема>/<КОД>.scn N]")
+    topics = P.load()["topics"]
+    for scn, t in sorted(topics.items()):
+        print(f"{scn}: попыток {t['tries']}/{limits.TOPIC_TRIES}" + (f", в полёте {' '.join(t['open'])}" if t["open"] else "") +
+              (f", причины: {' | '.join(c[:50] for c in t['causes'][-3:])}" if t["causes"] else ""))
+    if not topics:
+        print("[studio] тем нет")
+
+
+def cmd_ratchet(args):
+    if len(args) != 1 or not os.path.isdir(os.path.join(args[0], "Scenarios")):
+        refuse("studio.py ratchet TREE — дерево со сборкой и папкой Scenarios/")
+    tree = os.path.abspath(args[0]).replace("\\", "/")
+    scns = [p.replace("\\", "/") for p in sorted(glob.glob(f"{tree}/Scenarios/**/*.scn", recursive=True))
+            if P.has_threshold(p)]
+    rows, red, t_all = [], [], time.time()
+    for scn in scns:
+        rel, t0 = scn[len(tree) + 1:], time.time()
+        subprocess.run([sys.executable, os.path.join(HERE, "play_scenario.py"), tree, scn], capture_output=True)
+        res, when = result_of(scn)
+        if when < t0:
+            res = "FAIL прогон не оставил result.txt (редактор не стартовал?)"
+        if not res.startswith("PASS"):
+            _, last = P.git(tree, "log", "-1", "--format=%h %s", "--", rel)
+            red.append(rel)
+            res += f"  <- последним сценарий менял: {last[:80]}"
+        rows.append(f"{rel}\t{(time.time() - t0) / 60:.1f} мин\t{res}")
+    minutes = (time.time() - t_all) / 60
+    batch = sorted(c for c, f in P.load()["features"].items() if f["stage"] in ("build", "accept"))
+    head = (f"FAIL {len(red)}/{len(scns)}: {', '.join(red)}; не садятся: {' '.join(batch) or 'пачка без фич'}" if red else
+            f"PASS {len(scns)} scenarios, {minutes:.1f} min")
+    if minutes > limits.RATCHET_MINUTES:
+        rows.append(f"ДОЛГО: {minutes:.1f} мин > limits.RATCHET_MINUTES ({limits.RATCHET_MINUTES}) — набор сыгран целиком, "
+                    "сократи шаги самых долгих сценариев")
+    os.makedirs(limits.STUDIO_HOME, exist_ok=True)
+    path = ratchet_path(tree)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join([head] + rows) + "\n")
+    print(f"[studio] ратчет {head}\n  " + "\n  ".join((red and [r for r in rows if "\tPASS" not in r] or rows[-3:])[:12]) +
+          f"\n  весь список: {path}")
+    sys.exit(1 if red else 0)
 
 
 def cmd_landed(args):
@@ -413,6 +629,9 @@ def cmd_landed(args):
         P.git(land, "branch", "-d", feat["branch"])
         arch = P.archive_design(args[0], feat)
         feat["stage"], feat["landed"] = "done", sha
+        scn, _ = subject_of(feat)
+        if scn:
+            P.topic_record(s, scn, args[0], "", "landed")
         P.queue_board(s, args[0], "Сделано", f"Коммит {sha}; В dev = __YES__" +
                       (f"; дизайн на Вики из {arch}" if arch else "; ДИЗАЙН НЕ НАЙДЕН — на Вики класть нечего"))
         event("landed", args[0], "", sha)
@@ -439,9 +658,16 @@ def cmd_drop(args):
         if not feat:
             refuse(f"{args[0]}: такой фичи нет")
         feat["stage"], feat["note"] = "dropped", " ".join(args[1:])[:200]
+        scn, cause = subject_of(feat)
+        if scn:
+            P.topic_record(s, scn, args[0], cause, "dropped")
         P.queue_board(s, args[0], "Заблокировано", "снята с полёта: " + feat["note"])
         event("dropped", args[0])
-    print(f"[studio] {args[0]} снята с полёта; деревья {limits.WORKTREE_ROOT}/{args[0]}-* остались до решения по ветке")
+    tags, left = archive_branches(feat)
+    print(f"[studio] {args[0]} снята с полёта" + (f"; попытка по теме {scn} засчитана" if scn else "") +
+          f"; в архиве (теги, ветки на origin удалены): {' '.join(tags) or 'нет веток'}" +
+          ("\n  НЕ убрано: " + "; ".join(left) if left else "") +
+          f"\n  локальные деревья {limits.WORKTREE_ROOT}/{args[0]}-* остались: git worktree remove, когда не нужны")
 
 
 # ---- board / night / wait / report / migrate ------------------------------------------------------------------------
@@ -528,6 +754,51 @@ def cmd_report(_args):
         print(f"plan -> dev: median {statistics.median(lead):.1f} h over {len(lead)} feature(s), max {max(lead):.1f} h")
 
 
+def cmd_observe(args):
+    """The observer's facts in one print, and its journal: `observe` reads, `observe record "<line>"` closes a run."""
+    if args[:1] == ["record"] and len(args) == 2 and args[1].strip():
+        os.makedirs(limits.STUDIO_HOME, exist_ok=True)
+        with open(limits.OBSERVER_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": int(time.time()), "note": args[1].strip()}, ensure_ascii=False) + "\n")
+        print("[studio] обзор записан")
+        return
+    if args:
+        refuse('studio.py observe [record "<итог обзора>"]')
+    day = time.time() - 86400
+    rows = lambda p: list(csv.DictReader(open(p, encoding="utf-8"))) if os.path.exists(p) else []
+    print("== конвейер"); cmd_digest([])
+    print("== расход и сроки по ролям"); cmd_report([])
+    print("== темы (попытки на путь сценария)"); cmd_topic([])
+    by = {}
+    for e in rows(limits.EVENTS):
+        if int(e["ts"]) > day and e["event"] != "stop":
+            by.setdefault(e["code"], []).append(e["event"])
+    print("== события за сутки по коду: " + str(len(by)))
+    for code, evs in sorted(by.items(), key=lambda kv: -len(kv[1]))[:25]:
+        print(f"  {code}: " + " ".join(f"{k}x{evs.count(k)}" for k in dict.fromkeys(evs)))
+    notes = {}
+    if os.path.exists(limits.GUARD_LOG):
+        for line in open(limits.GUARD_LOG, encoding="utf-8", errors="replace"):
+            try:
+                g = json.loads(line)
+            except ValueError:
+                continue
+            if g.get("t", 0) > day and g.get("decision") == "block":
+                key = re.sub(r"\d+", "N", str(g.get("note") or g.get("cmd") or "?"))[:70]
+                notes[key] = notes.get(key, 0) + 1
+    print("== отказы стражей за сутки: " + str(sum(notes.values())))
+    for k, n in sorted(notes.items(), key=lambda kv: -kv[1])[:12]:
+        print(f"  {n:4} {k}")
+    spend = rows(f"{limits.STUDIO_HOME}/lead-spend.csv")
+    if spend:
+        r = spend[-1]
+        print(f"== лид: {r['requests']} запросов, {int(r['units']) / 1e6:.2f}M, контекст {r['context']}, пустых пробуждений {r['idle_wakes']}")
+    past = [json.loads(l) for l in open(limits.OBSERVER_LOG, encoding="utf-8")] if os.path.exists(limits.OBSERVER_LOG) else []
+    print("== прошлые обзоры (проверь, сработали ли поправки)")
+    for p in past[-5:]:
+        print(f"  {time.strftime('%m-%d %H:%M', time.localtime(p['t']))} {p['note'][:300]}")
+
+
 def cmd_migrate(args):
     dry = "--dry-run" in args
     home = os.path.expanduser("~/.claude")
@@ -597,7 +868,8 @@ def cmd_digest(_args):
 
 COMMANDS = {"digest": cmd_digest, "plan": cmd_plan, "launch": cmd_launch, "accept": cmd_accept, "merge": cmd_merge,
             "built": cmd_built, "passed": cmd_passed, "landed": cmd_landed, "drop": cmd_drop, "board": cmd_board,
-            "night": cmd_night, "wait": cmd_wait, "report": cmd_report, "migrate": cmd_migrate}
+            "ratchet": cmd_ratchet, "failed": cmd_failed, "topic": cmd_topic,
+            "night": cmd_night, "wait": cmd_wait, "report": cmd_report, "observe": cmd_observe, "migrate": cmd_migrate}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

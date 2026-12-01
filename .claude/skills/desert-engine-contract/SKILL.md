@@ -81,7 +81,7 @@ For a new field, in this order:
 2. Does the value differ from level to level? → `.desce`.
 3. Otherwise → `.deproj`.
 
-Question 1 is first because it is about a conflict, and a conflict beats a scope: a quality knob answers "yes" to 2 and 3 as well, and any other order files it in a shared file. Quality knob or authored look? Set it to its cheapest value: the level is merely rendered worse → machine quality; the level is mis-authored (GI off is a darker room, not a coarser one) → level data.
+Question 1 goes first: a conflict beats a scope. Quality knob or authored look? Set it to its cheapest value: the level is merely rendered worse → machine quality; the level is mis-authored → level data.
 
 - A fourth config file is the owner's decision, not the task's.
 - The other files in `~/.desertengine` are not settings stores: `projects.json` and `engines.json` are cross-process registries, `Layouts/*.ini` and `imgui.ini` are ImGui's own state.
