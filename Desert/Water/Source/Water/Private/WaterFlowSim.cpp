@@ -245,6 +245,7 @@ namespace Desert::Water
                 continue;
             const ECS::ColliderData& collider = registry.get<ECS::ColliderComponent>( entity ).Data;
             glm::vec3                half{ 0.0f };
+            bool                     unsupported = false; // a Mesh or a ConvexHull: refused only where it meets the water
             switch ( collider.Shape )
             {
                 case Physics::ShapeType::Box:
@@ -261,11 +262,8 @@ namespace Desert::Water
                     break;
                 }
                 default:
-                    if ( m_Refused.insert( entity ).second )
-                        LOG_ERROR( "[Water] '{}' is not an obstacle to the flow: its collider is a Mesh or a "
-                                   "ConvexHull, only a Box, Sphere or Capsule is",
-                                   EntityName( registry, entity ) );
-                    continue;
+                    unsupported = true;
+                    break;
             }
 
             // The box under the entity's world transform: the scale stretches the extents, the rotation turns
@@ -279,6 +277,17 @@ namespace Desert::Water
             const glm::vec3 centre     = glm::vec3( world * glm::vec4( collider.Center, 1.0f ) );
             const glm::vec3 halfExtent = half * scale;
             const glm::vec3 reach      = glm::abs( rotation ) * halfExtent; // the world AABB's half size
+            if ( unsupported )
+            {
+                // Refused by name once, and only when its centre stands inside the outer window over the water.
+                const glm::vec2 at( centre.x, centre.z );
+                if ( InsideLevel( frame.Window.Level1, static_cast<float>( m_Desc.Size ), at, 0.0f ) &&
+                     StillLevelAt( waters, at ) && m_Refused.insert( entity ).second )
+                    LOG_ERROR( "[Water] '{}' is not an obstacle to the flow: its collider is a Mesh or a "
+                               "ConvexHull, only a Box, Sphere or Capsule is",
+                               EntityName( registry, entity ) );
+                continue;
+            }
 
             // Tracked whether or not it meets the water this frame: its velocity is right on the frame it enters.
             const auto      last     = m_Tracked.find( entity );
