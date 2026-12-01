@@ -276,6 +276,12 @@ namespace Desert::Water
             for ( size_t k = 1; k < fall.Samples.size(); ++k )
                 fall.Samples[k].Distance = fall.Samples[k - 1].Distance +
                                            glm::distance( fall.Samples[k - 1].Position, fall.Samples[k].Position );
+            // The run from the river above the lip, along the lip's direction (RiverFallSample::Run).
+            const glm::vec2 lipDownstream = glm::vec2( fall.Across.z, -fall.Across.x );
+            const glm::vec3 first         = fall.Samples.front().Position;
+            for ( RiverFallSample& sample : fall.Samples )
+                sample.Run = glm::dot( glm::vec2( sample.Position.x - first.x, sample.Position.z - first.z ),
+                                       lipDownstream );
 
             // THE PLUNGE: where the flight crosses the level below.
             FlightPoint landing = path.back();

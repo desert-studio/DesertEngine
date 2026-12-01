@@ -86,6 +86,12 @@ namespace Desert::Water
         float     Distance = 0.0f;   // along the centre line from the first sample, cm
         float     Drop     = 0.0f;   // below the lip, cm (>= 0)
         float     Speed    = 0.0f;   // the water's speed here, cm/s: sqrt(v0^2 + 2 g Drop), baked once
+        /// Horizontal distance downstream of the first sample along the lip's direction (RiverFall::Across turned
+        /// back a quarter: (Across.z, -Across.x)), cm. A sheet point at A minus this along that direction is the
+        /// column on the river above the lip its water left (WaterFallSheet.glslh reads the flow solve there: a
+        /// rock on the ledge leaves that column dry and the sheet torn). Along the lip's direction only: the
+        /// across drift of a bed that bends inside one fall is not carried.
+        float     Run      = 0.0f;
     };
 
     /// Where a fall's baked flight lands: the landing line the spray and the mist stand on (WaterFallEffects). The
