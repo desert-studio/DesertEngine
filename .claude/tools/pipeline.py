@@ -878,9 +878,6 @@ def digest(s):
     other = sorted({r["code"] for r in live.values()} - {f"{c}-{l}" for c, f in flying.items() for l in f.get("packages", {})})
     if other:
         lines.append("  идут вне фич: " + " ".join(other[:10]))
-    due = observer_due()
-    if due:
-        lines.append(f"  наблюдатель: {due} → Agent(subagent_type: \"observer\", prompt: \"Observe.\") в фоне")
     return "\n".join(lines[:15])
 
 

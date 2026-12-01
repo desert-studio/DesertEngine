@@ -11,13 +11,13 @@ import os
 MAX_AGENTS = 4            # owner 10-30: live agents at once (Explore and board are not counted)
 NIGHT_MAX_AGENTS = 3      # owner 10-22: the ceiling while night mode is on
 NIGHT_MIN_AGENTS = 3      # owner 10-22: the floor while night mode is on
-DEFAULT_MIN_AGENTS = 1    # owner 11-24: the floor when FLOOR_FILE is absent; the owner's pause writes 0 into it
+DEFAULT_MIN_AGENTS = 0    # owner 12-01 audit: no busy floor; was 1 (11-24): the floor when FLOOR_FILE is absent; the owner's pause writes 0 into it
 RUNNING_MAX_AGE_H = 4     # a run with no stop older than this died with its session
 
 # ---- one run ------------------------------------------------------------------------------------------------------
 FIX_CALLS = (72, 80, 100)        # warn, soft limit, hard cap of a one-defect fix (owner 10-22, 10-23)
 FEATURE_CALLS = (100, 120, 140)  # the same for engineer / architect / reviewer (owner 11-27; was 270/300/320)
-CONTEXT_MAX = (85_000, 100_000)  # owner 11-27: a worker's context (tokens) - warn, then the finishing window opens
+CONTEXT_MAX = (170_000, 190_000)  # owner 12-01 audit: one agent finishes its package; was 85k/100k (11-27): a worker's context (tokens) - warn, then the finishing window opens
 CONTEXT_FINISH_CALLS = 8        # owner 11-27: calls left after CONTEXT_MAX - commit, push, REMAINDER; the rest goes to a fresh agent
 CONTEXT_TAIL_BYTES = 262_144    # how much of a worker's transcript tail is read to find its last context size
 FIX_READ_LINES = 150             # code is read by ranges of at most this many lines
@@ -126,7 +126,7 @@ SILENT_TEXT_MAX = 20
 CHAIN_REVIEWS = 1         # reviewer runs one worker may launch (owner 11-27: one review, never a second)
 # The lead /clears (not /compacts) at a batch boundary above this context: the state is on disk (studio.py digest).
 LEAD_FLOOR = 30_000        # TOKEN-AUDIT2 11-27: the lead context right after /clear (system + tools + CLAUDE.md + MEMORY.md); re-measure after a tool change
-CLEAR_AT = LEAD_FLOOR + 25_000  # TOKEN-AUDIT2: /clear when the history passes 25k above the floor; one /clear (~49k) pays back in ~11 requests
+CLEAR_AT = LEAD_FLOOR + 150_000  # owner 12-01 audit: the lead clears after a landing, not every ~20 requests; was +25k. TOKEN-AUDIT2: /clear when the history passes 25k above the floor; one /clear (~49k) pays back in ~11 requests
 
 # SPEND 11-27: one acceptance agent plays one scenario run; a repeat or a second scenario is a fresh agent.
 ACCEPTANCE_RUNS = 1

@@ -586,20 +586,6 @@ def worker_pre(data, agent, agent_type, state, s):
         except OSError:
             pass
     shell = HEREDOC_BODY.sub("", cmd)  # a heredoc body is text being written, not a command that reads code
-    reading_code = (tool == "Read" and CODE_FILE.search(tin.get("file_path") or "")) or \
-                   (tool == "Bash" and CODE_READ.search(shell) and CODE_FILE.search(shell))
-    if reading_code and not state.get("map_read") and not state.get("explored"):
-        return ("Сначала карта: прочитай свой раздел .claude/CODEMAP.md диапазоном (или бриф пакета со строкой «Файлы:»), "
-                "либо спроси Explore на haiku — и только потом читай код.")
-    if tool == "Read" and CODE_FILE.search(tin.get("file_path") or "") and \
-            (not tin.get("limit") or int(tin.get("limit") or 0) > read_lines):
-        return f"Код читается диапазоном ≤ {read_lines} строк: Read(file_path, offset, limit≤{read_lines}) или sed -n 'A,Bp'."
-    if tool == "Bash" and CODE_FILE.search(cmd):
-        if re.search(r"(^|[;&|(]\s*)cat\s+(?!>)[^|;&>]*\.(cpp|hpp|h|glslh|shader|lua|mm)\b", cmd):
-            return f"`cat` исходника целиком запрещён: grep -n → sed -n 'A,Bp' (≤ {read_lines} строк)."
-        for a, b in re.findall(r"sed\s+-n\s+['\"]?(\d+),(\d+)p", cmd):
-            if int(b) - int(a) > read_lines:
-                return f"sed -n {a},{b}p — {int(b) - int(a)} строк > {read_lines}. Читай уже."
 
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tin.get("file_path") or ""
@@ -616,19 +602,10 @@ def worker_pre(data, agent, agent_type, state, s):
         return denial
     if GIT_COMMIT.search(cmd) and staged_claude_files(cmd, data.get("cwd")):
         return "В коммите есть файлы .claude/ — их коммитит только лид: git restore --staged .claude && git checkout -- .claude"
-    if any(rx.search(shell) for rx in TREE_SEARCH) and not LOG_SEARCH.search(shell):
-        return ("Поиск по дереву в своём контексте запрещён. Где определено имя — scripts/Dev/sym.sh <Имя>, где используется — "
-                "sym.sh --refs <Имя>; шире — Agent(subagent_type: \"Explore\", model: \"haiku\"). Сам ищи только в известных "
-                "файлах: grep -n <шаблон> <файл>.")
-    if FIND.search(shell) and "-maxdepth" not in shell:
-        return "`find` без -maxdepth — это поиск по дереву; Explore или `find <папка> -maxdepth 2 ...`."
     for m in SLEEP.finditer(cmd):
         if int(m.group(1)) > limits.MAX_SLEEP:
             return (f"sleep {m.group(1)} > {limits.MAX_SLEEP} с: кэш истекает через 5 минут и весь контекст пишется заново. "
                     "Жди кусками: python .claude/tools/studio.py wait <файл> [--marker ТЕКСТ].")
-    if not tin.get("run_in_background") and int(tin.get("timeout") or 0) > limits.MAX_SLEEP * 1000 + 10000:
-        return (f"timeout {int(tin['timeout']) // 1000} с > {limits.MAX_SLEEP + 10} с: вызов дольше 5 минут сбрасывает кэш. "
-                "Запусти с run_in_background: true и жди python .claude/tools/studio.py wait <output-файл>.")
     if LEAD_ONLY_RUNS.search(cmd):
         return "CheckTidy, CheckGluedText и handoff гоняет только лид."
     if CI_WAIT.search(cmd):
@@ -859,13 +836,11 @@ def self_check():
         "lead loads Notion schemas": {"tool_name": "ToolSearch", "tool_input": {"query": "select:mcp__notion__notion-fetch"}},
         "int branch push": {"tool_name": "Bash", "tool_input": {"command": "git push origin int/b9"}},
         "board agent runs Bash": {"tool_name": "Bash", "tool_input": {"command": "ls"}, "agent_id": "b", "agent_type": "board"},
-        "tree search": bash("grep -rn x ."), "find without depth": bash("find . -name x"), "long sleep": bash("sleep 600"),
-        "call longer than the cache": bash("scripts/Dev/x.sh", timeout=600000),
+        "long sleep": bash("sleep 600"),
         "agent spawns a worker": sub("Agent", subagent_type="general-purpose", prompt="x"),
         "explore not on haiku": sub("Agent", subagent_type="Explore", prompt="x"),
         "agent removes assets": bash("rm Projects/Desert/Content/Materials/a.demat"),
         "agent removes the build tree": bash("rm -rf build"),
-        "code before map": bash("grep -n Foo Desert/X.cpp"), "whole-file Read": sub("Read", file_path="/x/Desert/X.cpp"),
         "edit .claude": sub("Edit", file_path="/x/.claude/tools/agent_guard.py"),
         "agent runs tidy": bash("bash scripts/CI/CheckTidy.sh abc"), "agent runs tests": bash("bash scripts/MacOS/RunTests.sh"),
         "agent waits for CI": bash("gh run watch 1 --exit-status"),
