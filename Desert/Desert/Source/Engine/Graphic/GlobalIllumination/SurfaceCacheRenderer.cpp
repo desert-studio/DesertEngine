@@ -419,6 +419,7 @@ namespace Desert::Graphic::SurfaceCache
 
     Common::ResultStr<SurfaceCacheRenderer::SceneUpdate>
     SurfaceCacheRenderer::UpdateScene( const std::span<const SceneGroup> groups, const uint64_t engineFrame,
+                                       const uint32_t                                     noiseIndex,
                                        const GlobalIllumination::LightingHistoryKey&      lighting,
                                        std::span<const GlobalIllumination::LocalLighting> localLighting )
     {
@@ -450,7 +451,7 @@ namespace Desert::Graphic::SurfaceCache
         m_LocalLitBy.swap( m_LocalLitByNext );
         m_Scene.InvalidateLightingIn( m_LocalRelightRegions );
         SceneFrame scene = m_Scene.Update( groups, views->Origins );
-        m_FrameUpdate    = FrameUpdate{ .Frame = engineFrame, .Scene = scene };
+        m_FrameUpdate    = FrameUpdate{ .Frame = engineFrame, .NoiseIndex = noiseIndex, .Scene = scene };
         return Common::MakeSuccess( SceneUpdate{ .Scene = std::move( scene ), .Updated = true } );
     }
 
@@ -1054,7 +1055,7 @@ namespace Desert::Graphic::SurfaceCache
             m_EmissiveKey = key;
         }
         ShaderPush::SurfaceEmissiveLightingPush push;
-        push.EmissiveFrame.x       = m_FrameUpdate ? static_cast<uint32_t>( m_FrameUpdate->Frame ) : 0u;
+        push.EmissiveFrame.x       = m_FrameUpdate ? m_FrameUpdate->NoiseIndex : 0u;
         push.EmissiveFrame.y       = m_EmissiveResetPasses > 0u ? 1u : 0u;
         push.EmissiveWeights.x     = EmissiveLighting::SampleWeight( key.second.x );
         push.EmissiveCounts        = key.first;
@@ -1390,7 +1391,7 @@ namespace Desert::Graphic::SurfaceCache
 
         // The radiosity probes' trace (UE LumenRadiosity's trace), one ray per atlas texel of the relit pages.
         ShaderPush::SurfaceRadiosityPush tracePush;
-        tracePush.RadiosityFrame.x   = m_FrameUpdate ? static_cast<uint32_t>( m_FrameUpdate->Frame ) : 0u;
+        tracePush.RadiosityFrame.x   = m_FrameUpdate ? m_FrameUpdate->NoiseIndex : 0u;
         tracePush.RadiosityFrame.y   = m_ResetRadiosity ? 1u : 0u;
         tracePush.RadiosityWeights.x = 1.0f / kRadiosityMaxFramesAccumulated;
         m_ResetRadiosity    = false;

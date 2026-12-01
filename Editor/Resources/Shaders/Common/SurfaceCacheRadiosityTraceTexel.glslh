@@ -95,7 +95,7 @@ layout(binding = 23) uniform texture2D SurfaceCacheEmissiveTexture;
 
 PushConstant SurfaceRadiosityPush
 {
-    uvec4 RadiosityFrame; // x = frame index (the jitter), y = 1: no history (a full relight)
+    uvec4 RadiosityFrame; // x = the view's noise frame (the jitter), y = 1: no history (a full relight)
     vec4  RadiosityWeights; // x = the new sample's weight against the history (1 / frames accumulated)
 };
 

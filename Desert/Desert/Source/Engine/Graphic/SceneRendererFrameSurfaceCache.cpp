@@ -286,8 +286,10 @@ namespace Desert::Graphic
         // nothing that writes the atlases (capture, copy, direct and indirect lighting) is recorded again.
         std::vector<SurfaceCache::SceneGroup> groups;
         meshRenderer->GatherSurfaceCacheInstances( groups );
-        auto update =
-             cache->UpdateScene( groups, engineFrame, GetFrameLightingHistoryKey(), GatherFrameLocalLighting() );
+        // The traces' seeds are the updating view's noise frame (SceneResources::ViewNoiseFrame), never the clock.
+        auto update = cache->UpdateScene( groups, engineFrame,
+                                          static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ),
+                                          GetFrameLightingHistoryKey(), GatherFrameLocalLighting() );
         if ( !update )
         {
             LOG_ERROR( "[SceneRenderer] Surface Cache: {}", update.GetError() );
