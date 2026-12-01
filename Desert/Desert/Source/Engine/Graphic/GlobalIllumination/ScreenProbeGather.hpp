@@ -292,6 +292,10 @@ namespace Desert::Graphic::GlobalIllumination
         glm::vec2       JitterNdc{ 0.0f };
         glm::vec2       PrevJitterNdc{ 0.0f };
         bool            ViewHistoryValid = false;
+        // The view's noise frame (SceneResources::ViewNoiseFrame, FrameDeterminism.hpp): the one seed of every
+        // stochastic term of the gather and of ReSTIR - the probes' tile jitter, ScreenProbeParamsPayload::Atlas.y
+        // and ReSTIRParamsPayload::Frame.x. Frozen while the view's sequences are, so a held frame repeats.
+        uint32_t NoiseIndex = 0;
         // The gather's denoiser (disocclusion, spatial filter, temporal filter) runs. False only where the view's
         // temporal method denoises the raw signals itself (DLSS Ray Reconstruction): the one decision point is
         // SceneRenderer's, this flag carries it.

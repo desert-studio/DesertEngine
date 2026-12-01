@@ -221,6 +221,7 @@ PushConstant RadianceCachePush
     uvec4 EmissiveCounts;
     uvec4 EmissiveDynamicCounts;
     uint  MarkRequestRows;  // kMarkRequestRowsPush: Mark's group rows walking the request table (after the pixel and free rows)
+    uint  NoiseIndex;       // the view's noise frame (ViewNoiseFrame): every Trace seed; FrameIndex stays the clock
 };
 
 // THE ATLAS UNDER PRESSURE (PROBE-TURN-1; not in UE, which keeps an unread probe NumFramesToKeepCachedProbes frames
