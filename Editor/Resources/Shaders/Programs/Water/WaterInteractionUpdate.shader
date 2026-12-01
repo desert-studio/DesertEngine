@@ -66,6 +66,9 @@ Shader "WaterInteractionUpdate"
         // crate: ~9 cm), however much water the waterline section displaces: most of an entry's volume leaves as the
         // splash and the flow under the body, not as the ring.
         const float kRingShareOfRadius = 0.15;
+        // A rate impulse g0 into the stamp raises pulses g0 w / (kImpulseToRise c) high: 2 sqrt(2) e^0.5, the
+        // inverse of half the peak of the stamp's antiderivative v exp(-v^2) (dimensionless).
+        const float kImpulseToRise = 4.6634;
         // The decay time of the field's gravity branch (s): what the window does not resolve (the short waves the
         // grid aliases, the energy the linear step keeps) leaves at it, so a pool stills within seconds.
         const float kGravityDecayS = 4.0;
@@ -201,16 +204,22 @@ Shader "WaterInteractionUpdate"
                 // ring rises by the volume the waterline section displaces this frame (pi radius^2 |speed| dt, up going
                 // in, down coming out) over the crest lobe's area, held to kRingShareOfRadius of the body's radius per
                 // whole crossing: this frame's share of it is the change of the submerged share (SpeedSlide.y), so the
-                // frames of one entry (0 -> 1) sum to the cap at most. The crown (D9): an entry faster than Wave.y
-                // throws its whole share of the cap whatever the section displaces, never more. A rate impulse g0 at
-                // the stamp's peak wavenumber k = 2 / wHere rises to g0 / (c k) a quarter period later, so the impulse
-                // is the rise times c k. A bobbing body so radiates a ring per bob, each of centimetres.
+                // frames of one entry (0 -> 1) sum to the cap at most. A bobbing body so radiates a ring per bob, each
+                // of centimetres. The crown (D9) is the entry's own term on top of the ring: an entry faster than
+                // Wave.y throws the waterline's water up at the excess speed, its share of it the change of the
+                // submerged share, so a whole entry strikes the finest stamp with (speed - Wave.y) cm/s - over
+                // FoamCrown, the foam ring at the drop - and lifts it by what that impulse raises there (a 700 cm/s
+                // entry: ~33 cm). A rate impulse g0 x stamp splits into two pulses of the stamp's antiderivative
+                // v exp(-v^2), each g0 wHere / (2 c) high at its peak 1 / (sqrt(2) e^0.5): the rise is
+                // g0 wHere / (kImpulseToRise c), so each window strikes its rise times kImpulseToRise c / wHere.
                 if ( crossing )
                 {
-                    const float cap    = kRingShareOfRadius * radius * abs( impact.SpeedSlide.y );
+                    const float share  = abs( impact.SpeedSlide.y );
+                    const float cap    = kRingShareOfRadius * radius * share;
                     const float volume = radius * radius * abs( speed ) * dt / ( 2.0 * 0.8578 * ringR * w );
-                    const float rise   = speed > Wave.y ? cap : min( volume, cap );
-                    strike += sign( speed ) * rise * c * ( 2.0 / wHere ) * stamp;
+                    const float crown  = max( speed - Wave.y, 0.0 ) * share * w / ( kImpulseToRise * c );
+                    const float rise   = min( volume, cap ) + crown;
+                    strike += sign( speed ) * rise * kImpulseToRise * c / wHere * stamp;
                 }
                 // The wake: a body sliding through the liquid (SpeedSlide.zw, relative to it) piles the water on its
                 // bow arc, max( 0, n . slide ), at its stagnation head slide^2 / 2g, raised at the rate the body sweeps
