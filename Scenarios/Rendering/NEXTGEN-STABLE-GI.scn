@@ -30,3 +30,45 @@
 Порог gi_f1 flicker:gi_f64 < 3
 Порог gi_f65 flicker:gi_f64 < 0.5
 Порог gi_f64 mean > 2
+
+# Motion: the same five equal sideways steps are flown twice; a stable renderer repeats its picture at the same
+# place, flicker, crawl and noise do not. Pass 2 starts after a stop, so it also sees history re-convergence.
+Когда --subject viewport set Camera.Position -371.9,300,-857.5
+Когда frames 1
+Тогда-вид gi_m1 камера в движении, шаг 1: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -373.8,300,-854
+Когда frames 1
+Тогда-вид gi_m2 камера в движении, шаг 2: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -375.7,300,-850.5
+Когда frames 1
+Тогда-вид gi_m3 камера в движении, шаг 3: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -377.6,300,-847
+Когда frames 1
+Тогда-вид gi_m4 камера в движении, шаг 4: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -379.5,300,-843.5
+Когда frames 1
+Тогда-вид gi_m5 камера в движении, шаг 5: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -370,300,-861
+Когда frames 1
+Тогда-вид gi_back первый кадр после остановки на исходной точке: без шума раскрытия
+Когда --subject viewport set Camera.Position -371.9,300,-857.5
+Когда frames 1
+Тогда-вид gi_r1 камера в движении, повтор, шаг 1: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -373.8,300,-854
+Когда frames 1
+Тогда-вид gi_r2 камера в движении, повтор, шаг 2: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -375.7,300,-850.5
+Когда frames 1
+Тогда-вид gi_r3 камера в движении, повтор, шаг 3: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -377.6,300,-847
+Когда frames 1
+Тогда-вид gi_r4 камера в движении, повтор, шаг 4: без мерцания и ползущих краёв
+Когда --subject viewport set Camera.Position -379.5,300,-843.5
+Когда frames 1
+Тогда-вид gi_r5 камера в движении, повтор, шаг 5: без мерцания и ползущих краёв
+Порог gi_back flicker:gi_f64 < 1.5
+Порог gi_r1 flicker:gi_m1 < 1.5
+Порог gi_r2 flicker:gi_m2 < 1.5
+Порог gi_r3 flicker:gi_m3 < 1.5
+Порог gi_r4 flicker:gi_m4 < 1.5
+Порог gi_r5 flicker:gi_m5 < 1.5
