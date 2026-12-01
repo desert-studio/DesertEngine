@@ -152,13 +152,11 @@ float WaterHenyeyGreenstein( float cosTheta, float g )
 // THE FOAM (Water/WaterFoamField.glslh): what the view's foam map holds at this particle of still water.
 layout( set = 1, binding = 10 ) uniform texture2D WaterFoamTexture;
 #define WATER_FOAM_FETCH( t ) texelFetch( WaterFoamTexture, t, 0 )
-#define WATER_FOAM_ORIGIN( l ) WaterFoamOrigin[l].xyz
-#define WATER_FOAM_SIDE WaterFoamShape.x
+// THE INTERACTION FIELD AND THE ICE (Water/WaterInteractionContract.glslh): the rings and wakes the bodies leave, and
+// the body's ice as a pure function of the world point (set 1, bindings 11 and 12), in the foam's windows.
+#include <Mesh/Surface/WaterMeshInteraction.glslh>
 #include <Water/WaterFoamField.glslh>
 #include <Mesh/Surface/WaterFallSheet.glslh>
-// THE INTERACTION FIELD AND THE ICE (Water/WaterInteractionContract.glslh): the rings and wakes the bodies leave, and
-// the body's ice as a pure function of the world point (set 1, bindings 11 and 12).
-#include <Water/WaterInteractionField.glslh>
 
 // Water's index of refraction, and how much one centimetre's crossing of aerated water scatters (1/m at full bubbles).
 const float kWaterIor           = 1.333;

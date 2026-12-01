@@ -9,11 +9,8 @@
 #include <Common/Velocity.glslh>
 #include <Common/MaterialTransport.glslh>
 #include <Mesh/Surface/WaterRiver.glslh>
-// The rings and wakes the bodies leave and the body's ice (Water/WaterInteractionContract.glslh), in the foam's
-// windows (the WaterTiles block's WaterFoamOrigin / WaterFoamShape).
-#define WATER_FOAM_ORIGIN( l ) WaterFoamOrigin[l].xyz
-#define WATER_FOAM_SIDE WaterFoamShape.x
-#include <Water/WaterInteractionField.glslh>
+// The rings and wakes the bodies leave and the body's ice (Water/WaterInteractionContract.glslh).
+#include <Mesh/Surface/WaterMeshInteraction.glslh>
 
 DESERT_SURFACE_VARYINGS( out )
 

@@ -1321,7 +1321,8 @@ namespace Desert::Graphic::System
              .Texture( WaterShaderParameters::WaterWavesTexture, water.Waves, RDG::Access::SampledGraphics,
                        RDG::SubresourceRange::All() )
              .Sampler( WaterShaderParameters::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() );
-        // Vertex_WaterMesh.glslh reads the field and the ice in this cell too (WaterInteractionField.glslh).
+        // Both stages read the field and the ice in this cell too (Mesh/Surface/WaterMeshInteraction.glslh): the
+        // vertex path displaces by them, the front layer writes the ice's plate normal and matte top.
         BindInteraction( block );
     }
 
