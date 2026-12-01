@@ -8,6 +8,7 @@
 #include <Engine/Graphic/ShaderProtocols/Metadata.hpp>
 #include <Engine/Graphic/ShaderProtocols/PointLight.hpp>
 #include <Engine/Graphic/ShaderProtocols/SpotLight.hpp>
+#include <Engine/Graphic/View/ViewFrame.hpp>
 
 #include <glm/glm.hpp>
 
@@ -108,6 +109,17 @@ namespace Desert::Graphic::SceneResources
                                        static_cast<float>( filter.LocalScreenTraceIterations ) );
     }
 
+    // THE NOISE FRAME OF A VIEW — the ONE value every per-frame stochastic term of the lighting cycles on (the
+    // contact-shadow march's start, ContactShadowSettings::DitherFrame; the GTAO slice rotation and step offset,
+    // SSAOUniforms::Inputs::NoiseFrame). A term may vary per frame only where an integrator converges it: the
+    // view's temporal method (TAA, TAAU, a vendor upscaler) accumulates history, so the frame index cycles there;
+    // a view without one (None: FXAA / SMAA / MSAA / no AA) gets 0, and its still frame is deterministic. Each
+    // reader applies its own sequence length (8 for the march, 6 x 4 for GTAO).
+    [[nodiscard]] inline uint64_t ViewNoiseFrame( const ViewFrame& frame )
+    {
+        return frame.Method != TemporalMethod::None ? frame.FrameIndex : 0u;
+    }
+
     // THE CONTACT SHADOWS OF A VIEW (UE: the light's ContactShadowLength, marched by ShadowRayCast): the
     // screen-space ray every light with a length marches through the opaque scene depth. It rides the SAME
     // ShadowUB block as the cascades, so the deferred composite, the forward meshes and the glass read one
@@ -119,7 +131,7 @@ namespace Desert::Graphic::SceneResources
         // handed, since there is nothing for the ray to hit.
         int      Steps                  = 0;
         float    TanHalfFovY            = 1.0f;  // turns a screen-fraction length into centimetres at a depth
-        uint32_t DitherFrame            = 0;     // 0..7, UE's StateFrameIndexMod8
+        uint32_t DitherFrame            = 0;     // ViewNoiseFrame % 8: 0..7 with history, 0 without
         float    SunLength              = 0.0f;  // DirectionalLightData::ContactShadowLength (0 = none)
         bool     SunInWorldSpace        = false; // DirectionalLightData::ContactShadowLengthInWorldSpace
         float    SunCastingIntensity    = 1.0f;  // DirectionalLightData::ContactShadowCastingIntensity

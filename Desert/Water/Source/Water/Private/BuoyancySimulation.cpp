@@ -14,7 +14,7 @@ namespace Desert::Water
 {
     namespace
     {
-        // kg/m^3 -> kg/cm^3: the bodies' densities are typed per cubic metre (WaterBodyData::Density), the
+        // kg/m^3 -> kg/cm^3: the bodies' densities are typed per cubic metre (WaterLiquid::DensityKgM3), the
         // pontoons' volumes are cubic centimetres.
         constexpr float kCubicMetrePerCubicCm = 1.0e-6f;
 
@@ -130,8 +130,7 @@ namespace Desert::Water
                 hold = PontoonHold{ .Valid    = hit->Result.SurfaceReady,
                                     .Body     = over.Id,
                                     .SurfaceY = bottom.y + hit->Result.ImmersionDepth,
-                                    .Density  = over.Density,
-                                    .Drag     = over.Drag,
+                                    .Liquid   = over.Liquid,
                                     .Velocity = hit->Result.Velocity };
             const float displaced = SubmergedSphereVolume( radius, hold.SurfaceY - bottom.y );
             if ( displaced <= 0.0f )
@@ -140,10 +139,10 @@ namespace Desert::Water
 
             // The mass of the water the pontoon pushes aside: its weight is the lift, and it is the mass the
             // water's drag pulls to the water's own velocity.
-            const float     displacedKg = hold.Density * kCubicMetrePerCubicCm * displaced;
+            const float     displacedKg = hold.Liquid.DensityKgM3 * kCubicMetrePerCubicCm * displaced;
             const glm::vec3 lift( 0.0f, displacedKg * gravity, 0.0f );
             const glm::vec3 relative = world.GetPointVelocity( body, centre ) - hold.Velocity;
-            const glm::vec3 drag     = -hold.Drag * displacedKg * relative;
+            const glm::vec3 drag     = -hold.Liquid.DragPerSecond * displacedKg * relative;
             world.AddForceAtPoint( body, lift + drag, centre );
         }
         return total > 0.0f ? submerged / total : 0.0f;

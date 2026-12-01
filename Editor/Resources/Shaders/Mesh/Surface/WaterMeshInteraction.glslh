@@ -1,0 +1,15 @@
+#ifndef DESERT_WATER_MESH_INTERACTION_GLSLH
+#define DESERT_WATER_MESH_INTERACTION_GLSLH
+
+// THE INTERACTION FIELD AND THE ICE ON THE WATER MESH (Water/WaterInteractionField.glslh): the rings and wakes the
+// bodies leave and the body's ice, in the foam's windows the WaterTiles block places (WaterFoamOrigin /
+// WaterFoamShape). One statement of the windows for every stage of every water mesh cell that reads them
+// (Vertex_WaterMesh, Pass_SingleLayerWater, Pass_FrontLayer); the bindings are set 1, 11 and 12, which
+// WaterRenderer::BindInteraction fills for both cells. A fragment stage that reads the foam itself defines
+// WATER_FOAM_FETCH before this header (Water/WaterFoamField.glslh is first reached through it).
+#include <Mesh/Surface/WaterMeshTiles.glslh>
+#define WATER_FOAM_ORIGIN( l ) WaterFoamOrigin[l].xyz
+#define WATER_FOAM_SIDE WaterFoamShape.x
+#include <Water/WaterInteractionField.glslh>
+
+#endif // DESERT_WATER_MESH_INTERACTION_GLSLH

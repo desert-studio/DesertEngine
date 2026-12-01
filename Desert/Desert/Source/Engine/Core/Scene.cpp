@@ -1722,6 +1722,13 @@ namespace Desert::Core
 
     void Scene::Clear()
     {
+        // THE WORLD GOES ONLY AFTER ITS VIEWS (RenderTask: "before the game thread destroys a world ... nothing a
+        // job reads is freed under it"). Last frame's view of this world may still be recording on the render
+        // task, its graph holding this world's imported externals by pointer (Builder::RegisterExternal
+        // -> ResourceRecord::ExternalBuf): PlaySession::Stop clears the played world inside the frame's layer
+        // update, before SyncPreviousFrame, and the view's dev bind check (PassContext::FindUndeclaredGraphBuffer)
+        // read a freed external's physical.
+        ::Desert::Engine::RenderTask::Get().JoinOnGameThread();
         m_Subsystems.End();
         m_Registry.clear(); // the context stays: the world's UI state is emptied below, not remade
         GetUIWorld().Reset();

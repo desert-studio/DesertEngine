@@ -2,6 +2,7 @@
 
 #include <Engine/ECS/TransformComponent.hpp>
 #include <Water/Public/WaterBodyComponent.hpp>
+#include <Water/Public/WaterLiquidResolve.hpp>
 #include <Water/Public/WaterRiverBakes.hpp>
 #include <Water/Public/WaterWaveSources.hpp>
 
@@ -75,8 +76,12 @@ namespace Desert::ECS
             body.Location = transform->GetTranslation();
             body.Extents  = data.OceanExtents;
             body.Type     = data.Type;
-            body.Density  = data.Density;
-            body.Drag     = data.Drag;
+            // A refused liquid (logged once by name in WaterLiquids::Refresh) leaves the body out: no water.
+            const std::optional<Water::WaterLiquid> liquid = LiquidOfBody( registry, data.Liquid );
+            if ( !liquid )
+                continue;
+            body.Liquid   = *liquid;
+            body.Ice      = data.Ice;
             // The body whose waves it carries: its own, or, for a river that ends in an ocean, that ocean's.
             entt::entity waveOwner = entity;
             if ( data.Type == Water::WaterBodyType::River )
