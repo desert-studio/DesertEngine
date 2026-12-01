@@ -24,6 +24,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <format>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -32,6 +34,12 @@
 #include <Engine/Graphic/GlobalIllumination/ScreenProbeGather.hpp>
 #include <Engine/Graphic/GlobalIllumination/WorldRadianceCache.hpp>
 #include <Engine/Graphic/Systems/Scene/Clouds/VolumetricCloudRenderer.hpp>
+#include <Water/Public/FFTOceanSpectrum.hpp>
+#include <Water/Public/GerstnerWaterWaves.hpp>
+#include <Water/Public/WaterBodyGather.hpp>
+#include <Water/Public/WaterFlowSim.hpp>
+#include <Water/Public/WaterFlowSurfaceMeasure.hpp>
+#include <Water/Public/WaterWaveSources.hpp>
 
 namespace Desert::Editor
 {
@@ -147,6 +155,79 @@ namespace Desert::Editor
         return true;
     }
 
+    namespace
+    {
+        // WATER-Z0 D3: the wholeness of the active world's water surface (GOALS 1) - MeasureFlowSurface of the
+        // flow's newest readback over the bed of its frame, against the highest wave preset of the world's bodies.
+        // One line, read by scripts/Dev/frames_metric.py profile:water-spike-ratio; `Water surface: none (...)`
+        // says why there is nothing to measure, and the gate refuses it rather than reading a zero.
+        void LogFlowSurface( Core::Scene* const scene )
+        {
+            if ( scene == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (no active scene)" );
+                return;
+            }
+            entt::registry&   registry = scene->GetRegistry();
+            const auto* const flow     = registry.try_ctx<std::shared_ptr<Water::WaterFlowWorld>>();
+            if ( flow == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (the world has no flow)" );
+                return;
+            }
+            const std::shared_ptr<const Water::WaterFlowFrame>    frame    = ( *flow )->Frame();
+            const std::shared_ptr<const Water::WaterFlowReadback> readback = ( *flow )->Sink()->Latest();
+            if ( frame == nullptr || frame->Shore == nullptr || readback == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (flow frame {}, shore {}, readback {})",
+                          frame != nullptr ? "published" : "not published",
+                          frame != nullptr && frame->Shore != nullptr ? "baked" : "missing",
+                          readback != nullptr ? "landed" : "not landed" );
+                return;
+            }
+            const auto* const sources = registry.try_ctx<std::shared_ptr<ECS::WaterWaveSources>>();
+            if ( sources == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (the world has no wave record)" );
+                return;
+            }
+            // The preset's amplitude: the highest the waves of any body of the world rise (0 for a flat body).
+            ECS::WaterBodyGather gather;
+            float                presetCm = 0.0f;
+            for ( const Water::WaterBodyState& body : gather.Gather( registry, **sources ) )
+            {
+                if ( body.FFT )
+                {
+                    if ( body.FFTSurface == nullptr || body.FFTSurface->Spectrum == nullptr )
+                    {
+                        LOG_INFO( "[Profiler] Water surface: none (body {} draws an FFT ocean whose spectrum is not "
+                                  "read yet)",
+                                  body.Id );
+                        return;
+                    }
+                    presetCm = std::max( presetCm, body.FFTSurface->Spectrum->MaxWaveHeight );
+                }
+                else if ( body.Waves != nullptr )
+                {
+                    const std::span<const Water::GerstnerWave> waves( *body.Waves );
+                    presetCm = std::max( presetCm,
+                                         Water::MaxWaveHeight( waves.first(
+                                              std::min( waves.size(), Water::kMaxDrawnWaves ) ) ) );
+                }
+            }
+            const Water::FlowSurfaceMeasure m = Water::MeasureFlowSurface( *readback, *frame->Shore, presetCm );
+            if ( m.WetTexels == 0u )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (no wet texel in the flow readback)" );
+                return;
+            }
+            LOG_INFO( "[Profiler] {}{:.3f} (outlier {:.1f} cm, allowed {:.1f} cm at {:.0f},{:.0f} level {}, {} wet "
+                      "texels)",
+                      Water::kFlowSurfaceDumpPrefix, m.Ratio, m.OutlierCm, m.AllowedCm, m.WorldXZ.x, m.WorldXZ.y,
+                      m.Level, m.WetTexels );
+        }
+    } // namespace
+
     void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer )
     {
         auto& prof = ::Common::Profiling::Profiler::Get();
@@ -206,6 +287,7 @@ namespace Desert::Editor
                       static_cast<double>( usage ) / MB, static_cast<double>( budget ) / MB, state,
                       static_cast<double>( Graphic::MemoryWatch::PeakDeviceLocalUsage() ) / MB );
         }
+        LogFlowSurface( m_Workspace.ActiveScene().get() );
         // cpu self: the row with its nested CPU scopes subtracted; cpu wait: the part of cpu ms blocked in a
         // Wait scope (fence, acquire, present, pacer) - cpu ms minus cpu wait is the row's real work.
         // cpu max / cpu p99: the row's cpu ms in its costliest frame of the window and the 99th percentile over
