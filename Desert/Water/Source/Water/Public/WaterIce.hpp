@@ -42,7 +42,6 @@ namespace Desert::Water
     {
         float     Mask        = 0.0f; // 0 water, 1 ice
         float     ThicknessCm = 0.0f; // 0 where Mask is 0
-        glm::vec2 FloeCentreXZ{ 0.0f }; // the floe's site: a floe heaves and tilts as one plate sampled there
     };
 
     // THE cell draw, 0 <= u < 1, exact in float (24 bits). The shader twin is WaterIceCellUnit in
@@ -77,12 +76,23 @@ namespace Desert::Water
     inline constexpr float kWaterIceLeadClosed   = 0.02f; // half width of a lead, in cells, as Coverage nears 1
     inline constexpr float kWaterIceLeadOpen     = 0.12f; // the same as Coverage nears 0
 
+    // Where the SURFACE keeps the ice (WATER-SUPREME D5): the closed sheet (Coverage >= 1) and the shore-fast band
+    // (shoreDistanceCm < Coverage * max( ShoreBiasCm, 1 ) * kWaterIceFastShare). Every other ice cell of WaterIceAt
+    // is a floe: a rigid body the water carries (Water/Public/WaterIceFloes.hpp) owns where it is, and the surface
+    // draws no ice there. The shader twin is WaterIceHeldBySurface in WaterInteractionContract.glslh: the same lines.
+    [[nodiscard]] constexpr bool WaterIceHeldBySurface( const WaterIceData& ice, const float shoreDistanceCm ) noexcept
+    {
+        if ( ice.Coverage <= 0.0f )
+            return false;
+        const float shoreBias = ice.ShoreBiasCm > 1.0f ? ice.ShoreBiasCm : 1.0f;
+        return ice.Coverage >= 1.0f || shoreDistanceCm < ice.Coverage * shoreBias * kWaterIceFastShare;
+    }
+
     // The rule, in this order (the shader's WaterIceSample is the same lines). Floes are the Voronoi cells of the
     // jittered sites, so no two are alike and no seam is straight across two floes:
     //   size = max( FloeSizeCm, 1 ); p = worldXZ / size; base = floor( p ).
     //   Over the 3 x 3 cells around base, in the order z = -1..1 outer, x = -1..1 inner: A = the cell whose
     //   WaterIceCellSite is nearest to p (distance dA), B = the second nearest (dB); a tie keeps the earlier cell.
-    //   FloeCentreXZ = site( A ) * size.
     //   Coverage <= 0: Mask 0 everywhere (no shore ice at 0). Coverage >= 1: Mask 1 everywhere, no leads.
     //   Shore-fast ice: shoreDistanceCm < Coverage * max( ShoreBiasCm, 1 ) * kWaterIceFastShare -> Mask 1, no leads.
     //   bias = ( 1 - Coverage ) * clamp( 1 - shoreDistanceCm / max( ShoreBiasCm, 1 ), 0, 1 );
@@ -92,6 +102,8 @@ namespace Desert::Water
     //   B is ice too (judged with the SAME shoreDistanceCm) and edge < half: Mask 0 - a lead of open water between
     //   two floes; otherwise Mask 1 (a floe next to open water ends at the bisector itself).
     //   ThicknessCm = ice.ThicknessCm * Mask.
+    // This is the freeze pattern: WHICH cells are ice. Where a floe is, its body owns (WaterIceFloes cuts every floe
+    // cell at its site into one); the surface draws only what WaterIceHeldBySurface keeps.
     // Pure; implemented in Private/WaterIce.cpp.
     [[nodiscard]] WaterIceSample WaterIceAt( const WaterIceData& ice, const glm::vec2& worldXZ,
                                              float shoreDistanceCm ) noexcept;

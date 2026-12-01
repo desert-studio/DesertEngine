@@ -26,7 +26,6 @@ struct WaterIce
     float Mask;        // 0 water .. 1 ice (the CPU twin: Water/Public/WaterIce.hpp WaterIceAt)
     float Crack;       // 1 in a lead of open water between two floes, else 0
     float ThicknessCm;
-    vec2  FloeCentre;  // world XZ: waves are evaluated here for the whole floe
 };
 
 WaterInteraction WaterInteractionSample( vec2 worldXZ );
@@ -69,5 +68,18 @@ vec2 WaterIceCellSite( ivec2 cell, uint seed )
 const float kWaterIceFastShare  = 0.1;  // shore-fast ice reaches Coverage * ShoreBiasCm * this
 const float kWaterIceLeadClosed = 0.02; // half width of a lead, in cells, as Coverage nears 1
 const float kWaterIceLeadOpen   = 0.12; // the same as Coverage nears 0
+
+// 1 where the SURFACE keeps the ice: the closed sheet (Coverage >= 1) and the shore-fast band; 0 elsewhere. Every
+// other ice cell of WaterIceSample is a floe, a rigid body the water carries (Water/Public/WaterIceFloes.hpp): the
+// surface draws no ice there. The C++ twin is Water::WaterIceHeldBySurface (Water/Public/WaterIce.hpp): the same lines.
+float WaterIceHeldBySurface( int body, float shoreDistanceCm )
+{
+    const WaterIceRow row      = WaterIceRowOf( body );
+    const float       coverage = row.CoverageThicknessFloeBias.x;
+    if ( coverage <= 0.0 )
+        return 0.0;
+    const float shoreBias = row.CoverageThicknessFloeBias.w > 1.0 ? row.CoverageThicknessFloeBias.w : 1.0;
+    return coverage >= 1.0 || shoreDistanceCm < coverage * shoreBias * kWaterIceFastShare ? 1.0 : 0.0;
+}
 
 #endif
