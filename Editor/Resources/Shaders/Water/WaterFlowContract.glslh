@@ -1,0 +1,48 @@
+// CONTRACT (WATER-SUPREME): the shader twin of Desert/Water/Source/Water/Public/WaterFlowField.hpp. Package B
+// implements WaterFlowSample in Water/WaterFlowField.glslh; package C calls only what is declared here.
+#ifndef WATER_FLOW_CONTRACT_GLSLH
+#define WATER_FLOW_CONTRACT_GLSLH
+
+#define WATER_FLOW_LEVELS 2
+// set 1, the slot after WATER_ICE_ROWS_BINDING (12, Water/WaterInteractionContract.glslh).
+// RGBA16F atlas: R depth cm, GB velocity cm/s (world XZ), A turbulence.
+#define WATER_FLOW_TEXTURE_BINDING 13 // texture2DArray, layer = level, Size x Size
+// set 1: uniform block WaterFlowWindowUB { DESERT_WaterFlowWindow_MEMBERS } (WaterFlowWindowData) for every surface
+// draw. The block is never named WaterFlowWindow: that is the generated struct, and glslang refuses a block that
+// redefines a struct name. The solver passes declare the same block, under the same name, at their binding 0.
+#define WATER_FLOW_WINDOW_BINDING 14
+#include <Generated/Water/WaterFlowField.glslh>
+
+// Solver passes ("Water: Flow", A dispatches in this order before AddFoamPass); each pass's own set 0:
+// The bed (WaterShoreAt) is bindings 24 WaterTiles (its waves block: the shore's frame) + 25 WaterShoreTexture.
+//   WaterFlowInject   0 window, 1 particles rw, 2 alive counter rw, 3 sources ro, 24 + 25 bed
+//   WaterFlowSplat    0 window, 1 particles ro, 4 grid uint[levels*Size^2*4] rw (A clears it first)
+//   WaterFlowResolve  0 window, 4 grid ro, 5 atlas image2DArray rgba16f wo, 6 obstacles ro; (Size/8, Size/8, levels)
+//   WaterFlowAdvect   0 window, 1 particles rw, 2 alive counter rw, 6 obstacles ro, 7 atlas texture2DArray ro,
+//                     24 + 25 bed (-g grad( bed + h ))
+// Particle passes: ceil(MaxParticles / WATER_FLOW_GROUP); Inject: one group per source row.
+#define WATER_FLOW_GROUP 64
+#define WATER_FLOW_TILE 8
+// The grid's four uints per texel: column depth cm (particle volume / texel area), depth * velocity x and z
+// (cm^2/s), depth * turbulence - each times WATER_FLOW_FIXED_SCALE, two's complement, summed by atomicAdd. Never
+// volume: cm^4/s leaves int32 on level 1. |depth * velocity| of one texel stays below 2^31 / 256 = 8.39e6 cm^2/s.
+#define WATER_FLOW_FIXED_SCALE 256.0
+
+struct WaterFlow
+{
+    float SurfaceY;    // bed + depth, world cm
+    float DepthCm;     // 0 = dry
+    vec2  VelocityCmS; // depth-averaged, world XZ
+    float Turbulence;  // 0..1
+    float Simulated;   // 0 outside every window: the caller keeps the body's baked flow
+};
+
+WaterFlow WaterFlowSample( vec2 worldXZ );
+
+// g * h^2 / 2 (the C++ twin: Water::FlowPressure).
+float WaterFlowPressure( float depthCm, float gravityCmS2 )
+{
+    return 0.5 * gravityCmS2 * depthCm * depthCm;
+}
+
+#endif
