@@ -250,9 +250,13 @@ namespace Desert::Water
         // sites. A world without its field yet is the open sea: the one-texel field the bake makes of a world
         // without ground (BakeWaterShoreField), never a constant beside it.
         const glm::vec2 xz( point.x, point.z );
+        // The rule answers Coverage <= 0 and >= 1 before any shore read (WaterIce.hpp): only a partial cover over
+        // a world not yet baked bakes its open sea here.
         if ( shore != nullptr )
             result.IceThicknessCm = WaterIceAt( body.Ice, xz, *shore ).ThicknessCm;
-        else
+        else if ( body.Ice.Coverage >= 1.0f )
+            result.IceThicknessCm = body.Ice.ThicknessCm;
+        else if ( body.Ice.Coverage > 0.0f )
         {
             const WaterBodyLevel level{ glm::vec4( xz, xz ), result.PlaneLocation.y, true };
             const auto           openSea =
