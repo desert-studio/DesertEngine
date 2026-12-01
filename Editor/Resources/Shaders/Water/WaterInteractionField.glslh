@@ -109,6 +109,9 @@ WaterInteraction WaterInteractionSample( vec2 worldXZ, float footprintCm )
 }
 #endif // WATER_INTERACTION_FETCH
 
+// The matte roughness of the ice's frozen top: the single layer's reflection lobe and the front layer's GBuffer.
+const float kWaterIceRoughness = 0.35;
+
 // The body's ice at a world point (Water::WaterIceAt, the same lines in the same order).
 WaterIce WaterIceSample( int body, vec2 worldXZ, float shoreDistanceCm )
 {

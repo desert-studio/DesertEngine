@@ -1,8 +1,8 @@
-# WATER-SPLASH (WATER-NEXTGEN D1, D8, D9, D14): what a body does to the water - the entry ring and crown, the rings
+# WATER-SPLASH (WATER-NEXTGEN D1, D8, D9, D14; WATER-SPLASH-RETHINK D1-D8): what a body does to the water - the entry ring and crown, the rings
 # that spread, the wake of a body the water slides past - plus the foam source far off shore and two zones in one scene.
 # Water_Buoyancy: three 100 cm crates dropped from y 300 (bottom 250 cm above the lake) enter at ~0.7 s at ~700 cm/s,
 # above the 150 cm/s crown threshold. Water_River_Buoyancy: the river current (150 cm/s) slides past Barrel_70 from its
-# start - the slide relative to the liquid is the wake source. Clocks stopped on every frame: Simulate + advance, or
+# start - the slide relative to the liquid is the wake source. Barrel_70 Kinematic, удержана на уровне реки. Clocks stopped on every frame: Simulate + advance, or
 # «Realtime: Off» + frames 64, so two runs differ by less than 2.0.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Buoyancy.desce
 Дано run View "View mode: Lit"
@@ -13,15 +13,15 @@
 Когда advance 0.3
 Тогда-вид 1_drop через 0.3 с после входа ящика вокруг него корона и кольцо пены
 Когда advance 1.7
-Тогда-вид 2_rings через 2 с от места входа расходятся три и более концентрических кольца, блик солнца на них изломан
+Тогда-вид 2_rings через 2 с от места входа расходятся три и более концентрических кольца, блик солнца на них изломан; пена только у ящиков, все три ящика видны
 Когда run Action "Stop"
 Когда run Scene "Open Scene Water_River_Buoyancy.desce"
 Дано run View "View mode: Lit"
-Дано --subject viewport set Camera.Position 0,600,-1200
+Дано --subject viewport set Camera.Position 300,600,-1200
 Дано --subject viewport set Camera.Direction 0,-0.4,1
 Когда run Action "Simulate"
-Когда advance 0.5
-Тогда-вид 3_wake за телом, которое тянут по воде, V-образный след с пеной
+Когда advance 4.0
+Тогда-вид 3_wake за неподвижной Barrel_70 клиновой след по течению, не замкнутый круг
 Когда run Action "Stop"
 # Far off shore, the real ocean material seen through the foam mask view: black = no foam source, white = foam.
 Когда run Scene "Open Scene Water_Ocean.desce"
@@ -31,12 +31,12 @@
 Дано --subject viewport set Camera.Direction 0,-0.04,-1
 Когда frames 64
 Тогда-вид 0_mask маска пены вдали от берега не чёрная — на гребнях белые штрихи
-# One zone, then a second WaterZone on the Wind Source entity: a body in two zones goes to the zone of the smaller entity.
+# One zone, then a second Water Zone on the Wind Source entity: a body in two zones goes to the zone of the smaller entity.
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Position 0,400,-2500
 Дано --subject viewport set Camera.Direction 0,-0.2,1
 Когда frames 64
 Тогда-вид 4_one_zone эталон для 4_two_zones: та же вода с одной зоной
-Когда add-component 7302958142618440311 WaterZone
+Когда add-component 7302958142618440311 "Water Zone"
 Когда frames 64
 Тогда-вид 4_two_zones сцена с двумя зонами выглядит как с одной (разность кадров с 4_one_zone не больше 2.0)
