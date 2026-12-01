@@ -102,7 +102,7 @@ def CHAIN(code, branch, tree, brief):
             'ACCEPT or RETURN with at most 2 defects.") — на переднем плане, не run_in_background (limits.CHAIN_REVIEWS).',
             "3. RETURN или MINOR — чини в этом же заходе, коммит, push; второго ревью нет (владелец 11-27).",
             f"4. python .claude/tools/studio.py accept {code} done|stuck",
-            "5. Отчёт: вердикт последнего ревью, коммит, что докажет только сборка пачки или кадр.", ""]
+            f"5. Отчёт — не больше {limits.REPORT_MAX_LINES} непустых строк (limits.REPORT_MAX_LINES): вердикт последнего ревью, коммит, что докажет только сборка пачки или кадр; одна строка на отличие, остальное в файл.", ""]
 
 
 def launch_line(code, letter, pk):
@@ -114,8 +114,14 @@ def launch_line(code, letter, pk):
 def cmd_plan(args):
     dry = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
+    # observer 12-01: a continuation of an unlanded feature is cut from the head that carries its code, not the trunk
+    trunk = limits.TRUNK
+    if "--base" in args and args.index("--base") + 1 < len(args):
+        i = args.index("--base")
+        trunk = args[i + 1]
+        args = args[:i] + args[i + 2:]
     if len(args) != 2:
-        refuse("studio.py plan CODE DESIGN.md [--dry-run]")
+        refuse("studio.py plan CODE DESIGN.md [--base REF] [--dry-run]")
     code, design = args[0], os.path.abspath(args[1]).replace("\\", "/")
     errs = P.design_errors(design)
     if errs:
@@ -140,14 +146,14 @@ def cmd_plan(args):
         return
     land = limits.LAND_TREE
     P.git(land, "fetch", "origin", "dev", "--quiet")
-    rc, base = P.git(land, "rev-parse", limits.TRUNK)
+    rc, base = P.git(land, "rev-parse", trunk)
     if rc:
-        refuse(f"нет {limits.TRUNK} в {land}: {base}")
+        refuse(f"нет {trunk} в {land}: {base}")
     os.makedirs(limits.WORKTREE_ROOT, exist_ok=True)
     branch = f"task/{code}"
     if d["contract"]:
         ctree = f"{limits.WORKTREE_ROOT}/{code}-contract"
-        rc, out = P.git(land, "worktree", "add", ctree, "-b", branch, limits.TRUNK)
+        rc, out = P.git(land, "worktree", "add", ctree, "-b", branch, trunk)
         if rc:
             refuse(f"дерево контракта не создано: {out[-300:]}")
         for rel in d["contract"]:
@@ -161,7 +167,7 @@ def cmd_plan(args):
         _, base = P.git(ctree, "rev-parse", "HEAD")
         P.git(land, "worktree", "remove", ctree)
     else:
-        rc, out = P.git(land, "branch", branch, limits.TRUNK)
+        rc, out = P.git(land, "branch", branch, trunk)
         if rc:
             refuse(f"ветка {branch} не создана: {out[-300:]}")
     os.makedirs(limits.BRIEFS, exist_ok=True)
@@ -572,7 +578,7 @@ def cmd_failed(args):
         event("failed", code, "", scn)
     print(f"[studio] {code}: неудачная попытка по теме {scn} — {tries} из limits.TOPIC_TRIES ({limits.TOPIC_TRIES}). " +
           ("Дальше только gauntlet (BAR.md в тексте) или studio.py drop." if tries >= limits.TOPIC_TRIES else
-           "Следующей нужны «Замер: Scenarios/….scn — …» и новая «Причина: …»."))
+           "Следующей нужны «Замер: Scenarios/….scn — …», «Шум: a < порог b» и новая «Причина: …»."))
 
 
 def cmd_topic(args):

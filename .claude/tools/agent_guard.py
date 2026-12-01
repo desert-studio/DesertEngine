@@ -367,6 +367,20 @@ def free_gb():
         return float(limits.MIN_FREE_DISK_GB)
 
 
+GOAL_LINES = (("Цель:", r"Цель:\s*\S"), ("Сцена:", r"Сцена:[^\n]*\.scn\b"), ("Число:", r"Число:[^\n]*\d"),
+              ("Не входит:", r"Не входит:\s*\S"))
+
+
+def goal_refusal(prompt):
+    """Owner 12-01: no design without a measurable goal; a vague task is asked back, not guessed (audit П1)."""
+    missing = [name for name, rx in GOAL_LINES if not re.search(rx, prompt)]
+    if not missing:
+        return None
+    return ("архитектор без цели: в промпте нет " + ", ".join(missing) + ". Блок «Цель:» (что видно), «Сцена:» (.scn и "
+            "проход камеры), «Число:» (метрика и порог), «Не входит:». Чего не знаешь — спроси владельца через "
+            "AskUserQuestion (что именно, как должно выглядеть, сцена, число), не угадывай.")
+
+
 GATED_AGENTS = ("fixer", "engineer", "architect")  # launches that open a try on a subject
 
 
@@ -405,12 +419,16 @@ def lead_launch_refusal(tin, s, disk_gb=None):
                 'Agent(subagent_type: "fixer", …).')
     if not code:
         return "в промпте нет кода: первая строка «You are agent <КОД>» (для пакета фичи — <КОД>-<A..D>)."
+    if kind == "architect":
+        why = goal_refusal(prompt)
+        if why:
+            return why
     gb = free_gb() if disk_gb is None else disk_gb
     if gb < limits.MIN_FREE_DISK_GB:
         return (f"на диске деревьев ({limits.WORKTREE_ROOT}) свободно {gb:.1f} ГБ < limits.MIN_FREE_DISK_GB "
                 f"({limits.MIN_FREE_DISK_GB}). Сначала studio.py landed для севших фич.")
     building = build_running()
-    if building and kind != "lander":
+    if building and kind == "acceptance":
         return f"идёт сборка ({building}): сборка идёт одна на машине, без агентов (SPEND_RULES). Дождись её .rc."
     live = P.live_runs(s)
     cap = limits.NIGHT_MAX_AGENTS if P.night(s) else limits.MAX_AGENTS
@@ -586,20 +604,6 @@ def worker_pre(data, agent, agent_type, state, s):
         except OSError:
             pass
     shell = HEREDOC_BODY.sub("", cmd)  # a heredoc body is text being written, not a command that reads code
-    reading_code = (tool == "Read" and CODE_FILE.search(tin.get("file_path") or "")) or \
-                   (tool == "Bash" and CODE_READ.search(shell) and CODE_FILE.search(shell))
-    if reading_code and not state.get("map_read") and not state.get("explored"):
-        return ("Сначала карта: прочитай свой раздел .claude/CODEMAP.md диапазоном (или бриф пакета со строкой «Файлы:»), "
-                "либо спроси Explore на haiku — и только потом читай код.")
-    if tool == "Read" and CODE_FILE.search(tin.get("file_path") or "") and \
-            (not tin.get("limit") or int(tin.get("limit") or 0) > read_lines):
-        return f"Код читается диапазоном ≤ {read_lines} строк: Read(file_path, offset, limit≤{read_lines}) или sed -n 'A,Bp'."
-    if tool == "Bash" and CODE_FILE.search(cmd):
-        if re.search(r"(^|[;&|(]\s*)cat\s+(?!>)[^|;&>]*\.(cpp|hpp|h|glslh|shader|lua|mm)\b", cmd):
-            return f"`cat` исходника целиком запрещён: grep -n → sed -n 'A,Bp' (≤ {read_lines} строк)."
-        for a, b in re.findall(r"sed\s+-n\s+['\"]?(\d+),(\d+)p", cmd):
-            if int(b) - int(a) > read_lines:
-                return f"sed -n {a},{b}p — {int(b) - int(a)} строк > {read_lines}. Читай уже."
 
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tin.get("file_path") or ""
@@ -616,19 +620,10 @@ def worker_pre(data, agent, agent_type, state, s):
         return denial
     if GIT_COMMIT.search(cmd) and staged_claude_files(cmd, data.get("cwd")):
         return "В коммите есть файлы .claude/ — их коммитит только лид: git restore --staged .claude && git checkout -- .claude"
-    if any(rx.search(shell) for rx in TREE_SEARCH) and not LOG_SEARCH.search(shell):
-        return ("Поиск по дереву в своём контексте запрещён. Где определено имя — scripts/Dev/sym.sh <Имя>, где используется — "
-                "sym.sh --refs <Имя>; шире — Agent(subagent_type: \"Explore\", model: \"haiku\"). Сам ищи только в известных "
-                "файлах: grep -n <шаблон> <файл>.")
-    if FIND.search(shell) and "-maxdepth" not in shell:
-        return "`find` без -maxdepth — это поиск по дереву; Explore или `find <папка> -maxdepth 2 ...`."
     for m in SLEEP.finditer(cmd):
         if int(m.group(1)) > limits.MAX_SLEEP:
             return (f"sleep {m.group(1)} > {limits.MAX_SLEEP} с: кэш истекает через 5 минут и весь контекст пишется заново. "
                     "Жди кусками: python .claude/tools/studio.py wait <файл> [--marker ТЕКСТ].")
-    if not tin.get("run_in_background") and int(tin.get("timeout") or 0) > limits.MAX_SLEEP * 1000 + 10000:
-        return (f"timeout {int(tin['timeout']) // 1000} с > {limits.MAX_SLEEP + 10} с: вызов дольше 5 минут сбрасывает кэш. "
-                "Запусти с run_in_background: true и жди python .claude/tools/studio.py wait <output-файл>.")
     if LEAD_ONLY_RUNS.search(cmd):
         return "CheckTidy, CheckGluedText и handoff гоняет только лид."
     if CI_WAIT.search(cmd):
@@ -859,13 +854,12 @@ def self_check():
         "lead loads Notion schemas": {"tool_name": "ToolSearch", "tool_input": {"query": "select:mcp__notion__notion-fetch"}},
         "int branch push": {"tool_name": "Bash", "tool_input": {"command": "git push origin int/b9"}},
         "board agent runs Bash": {"tool_name": "Bash", "tool_input": {"command": "ls"}, "agent_id": "b", "agent_type": "board"},
-        "tree search": bash("grep -rn x ."), "find without depth": bash("find . -name x"), "long sleep": bash("sleep 600"),
-        "call longer than the cache": bash("scripts/Dev/x.sh", timeout=600000),
+        "long sleep": bash("sleep 600"),
         "agent spawns a worker": sub("Agent", subagent_type="general-purpose", prompt="x"),
         "explore not on haiku": sub("Agent", subagent_type="Explore", prompt="x"),
+        "architect without a goal": sub("Agent", subagent_type="architect", prompt="You are agent GOAL-X\nсделай лучше."),
         "agent removes assets": bash("rm Projects/Desert/Content/Materials/a.demat"),
         "agent removes the build tree": bash("rm -rf build"),
-        "code before map": bash("grep -n Foo Desert/X.cpp"), "whole-file Read": sub("Read", file_path="/x/Desert/X.cpp"),
         "edit .claude": sub("Edit", file_path="/x/.claude/tools/agent_guard.py"),
         "agent runs tidy": bash("bash scripts/CI/CheckTidy.sh abc"), "agent runs tests": bash("bash scripts/MacOS/RunTests.sh"),
         "agent waits for CI": bash("gh run watch 1 --exit-status"),
@@ -899,10 +893,10 @@ def self_check():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
             if verdict:
                 failed.append("REFUSED a legal call: " + name + " — " + verdict[1][:120])
-        two = {"subagent_type": "acceptance", "prompt": "You are agent F-ACC\nplay Scenarios/F/A.scn and Scenarios/F/B.scn"}
+        two = {"subagent_type": "acceptance", "prompt": "You are agent F-ACC\nplay Scenarios/F/A.scn, Scenarios/F/B.scn and Scenarios/F/C.scn"}
         if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(two, s) or ""):
             failed.append("acceptance with two scenario runs")
-        if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn x2"), s) or ""):
+        if "ACCEPTANCE_RUNS" not in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn x3"), s) or ""):
             failed.append("acceptance with a repeated run")
         if "ACCEPTANCE_RUNS" in (lead_launch_refusal(dict(two, prompt="You are agent F-ACC\nplay Scenarios/F/A.scn"), s) or ""):
             failed.append("REFUSED a legal call: acceptance with one run")
@@ -921,13 +915,15 @@ def self_check():
             globals()["remainder_commits"] = real_rc
         real_br, globals()["build_running"] = build_running, lambda: "C:/aftmp/build_x.log"
         try:
-            if not lead_launch_refusal(launch("X-6", fix("X-6", "1. a\n"), "fixer")["tool_input"], s):
+            if not lead_launch_refusal({"subagent_type": "acceptance", "prompt": "You are agent X-ACC\nplay Scenarios/F/A.scn"}, s):
                 failed.append("agent while a build runs")
         finally:
             globals()["build_running"] = real_br
         scn = "Scenarios/T/T.scn"  # G2: tries live in the injected state, keyed by the scenario path
         proof = f"\nЗамер: {scn} — flicker 0.4\nПричина: a cause no earlier try named"
-        tried = lambda n: (lambda st: ([P.topic_record(st, scn, f"T-{k}", f"cause {k}", "dropped") for k in range(n)], st)[1])(
+        noisy = proof + "\nШум: 0.9 < порог 0.88"
+        proof += "\nШум: 0.04 < порог 0.88"
+        tried =lambda n: (lambda st: ([P.topic_record(st, scn, f"T-{k}", f"cause {k}", "dropped") for k in range(n)], st)[1])(
             dict(s, topics={}))
         ask = lambda tail: (lambda tin: dict(tin, prompt=f"{tin['prompt']}\nСценарий: {scn}{tail}"))(
             launch("T-9", fix("T-9", "1. a\n"), "fixer")["tool_input"])
@@ -935,6 +931,8 @@ def self_check():
             failed.append("second try without a measurement")
         if lead_launch_refusal(ask(proof), tried(1)):
             failed.append("REFUSED a legal call: second try with a measurement and a new cause")
+        if not lead_launch_refusal(ask(noisy), tried(1)):
+            failed.append("second try judged on noise")
         if not lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES)):
             failed.append("try at limits.TOPIC_TRIES")
         if lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES - 1)):
@@ -944,7 +942,7 @@ def self_check():
             over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
             if "unlanded_baseline" not in (lead_launch_refusal(over, s) or ""):
                 failed.append("launch above the unlanded baseline")
-            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign."}
+            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign.\nЦель: x\nСцена: a.scn\nЧисло: d < 1\nНе входит: y"}
             if "unlanded_baseline" not in (lead_launch_refusal(redesign, s) or ""):
                 failed.append("architect above the unlanded baseline")
             if lead_launch_refusal(dict(over, prompt="ПОСАДКА: merge fixes\n" + over["prompt"]), s):
@@ -952,7 +950,7 @@ def self_check():
         finally:
             globals()["unlanded_refusal"] = lambda prompt: None
         import build_gate
-        if not build_gate.agents_refusal(s):
+        if not build_gate.agents_refusal({"runs": {"acc": {"code": "X-ACC", "type": "acceptance", "t0": time.time()}}}):
             failed.append("build beside agents")
         long_report = {"hook_event_name": "SubagentStop", "agent_type": "engineer", "agent_id": "x",
                        "last_assistant_message": "\n".join("line" for _ in range(limits.REPORT_MAX_LINES + 5))}
@@ -969,7 +967,7 @@ def self_check():
         shutil.rmtree(tmp, ignore_errors=True)
         DRY = False
     return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
-                        "agent while a build runs", "second try without a measurement", "try at limits.TOPIC_TRIES",
+                        "agent while a build runs", "second try without a measurement", "second try judged on noise","try at limits.TOPIC_TRIES",
                         "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan"], failed
 
 

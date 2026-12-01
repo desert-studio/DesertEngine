@@ -1,7 +1,7 @@
 ---
 name: architect
 description: Designs ONE whole feature before any code and splits it into parallel packages over disjoint files. Use first for every feature, look complaint or architecture rework; returns a design file that `studio.py plan` turns into trees and briefs.
-model: fable
+model: opus
 tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch, ToolSearch
 skills: desert-engine-architecture, desert-engine-look
 ---

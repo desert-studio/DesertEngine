@@ -39,7 +39,7 @@ LOG = os.path.join(HOME, "auto_compact.log")
 NOW = os.path.join(HOME, "auto_compact.now")
 CLEAR = os.path.join(HOME, "auto_compact.clear")
 RESUME = {"/compact": "continue (auto after /compact): pick up the work where it stopped",
-          "/clear": "continue (auto after /clear): the studio digest above is the state; accept hand-ins, then fill the agent slots"}
+          "/clear": "continue (auto after /clear): the studio digest above is the state; pick up the work where it stopped"}
 
 
 def log(msg):

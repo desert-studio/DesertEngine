@@ -69,6 +69,7 @@ _THRESHOLD = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Порог\*{0,2}\s*\[[\w.-]+\]
 _SCN_THRESHOLD = re.compile(r"^[ \t]*Порог[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+\S+", re.M)       # scenario step
 _RED = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Красный:\*{0,2}\s*`?([^`\s]+)`?", re.M)
 _PROBE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Замер:\*{0,2}[^\n]*\.scn\b", re.M)
+_NOISE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Шум:\*{0,2}[ 	]*(\d+(?:\.\d+)?)\s*<\s*(?:порог\s*)?(\d+(?:\.\d+)?)", re.M)
 _CAUSE = re.compile(r"^\s*(?:[-*]\s*)?\*{0,2}Причина:\*{0,2}[ \t]*(\S[^\n]*)$", re.M)
 _BAR = re.compile(r"[^\s`'\"«»()]*BAR\.md")
 _STEP = re.compile(r"^\s*\d+[.)]\s", re.M)
@@ -467,7 +468,7 @@ def _same(cause):
 
 def topic_refusal(state, scn, text):
     """G2: one counter per scenario path, whatever the attempt is called. Try 1 answers to the «НЕ ДОКАЗАНО» rule;
-    every later try needs a probe (`Замер:`) and a cause (`Причина:`) no earlier try named; at limits.TOPIC_TRIES
+    every later try needs a probe (`Замер:`), a noise floor below the bar (`Шум: a < порог b`) and a cause (`Причина:`) no earlier try named; at limits.TOPIC_TRIES
     the subject goes to the gauntlet (its BAR.md named in the text) or is dropped."""
     t = (state.get("topics") or {}).get(scn)
     if not t or not t.get("tries"):
@@ -482,6 +483,10 @@ def topic_refusal(state, scn, text):
     if not _PROBE.search(text):
         return (f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Замер: Scenarios/….scn — что показал» "
                 "(knock-out или замер сценарием), догадка второй раз не запускается.")
+    noise = _NOISE.search(text)
+    if not noise or float(noise.group(1)) >= float(noise.group(2)):
+        return (f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Шум: <разброс двух прогонов неизменного кода> < "
+                "порог <число шага Порог>»; шум не ниже порога = сперва чинится замер, не код (12-01: GRASS судили по шуму).")
     cause = cause_of(text)
     if not cause:
         return f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Причина: …», доказанная замером."
@@ -873,9 +878,6 @@ def digest(s):
     other = sorted({r["code"] for r in live.values()} - {f"{c}-{l}" for c, f in flying.items() for l in f.get("packages", {})})
     if other:
         lines.append("  идут вне фич: " + " ".join(other[:10]))
-    due = observer_due()
-    if due:
-        lines.append(f"  наблюдатель: {due} → Agent(subagent_type: \"observer\", prompt: \"Observe.\") в фоне")
     return "\n".join(lines[:15])
 
 
@@ -891,7 +893,7 @@ def observer_due():
     except (OSError, ValueError):
         pass
     worn = [scn for scn, t in load().get("topics", {}).items()
-            if t.get("tries", 0) >= limits.TOPIC_TRIES - 1 and any(e.get("t", 0) > last for e in t.get("log", []))]
+            if t.get("tries", 0) >= limits.TOPIC_TRIES - 1 and any(e.get("t", 0) > last and e.get("outcome") != "seed" for e in t.get("log", []))]
     if worn:
         return f"попытки на исходе: {' '.join(os.path.basename(w) for w in worn[:3])}"
     if time.time() - last < limits.OBSERVE_EVERY_H * 3600:
