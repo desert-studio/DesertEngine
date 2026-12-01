@@ -13,12 +13,16 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace Desert::Water
 {
+    struct RiverFlowField;
+    struct WaterShoreField;
+
     /// One scene update's flow input, immutable once published: what every solver pass of the frame binds.
     struct WaterFlowFrame
     {
@@ -88,8 +92,10 @@ namespace Desert::Water
      * Obstacles: every ColliderComponent whose box crosses the water's still level - a Box its Center and
      * HalfExtents under the entity's world transform, a Sphere or a Capsule its enclosing box; a Mesh or a
      * ConvexHull is refused once per entity by name. Velocity = the world position's change per second, per
-     * entity. Inflows: each baked river where its spline enters the outer window (kind 0), each ocean over the
-     * outer window (kind 1, the circle around its footprint, its column held at the still level).
+     * entity. Inflows: each baked river where its spline enters the outer window (kind 0); each ocean's shore
+     * inside the outer window (kind 1): one row per coarse cell on the water side of its waterline, the still
+     * level's column over the shore field's ground driven up the beach at the shallow-water celerity. The sea
+     * edge is rebuilt only when the shore field, the outer window or an ocean changes.
      */
     class WaterFlowSim final : public Core::ISceneModuleState
     {
@@ -106,9 +112,24 @@ namespace Desert::Water
             glm::vec3 Position{ 0.0f };
         };
 
+        // A still level of the world's water: an ocean's footprint at its level, or a river's baked surface.
+        struct StillWater
+        {
+            glm::vec2             Min{ 0.0f };
+            glm::vec2             Max{ 0.0f };
+            float                 Level = 0.0f;
+            const RiverFlowField* River = nullptr; // a river reads its level per point
+
+            bool operator==( const StillWater& ) const = default;
+        };
+
+        /// The highest still level over @p xz, none where no water lies.
+        [[nodiscard]] static std::optional<float> StillLevelAt( const std::vector<StillWater>& waters, glm::vec2 xz );
+
         [[nodiscard]] std::shared_ptr<WaterFlowFrame> NextFrame();
         void GatherObstacles( entt::registry& registry, WaterFlowFrame& frame, float seconds );
         void GatherSources( entt::registry& registry, WaterFlowFrame& frame );
+        void BuildSeaEdge( const WaterFlowFrame& frame );
 
         std::shared_ptr<WaterFlowWorld>                m_World;
         WaterFlowDesc                                  m_Desc;
@@ -118,5 +139,13 @@ namespace Desert::Water
         std::unordered_map<entt::entity, Tracked>      m_TrackedNext; // swapped each tick
         std::unordered_set<entt::entity>               m_Refused;
         std::vector<glm::vec3>                         m_SplineScratch;
+        std::vector<StillWater>                        m_Waters; // the obstacles' still levels, refilled each tick
+
+        // The sea edge's rows and the key they were built for (the shore field, the outer window, the oceans).
+        std::vector<WaterFlowSource>           m_SeaEdge;
+        std::shared_ptr<const WaterShoreField> m_SeaShore;
+        glm::vec4                              m_SeaWindow{ 0.0f };
+        std::vector<StillWater>                m_SeaOceans;
+        std::vector<StillWater>                m_SeaOceansNext; // swapped in when the key changes
     };
 } // namespace Desert::Water

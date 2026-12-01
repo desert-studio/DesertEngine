@@ -237,7 +237,8 @@ namespace Desert::Water
         }
 
         // Inside a window of the world's solve the river is the solved flow (WaterFlowSim): its surface over the
-        // bed the solver ran on (the shore field's ground), its current; where the flow is dry there is no water.
+        // bed the solver ran on (the shore field's ground), its current; where the column is not water (the line
+        // the drawn surface clips at, FlowColumnIsWater) there is no water.
         if ( body.Type == WaterBodyType::River && solve != nullptr && shore != nullptr )
         {
             const glm::vec2 xz( point.x, point.z );
@@ -248,7 +249,7 @@ namespace Desert::Water
             {
                 result.PlaneLocation.y = here.SurfaceY;
                 result.Velocity        = glm::vec3( here.VelocityCmS.x, 0.0f, here.VelocityCmS.y );
-                if ( here.DepthCm <= 0.0f )
+                if ( !FlowColumnIsWater( here.DepthCm ) )
                 {
                     result.SurfaceLocation = result.PlaneLocation;
                     result.PlaneNormal     = glm::vec3( 0.0f, 1.0f, 0.0f );
@@ -262,7 +263,7 @@ namespace Desert::Water
                 const auto  height = [&]( const glm::vec2 offset )
                 {
                     const WaterFlowSample s = solved( xz + offset );
-                    return s.Simulated && s.DepthCm > 0.0f ? s.SurfaceY : here.SurfaceY;
+                    return s.Simulated && FlowColumnIsWater( s.DepthCm ) ? s.SurfaceY : here.SurfaceY;
                 };
                 const glm::vec3 normal(
                      -( height( glm::vec2( d, 0.0f ) ) - height( glm::vec2( -d, 0.0f ) ) ) / ( 2.0f * d ), 1.0f,
@@ -282,8 +283,12 @@ namespace Desert::Water
             at = SampleWaterShoreField( *shore, glm::vec2( point.x, point.z ) );
         result.PlaneDepth   = result.PlaneLocation.y - at.GroundCm;
         result.SurfaceDepth = result.PlaneDepth;
-        // The ice: the one mask rule (WaterIceAt) at the same shore distance the renderer samples.
-        result.IceThicknessCm = WaterIceAt( body.Ice, glm::vec2( point.x, point.z ), at.ShoreDistanceCm ).ThicknessCm;
+        // The ice the surface holds: the one mask rule (WaterIceAt) at the same shore distance the renderer
+        // samples, only where the surface keeps it (WaterIceHeldBySurface); a floe there is its own rigid body.
+        result.IceThicknessCm =
+             WaterIceHeldBySurface( body.Ice, at.ShoreDistanceCm )
+                  ? WaterIceAt( body.Ice, glm::vec2( point.x, point.z ), at.ShoreDistanceCm ).ThicknessCm
+                  : 0.0f;
 
         Waves waves = WavesOver( body, glm::vec2( point.x, point.z ), result.PlaneLocation.y, time, shore,
                                  shore != nullptr && body.Type != WaterBodyType::River ? shore->BeachSlope : 0.0f );

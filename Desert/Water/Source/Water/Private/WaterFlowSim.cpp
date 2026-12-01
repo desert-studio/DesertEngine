@@ -31,6 +31,8 @@ namespace Desert::Water
         constexpr float kFlowCourant = 0.25f;
         // The spline is walked in this many samples per segment to find where a river enters the outer window.
         constexpr uint32_t kSplineSamplesPerSegment = 16u;
+        // The sea edge is found on a coarse grid of the outer window: this many of its texels per cell side.
+        constexpr uint32_t kSeaEdgeCellTexels = 8u;
 
         // One level's row of WaterFlowWindowData: the lower corner snapped to the level's texel.
         glm::vec4 LevelRow( const WaterFlowDesc& desc, const uint32_t level, const glm::vec2 centreXZ )
@@ -45,30 +47,6 @@ namespace Desert::Water
             const glm::vec2 lo( row.x - marginCm, row.y - marginCm );
             const glm::vec2 hi = glm::vec2( row.x, row.y ) + row.w * size + marginCm;
             return xz.x >= lo.x && xz.y >= lo.y && xz.x < hi.x && xz.y < hi.y;
-        }
-
-        // A still level of the world's water: an ocean's footprint at its level, or a river's baked surface.
-        struct StillWater
-        {
-            glm::vec2             Min{ 0.0f };
-            glm::vec2             Max{ 0.0f };
-            float                 Level = 0.0f;
-            const RiverFlowField* River = nullptr; // a river reads its level per point
-        };
-
-        std::optional<float> StillLevelAt( const std::vector<StillWater>& waters, const glm::vec2 xz )
-        {
-            std::optional<float> level;
-            for ( const StillWater& water : waters )
-            {
-                if ( xz.x < water.Min.x || xz.y < water.Min.y || xz.x > water.Max.x || xz.y > water.Max.y )
-                    continue;
-                const std::optional<float> y = water.River != nullptr ? SampleRiverSurfaceY( *water.River, xz )
-                                                                      : std::optional( water.Level );
-                if ( y && ( !level || *y > *level ) )
-                    level = y;
-            }
-            return level;
         }
 
         std::string EntityName( const entt::registry& registry, const entt::entity entity )
@@ -201,14 +179,29 @@ namespace Desert::Water
         m_World->Publish( frame );
     }
 
+    std::optional<float> WaterFlowSim::StillLevelAt( const std::vector<StillWater>& waters, const glm::vec2 xz )
+    {
+        std::optional<float> level;
+        for ( const StillWater& water : waters )
+        {
+            if ( xz.x < water.Min.x || xz.y < water.Min.y || xz.x > water.Max.x || xz.y > water.Max.y )
+                continue;
+            const std::optional<float> y = water.River != nullptr ? SampleRiverSurfaceY( *water.River, xz )
+                                                                  : std::optional( water.Level );
+            if ( y && ( !level || *y > *level ) )
+                level = y;
+        }
+        return level;
+    }
+
     void WaterFlowSim::GatherObstacles( entt::registry& registry, WaterFlowFrame& frame, const float seconds )
     {
         frame.Obstacles.clear();
         m_TrackedNext.clear();
 
         // The still water the obstacles must cross: an obstacle under it or above it does not meet the flow.
-        std::vector<StillWater> waters;
-        const auto* const       bakesLink = registry.try_ctx<std::shared_ptr<ECS::WaterRiverBakes>>();
+        m_Waters.clear();
+        const auto* const bakesLink = registry.try_ctx<std::shared_ptr<ECS::WaterRiverBakes>>();
         for ( const entt::entity entity : registry.view<ECS::WaterBodyComponent, ECS::TransformComponent>() )
         {
             if ( ECS::IsHidden( registry, entity ) )
@@ -218,21 +211,21 @@ namespace Desert::Water
             if ( data.Type == WaterBodyType::Ocean )
             {
                 const glm::vec2 centre( location.x, location.z );
-                waters.push_back( StillWater{ .Min   = centre - 0.5f * data.OceanExtents,
-                                              .Max   = centre + 0.5f * data.OceanExtents,
-                                              .Level = location.y } );
+                m_Waters.push_back( StillWater{ .Min   = centre - 0.5f * data.OceanExtents,
+                                                .Max   = centre + 0.5f * data.OceanExtents,
+                                                .Level = location.y } );
                 continue;
             }
             const ECS::WaterRiverBakes::River* const river =
                  bakesLink != nullptr ? ( *bakesLink )->Find( entity ) : nullptr;
             if ( river == nullptr || river->Flow->Size.x == 0u )
                 continue;
-            waters.push_back( StillWater{ .Min   = river->Flow->Min,
-                                          .Max   = river->Flow->Min + river->Flow->Extent,
-                                          .Level = river->Flow->SurfaceY,
-                                          .River = river->Flow.get() } );
+            m_Waters.push_back( StillWater{ .Min   = river->Flow->Min,
+                                            .Max   = river->Flow->Min + river->Flow->Extent,
+                                            .Level = river->Flow->SurfaceY,
+                                            .River = river->Flow.get() } );
         }
-        if ( waters.empty() )
+        if ( m_Waters.empty() )
         {
             m_Tracked.clear();
             return;
@@ -282,7 +275,7 @@ namespace Desert::Water
                 // Refused by name once, and only when its centre stands inside the outer window over the water.
                 const glm::vec2 at( centre.x, centre.z );
                 if ( InsideLevel( frame.Window.Level1, static_cast<float>( m_Desc.Size ), at, 0.0f ) &&
-                     StillLevelAt( waters, at ) && m_Refused.insert( entity ).second )
+                     StillLevelAt( m_Waters, at ) && m_Refused.insert( entity ).second )
                     LOG_ERROR( "[Water] '{}' is not an obstacle to the flow: its collider is a Mesh or a "
                                "ConvexHull, only a Box, Sphere or Capsule is",
                                EntityName( registry, entity ) );
@@ -299,7 +292,7 @@ namespace Desert::Water
             const glm::vec2 xz( centre.x, centre.z );
             if ( !InsideLevel( frame.Window.Level1, size, xz, std::max( reach.x, reach.z ) ) )
                 continue;
-            const std::optional<float> level = StillLevelAt( waters, xz );
+            const std::optional<float> level = StillLevelAt( m_Waters, xz );
             if ( !level || centre.y - reach.y > *level || centre.y + reach.y < *level )
                 continue; // not at the waterline: under the bed's water or above it
 
@@ -325,6 +318,7 @@ namespace Desert::Water
             return; // no bed baked yet: the solver has none either, the first bake's frame brings the inflows
         const auto* const bakesLink = registry.try_ctx<std::shared_ptr<ECS::WaterRiverBakes>>();
 
+        m_SeaOceansNext.clear();
         for ( const entt::entity entity : registry.view<ECS::WaterBodyComponent, ECS::TransformComponent>() )
         {
             if ( ECS::IsHidden( registry, entity ) )
@@ -334,15 +328,11 @@ namespace Desert::Water
 
             if ( data.Type == WaterBodyType::Ocean )
             {
-                // The sea edge: the circle around the footprint, its column held at the still level (Flow.y 0).
+                // The sea edge is found along the shore below, once for every ocean.
                 const glm::vec2 centre( location.x, location.z );
-                const float     radius = 0.5f * glm::length( data.OceanExtents );
-                if ( !InsideLevel( frame.Window.Level1, size, centre, radius ) )
-                    continue;
-                WaterFlowSource row;
-                row.Place = glm::vec4( location.x, location.y, location.z, radius );
-                row.Flow  = glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f );
-                frame.Sources.push_back( row );
+                m_SeaOceansNext.push_back( StillWater{ .Min   = centre - 0.5f * data.OceanExtents,
+                                                       .Max   = centre + 0.5f * data.OceanExtents,
+                                                       .Level = location.y } );
                 continue;
             }
 
@@ -378,6 +368,60 @@ namespace Desert::Water
                 break;
             }
         }
+
+        // The sea edge: rebuilt only when what it is found from changed.
+        if ( shore != m_SeaShore || frame.Window.Level1 != m_SeaWindow || m_SeaOceansNext != m_SeaOceans )
+        {
+            std::swap( m_SeaOceans, m_SeaOceansNext );
+            m_SeaShore  = shore;
+            m_SeaWindow = frame.Window.Level1;
+            BuildSeaEdge( frame );
+        }
+        frame.Sources.insert( frame.Sources.end(), m_SeaEdge.begin(), m_SeaEdge.end() );
+    }
+
+    void WaterFlowSim::BuildSeaEdge( const WaterFlowFrame& frame )
+    {
+        // One row per coarse cell of the outer window that lies on the water side of an ocean's waterline, within
+        // one cell of it: its column (the still level over the shore field's ground) held there and driven up the
+        // beach (the shore field's direction) at the shallow-water celerity sqrt( g * depth ), the speed a surge
+        // runs onto the shore. The row's half-length is the cell's width across that direction, so the rows of
+        // neighbouring cells cover the shore without a gap.
+        m_SeaEdge.clear();
+        if ( m_SeaOceans.empty() || m_SeaShore == nullptr )
+            return;
+        const glm::vec4& window = frame.Window.Level1;
+        const float      cell   = window.w * static_cast<float>( kSeaEdgeCellTexels );
+        const uint32_t   cells  = std::max( m_Desc.Size / kSeaEdgeCellTexels, 1u );
+        for ( uint32_t row = 0u; row < cells; ++row )
+        {
+            for ( uint32_t column = 0u; column < cells; ++column )
+            {
+                const glm::vec2 xz = glm::vec2( window.x, window.y ) +
+                                     ( glm::vec2( static_cast<float>( column ), static_cast<float>( row ) ) + 0.5f ) *
+                                          cell;
+                const WaterShoreSample sample = SampleWaterShoreField( *m_SeaShore, xz );
+                if ( sample.ShoreDistanceCm <= 0.0f || sample.ShoreDistanceCm > cell )
+                    continue; // land, or open water farther than one cell from the waterline
+                const glm::vec2 up       = sample.ShoreDirection;
+                const float     upLength = glm::length( up );
+                if ( upLength <= 0.0f )
+                    continue; // no shore direction known here
+                const std::optional<float> level = StillLevelAt( m_SeaOceans, xz );
+                if ( !level )
+                    continue; // the shore of a river or a lake, not of an ocean
+                const float depth = *level - sample.GroundCm;
+                if ( depth <= 0.0f )
+                    continue;
+                const glm::vec2 onshore  = up / upLength;
+                const float     celerity = std::sqrt( kWaveGravityCm * depth );
+                const float     half     = 0.5f * cell * ( std::abs( onshore.x ) + std::abs( onshore.y ) );
+                WaterFlowSource source;
+                source.Place = glm::vec4( xz.x, *level, xz.y, half );
+                source.Flow  = glm::vec4( onshore.x * celerity, depth, onshore.y * celerity, 1.0f );
+                m_SeaEdge.push_back( source );
+            }
+        }
     }
 
     void WaterFlowSim::Reset()
@@ -391,6 +435,9 @@ namespace Desert::Water
     {
         m_Tracked.clear();
         m_Refused.clear();
+        m_SeaEdge.clear();
+        m_SeaShore.reset();
+        m_SeaOceans.clear();
         m_Time = 0.0;
         m_World->Publish( nullptr );
         m_World->Sink()->Publish( nullptr );
