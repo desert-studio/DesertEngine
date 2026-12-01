@@ -113,10 +113,10 @@ namespace Desert::Water
 #define DESERT_WATER_FLOW_SOURCE_FIELDS( X )                                                                      \
     /* x, z = inflow centre (world cm), y = its surface Y, w = radius cm */                                       \
     X( glm::vec4, Place, "Place", glm::vec4( 0.0f ) )                                                             \
-    /* x, z = velocity cm/s, w = kind (0 river inflow, 1 sea edge, 2 river seed: kFlowSource*). y = depth cm: */  \r
-    /* kinds 0, 1 the column held at the inflow; kind 2 the channel depth on the centre line (the Courant */     \r
-    /* bound) - the seed fills each column of its block to Place.y - bed, never above. Kind 2: Place.xz = */    \r
-    /* the block centre, Place.w = half its side (a world-axis square of kFlowSeedBlockTexels^2 columns). */    \r
+    /* x, z = velocity cm/s, w = kind (0 river inflow, 1 sea edge, 2 river seed: kFlowSource*). y = depth cm: */  \
+    /* kinds 0, 1 the column held at the inflow; kind 2 the channel depth on the centre line (the Courant */     \
+    /* bound) - the seed fills each column of its block to Place.y - bed, never above. Kind 2: Place.xz = */    \
+    /* the block centre, Place.w = half its side (a world-axis square of kFlowSeedBlockTexels^2 columns). */    \
     X( glm::vec4, Flow, "Flow", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( WaterFlowSource, "WaterFlowSource", Std430, DESERT_WATER_FLOW_SOURCE_FIELDS );
 #undef DESERT_WATER_FLOW_SOURCE_FIELDS
