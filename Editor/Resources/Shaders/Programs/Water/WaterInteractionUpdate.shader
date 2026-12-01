@@ -62,7 +62,7 @@ Shader "WaterInteractionUpdate"
         const float kMaxHeightCm = 100.0;
         const float kMaxRateCmS  = 1000.0;
         const float kGravityCmS2 = 981.0;
-        // A ring's height at most this share of its body's radius over one crossing of the body's own size (a 100 cm
+        // A ring's height at most this share of its body's radius over one whole crossing of the surface (a 100 cm
         // crate: ~9 cm), however much water the waterline section displaces: most of an entry's volume leaves as the
         // splash and the flow under the body, not as the ring.
         const float kRingShareOfRadius = 0.15;
@@ -199,21 +199,19 @@ Shader "WaterInteractionUpdate"
                 const bool  crossing = impact.SpeedSlide.y != 0.0; // its submerged share changed: it crosses the surface
                 // The entry and every heave after it strike the surface: an impulse into the rate, not a height. The
                 // ring rises by the volume the waterline section displaces this frame (pi radius^2 |speed| dt, up going
-                // in, down coming out) over the crest lobe's area, held to kRingShareOfRadius of the body's radius over
-                // a crossing of its own size (the share of min( travel, radius ) this frame). A rate impulse g0 at the
-                // stamp's peak wavenumber k = 2 / wHere rises to g0 / (c k) a quarter period later, so the impulse is
-                // the rise times c k. A bobbing body so radiates a ring per bob, each of centimetres.
+                // in, down coming out) over the crest lobe's area, held to kRingShareOfRadius of the body's radius per
+                // whole crossing: this frame's share of it is the change of the submerged share (SpeedSlide.y), so the
+                // frames of one entry (0 -> 1) sum to the cap at most. The crown (D9): an entry faster than Wave.y
+                // throws its whole share of the cap whatever the section displaces, never more. A rate impulse g0 at
+                // the stamp's peak wavenumber k = 2 / wHere rises to g0 / (c k) a quarter period later, so the impulse
+                // is the rise times c k. A bobbing body so radiates a ring per bob, each of centimetres.
                 if ( crossing )
                 {
-                    const float travel = abs( speed ) * dt;
-                    const float rise   = min( radius * radius * travel / ( 2.0 * 0.8578 * ringR * w ),
-                                              kRingShareOfRadius * min( travel, radius ) );
+                    const float cap    = kRingShareOfRadius * radius * abs( impact.SpeedSlide.y );
+                    const float volume = radius * radius * abs( speed ) * dt / ( 2.0 * 0.8578 * ringR * w );
+                    const float rise   = speed > Wave.y ? cap : min( volume, cap );
                     strike += sign( speed ) * rise * c * ( 2.0 / wHere ) * stamp;
                 }
-                // The crown (D9): an entry faster than Wave.y throws the water at the waterline up at the excess
-                // speed, spread over the frames the body takes to cross its own size (speed * dt / radius of it).
-                if ( crossing && speed > Wave.y )
-                    strike += ( speed - Wave.y ) * min( speed * dt / radius, 1.0 ) * stamp;
                 // The wake: a body sliding through the liquid (SpeedSlide.zw, relative to it) piles the water on its
                 // bow arc, max( 0, n . slide ), at its stagnation head slide^2 / 2g, raised at the rate the body sweeps
                 // the world stamp ((slide / w)^2 of the head per second, times this frame's dt). A body held in a
