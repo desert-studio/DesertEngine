@@ -4,8 +4,9 @@
 // windows around the view. This header reads it: WaterFlowSample (surface, floes, the solver's own advection).
 //
 // Bindings: by default set 1 WATER_FLOW_TEXTURE_BINDING (WaterFlowTexture) and WATER_FLOW_WINDOW_BINDING
-// (WaterFlowWindowBuffer), the surface draw's and the foam's. A solver pass defines WATER_FLOW_FIELD_NO_BINDINGS and
-// declares the atlas and its window (as the uniform block WaterFlowWindowUB) in its own set 0. WaterFlowSample reads the bed (WaterShoreAt): the includer declares the WaterTiles
+// (WaterFlowWindowBuffer), the surface draw's and the foam's. A solver pass defines WATER_FLOW_FIELD_NO_BINDINGS
+// and declares the atlas and its window (as the uniform block WaterFlowWindowUB) in its own set 0.
+// WaterFlowSample reads the bed (WaterShoreAt): the includer declares the WaterTiles
 // block first (Water/WaterDepthField.glslh's requirement); a pass that never samples defines WATER_FLOW_NO_SAMPLE.
 // WATER_FLOW_SOLVER adds what only the solver passes share: the grid's layout, its fixed point, the obstacle test.
 #ifndef WATER_FLOW_FIELD_GLSLH

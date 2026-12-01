@@ -8,9 +8,10 @@ Shader "WaterFlowResolve"
         // reads - a 3x3 tent of the sums (the particle noise), depth, velocity = momentum / depth, the carried
         // turbulence - and adds the whitewater of a hydraulic jump: where the flow upstream shoots (Froude > 1) and here
         // it no longer does, the water breaks (rapids, the foot of a fall, the wake behind a stone). A dry texel under an
-        // obstacle's footprint holds a ghost column - its wet neighbours' depth and current - so the water around a hull
-        // or a floe stays one surface instead of a hole, and what floats there feels the river's current, never its own
-        // velocity echoed back (the buoyancy's drag pulls a body to the flow under it: an echo would hold it still).
+        // obstacle's footprint holds a ghost column - the depth and current just outside its nearer side face, the
+        // whole footprint deep (the particles are pushed out of all of it) - so the water around a hull or a floe stays
+        // one surface instead of a hole, and what floats there feels the river's current, never its own velocity echoed
+        // back (the buoyancy's drag pulls a body to the flow under it: an echo would hold it still).
         LocalSize(8, 8, 1);
 
         #define WATER_FLOW_FIELD_NO_BINDINGS
@@ -47,14 +48,15 @@ Shader "WaterFlowResolve"
             return length( velocity ) / sqrt( gravity * max( depth, 1.0e-3 ) );
         }
 
-        // Whether an obstacle's footprint (its local X/Z at its own centre height) covers worldXZ.
-        bool ObstacleUnder( vec2 worldXZ )
+        // Whether an obstacle's footprint (its local X/Z at its own centre height) covers worldXZ; on a hit the world
+        // XZ normal out of its nearer side face and how deep inside it worldXZ lies (cm).
+        bool ObstacleUnder( vec2 worldXZ, out vec2 normalXZ, out float depthCm )
         {
+            normalXZ = vec2( 0.0 );
+            depthCm  = 0.0;
             for ( uint o = 0u; o < FlowCounts.z; ++o )
             {
                 const WaterFlowObstacleRow row = FlowObstacles[o];
-                vec2  normalXZ;
-                float depthCm;
                 if ( FlowObstacleHit( row.Centre.xyz, row.HalfExtent.xyz, row.Rotation,
                                       vec3( worldXZ.x, row.Centre.y, worldXZ.y ), normalXZ, depthCm ) )
                 {
@@ -97,16 +99,21 @@ Shader "WaterFlowResolve"
 
             const vec4 window  = FlowLevel( level );
             const vec2 worldXZ = window.xy + ( vec2( ij ) + 0.5 ) * window.w;
-            if ( FlowCounts.z > 0u && ObstacleUnder( worldXZ ) )
+            vec2  faceNormal;
+            float faceDepth;
+            if ( FlowCounts.z > 0u && ObstacleUnder( worldXZ, faceNormal, faceDepth ) )
             {
-                // The wet neighbours' sums: depth averaged, velocity = their momentum over their depth.
-                vec3  wetSums  = vec3( 0.0 );
-                float wetCount = 0.0;
+                // The water outside the nearer side face: the 3x3 texels centred two texels beyond it (the
+                // particles' push-out leaves the face's own texel dry); depth averaged, velocity = momentum / depth.
+                const vec2  outside  = worldXZ + faceNormal * ( faceDepth + 2.0 * window.w );
+                const ivec2 outIJ    = ivec2( floor( ( outside - window.xy ) * window.z ) );
+                vec3        wetSums  = vec3( 0.0 );
+                float       wetCount = 0.0;
                 for ( int dy = -1; dy <= 1; ++dy )
                     for ( int dx = -1; dx <= 1; ++dx )
                     {
-                        const vec4 s = GridSums( level, ij + ivec2( dx, dy ) );
-                        if ( ( dx != 0 || dy != 0 ) && s.x >= kFlowDryCm )
+                        const vec4 s = GridSums( level, outIJ + ivec2( dx, dy ) );
+                        if ( s.x >= kFlowDryCm )
                         {
                             wetSums += s.xyz;
                             wetCount += 1.0;
