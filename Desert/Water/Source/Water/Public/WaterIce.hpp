@@ -1,5 +1,5 @@
 #pragma once
-// CONTRACT (WATER-NEXTGEN): the ice of one water body. Authoring data (serialized inside WaterBodyData, package A),
+// CONTRACT (WATER-NEXTGEN, rule rewritten by WATER-ICE-RETHINK): the ice of one water body. Authoring data (serialized inside WaterBodyData, package A),
 // the sample both the query (A) and the renderer (B) derive from it, and the ONE mask function CPU and shader agree
 // on (the shader twin: Editor/Resources/Shaders/Water/WaterInteractionContract.glslh WaterIceSample).
 #include <CoreReflection/ReflectionMacros.hpp>
@@ -42,7 +42,7 @@ namespace Desert::Water
     {
         float     Mask        = 0.0f; // 0 water, 1 ice
         float     ThicknessCm = 0.0f; // 0 where Mask is 0
-        glm::vec2 FloeCentreXZ{ 0.0f }; // the cell centre: a floe heaves and tilts as one plate sampled there
+        glm::vec2 FloeCentreXZ{ 0.0f }; // the floe's site: a floe heaves and tilts as one plate sampled there
     };
 
     // THE cell draw, 0 <= u < 1, exact in float (24 bits). The shader twin is WaterIceCellUnit in
@@ -59,15 +59,40 @@ namespace Desert::Water
         return static_cast<float>( hash >> 8u ) / 16777216.0f;
     }
 
-    // The rule, in this order (the shader's WaterIceSample is the same lines):
-    //   size = max( FloeSizeCm, 1 ); cell = floor( worldXZ / size ) (no jitter); FloeCentreXZ = ( cell + 0.5 ) * size.
-    //   Coverage <= 0: Mask 0 everywhere (no shore ice at 0). Coverage >= 1: Mask 1 everywhere, no cracks.
+    // The jittered site of a cell, in cell units (Worley 1996): the cell's middle moved by at most 0.35 of a cell on
+    // each axis, drawn with the seeds Seed + 1 and Seed + 2 (the freeze draw keeps Seed). The shader twin is
+    // WaterIceCellSite in WaterInteractionContract.glslh: the same lines.
+    inline constexpr float kWaterIceSiteJitter = 0.7f;
+    [[nodiscard]] constexpr glm::vec2 WaterIceCellSite( const std::int32_t cellX, const std::int32_t cellZ,
+                                                        const std::uint32_t seed ) noexcept
+    {
+        return glm::vec2{ static_cast<float>( cellX ) + 0.5f +
+                              kWaterIceSiteJitter * ( WaterIceCellUnit( cellX, cellZ, seed + 1u ) - 0.5f ),
+                          static_cast<float>( cellZ ) + 0.5f +
+                              kWaterIceSiteJitter * ( WaterIceCellUnit( cellX, cellZ, seed + 2u ) - 0.5f ) };
+    }
+
+    // The numbers of the rule below (the shader names the same four in WaterInteractionContract.glslh).
+    inline constexpr float kWaterIceFastShare    = 0.1f;  // shore-fast ice reaches Coverage * ShoreBiasCm * this
+    inline constexpr float kWaterIceLeadClosed   = 0.02f; // half width of a lead, in cells, as Coverage nears 1
+    inline constexpr float kWaterIceLeadOpen     = 0.12f; // the same as Coverage nears 0
+
+    // The rule, in this order (the shader's WaterIceSample is the same lines). Floes are the Voronoi cells of the
+    // jittered sites, so no two are alike and no seam is straight across two floes:
+    //   size = max( FloeSizeCm, 1 ); p = worldXZ / size; base = floor( p ).
+    //   Over the 3 x 3 cells around base, in the order z = -1..1 outer, x = -1..1 inner: A = the cell whose
+    //   WaterIceCellSite is nearest to p (distance dA), B = the second nearest (dB); a tie keeps the earlier cell.
+    //   FloeCentreXZ = site( A ) * size.
+    //   Coverage <= 0: Mask 0 everywhere (no shore ice at 0). Coverage >= 1: Mask 1 everywhere, no leads.
+    //   Shore-fast ice: shoreDistanceCm < Coverage * max( ShoreBiasCm, 1 ) * kWaterIceFastShare -> Mask 1, no leads.
     //   bias = ( 1 - Coverage ) * clamp( 1 - shoreDistanceCm / max( ShoreBiasCm, 1 ), 0, 1 );
-    //   a cell is ice when WaterIceCellUnit( cell.x, cell.y, Seed ) < Coverage + bias.
-    //   In an ice cell Mask is 1, except within 2 % of the cell size of a side whose neighbour cell is also ice (the
-    //   neighbour judged with the SAME shoreDistanceCm): there Mask is 0 - a 4 % crack between two floes.
+    //   a cell is ice when WaterIceCellUnit( cell.x, cell.y, Seed ) < Coverage + bias. A not ice: Mask 0.
+    //   edge = ( dB * dB - dA * dA ) / ( 2 * max( length( site( B ) - site( A ) ), 1e-3 ) )  (cells to the bisector);
+    //   half = mix( kWaterIceLeadOpen, kWaterIceLeadClosed, Coverage );
+    //   B is ice too (judged with the SAME shoreDistanceCm) and edge < half: Mask 0 - a lead of open water between
+    //   two floes; otherwise Mask 1 (a floe next to open water ends at the bisector itself).
     //   ThicknessCm = ice.ThicknessCm * Mask.
-    // Pure; implemented by package A in Private/WaterIce.cpp.
+    // Pure; implemented in Private/WaterIce.cpp.
     [[nodiscard]] WaterIceSample WaterIceAt( const WaterIceData& ice, const glm::vec2& worldXZ,
                                              float shoreDistanceCm ) noexcept;
 } // namespace Desert::Water
