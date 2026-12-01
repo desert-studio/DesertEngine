@@ -17,6 +17,7 @@
 #include <Water/Public/WaterShoreField.hpp>
 #include <Water/Public/WaterFoamClipmap.hpp>
 #include <Water/Public/WaterLayout.hpp>
+#include <Water/Public/WaterFlowField.hpp>
 #include <Engine/Assets/Common.hpp>
 #include <Engine/Assets/FrameRetireQueue.hpp>
 
@@ -32,6 +33,14 @@
 #include <unordered_set>
 #include <functional>
 #include <memory>
+
+namespace Desert::Water
+{
+    struct WaterFlowFrame;
+    struct WaterFlowReadback;
+    class WaterFlowReadbackSink;
+} // namespace Desert::Water
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -494,6 +503,48 @@ namespace Desert::Graphic::System
         // them first thing, so a graph whose water frame is recorded (RecordedFrame) always has them.
         RDG::TextureRef                          m_FrameInteraction;
         RDG::BufferRef                           m_FrameIceRowsBuffer;
+        // THE FLOW SOLVE (WATER-SUPREME D2, Water/WaterFlowContract.glslh): the particle shallow-water step of the
+        // world's WaterFlowFrame (WaterZoneDraw::Flow, the first zone of the frame), recorded once a frame first
+        // inside AddFoamPass (Inject, Splat, Resolve, Advect, Readback). The particles and their alive counter
+        // persist and are zeroed when the desc changes; the grid is the graph's (rebuilt every step); the atlas is
+        // extracted, so a second view of the same frame binds it without stepping again.
+        [[nodiscard]] bool EnsureFlow( const Water::WaterFlowDesc& desc );
+        // Records the step (or registers this frame's atlas); sets m_FrameFlowAtlas / m_FrameFlowWindow first.
+        void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore,
+                            const WaterFrameImports& imports );
+        // Reads the slot this frame reuses and publishes it to its sink (before the slot is extracted into).
+        void PublishFlowReadback( uint32_t slot );
+        std::shared_ptr<const Water::WaterFlowFrame>  m_FlowFrame; // PrepareFrame: the first zone's, or null
+        std::shared_ptr<Water::WaterFlowReadbackSink> m_FlowSink;
+        std::optional<Water::WaterFlowDesc>           m_FlowDesc; // what the buffers below were made for
+        RDG::ExternalBuffer                           m_FlowParticles;
+        RDG::ExternalBuffer                           m_FlowAlive;
+        RDG::ExternalTexture                          m_FlowAtlas;
+        bool                                          m_FlowFresh   = false; // the buffers need their zeroing
+        uint64_t                                      m_FlowStepped = std::numeric_limits<uint64_t>::max();
+        struct FlowPass
+        {
+            std::shared_ptr<ComputePipeline> Pipeline;
+            ShaderBindingLayoutCache         Layout;
+        };
+        // WaterFlowInject, WaterFlowSplat, WaterFlowResolve, WaterFlowAdvect, WaterFlowReadback.
+        std::array<FlowPass, 5> m_FlowPasses;
+        bool                    m_FlowTried = false;
+        // The readback's texels per side (its window rows scaled to match, Water::SampleFlow reads either).
+        static constexpr uint32_t kFlowReadbackSide = 256;
+        struct FlowReadbackSlot
+        {
+            RDG::ExternalBuffer                           Buffer;
+            std::shared_ptr<Water::WaterFlowReadbackSink> Sink; // null: nothing extracted into this slot
+            Water::WaterFlowWindowData                    Window; // the readback's (rows scaled to its side)
+            uint32_t                                      Side = 0;
+        };
+        std::vector<FlowReadbackSlot> m_FlowReadback;
+        // Published readbacks, reused once no reader holds one (a steady frame allocates nothing).
+        std::array<std::shared_ptr<Water::WaterFlowReadback>, 3> m_FlowReadbackPool;
+        // This graph's atlas (imports' zero array before the first step) and window block, as m_FrameInteraction.
+        RDG::TextureRef m_FrameFlowAtlas;
+        RDG::BufferRef  m_FrameFlowWindow;
         // The materials read since the stamp moved.
         MaterialStamp                                    m_BodyMaterialStamp;
         std::unordered_map<uint64_t, BodyMaterialValues> m_BodyMaterials;
