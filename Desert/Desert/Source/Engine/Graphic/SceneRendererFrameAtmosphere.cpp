@@ -307,7 +307,10 @@ namespace Desert::Graphic
     {
         auto* const clouds = m_Systems.VolumetricCloud.get();
         if ( clouds == nullptr )
+        {
+            m_PathTracingClouds.reset();
             return nullptr;
+        }
         // The set the sky capture of a raster view marches (BuildCloudEnvironmentBake gives a path-traced view's
         // capture none): one call per frame, which resolves the layer's species and keeps its volumes.
         CloudEnvironmentBake bake = clouds->BuildEnvironmentBake();
@@ -321,9 +324,15 @@ namespace Desert::Graphic
             bake.InputsPending = false;
         }
         else if ( !bake.InputsPending )
-            return nullptr; // no cloud layer in this view
+        {
+            m_PathTracingClouds.reset(); // no cloud layer in this view
+            return nullptr;
+        }
         // A layer whose inputs are still arriving is handed as it is: the path tracer refuses the frame by it.
-        return std::make_shared<const CloudEnvironmentBake>( std::move( bake ) );
+        if ( m_PathTracingClouds == nullptr || m_PathTracingClouds->Fingerprint != bake.Fingerprint ||
+             m_PathTracingClouds->InputsPending != bake.InputsPending )
+            m_PathTracingClouds = std::make_shared<const CloudEnvironmentBake>( std::move( bake ) );
+        return m_PathTracingClouds;
     }
 
     RDG::BufferRef SceneRendererImpl::AddFrameSubsurfaceProfileAtlas( RDG::Builder& graph ) const

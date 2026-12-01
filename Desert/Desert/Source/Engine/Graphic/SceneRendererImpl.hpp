@@ -1655,6 +1655,9 @@ namespace Desert::Graphic
             float                         HeightY = 0.0f; // the fog entity's transform Y (cm)
         };
         FrameHeightFog                                 m_FrameHeightFog;
+        /// The cloud set the paths read (PathTracingClouds), shared with them by reference and replaced only when
+        /// its fingerprint or its pending state changes, so a still layer costs no copy per frame.
+        std::shared_ptr<const CloudEnvironmentBake> m_PathTracingClouds;
         std::vector<LocalLightShadowSettings>    m_SpotLightShadows;
         std::vector<GlobalIllumination::LocalLighting> m_FrameLocalLighting; // GatherFrameLocalLighting
 
