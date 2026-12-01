@@ -169,7 +169,9 @@ def main():
             return False, [f"editor exited (rc {proc.returncode}) - see editor.log"]
         # 11-18: a pipe read only after exit filled up on a long reply and DesertCtl hung on write - output goes to a file
         cout = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
-        c = subprocess.Popen([ctl, "--socket", sock, "--wait", "2400", *a], stdout=cout, stderr=subprocess.STDOUT)
+        # GRASS-T0 12-01: a burst step (FrameBurst.hpp) writes its series into the run folder itself
+        c = subprocess.Popen([ctl, "--socket", sock, "--wait", "2400", *a], stdout=cout, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, DESERT_SHOT_DIR=out))
         # a wait-idle longer than the step cap (a Debug HLOD approximation build) keeps its own budget
         waited = int(a[1]) if len(a) > 1 and a[0] == "wait-idle" and a[1].isdigit() else 0
         deadline = time.time() + max(2700, waited + 300)
@@ -233,7 +235,9 @@ def main():
                     f.write("\n".join(msg) + "\n")
         elif key in THEN:
             name, _, text = rest.strip().partition(" ")
-            ok, msg = desertctl(THEN[key], os.path.join(out, name + ".png"))
+            shot = os.path.join(out, name + ".png")
+            # a frame a burst step already wrote is indexed as is, never shot again (GRASS-T0 12-01)
+            ok, msg = (True, [""]) if os.path.isfile(shot) else desertctl(THEN[key], shot)
             if not ok:
                 fail = f"line {n} (shot {name}): {msg[-1]}"
                 continue

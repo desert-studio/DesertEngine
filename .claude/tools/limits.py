@@ -8,7 +8,7 @@ The values are the owner's: change one only on the owner's word, with the date i
 import os
 
 # ---- people -------------------------------------------------------------------------------------------------------
-MAX_AGENTS = 4            # owner 10-30: live agents at once (Explore and board are not counted)
+MAX_AGENTS = 5            # lead 12-01 (owner: lines run as parallel agents); was 4, owner 10-30: live agents at once (Explore and board are not counted)
 NIGHT_MAX_AGENTS = 3      # owner 10-22: the ceiling while night mode is on
 NIGHT_MIN_AGENTS = 3      # owner 10-22: the floor while night mode is on
 DEFAULT_MIN_AGENTS = 0    # owner 12-01 audit: no busy floor; was 1 (11-24): the floor when FLOOR_FILE is absent; the owner's pause writes 0 into it
@@ -34,7 +34,7 @@ LEAD_OUTPUT_CAP = 6000           # characters one lead command may print (owner 
 PACKAGE_READ_CHARS = 120_000  # owner 12-01 (PROCESS-GATES G3; was 250k, SUPREME A hit the context cap twice): a package's owned files, read volume checked at design hand-in
 PACKAGE_STEPS = 8         # owner 12-01 (G3): numbered items of one «### Пакет» of a design
 MAX_PACKAGES = 4          # owner 11-26: a design is 1..4 PARALLEL engineer runs over disjoint files
-FEATURES_IN_FLIGHT = 3    # features between `plan` and `landed`
+FEATURES_IN_FLIGHT = 6    # lead 12-01: 4 nextgen lines + the 2 water features held for Zh0; was 3. features between `plan` and `landed`
 FEATURE_MAX_AGE_H = 24    # owner 11-26: nothing is stretched over days; an older unlanded feature stops new plans
 STALL_PASSES = 2          # owner 10-22: hand-ins without a new commit before «## Пересмотр» is demanded
 TOPIC_TRIES = 3           # owner 12-01 (G2): failed tries on one scenario path (plans and fix briefs together) before the gauntlet or a drop
