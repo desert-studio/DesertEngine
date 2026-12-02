@@ -1,6 +1,8 @@
 #include "WorldGenMain.hpp"
 
 #include "WorldBuild.hpp"
+#include "RecipeFiles.hpp"
+#include "StressRecipe.hpp"
 #include "SettingsCanonical.hpp"
 
 #include <Engine/Core/Serialize/ExternalEntities.hpp>
@@ -38,13 +40,15 @@ namespace Desert::WorldGen
         // THE SHIPPED PRESETS, NAMED IN CODE. The world-scale scene is an instrument, and an instrument
         // whose dimensions are typed on the command line each time is a different instrument every time.
         // Two numbers only ever move together with a new name.
-        // What a preset builds: primitive-cube buildings, corpus props, or a seeded landscape with grass and
-        // foliage (WG-1; Cells is then tiles per side and PerCell / CellSizeCm are unused).
+        // What a preset builds: primitive-cube buildings, corpus props, a seeded landscape with grass and
+        // foliage (WG-1), or the 64 km stress world (WP-STRESS-FLY). The last two are made from the project's
+        // recipe file (RecipeFiles.hpp), which states their size: Cells / PerCell / CellSizeCm are then unused.
         enum class PresetKind
         {
             Grid,
             Corpus,
             Landscape,
+            Stress,
         };
 
         struct Preset
@@ -58,7 +62,14 @@ namespace Desert::WorldGen
             // districts of this many cells per side (WorldSpec::DistrictCells).
             PresetKind Kind;
             int  DistrictCells;
+            // A recipe preset's suite twin: tiles a side and city blocks a side over the recipe's (0 = the recipe's).
+            int RecipeTiles  = 0;
+            int RecipeBlocks = 0;
         };
+
+        // The loading range a --partition world gets when none is passed: the 768 m radius the `world` preset's
+        // sizing argument is made against (below).
+        constexpr int kDefaultLoadingRangeCm = 76800;
 
         // `world` is the acceptance instrument. 32 x 32 cells of 256 m is 8192 m on a side - ten and a
         // half times the 768 m load radius UE's own example uses, so the resident set is about 29 of 1024
@@ -82,10 +93,15 @@ namespace Desert::WorldGen
              { "smoke", "World Grid Smoke", 2, 6, 25600, PresetKind::Grid, 1 },
              { "corpus", "World Corpus Flight", 16, 9, 2000, PresetKind::Corpus, 4 },
              { "corpus-smoke", "World Corpus Smoke", 2, 4, 2000, PresetKind::Corpus, 1 },
-             // `landscape` is the grass/foliage instrument (WG-1): 8 x 8 tiles of 255 quads at 1 m (2040 m square),
-             // the FieldBarn layers, grass type and foliage types. `landscape-smoke` is its 2 x 2 suite twin.
-             { "landscape", "World Landscape Meadow", 8, 1, 25500, PresetKind::Landscape, 1 },
-             { "landscape-smoke", "World Landscape Smoke", 2, 1, 25500, PresetKind::Landscape, 1 },
+             // `landscape` is the grass/foliage instrument (WG-1): the project's WorldLandscape.json states its tiles,
+             // spacing, layers and foliage types. `landscape-smoke` is its 2 x 2 suite twin.
+             { "landscape", "World Landscape Meadow", 0, 0, 0, PresetKind::Landscape, 1, 0, 0 },
+             { "landscape-smoke", "World Landscape Smoke", 0, 0, 0, PresetKind::Landscape, 1, 2, 0 },
+             // `stress64` is the large-world flight instrument (WP-STRESS-FLY): the project's WorldStress.json - a
+             // 32 x 32 tile landscape of 52 km, a city of partitioned prefab blocks, a field, the flyer and the LWC
+             // probe. `stress64-smoke` is its suite twin: 4 x 4 tiles, the 2 x 2 blocks nearest the centre.
+             { "stress64", "World Stress 64 km", 0, 0, 0, PresetKind::Stress, 1, 0, 0 },
+             { "stress64-smoke", "World Stress Smoke", 0, 0, 0, PresetKind::Stress, 1, 4, 2 },
         };
 
         const Preset* FindPreset( const std::string& key )
@@ -104,7 +120,8 @@ namespace Desert::WorldGen
             return "usage: WorldGen --out <scene.desce> [--preset <" + presets +
                    ">] [--assets <dir>] [--project <dir>] [--engine-dir <dir>] [--cells N] [--per-cell N] "
                    "[--cell-size CM] [--seed N] "
-                   "[--name <scene name>] [--partition [--partition-cell CM] [--loading-range CM]] [--verify]";
+                   "[--name <scene name>] [--partition [--partition-cell CM] [--loading-range CM]] [--min-free-gb N] "
+                   "[--verify]";
         }
 
         // ONE FIELD OF A .demat, NAMED AS A TYPE. The generator needs a material's identity and nothing
@@ -300,6 +317,7 @@ namespace Desert::WorldGen
             mesh.Guid       = Common::Content::AssetGuidToText( header.GetValue().Guid );
             mesh.Skinned    = skinned;
             mesh.BaseLiftCm = -( *lowest )[1];
+            mesh.HiYCm      = ( *highest )[1];
             mesh.LoXCm      = ( *lowest )[0];
             mesh.HiXCm      = ( *highest )[0];
             mesh.LoZCm      = ( *lowest )[2];
@@ -372,17 +390,9 @@ namespace Desert::WorldGen
             return Common::MakeSuccess( std::move( themes ) );
         }
 
-        // ---- The `landscape` preset (WG-1) ----------------------------------------------------------------
-        // The FieldBarn content set (Projects/Desert/Content/Scenes/FIELD_Barn.desce), by assets: keys.
-        constexpr const char* kLandscapeMaterial = "assets:Materials/FieldBarn/M_FieldBarn_Landscape.demat";
-        constexpr const char* kLayerDirt        = "assets:Landscape/Layers/FieldBarn/FieldDirt.delayerinfo";
-        constexpr const char* kLayerGrass       = "assets:Landscape/Layers/FieldBarn/FieldGrass.delayerinfo";
-        constexpr const char* kLayerDry         = "assets:Landscape/Layers/FieldBarn/FieldDry.delayerinfo";
-        constexpr const char* kMeadowFoliage[]  = { "assets:Foliage/FieldBarn/FB_PathEdge.defoliage",
-                                                    "assets:Foliage/FieldBarn/FB_ShrubA.defoliage" };
-        constexpr const char* kTreeFoliage[]    = { "assets:Foliage/FieldBarn/FB_TreeA.defoliage",
-                                                    "assets:Foliage/FieldBarn/FB_TreeB.defoliage",
-                                                    "assets:Foliage/FieldBarn/FB_TreeShrub.defoliage" };
+        // ---- The recipe presets: `landscape` (WG-1) and `stress64` (WP-STRESS-FLY) ---------------------------
+        // Their content is the project's recipe file (WorldLandscape.json / WorldStress.json, RecipeFiles.hpp),
+        // read by one reader; the generator names no asset.
 
         struct LayerInfoOnly
         {
@@ -434,71 +444,236 @@ namespace Desert::WorldGen
                  { Common::Content::AssetGuidToText( header.GetValue().Guid ), HandlePath( key ) } );
         }
 
-        int RunLandscape( const WorldSpec& spec, const std::filesystem::path& assets, const std::string& outPath,
-                          bool partition, bool verify, std::ostream& out, std::ostream& err )
+        // The landscape half of a recipe resolved against the assets root: the material, the three layers and
+        // the foliage types, each read from its own file.
+        Common::ResultStr<LandscapeContent> LoadLandscapeContent( const std::filesystem::path&           assets,
+                                                                  const Tools::WorldGen::StressRecipe& recipe )
         {
-            namespace fs = std::filesystem;
-            if ( partition )
-            {
-                err << "WorldGen: a landscape preset writes no WorldPartition block; drop --partition\n";
-                return 2;
-            }
-
             LandscapeContent content;
+            auto             material = LoadMaterial( assets, recipe.LandscapeMaterial );
+            if ( !material )
+                return Common::MakeError<LandscapeContent>( material.GetError() );
+            content.Material = material.ExtractValue();
+            for ( const auto& [key, into] : { std::pair{ &recipe.DirtLayer, &content.Dirt },
+                                              std::pair{ &recipe.GrassLayer, &content.Grass },
+                                              std::pair{ &recipe.DryLayer, &content.Dry } } )
             {
-                auto material = LoadMaterial( assets, kLandscapeMaterial );
-                auto dirt     = LoadLayer( assets, kLayerDirt );
-                auto grass    = LoadLayer( assets, kLayerGrass );
-                auto dry      = LoadLayer( assets, kLayerDry );
-                // GetError() returns by value: each failure is copied out, not addressed as a temporary.
-                for ( const std::optional<std::string>& failed :
-                      { material ? std::nullopt : std::optional<std::string>( material.GetError() ),
-                        dirt ? std::nullopt : std::optional<std::string>( dirt.GetError() ),
-                        grass ? std::nullopt : std::optional<std::string>( grass.GetError() ),
-                        dry ? std::nullopt : std::optional<std::string>( dry.GetError() ) } )
-                    if ( failed.has_value() )
+                auto layer = LoadLayer( assets, *key );
+                if ( !layer )
+                    return Common::MakeError<LandscapeContent>( layer.GetError() );
+                *into = layer.ExtractValue();
+            }
+            for ( const auto& [keys, into] : { std::pair{ &recipe.Meadow, &content.Meadow },
+                                               std::pair{ &recipe.Trees, &content.Trees } } )
+                for ( const auto& key : *keys )
+                {
+                    auto type = LoadFoliageType( assets, key );
+                    if ( !type )
+                        return Common::MakeError<LandscapeContent>( type.GetError() );
+                    into->push_back( type.ExtractValue() );
+                }
+            return Common::MakeSuccess( std::move( content ) );
+        }
+
+        // What a prefab states about how its instances stream (PrefabData::RuntimeBehavior): the stress city is
+        // made of partitioned instances (UE Level Instance, Partitioned), expanded by the cook - a prefab that does
+        // not say so would put a whole block in one cell, and the flight would measure that instead.
+        struct PrefabBehaviorOnly
+        {
+            std::optional<Common::Content::TextAssetHeaderSerialized> Header;
+            std::optional<std::string>                                RuntimeBehavior;
+            Common::Json::KeyedValues                                 Rest;
+        };
+
+        constexpr std::string_view kPartitionedBehavior = "Partitioned";
+
+        Common::BoolResultStr CheckCityPrefab( const std::filesystem::path& assets, const std::string& key )
+        {
+            const auto file = AssetsKeyFile( assets, key, "city prefab" );
+            if ( !file )
+                return Common::MakeError<bool>( file.GetError() );
+            const auto header = Common::Content::ReadAssetHeader( file.GetValue(), kRecordOnly );
+            if ( !header )
+                return Common::MakeError<bool>( "city prefab '" + key + "': " + header.GetError() );
+            if ( header.GetValue().Kind != Common::Content::ContentKind::Prefab )
+                return Common::MakeError<bool>( "city prefab '" + key + "' is not a prefab file" );
+            const auto parsed = Common::Json::ReadFile<PrefabBehaviorOnly>( file.GetValue() );
+            if ( !parsed )
+                return Common::MakeError<bool>( "prefab '" + key + "': " + parsed.GetError() );
+            if ( parsed.GetValue().RuntimeBehavior.value_or( std::string() ) != kPartitionedBehavior )
+                return Common::MakeError<bool>( "prefab '" + key + "' states RuntimeBehavior '" +
+                                                parsed.GetValue().RuntimeBehavior.value_or( "<none>" ) + "', not '" +
+                                                std::string( kPartitionedBehavior ) + "'" );
+            return Common::MakeSuccess( true );
+        }
+
+        Common::BoolResultStr CheckScript( const std::filesystem::path& assets, const std::string& key )
+        {
+            const auto file = AssetsKeyFile( assets, key, "flyer script" );
+            if ( !file )
+                return Common::MakeError<bool>( file.GetError() );
+            std::error_code error;
+            if ( !std::filesystem::is_regular_file( file.GetValue(), error ) )
+                return Common::MakeError<bool>( "flyer script '" + key + "' (" + file.GetValue().generic_string() +
+                                                ") does not exist" );
+            return Common::MakeSuccess( true );
+        }
+
+        // The rect clipped to the square of edge @p extentCm centred on the origin (a smoke twin's smaller map).
+        Tools::WorldGen::RectCm ClipToExtent( Tools::WorldGen::RectCm r, int64_t extentCm )
+        {
+            const int64_t half = extentCm / 2;
+            r.MinX             = std::max( r.MinX, -half );
+            r.MinZ             = std::max( r.MinZ, -half );
+            r.MaxX             = std::min( r.MaxX, half );
+            r.MaxZ             = std::min( r.MaxZ, half );
+            return r;
+        }
+
+        // THE PLAN OF THE FILE AS WRITTEN, not of the tree in memory: the text is parsed back the way the loader
+        // parses it - read back through the loader's join of the header and its entity files - so what is
+        // reported is what a load of this file will partition. 0, or 7 when the file does not read back.
+        int ReportPartition( const std::string& outPath, std::ostream& out, std::ostream& err )
+        {
+            const auto joined = Core::ExternalEntities::ReadSceneFileText( outPath );
+            if ( !joined )
+            {
+                err << "WorldGen: the written scene does not read back: " << joined.GetError() << "\n";
+                return 7;
+            }
+            const auto parsed = Common::Json::Read<Core::SceneSerialized>( joined.GetValue() );
+            if ( !parsed )
+            {
+                err << "WorldGen: the written scene does not parse back: " << parsed.GetError() << "\n";
+                return 7;
+            }
+            if ( !parsed.GetValue().WorldPartition.has_value() )
+            {
+                err << "WorldGen: the written scene parses back without its WorldPartition block\n";
+                return 7;
+            }
+            const auto& scene = parsed.GetValue();
+            const auto  plan  = Core::Rules::PlanWorldPartition( scene.Entities, *scene.WorldPartition );
+            out << "  partition    : " << Core::Rules::SummarisePartition( plan, *scene.WorldPartition ) << "\n";
+            // What the planner found wrong in the world it just wrote (a record of a component no started module
+            // registers, a value of the wrong type), named as every place that plans a world names it.
+            if ( const std::string issues =
+                      Core::Rules::ReportPlanIssues( plan, std::filesystem::path( outPath ).generic_string() );
+                 !issues.empty() )
+                err << "WorldGen: " << issues << "\n";
+            if ( plan.MaxLevelComposite != Core::Rules::kNoRecord && plan.MaxLevel > 0 )
+            {
+                const auto& anchor = scene.Entities[plan.Composites[plan.MaxLevelComposite].Anchor];
+                out << "  widest       : '" << anchor.Tag.value_or( "Entity" ) << "' went up to level "
+                    << plan.MaxLevel << "\n";
+            }
+            // Named, up to a screenful; the count is in the summary line above.
+            constexpr std::size_t kNamed = 16;
+            for ( std::size_t index = 0; index < plan.AlwaysLoaded.size() && index < kNamed; ++index )
+            {
+                const auto& held = plan.Composites[plan.AlwaysLoaded[index]];
+                const auto& who =
+                     scene.Entities[held.Because != Core::Rules::kNoRecord ? held.Because : held.Anchor];
+                out << "  always-loaded: '" << who.Tag.value_or( "Entity" ) << "' ("
+                    << ( held.Reason == Core::Rules::AlwaysLoadedReason::Component    ? "component"
+                         : held.Reason == Core::Rules::AlwaysLoadedReason::Author     ? "author"
+                         : held.Reason == Core::Rules::AlwaysLoadedReason::NoFit      ? "no fit"
+                         : held.Reason == Core::Rules::AlwaysLoadedReason::Persistent ? "persistent"
+                                                                                      : "no grid" )
+                    << ")\n";
+            }
+            if ( plan.AlwaysLoaded.size() > kNamed )
+                out << "  always-loaded: ... and " << plan.AlwaysLoaded.size() - kNamed << " more\n";
+            return 0;
+        }
+
+        // What a recipe preset run was asked for, after the argument checks.
+        struct RecipeRun
+        {
+            const Preset*                       Chosen = nullptr;
+            std::string                         Name;
+            uint32_t                            Seed = 1u;
+            std::filesystem::path               Assets;
+            std::string                         ProjectRoot;
+            std::string                         OutPath;
+            bool                                Partition = false; // landscape only: the stress world always is
+            std::optional<int>                  PartitionCell;
+            std::optional<int>                  LoadingRange;
+            std::optional<int>                  Tiles;     // --cells: tiles a side, over the preset's
+            std::optional<int>                  MinFreeGb; // stress only
+            bool                                Verify = false;
+        };
+
+        constexpr uint64_t kGiB = 1024ull * 1024ull * 1024ull; // `df -g`'s unit
+
+        int RunRecipeWorld( const RecipeRun& run, std::ostream& out, std::ostream& err )
+        {
+            namespace fs       = std::filesystem;
+            const bool  stress = run.Chosen->Kind == PresetKind::Stress;
+            const auto& outPath = run.OutPath;
+
+            auto read = stress ? Tools::WorldGen::ReadStressRecipe( run.ProjectRoot )
+                               : Tools::WorldGen::ReadLandscapeRecipe( run.ProjectRoot );
+            if ( !read )
+            {
+                err << "WorldGen: " << read.GetError() << "\n";
+                return 3;
+            }
+            Tools::WorldGen::StressRecipe recipe = read.ExtractValue();
+            // The suite twin: the preset's smaller map, everything else the project's recipe.
+            const int tiles = run.Tiles.value_or( run.Chosen->RecipeTiles );
+            if ( tiles > 0 )
+            {
+                if ( stress )
+                {
+                    auto shrunk = Tools::WorldGen::ShrinkStressRecipe( recipe, tiles, run.Chosen->RecipeBlocks );
+                    if ( !shrunk )
                     {
-                        err << "WorldGen: " << *failed << "\n";
+                        err << "WorldGen: " << shrunk.GetError() << "\n";
                         return 3;
                     }
-                content.Material = material.GetValue();
-                content.Dirt     = dirt.ExtractValue();
-                content.Grass    = grass.ExtractValue();
-                content.Dry      = dry.ExtractValue();
-                const auto loadAll = [&]( std::span<const char* const> keys, std::vector<FoliageTypeRef>& into )
+                    recipe = shrunk.ExtractValue();
+                }
+                else
                 {
-                    for ( const char* key : keys )
-                    {
-                        auto type = LoadFoliageType( assets, key );
-                        if ( !type )
-                        {
-                            err << "WorldGen: " << type.GetError() << "\n";
-                            return false;
-                        }
-                        into.push_back( type.ExtractValue() );
-                    }
-                    return true;
-                };
-                if ( !loadAll( kMeadowFoliage, content.Meadow ) || !loadAll( kTreeFoliage, content.Trees ) )
-                    return 3;
+                    recipe.TilesPerSide = tiles;
+                    recipe.Field        = ClipToExtent( recipe.Field, Tools::WorldGen::LandscapeExtentCm( recipe ) );
+                }
             }
 
-            LandscapeWorldSpec ls;
-            ls.Name         = spec.Name;
-            ls.TilesPerSide = spec.Cells;
-            ls.Seed         = static_cast<uint32_t>( spec.Seed );
-            // A landscape cell is one tile: --cell-size states its edge, so the sample spacing is that edge over
-            // the tile's quads (the preset's 25500 cm = 255 quads at 1 m).
-            if ( spec.CellSizeCm % ls.QuadsPerTile != 0 )
+            auto landscape = LoadLandscapeContent( run.Assets, recipe );
+            if ( !landscape )
             {
-                err << "WorldGen: --cell-size " << spec.CellSizeCm << " is not a whole number of centimetres per "
-                    << "quad over the tile's " << ls.QuadsPerTile << " quads\n";
-                return 2;
+                err << "WorldGen: " << landscape.GetError() << "\n";
+                return 3;
             }
-            ls.SpacingCm = spec.CellSizeCm / ls.QuadsPerTile;
+            StressContent content;
+            content.Landscape = landscape.ExtractValue();
+            if ( stress )
+            {
+                if ( auto prefab = CheckCityPrefab( run.Assets, recipe.CityPrefab ); !prefab )
+                {
+                    err << "WorldGen: " << prefab.GetError() << "\n";
+                    return 3;
+                }
+                if ( auto script = CheckScript( run.Assets, recipe.FlyerScript ); !script )
+                {
+                    err << "WorldGen: " << script.GetError() << "\n";
+                    return 3;
+                }
+                auto probe = LoadMesh( run.Assets, recipe.ProbeMesh, false );
+                if ( !probe )
+                {
+                    err << "WorldGen: " << probe.GetError() << "\n";
+                    return 3;
+                }
+                content.CityPrefab  = recipe.CityPrefab;
+                content.FlyerScript = recipe.FlyerScript;
+                content.ProbeMesh   = probe.ExtractValue();
+            }
 
             // The tiles' content keys: the scene's directory under the assets root (LandscapeTileBlobPath).
-            const fs::path assetsAbs = fs::absolute( assets ).lexically_normal();
+            const fs::path assetsAbs = fs::absolute( run.Assets ).lexically_normal();
             const fs::path outAbs    = fs::absolute( outPath ).lexically_normal();
             const fs::path rel       = outAbs.parent_path().lexically_relative( assetsAbs );
             if ( rel.empty() || *rel.begin() == ".." )
@@ -511,18 +686,59 @@ namespace Desert::WorldGen
             const std::string prefix = std::string( kAssetsScheme ) + ( dir == "." ? std::string() : dir + "/" ) +
                                        outAbs.stem().string() + "_Landscape/";
 
+            // The disk forecast, printed for every stress world and refused against the caller's floor.
+            if ( stress )
+            {
+                const uint64_t projected = Tools::WorldGen::ProjectedStressBytes( recipe );
+                out << "WorldGen: projected " << projected / ( 1024 * 1024 ) << " MiB on disk ("
+                    << recipe.TilesPerSide * recipe.TilesPerSide << " tiles, the city as instance roots)\n";
+                if ( run.MinFreeGb.has_value() )
+                {
+                    std::error_code error;
+                    const auto      space = fs::space( outAbs.parent_path(), error );
+                    if ( error )
+                    {
+                        err << "WorldGen: cannot read the free space of '" << outAbs.parent_path().generic_string()
+                            << "': " << error.message() << "\n";
+                        return 9;
+                    }
+                    const uint64_t floor = static_cast<uint64_t>( *run.MinFreeGb ) * kGiB;
+                    if ( space.available < projected || space.available - projected < floor )
+                    {
+                        err << "WorldGen: " << space.available / kGiB << " GiB free less the projected "
+                            << projected / kGiB << " GiB leaves less than the --min-free-gb floor of "
+                            << *run.MinFreeGb << " GiB; refusing to write\n";
+                        return 9;
+                    }
+                }
+            }
+
+            LandscapeWorldSpec ls;
+            ls.Name          = run.Name;
+            ls.TilesPerSide  = recipe.TilesPerSide;
+            ls.QuadsPerTile  = recipe.QuadsPerTile;
+            ls.SpacingCm     = recipe.SpacingCm;
+            ls.Seed          = run.Seed;
+            ls.NoiseHeightCm = recipe.NoiseHeightCm;
+            ls.FoliageRect   = recipe.Field;
+
             const Common::Content::AssetGuid guid =
                  ExistingWorldGuid( outPath ).value_or( Common::Content::AssetGuid::Generate() );
 
             const auto build = [&]( std::string& json, WorldStats& stats, LandscapeWorld& world ) -> bool
             {
-                auto built = BuildLandscapeWorld( ls, content, prefix, guid, stats );
+                auto built = stress ? BuildStressWorld( recipe, run.Seed, run.Name, content, prefix, guid, stats )
+                                    : BuildLandscapeWorld( ls, content.Landscape, prefix, guid, stats );
                 if ( !built )
                 {
                     err << "WorldGen: " << built.GetError() << "\n";
                     return false;
                 }
                 world = built.ExtractValue();
+                // --partition on the landscape: one cell per tile by default, as the grid world's tile is one cell.
+                if ( !stress && run.Partition )
+                    StateWorldPartition( world.Scene, run.PartitionCell.value_or( ls.QuadsPerTile * ls.SpacingCm ),
+                                         run.LoadingRange.value_or( kDefaultLoadingRangeCm ) );
                 if ( Migration::CanonicaliseSettings( world.Scene.Settings ).Refused )
                 {
                     err << "WorldGen: the reflection table was not available, so no Settings block could be "
@@ -552,7 +768,7 @@ namespace Desert::WorldGen
             const auto elapsedMs =
                  std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() - started )
                       .count();
-            if ( verify )
+            if ( run.Verify )
             {
                 WorldStats     again;
                 std::string    second;
@@ -580,18 +796,24 @@ namespace Desert::WorldGen
                     err << "WorldGen: " << written.GetError() << "\n";
                     return 6;
                 }
+            // Through the engine's one scene writer: a partitioned world lands as its header plus one file per
+            // entity (v35, WP16).
             if ( const auto written = Core::ExternalEntities::WriteSceneText( outPath, json ); !written )
             {
                 err << "WorldGen: " << written.GetError() << "\n";
                 return 6;
             }
             out << "WorldGen wrote " << outPath << "\n"
-                << "  scene name   : " << spec.Name << " (landscape)\n"
-                << "  entities     : " << stats.Entities << " (" << stats.GroundTiles << " landscape tiles)\n"
-                << "  extent       : " << stats.ExtentCm / 100 << " m square, seed " << ls.Seed << "\n"
+                << "  scene name   : " << run.Name << " (preset '" << run.Chosen->Key << "')\n"
+                << "  entities     : " << stats.Entities << " (" << stats.GroundTiles << " landscape tiles"
+                << ( stress ? std::format( ", {} city blocks, flyer {}, probe {}", stats.CityBlocks,
+                                           Tools::WorldGen::kStressFlyerId, Tools::WorldGen::kStressProbeId )
+                            : std::string() )
+                << ")\n"
+                << "  extent       : " << stats.ExtentCm / 100 << " m square, seed " << run.Seed << "\n"
                 << "  bytes        : " << json.size() << "\n"
                 << "  generated in : " << elapsedMs << " ms\n";
-            return 0;
+            return stress || run.Partition ? ReportPartition( outPath, out, err ) : 0;
         }
 
         bool ParseInt( const std::string& text, int& out )
@@ -629,6 +851,7 @@ namespace Desert::WorldGen
         std::optional<int> seed;
         std::optional<int> partitionCell;
         std::optional<int> loadingRange;
+        std::optional<int> minFreeGb;
         bool               verify    = false;
         bool               partition = false;
 
@@ -698,6 +921,16 @@ namespace Desert::WorldGen
                 }
                 ( a == "--partition-cell" ? partitionCell : loadingRange ) = n;
             }
+            else if ( a == "--min-free-gb" && value( v ) )
+            {
+                int n = 0;
+                if ( !ParseInt( v, n ) || n < 0 )
+                {
+                    err << "WorldGen: --min-free-gb '" << v << "' is not a non-negative integer\n";
+                    return 2;
+                }
+                minFreeGb = n;
+            }
             else if ( a == "--seed" && value( v ) )
             {
                 int n = 0;
@@ -741,6 +974,36 @@ namespace Desert::WorldGen
             return 2;
         }
 
+        // A recipe preset's size is its recipe file's: the flags that size a grid would be ignored, so they are
+        // refused. The stress world is always partitioned, by the recipe's own grid; --min-free-gb guards the
+        // forecast only it prints.
+        const bool recipeKind = preset->Kind == PresetKind::Landscape || preset->Kind == PresetKind::Stress;
+        const bool stressKind = preset->Kind == PresetKind::Stress;
+        if ( recipeKind && ( perCell.has_value() || cellSize.has_value() ) )
+        {
+            err << "WorldGen: preset '" << presetKey
+                << "' takes its spacing from the project's recipe file; drop --per-cell and --cell-size\n";
+            return 2;
+        }
+        if ( stressKind && ( cells.has_value() || partition ) )
+        {
+            err << "WorldGen: preset '" << presetKey
+                << "' takes its tiles and its partition grid from the project's recipe file; drop --cells and "
+                   "--partition\n";
+            return 2;
+        }
+        if ( minFreeGb.has_value() && !stressKind )
+        {
+            err << "WorldGen: --min-free-gb guards the stress presets' disk forecast; preset '" << presetKey
+                << "' prints none\n";
+            return 2;
+        }
+        if ( cells.value_or( 1 ) <= 0 )
+        {
+            err << "WorldGen: --cells must be positive\n";
+            return 2;
+        }
+
         WorldSpec spec;
         spec.Name       = nameOverride.empty() ? preset->SceneName : nameOverride;
         spec.Cells      = cells.value_or( preset->Cells );
@@ -749,13 +1012,13 @@ namespace Desert::WorldGen
         spec.DistrictCells = preset->DistrictCells;
         spec.Seed       = static_cast<uint64_t>( seed.value_or( 1 ) );
 
-        if ( spec.Cells <= 0 || spec.PerCell <= 0 || spec.CellSizeCm <= 0 )
+        if ( !recipeKind && ( spec.Cells <= 0 || spec.PerCell <= 0 || spec.CellSizeCm <= 0 ) )
         {
             err << "WorldGen: --cells, --per-cell and --cell-size must all be positive\n";
             return 2;
         }
 
-        if ( projectRoot.empty() && ( assetsRoot.empty() || ( preset->Kind == PresetKind::Corpus ) ) )
+        if ( projectRoot.empty() && ( assetsRoot.empty() || preset->Kind == PresetKind::Corpus || recipeKind ) )
         {
             err << "WorldGen: no --project. "
                 << ( ( preset->Kind == PresetKind::Corpus )
@@ -764,8 +1027,12 @@ namespace Desert::WorldGen
                                  "the project's corpus list (<project>/WorldCorpus.json; the suite data project "
                                  "Desert/Tests/Data holds one)",
                                  presetKey )
-                          : std::string( "Without --assets the materials "
-                                         "come from the project" ) )
+                     : recipeKind ? std::format( "Preset '{}' is made from the project's recipe file (<project>/{})",
+                                                 presetKey,
+                                                 stressKind ? Tools::WorldGen::kStressRecipeFileName
+                                                            : Tools::WorldGen::kLandscapeRecipeFileName )
+                                  : std::string( "Without --assets the materials "
+                                                 "come from the project" ) )
                 << ", and no project is assumed — pass --project <the folder holding the .deproj> "
                    "(the development project is <checkout>/Projects/Desert).\n"
                 << Usage() << "\n";
@@ -804,8 +1071,23 @@ namespace Desert::WorldGen
             assetsRoot = ( std::filesystem::path( projectRoot ) / project.GetValue().AssetsRoot ).string();
         }
 
-        if ( preset->Kind == PresetKind::Landscape )
-            return RunLandscape( spec, std::filesystem::path( assetsRoot ), outPath, partition, verify, out, err );
+        if ( recipeKind )
+        {
+            RecipeRun run;
+            run.Chosen        = preset;
+            run.Name          = spec.Name;
+            run.Seed          = static_cast<uint32_t>( spec.Seed );
+            run.Assets        = assetsRoot;
+            run.ProjectRoot   = projectRoot;
+            run.OutPath       = outPath;
+            run.Partition     = partition;
+            run.PartitionCell = partitionCell;
+            run.LoadingRange  = loadingRange;
+            run.Tiles         = cells;
+            run.MinFreeGb     = minFreeGb;
+            run.Verify        = verify;
+            return RunRecipeWorld( run, out, err );
+        }
 
         const std::filesystem::path assets( assetsRoot );
         std::vector<MaterialRef>    palette;
@@ -858,22 +1140,8 @@ namespace Desert::WorldGen
             // level ladder under load). The loading range defaults to the 768 m radius the preset's own
             // sizing argument is made against (see kPresets): about 29 of 1024 tiles resident.
             if ( partition )
-            {
-                Core::RuntimePartitionSerialized main;
-                main.Name = "Main";
-                main.Type = Core::RuntimePartitionType::LHGrid;
-                main.LHGrid.emplace();
-                main.LHGrid->CellSize     = static_cast<float>( partitionCell.value_or( spec.CellSizeCm ) );
-                main.LHGrid->LoadingRange = static_cast<float>( loadingRange.value_or( 76800 ) );
-                scene.WorldPartition.emplace();
-                scene.WorldPartition->RuntimePartitions.push_back( std::move( main ) );
-                Core::Rules::StateInstancingHLODLayer( *scene.WorldPartition );
-                // An external-entities scene persists no root order (SceneSerializer's SiblingIndexOf, v68):
-                // its roots state no siblingIndex, children keep theirs.
-                for ( auto& record : scene.Entities )
-                    if ( !record.parent )
-                        record.siblingIndex.reset();
-            }
+                StateWorldPartition( scene, partitionCell.value_or( spec.CellSizeCm ),
+                                     loadingRange.value_or( kDefaultLoadingRangeCm ) );
 
             // The Settings block, written the way the ENGINE'S SAVER writes it - every field this build
             // declares, in the registry's order, through the same serializer. Reusing SceneMigrator's
@@ -952,61 +1220,6 @@ namespace Desert::WorldGen
             << "\n"
             << "  generated in : " << elapsedMs << " ms\n";
 
-        if ( partition )
-        {
-            // THE PLAN OF THE FILE AS WRITTEN, not of the tree in memory: the text is parsed back the way
-            // the loader parses it - read back through the loader's join of the header and its entity files - so
-            // what is reported is what a load of this file will partition.
-            const auto joined = Core::ExternalEntities::ReadSceneFileText( outPath );
-            if ( !joined )
-            {
-                err << "WorldGen: the written scene does not read back: " << joined.GetError() << "\n";
-                return 7;
-            }
-            const auto parsed = Common::Json::Read<Core::SceneSerialized>( joined.GetValue() );
-            if ( !parsed )
-            {
-                err << "WorldGen: the written scene does not parse back: " << parsed.GetError() << "\n";
-                return 7;
-            }
-            if ( !parsed.GetValue().WorldPartition.has_value() )
-            {
-                err << "WorldGen: the written scene parses back without its WorldPartition block\n";
-                return 7;
-            }
-            const auto& scene = parsed.GetValue();
-            const auto  plan  = Core::Rules::PlanWorldPartition( scene.Entities, *scene.WorldPartition );
-            out << "  partition    : " << Core::Rules::SummarisePartition( plan, *scene.WorldPartition ) << "\n";
-            // What the planner found wrong in the world it just wrote (a record of a component no started module
-            // registers, a value of the wrong type), named as every place that plans a world names it.
-            if ( const std::string issues =
-                      Core::Rules::ReportPlanIssues( plan, std::filesystem::path( outPath ).generic_string() );
-                 !issues.empty() )
-                err << "WorldGen: " << issues << "\n";
-            if ( plan.MaxLevelComposite != Core::Rules::kNoRecord && plan.MaxLevel > 0 )
-            {
-                const auto& anchor = scene.Entities[plan.Composites[plan.MaxLevelComposite].Anchor];
-                out << "  widest       : '" << anchor.Tag.value_or( "Entity" ) << "' went up to level "
-                    << plan.MaxLevel << "\n";
-            }
-            // Named, up to a screenful; the count is in the summary line above.
-            constexpr std::size_t kNamed = 16;
-            for ( std::size_t index = 0; index < plan.AlwaysLoaded.size() && index < kNamed; ++index )
-            {
-                const auto& held = plan.Composites[plan.AlwaysLoaded[index]];
-                const auto& who =
-                     scene.Entities[held.Because != Core::Rules::kNoRecord ? held.Because : held.Anchor];
-                out << "  always-loaded: '" << who.Tag.value_or( "Entity" ) << "' ("
-                    << ( held.Reason == Core::Rules::AlwaysLoadedReason::Component    ? "component"
-                         : held.Reason == Core::Rules::AlwaysLoadedReason::Author     ? "author"
-                         : held.Reason == Core::Rules::AlwaysLoadedReason::NoFit      ? "no fit"
-                         : held.Reason == Core::Rules::AlwaysLoadedReason::Persistent ? "persistent"
-                                                                                      : "no grid" )
-                    << ")\n";
-            }
-            if ( plan.AlwaysLoaded.size() > kNamed )
-                out << "  always-loaded: ... and " << plan.AlwaysLoaded.size() - kNamed << " more\n";
-        }
-        return 0;
+        return partition ? ReportPartition( outPath, out, err ) : 0;
     }
 } // namespace Desert::WorldGen

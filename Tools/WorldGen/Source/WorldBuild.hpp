@@ -24,6 +24,8 @@
 #include <LandscapeCore/Public/LandscapeData.hpp>
 #include <Common/Core/ResultStr.hpp>
 
+#include "StressRecipe.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -80,6 +82,8 @@ namespace Desert::WorldGen
         // y = 0 at scale 1. From the file, because a probe authored around its centre and one authored at its
         // feet would otherwise sink into or float above the ground tile by a number nobody wrote down.
         float BaseLiftCm = 0.0f;
+        // The top of those bounds (y, scale 1): with BaseLiftCm, the height a collider around the mesh needs.
+        float HiYCm = 0.0f;
         // The ground footprint of those bounds (x and z, at scale 1): what keeps a jittered prop inside its slot,
         // so inside its tile, so on partition level 0.
         float LoXCm = 0.0f;
@@ -112,6 +116,7 @@ namespace Desert::WorldGen
         int     Entities    = 0; // every record in the file, fixtures included
         int     Cells       = 0;
         int     Buildings   = 0;
+        int     CityBlocks  = 0; // stress worlds: prefab instance roots
         int     GroundTiles = 0;
         int     Props            = 0; // corpus props (themes non-empty), skinned ones included
         int     SkinnedProps     = 0;
@@ -189,6 +194,9 @@ namespace Desert::WorldGen
         int         ZScale        = 4; // UE landscape Z scale: ZScale / 128 cm per height unit
         uint32_t    Seed          = 1u;
         int         NoiseHeightCm = 3000;
+        // Where the two foliage volumes grow (the recipe's Field rect; the whole extent states the whole extent).
+        // Required: an empty rect is refused, never read as "everywhere".
+        Tools::WorldGen::RectCm FoliageRect;
     };
 
     struct LandscapeWorldTile
@@ -221,5 +229,33 @@ namespace Desert::WorldGen
     // cannot read as a text asset) - the caller mints a fresh AssetGuid in that case, the same rule every
     // other text asset follows (Assets::StampTextHeader). Never derives a GUID from the spec's name: two
     // never-before-written files of one spec must not collide on one identity.
+    // ---------------------------------------------------------------------------------------------------
+    // THE STRESS WORLD (WP-STRESS-FLY): the landscape world at 64 km, a city of partitioned prefab instances on
+    // ground levelled under it, the field's foliage in its rect, and the two scenario fixtures - the flyer
+    // (kStressFlyerId: the player's camera, a streaming source and the flight script) and the LWC probe
+    // (kStressProbeId: a dynamic box resting on a levelled pad in the far corner). Same purity as above.
+    // ---------------------------------------------------------------------------------------------------
+
+    struct StressContent
+    {
+        LandscapeContent Landscape;   // material, layers and foliage types, resolved from the recipe's keys
+        std::string      CityPrefab;  // the prefab's assets: key, as a scene's PrefabPath spells it
+        std::string      FlyerScript; // the flight script's assets: key
+        MeshRef          ProbeMesh;   // the probe's static mesh, its bounds seat it and size its collider
+    };
+
+    // Every number from @p recipe (validated by its reader); @p seed draws the landscape noise, the foliage seeds
+    // and each block's quarter turn. The world states its WorldPartition block (the recipe's grid). The city
+    // ground and the probe pad are held at the landscape's mid height and blended back over FlattenMarginCm.
+    Common::ResultStr<LandscapeWorld> BuildStressWorld( const Tools::WorldGen::StressRecipe& recipe, uint32_t seed,
+                                                        const std::string& name, const StressContent& content,
+                                                        const std::string&                heightFileKeyPrefix,
+                                                        const Common::Content::AssetGuid& guid, WorldStats& stats );
+
+    // The WorldPartition block a generated world states: one LHGrid partition "Main" of @p cellCm cells loaded
+    // within @p loadingRangeCm, the instancing HLOD layer, and no root sibling order (an external-entities scene
+    // persists none). The grid, corpus, landscape and stress worlds all state it here.
+    void StateWorldPartition( Core::SceneSerialized& scene, int64_t cellCm, int64_t loadingRangeCm );
+
     std::optional<Common::Content::AssetGuid> ExistingWorldGuid( const std::filesystem::path& outputFile );
 } // namespace Desert::WorldGen
