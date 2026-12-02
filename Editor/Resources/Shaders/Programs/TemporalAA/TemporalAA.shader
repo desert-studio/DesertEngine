@@ -20,7 +20,7 @@ Shader "TemporalAA"
         //      IS the reconstruction);
         //   4. history at uv - velocity * (0.5, -0.5) (View/Velocity.hpp), rejected against K's neighbourhood
         //      (TAA_QUALITY below; under TAAU UE's sample-distance / plus+diagonal min/max clamp, Catmull-Rom
-        //      fetch at every quality); on thin geometry (foliage) the box's luma widened to the anti-flicker
+        //      fetch at every quality); on still thin geometry (foliage) the box's luma widened to the anti-flicker
         //      envelope (Common/TemporalAntiFlicker.glslh, a second history beside the colour); off screen or no
         //      valid history: the filtered current alone;
         //   5. blend: UE r.TemporalAA.CurrentFrameWeight 4 %, raised toward 20 % with the output-pixel motion
@@ -344,12 +344,12 @@ Shader "TemporalAA"
             }
 
             // 4b. The anti-flicker envelope (Common/TemporalAntiFlicker.glslh, UE TSRRejectShading.usf :464-520,
-            // :644-665). A thin-geometry pixel's luma box widens to the envelope: still, the range it showed over the
+            // :644-665). A STILL thin-geometry pixel's luma box widens to the envelope, the range it showed over the
             // flicker period (a blade's sub-pixel coverage changes with the jitter, the box of one frame holds only
             // that frame's share and clamped the converged history to it: the meadow at rest flickered under TAA
-            // alone, GRASS-STABLE D6); moving, the previous frame's box too (a blade edge's box jumps with the
-            // jitter and pulled the history up for one frame: the edge flashes of a fly forward, D8). Elsewhere
-            // the box is the frame's own. The envelope resets with the colour history (FlickerHistoryValid).
+            // alone, GRASS-STABLE D6). A moving pixel and every pixel off foliage keep the frame's own box (the
+            // widening fades out with AntiFlickerStillness, so no velocity draws an edge in the picture). The
+            // envelope resets with the colour history (FlickerHistoryValid).
             const vec2  frameBox     = vec2(boxLo.x, boxHi.x);
             const float stillness    = AntiFlickerStillness(velocityPixels);
             const bool  keepEnvelope = !ignoreHistory && FlickerHistoryValid > 0.5;
@@ -359,8 +359,8 @@ Shader "TemporalAA"
             const vec2  envelope     = AntiFlickerEnvelope(prevEnvelope, frameBox, FlickerPeriodFrames);
             if (thinCoverage >= kAntiFlickerThinGeometryCoverage)
             {
-                boxLo.x = envelope.x;
-                boxHi.x = envelope.y;
+                boxLo.x = mix(boxLo.x, envelope.x, stillness);
+                boxHi.x = mix(boxHi.x, envelope.y, stillness);
             }
 
             vec3 result = filtered;

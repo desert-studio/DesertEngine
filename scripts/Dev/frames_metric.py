@@ -24,7 +24,7 @@ the printed number itself. METRIC is one of:
                               pixels brighter than BOTH neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
                               steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
-                              (GRASS-CLIP fly 644, pan 0: GRASS-STABLE D8); the count is sparkle_counts, clip_check.py's too
+                              (GRASS-CLIP fly 644, pan 0: GRASS-STABLE D8); clip_check.py's sparkle median, same size and step
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -267,7 +267,7 @@ SPARKLE_STEP = 0.15        # brighter than both neighbours by more than this (lu
 
 def sparkle_counts(frames):
     """Per inner frame of a burst (a sequence of HxW luminance arrays 0-1): the pixels brighter than both neighbours
-    by more than SPARKLE_STEP. The one definition of a sparkle (clip_check.py, the `sparkle:` gate)."""
+    by more than SPARKLE_STEP (the `sparkle:` gate)."""
     import numpy as np
     L = np.stack(frames)
     return ((L[1:-1] - np.maximum(L[:-2], L[2:])) > SPARKLE_STEP).sum((1, 2))

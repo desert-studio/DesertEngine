@@ -185,19 +185,19 @@ vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float
 // ---------------------------------------------------------------------------------------------------------------
 // THE LUMA ENVELOPE: the same relaxation for a resolve that holds no neighbourhood tile (TemporalAA.shader, one
 // invocation per output pixel, no shared memory for ComputeMoireError's 3x3 convolutions). UE TSRRejectShading.usf
-// :464-520 widens the rejection of a static flickering pixel to the luma range it oscillated over; :644-665
-// (ThinGeometryRelaxation) relaxes a thin-geometry pixel's box toward the history's own box. Both are one per-pixel
-// history here: x the lowest, y the highest luma of the clamp box over the flicker period (a peak hold that
-// releases toward the current box by 1 / period per frame), in the colour space of the box it widens.
+// :464-520 widens the rejection of a static (bIsStatic) flickering pixel to the luma range it oscillated over, and
+// :644-665 (ThinGeometryRelaxation) does it for thin geometry. One per-pixel history here: x the lowest, y the
+// highest luma of the clamp box over the flicker period (a peak hold that releases toward the current box by
+// 1 / period per frame), in the colour space of the box it widens; the resolve widens a still pixel's box only.
 //
 // Which pixel is relaxed is a material class, never content: ThinGeometryCoverage (Common/ThinGeometryCoverage.glslh)
 // is 1 for the two-sided foliage shading model (grass, leaves, bushes), 0.5 for a regular surface, 0 for none.
 const float kAntiFlickerThinGeometryCoverage = 0.75; // between a regular surface (0.5) and foliage (1)
-// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the period),
-// from 2 x it is moving (the envelope keeps only the previous frame's box, UE's history box of a moving thin pixel).
+// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the period and
+// widens the box), from 2 x it is moving (UE bIsStatic false: the box is the frame's own, the envelope restarts).
 const float kAntiFlickerStillPixels = 0.25;
 
-// 1 still, 0 moving, linear between: the weight the period hold is kept with.
+// 1 still, 0 moving, linear between: the weight the period hold is kept and applied with.
 float AntiFlickerStillness(float velocityPixels)
 {
     return clamp(2.0 - velocityPixels / kAntiFlickerStillPixels, 0.0, 1.0);
