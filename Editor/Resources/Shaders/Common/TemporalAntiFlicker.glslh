@@ -1,0 +1,184 @@
+#ifndef TEMPORAL_ANTI_FLICKER_GLSLH
+#define TEMPORAL_ANTI_FLICKER_GLSLH
+//
+// Temporal anti-flicker: the per-pixel flickering history of a temporal accumulator and the moire error it widens
+// the shading-rejection box by, so a detail that oscillates under the jitter (sub-pixel grass, far leaves) keeps its
+// history instead of being rejected every frame. Ported line for line from UE 5.8
+// Engine/Shaders/Private/TemporalSuperResolution/TSRShadingAnalysis.ush ComputeMoireError :215-491; the constants
+// are UE's (:229-232, :240; TSRColorSpace.ush kMoireLumaToChannel :46) and the count thresholds are UE's
+// TemporalSuperResolution.cpp TotalVariationCountInvThreshold (the RejectShading pass setup).
+//
+// The neighbourhood convolutions of ComputeMoireError (AnnihilateMutuallySingleChannel3x3, Blur3x3, MinMax3x3,
+// Median3x3, MaxRMinG3x3, ClampPlus3x3, Max3x3(Max3x3)) belong to the pass, which holds its tile its own way
+// (TSRRejectShading.shader: a shared-memory tile); every per-pixel step between them is here, in UE's order.
+// Everything is in UE's shading-measurement colour space (SMCS: the guide colour squared) except the stored
+// flickering luma, which is in the guide space (GCS) as UE stores it.
+//
+// The history (RGBA16F here, R8G8B8A8 in UE; the encodings are UE's, so the quantisation of the count is too):
+//   x the flickering luma (GCS), y the gradient * 127/255 + 127/255, z the total variation, w the count / 20.
+
+const float kMoireLumaToChannel                    = 3.0;        // UE TSRColorSpace.ush :46
+const float kAntiFlickerMinBlendFinal              = 0.05;       // UE :229 MinBlendFinal
+const float kAntiFlickerMoireEncodingError         = 1.0 / 127.0; // UE :230 MoireEncodingError
+const float kAntiFlickerMaxPrevTotalVariationCount = 20.0;       // UE :231 MaxPrevTotalVariationCount
+const float kAntiFlickerValidGeometryGradient      = 0.00007;    // UE :232 ValidGeometryGradientThreshold
+const float kAntiFlickerInputLumaEncodingError     = 0.5 / 255.0; // UE :240 InputLumaEncodingError
+
+// A history with nothing in it: flickering 0, gradient 0, no variation.
+const vec4 kAntiFlickerResetHistory = vec4(0.0, 127.0 / 255.0, 0.0, 0.0);
+
+struct AntiFlickerHistory
+{
+    float Flickering;          // SMCS
+    float Gradient;
+    float TotalVariation;
+    float TotalVariationCount;
+};
+
+float AntiFlickerSafeRcp(float x)
+{
+    return x > 0.0 ? 1.0 / x : 0.0;
+}
+
+// UE TemporalSuperResolution.cpp TotalVariationCountInvThreshold: x the default region, y a thin-geometry region
+// (three times the period).
+vec2 AntiFlickerCountInvThresholds(float flickeringFramePeriod)
+{
+    return vec2(1.0 - pow(1.0 - kAntiFlickerMinBlendFinal, flickeringFramePeriod),
+                1.0 - pow(1.0 - kAntiFlickerMinBlendFinal, 3.0 * flickeringFramePeriod));
+}
+
+// UE :261-270: unpack the reprojected history; the variation and its count decay by (1 - MinBlendFinal) and are
+// discarded on a moving pixel (@p isStatic 0).
+AntiFlickerHistory AntiFlickerUnpackHistory(vec4 prevMoireHistory, float isStatic)
+{
+    AntiFlickerHistory h;
+    h.Flickering          = prevMoireHistory.x * prevMoireHistory.x; // GCSToSMCS
+    h.Gradient            = prevMoireHistory.y * (255.0 / 127.0) - 1.0;
+    h.TotalVariation      = prevMoireHistory.z * (1.0 - kAntiFlickerMinBlendFinal) * isStatic;
+    h.TotalVariationCount =
+         prevMoireHistory.w * kAntiFlickerMaxPrevTotalVariationCount * (1.0 - kAntiFlickerMinBlendFinal) * isStatic;
+    return h;
+}
+
+// UE :236-257 InputLumaModification: how much the luma the flicker is measured from (@p inputLuma, SMCS) differs
+// from the colour the accumulator receives. @p opaqueSMCS is the colour before the translucency, @p composedSMCS
+// after it (the same colour when the pass has no separate translucency); @p translucencyAlpha its coverage
+// complement (UE OriginalTranslucencyInput[3]: 1 = no translucency).
+float AntiFlickerInputLumaModification(float inputLuma, vec3 opaqueSMCS, vec3 composedSMCS, float translucencyAlpha)
+{
+    const vec3  moireWeights       = vec3(1.0 / kMoireLumaToChannel); // UE kMoireSMCSWeights
+    const float sceneColorLuma     = dot(opaqueSMCS, moireWeights);
+    const float translucencyChange = dot(abs(opaqueSMCS - composedSMCS), moireWeights);
+    float       modification       = 0.0;
+    modification = max(modification, abs(inputLuma - sceneColorLuma) - kAntiFlickerInputLumaEncodingError);
+    modification = max(modification, translucencyChange);
+    modification = max(modification, 1.0 - translucencyAlpha);
+    return modification;
+}
+
+// UE :336-370, the single-channel MeasureRejection after its convolutions: the filtered input / history at the
+// pixel, the (thin-geometry-relaxed) 3x3 box of the filtered input and the 3x3 box size of the annihilated input.
+// RejectShadingMode is UE's default r.TSR.ShadingRejection.Mode 1 (stability): no total-variation clamp error.
+// Returns x RawClampedEnergy, y RawRejection, z Delta.
+vec3 AntiFlickerRawRejection(float filteredInput, float filteredHistory, float filteredBoxMin, float filteredBoxMax,
+                             float inputC2BoxSize, float quantizationError, float filteringWeight)
+{
+    float clampError = quantizationError;
+    clampError       = max(clampError, inputC2BoxSize * (filteringWeight * 0.25));
+    clampError       = clampError + quantizationError;
+
+    filteredBoxMin = filteredBoxMin - clampError;
+    filteredBoxMax = filteredBoxMax + clampError;
+
+    const float boxSize = inputC2BoxSize * filteringWeight + quantizationError * (2.0 * filteringWeight);
+
+    const float clampedFilteredHistory = clamp(filteredHistory, filteredBoxMin, filteredBoxMax);
+    const float delta                  = max(abs(filteredInput - filteredHistory), boxSize);
+    const float rawClampedEnergy       = abs(clampedFilteredHistory - filteredHistory);
+    const float rawRejection           = clamp(1.0 - max(rawClampedEnergy, 0.0) / delta, 0.0, 1.0);
+    return vec3(rawClampedEnergy, rawRejection, delta);
+}
+
+// UE :372-401: simulate TSRUpdateHistory on the luma with the rejection measured above (@p filteredClampedEnergy
+// and @p rejectionClampBlend from MaxRMinG3x3(Median3x3)), then remove from the gradient how much the luma was
+// modified after its measurement (@p filteredInputLumaModification, Blur3x3 of InputLumaModification).
+// @p clampedPrevFlickering is ClampPlus3x3(PrevFlickeringHistory, InputLuma). Returns the current gradient.
+float AntiFlickerCurrentGradient(float inputLuma, float prevFlickering, float clampedPrevFlickering,
+                                 float filteredClampedEnergy, float delta, float rejectionClampBlend,
+                                 float filteredInputLumaModification, out float finalFlickeringGCS)
+{
+    const float rejectionBlendFinal = clamp(1.0 - max(filteredClampedEnergy, 0.0) / delta, 0.0, 1.0);
+
+    const float finalPrevFlickering = mix(clampedPrevFlickering, prevFlickering, rejectionClampBlend);
+    const float finalBlendFinal     = max(1.0 - rejectionBlendFinal, kAntiFlickerMinBlendFinal);
+    const float finalFlickering     = inputLuma * finalBlendFinal - finalPrevFlickering * (finalBlendFinal - 1.0);
+    const float ghostingHistory =
+         inputLuma * kAntiFlickerMinBlendFinal - prevFlickering * (kAntiFlickerMinBlendFinal - 1.0);
+    const float currentGradient = finalFlickering - ghostingHistory;
+
+    finalFlickeringGCS = sqrt(max(finalFlickering, 0.0)); // SMCSToGCS
+    // UE clamp(g * +inf, -1, 1): the sign.
+    return sign(currentGradient) * max(abs(currentGradient) - filteredInputLumaModification, 0.0);
+}
+
+// UE :408-442: whether the gradient flipped its sign beyond the encoding error (a thin-geometry pixel's small
+// gradients count, UE r.TSR.ThinGeometryDetection.AntiFlickering), and the variation it adds.
+// @p relaxation: the thin-geometry relaxation factor past its 1/127 cut, 0 without thin geometry.
+// Returns GradientVariation; @p isFlicker 1 or 0.
+float AntiFlickerGradientVariation(float currentGradient, float prevGradient, float relaxation, bool cameraCut,
+                                   out float isFlicker, out bool thinGeometryRegion)
+{
+    const bool gradientsAreSameSign = currentGradient * prevGradient > 0.0;
+    bool       gradientsAreWithinError =
+         abs(currentGradient) < kAntiFlickerMoireEncodingError || abs(prevGradient) < kAntiFlickerMoireEncodingError;
+
+    const bool isPotentialGeometryFlickering = relaxation > 0.0;
+    const bool anyGradient                   = abs(currentGradient) > kAntiFlickerValidGeometryGradient ||
+                             abs(prevGradient) > kAntiFlickerValidGeometryGradient;
+    thinGeometryRegion      = isPotentialGeometryFlickering && anyGradient && gradientsAreWithinError;
+    gradientsAreWithinError = thinGeometryRegion ? false : gradientsAreWithinError;
+
+    isFlicker = (gradientsAreSameSign || gradientsAreWithinError || cameraCut) ? 0.0 : 1.0;
+    return min(abs(prevGradient), abs(currentGradient)) * isFlicker;
+}
+
+// UE :449-490: accumulate this frame's variation (@p contribution = Max3x3(Max3x3(GradientVariation, IsFlicker))),
+// quantise the count to the history's bit depth, and derive the moire error. Returns the new history; @p moireError
+// is what the rejection box is widened by.
+vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float isFlicker, vec2 contribution,
+                           bool isDisoccluded, bool thinGeometryRegion, vec2 countInvThresholds,
+                           float finalFlickeringGCS, float inputLumaModification, float isStatic,
+                           out float moireError)
+{
+    const float prevBlendedGradient = prev.Gradient * (kAntiFlickerMinBlendFinal - 1.0) * (isFlicker - 1.0);
+
+    float newGradient            = prevBlendedGradient + currentGradient;
+    float newTotalVariation      = prev.TotalVariation + contribution.x;
+    float newTotalVariationCount = prev.TotalVariationCount + contribution.y;
+
+    // Discard all moire history on parallax disocclusion.
+    newGradient            = isDisoccluded ? 0.0 : newGradient;
+    newTotalVariation      = isDisoccluded ? 0.0 : newTotalVariation;
+    newTotalVariationCount = isDisoccluded ? 0.0 : newTotalVariationCount;
+
+    // Quantise total variation and count to the history bit depth so the variation does not drift over time.
+    const float quantizedCount = floor(newTotalVariationCount * (255.0 / kAntiFlickerMaxPrevTotalVariationCount)) *
+                                 (kAntiFlickerMaxPrevTotalVariationCount / 255.0);
+    newTotalVariation = newTotalVariation * quantizedCount * AntiFlickerSafeRcp(newTotalVariationCount);
+
+    const float countInvThreshold = thinGeometryRegion ? countInvThresholds.y : countInvThresholds.x;
+    const float countFadeIn       = clamp(newTotalVariationCount * countInvThreshold - 0.5, 0.0, 1.0);
+
+    moireError = (abs(newTotalVariation * AntiFlickerSafeRcp(newTotalVariationCount)) +
+                  newTotalVariationCount * kAntiFlickerMoireEncodingError) *
+                 countFadeIn;
+    // A moving object rarely makes a moire pattern under the jitter: its moire error is discarded, so it never
+    // ghosts as the environment's shadows move across it.
+    moireError = clamp(moireError * isStatic - inputLumaModification, 0.0, 1.0);
+
+    return vec4(finalFlickeringGCS, newGradient * (127.0 / 255.0) + 127.0 / 255.0, newTotalVariation,
+                quantizedCount / kAntiFlickerMaxPrevTotalVariationCount);
+}
+
+#endif // TEMPORAL_ANTI_FLICKER_GLSLH

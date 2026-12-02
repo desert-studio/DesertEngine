@@ -4,12 +4,28 @@ Shader "TSRRejectShading"
     Compute
     {
         // TSR.RejectShading. Ported from UE 5.8 Engine/Shaders/Private/TemporalSuperResolution/TSRRejectShading.usf
-        // (the pass, its outputs :859-910) and TSRShadingAnalysis.ush MeasureRejection :496-644 (the clamp of the
-        // 3x3-blurred reprojected guide into the min/max box of the 3x3-blurred input, widened by the quantization
-        // and moire errors; rejection = 1 - clamped energy / delta, median-filtered) and the flickering history
-        // :263-395, adapted: the convolutions run on a 16x16 shared-memory tile per 8x8 group instead of UE's
-        // tensor registers / wave ops; the Blur3x3(TotalVariation) term of ClampError is left out (REMAINDER-TSR.md);
-        // the new guide is the input itself.
+        // (the pass :452-910) and TSRShadingAnalysis.ush MeasureRejection :496-644, in UE's shading-measurement
+        // colour space (SMCS, the guide colour squared): the input and the reprojected history are first made
+        // consistent by mutual annihilation (RejectShadingCS :704-709: InputC2 = Clamp3x3(Input, Clamp3x3(History,
+        // Input)), HistoryC2 = Clamp3x3(History, Clamp3x3(Input, History))); then the 3x3-blurred HistoryC2 is
+        // clamped into the min/max box of the 3x3-blurred InputC2, widened by the clamp error (quantization,
+        // Blur3x3(min(|TotalVariation3x3(|InputC0 - InputC2|)|, |TotalVariation3x3(InputC2)|)) :513-517, the box
+        // size of InputC2) and the moire error; rejection = 1 - clamped energy / delta, median-filtered.
+        // Adapted: the convolutions run on a 16x16 shared-memory tile per 8x8 group instead of UE's tensor
+        // registers / wave ops; a convolution reading past the tile clamps at its edge, as UE's do at its 32x32
+        // tile's (r.TSR.ShadingRejection.TileOverscan 3: UE's chain is deeper than its overscan too); the
+        // annihilated tiles and the flicker chain are held as halves (UE's tsr_half) to fit 32 KB of shared memory.
+        // The new guide is the input itself.
+        //
+        // FLICKERING (r.TSR.ShadingRejection.Flickering, EnableFlickeringHeuristic; a uniform as in UE): UE
+        // ComputeMoireError (Common/TemporalAntiFlicker.glslh) runs first on the same tile, from this frame's
+        // opaque luma (TSR.MeasureFlickeringLuma, UE InputMoireLumaTexture) and the reprojected flickering history:
+        // it tracks each pixel's gradient sign flips over time, spreads them over the neighbourhood
+        // (Max3x3(Max3x3)) and turns their running mean into this frame's moire error, which widens the clamp box
+        // of the reprojected measure. Off, the moire error is 0 and the history is reset. The pass has one
+        // composed input (no separate translucency texture): InputLumaModification compares the opaque luma with
+        // it, which covers UE's translucency change. NEEDS: the engine has no IsMovingMask (UE TSRDilateVelocity.usf
+        // :333-366), so every pixel is static (kIsStatic).
         //
         // THIN GEOMETRY (TSR_THIN_GEOMETRY, the project's r.TSR.ThinGeometryDetection; UE DIM_THIN_GEOMETRY_DETECTION,
         // TSRRejectShading.usf FetchThinGeometryEdge :123-140 and :497-505 / :644-666, TSRShadingAnalysis.ush
@@ -46,11 +62,6 @@ Shader "TSRRejectShading"
         //   GuideOutTexture / MoireOutTexture: this frame's guide and moire histories;
         //   AntiAliasInputTexture: above.
         //
-        // EnableFlickeringHeuristic (r.TSR.ShadingRejection.Flickering; a uniform as in UE, not a permutation):
-        // 1 tracks the luma oscillation of each pixel over FlickeringFramePeriod frames and widens the clamp box
-        // by it (UE bEnableMoireError), so a flickering detail keeps its history instead of being rejected every
-        // frame; 0 writes a reset moire history.
-
         LocalSize(8, 8, 1);
 
         #include <Common/TSRCommon.glslh>
@@ -63,8 +74,10 @@ Shader "TSRRejectShading"
         Uniform(2) texture2D ExposureTexture;         // 1x1 previous adapted luminance
         Uniform(3) texture2D ReprojectedGuideTexture; // rgb guide (GCS), a validity
         #define ReprojectedGuideTexture sampler2D(ReprojectedGuideTexture, PointClampSampler)
-        Uniform(4) texture2D ReprojectedMoireTexture; // x flicker luma, y gradient, z total variation, w validity
+        Uniform(4) texture2D ReprojectedMoireTexture; // the flickering history (Common/TemporalAntiFlicker.glslh)
         #define ReprojectedMoireTexture sampler2D(ReprojectedMoireTexture, PointClampSampler)
+        Uniform(12) texture2D FlickeringLumaTexture;  // TSR.MeasureFlickeringLuma: the opaque luma, GCS (UE MoireInput)
+        #define FlickeringLumaTexture sampler2D(FlickeringLumaTexture, PointClampSampler)
         Uniform(5) texture2D ResurrectedGuideTexture; // rgb guide (GCS), a 1 on screen in the resurrection frame
         #define ResurrectedGuideTexture sampler2D(ResurrectedGuideTexture, PointClampSampler)
         layout(binding = 6, rgba16f) restrict writeonly uniform image2D HistoryRejectionTexture;
@@ -95,19 +108,75 @@ Shader "TSRRejectShading"
         const int kMatch      = kTile + 2;              // the match sums' region, at kApron - 1 in the load tile
         const int kLerpClamp  = kBlur - 2;              // the lerp-clamped history's region (thin), at 2
 
-        shared vec3  s_Input[kLoad * kLoad];
-        shared vec3  s_History[kLoad * kLoad];
-        shared vec3  s_Resurrected[kLoad * kLoad]; // the resurrected guide, GCS
+        const int   kTexels   = kLoad * kLoad;
+        const int   kPerLane  = kTexels / kLaneCount; // 4: a lane's tile entries, i = lane + k * kLaneCount
+        const float kIsStatic = 1.0; // UE bIsStatic; NEEDS an IsMovingMask (UE TSRDilateVelocity.usf :333-366)
+
+        shared vec3  s_Input[kTexels];       // GCS
+        shared vec3  s_History[kTexels];     // GCS
+        shared vec3  s_Resurrected[kTexels]; // the resurrected guide, GCS
+        // Four half2 planes of the 16x16 tile (UE's tsr_half tensors), reused by each chain: the moire chain's
+        // single-channel pairs, then the measure's planes A (s_Half0/1) and B (s_Half2/3), SMCS rgb each.
+        shared uint  s_Half0[kTexels];
+        shared uint  s_Half1[kTexels];
+        shared uint  s_Half2[kTexels];
+        shared uint  s_Half3[kTexels];
         shared vec3  s_BlurInput[kBlur * kBlur];
         shared vec3  s_BlurHistory[kBlur * kBlur];
         shared vec4  s_Raw[kRaw * kRaw];   // rgb RawClampedEnergy, a RawRejection
         shared vec3  s_Delta[kRaw * kRaw];
         shared vec4  s_Median[kMedian * kMedian];
+        shared float s_MoireError[kRaw * kRaw];   // UE MoireError on the raw factors' region
         shared float s_MatchSum[kMatch * kMatch]; // UE TotalMatchDiff (Sum3x3 of MatchDiff) around the output tile
         #if TSR_THIN_GEOMETRY
         shared vec3 s_LerpClamped[kLerpClamp * kLerpClamp]; // the filtered history clamped into the relaxed box
         #endif
         shared uint  s_WantResurrection;
+
+        ivec2 TileCoord(int i)
+        {
+            return ivec2(i % kLoad, i / kLoad);
+        }
+
+        // A 3x3 tap of the 16x16 tile, clamped at its edge (UE's convolutions at its tile's overscan edge).
+        int TileTap(ivec2 c, int x, int y)
+        {
+            const ivec2 t = clamp(c + ivec2(x, y), ivec2(0), ivec2(kLoad - 1));
+            return t.y * kLoad + t.x;
+        }
+
+        vec2 Half2At(uint packed)
+        {
+            return unpackHalf2x16(packed);
+        }
+
+        vec3 PlaneA(int j)
+        {
+            return vec3(unpackHalf2x16(s_Half0[j]), unpackHalf2x16(s_Half1[j]).x);
+        }
+
+        vec3 PlaneB(int j)
+        {
+            return vec3(unpackHalf2x16(s_Half2[j]), unpackHalf2x16(s_Half3[j]).x);
+        }
+
+        void StorePlaneA(int j, vec3 c)
+        {
+            s_Half0[j] = packHalf2x16(c.xy);
+            s_Half1[j] = packHalf2x16(vec2(c.z, 0.0));
+        }
+
+        void StorePlaneB(int j, vec3 c)
+        {
+            s_Half2[j] = packHalf2x16(c.xy);
+            s_Half3[j] = packHalf2x16(vec2(c.z, 0.0));
+        }
+
+        // The guide measured against the input, in SMCS (UE ExposedHistory / ExposedResurrectedHistory).
+        vec3 GuideSMCS(int j, bool resurrected)
+        {
+            return GCSToSMCS(resurrected ? s_Resurrected[j] : s_History[j]);
+        }
 
         void Sort(inout vec4 a, inout vec4 b)
         {
@@ -138,20 +207,343 @@ Shader "TSRRejectShading"
         }
         #endif
 
-        float MoireErrorAt(ivec2 p)
+        // UE ComputeMoireError (TSRShadingAnalysis.ush :215-491; RejectShadingCS :470-531) over the group's tile: its
+        // convolutions here, every per-pixel step in Common/TemporalAntiFlicker.glslh, in UE's order. Every lane
+        // calls it (it has barriers). Writes s_MoireError on the raw factors' region and this frame's flickering
+        // history (MoireOutTexture) on the output tile.
+        void ComputeMoireErrorTile(int lane, ivec2 origin)
         {
-            const vec4 moire = texelFetch(ReprojectedMoireTexture, TsrClampRender(p), 0);
-            return EnableFlickeringHeuristic > 0.5 && moire.w > 0.5 ? moire.z : 0.0;
+            const bool cameraCut = HistoryValid < 0.5;
+            vec4       prevMoire[kPerLane];
+
+            // 1. UE :235-270: InputLuma = GCSToSMCS(MoireInput), the previous flickering luma (SMCS) and how much the
+            // colour changed since the luma was measured (the pass's one composed input stands for both of UE's).
+            for (int k = 0; k < kPerLane; ++k)
+            {
+                const int   i          = lane + k * kLaneCount;
+                const ivec2 p          = TsrClampRender(origin + TileCoord(i));
+                const float moireInput = texelFetch(FlickeringLumaTexture, p, 0).r;
+                const float inputLuma  = moireInput * moireInput; // GCSToSMCS
+                prevMoire[k]           = texelFetch(ReprojectedMoireTexture, p, 0);
+                const vec3  composed   = GCSToSMCS(s_Input[i]);
+                s_Half0[i] = packHalf2x16(vec2(inputLuma, AntiFlickerUnpackHistory(prevMoire[k], kIsStatic).Flickering));
+                s_Half1[i] = packHalf2x16(vec2(AntiFlickerInputLumaModification(inputLuma, composed, composed, 1.0), 0.0));
+            }
+            barrier();
+
+            // 2. UE :286 AnnihilateMutuallySingleChannel3x3 = AnnihilateToGuide3x3((Input, History), (History,
+            // Input)) = Clamp3x3(ToClamp, Clamp3x3(Guide, ToClamp)): the inner clamp into s_Half2, the outer one,
+            // (InputC2, HistoryC2), into s_Half3.
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c      = TileCoord(i);
+                const vec2  center = Half2At(s_Half0[i]);
+                vec2        lo     = center;
+                vec2        hi     = center;
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const vec2 v = Half2At(s_Half0[TileTap(c, x, y)]);
+                        lo           = min(lo, v);
+                        hi           = max(hi, v);
+                    }
+                }
+                s_Half2[i] = packHalf2x16(clamp(center.yx, lo, hi));
+            }
+            barrier();
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c  = TileCoord(i);
+                vec2        lo = Half2At(s_Half2[i]);
+                vec2        hi = lo;
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const vec2 v = Half2At(s_Half2[TileTap(c, x, y)]);
+                        lo           = min(lo, v);
+                        hi           = max(hi, v);
+                    }
+                }
+                s_Half3[i] = packHalf2x16(clamp(Half2At(s_Half0[i]), lo, hi));
+            }
+            barrier();
+
+            // 3. UE :291 Blur3x3((InputC2, HistoryC2)): (FilteredInput, FilteredHistory) into s_Half2 (the blur of
+            // InputLumaModification is taken where step 7 uses it).
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c   = TileCoord(i);
+                vec2        sum = vec2(0.0);
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
+                        sum += (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5) * Half2At(s_Half3[TileTap(c, x, y)]);
+                s_Half2[i] = packHalf2x16(sum * kFilteringWeight);
+            }
+            barrier();
+
+        #if TSR_THIN_GEOMETRY
+            // 4. UE :303-327: the filtered history clamped into the filtered input's 3x3 box lerped toward the
+            // filtered history's by the relaxation weight, into s_Half1.y.
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c          = TileCoord(i);
+                const float relaxation = ThinGeometryRelaxationAt(origin + c);
+                const vec2  center     = Half2At(s_Half2[i]);
+                vec2        lo         = center;
+                vec2        hi         = center;
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const vec2 v = Half2At(s_Half2[TileTap(c, x, y)]);
+                        lo           = min(lo, v);
+                        hi           = max(hi, v);
+                    }
+                }
+                const float lerpClamped = clamp(center.y, mix(lo.x, lo.y, relaxation), mix(hi.x, hi.y, relaxation));
+                s_Half1[i] = packHalf2x16(vec2(Half2At(s_Half1[i]).x, lerpClamped));
+            }
+            barrier();
+        #endif
+
+            // 5. UE :297-370: the filtered input's 3x3 box (a relaxed pixel's: the lerp-clamped history's), InputC2's
+            // 3x3 box size and the raw rejection; held in registers, as the step reads its neighbours' s_Half3.
+            vec2  raw[kPerLane];
+            float delta[kPerLane];
+            for (int k = 0; k < kPerLane; ++k)
+            {
+                const int   i        = lane + k * kLaneCount;
+                const ivec2 c        = TileCoord(i);
+                const vec2  filtered = Half2At(s_Half2[i]);
+                float       boxMin   = filtered.x;
+                float       boxMax   = boxMin;
+                float       c2Min    = Half2At(s_Half3[i]).x;
+                float       c2Max    = c2Min;
+        #if TSR_THIN_GEOMETRY
+                float lerpMin = Half2At(s_Half1[i]).y;
+                float lerpMax = lerpMin;
+        #endif
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const int   j  = TileTap(c, x, y);
+                        const float fi = Half2At(s_Half2[j]).x;
+                        const float c2 = Half2At(s_Half3[j]).x;
+                        boxMin         = min(boxMin, fi);
+                        boxMax         = max(boxMax, fi);
+                        c2Min          = min(c2Min, c2);
+                        c2Max          = max(c2Max, c2);
+        #if TSR_THIN_GEOMETRY
+                        const float lc = Half2At(s_Half1[j]).y;
+                        lerpMin        = min(lerpMin, lc);
+                        lerpMax        = max(lerpMax, lc);
+        #endif
+                    }
+                }
+        #if TSR_THIN_GEOMETRY
+                if (ThinGeometryRelaxationAt(origin + c) > 0.0)
+                {
+                    boxMin = lerpMin;
+                    boxMax = lerpMax;
+                }
+        #endif
+                const vec3 r = AntiFlickerRawRejection(filtered.x, filtered.y, boxMin, boxMax, c2Max - c2Min,
+                                                       kQuantizationError, kFilteringWeight);
+                raw[k]   = r.xy;
+                delta[k] = r.z;
+            }
+            barrier();
+            for (int k = 0; k < kPerLane; ++k)
+                s_Half3[lane + k * kLaneCount] = packHalf2x16(raw[k]);
+            barrier();
+
+            // 6. UE :374 Median3x3((RawClampedEnergy, RawRejection)) into s_Half2.
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c = TileCoord(i);
+                vec4        taps[9];
+                for (int t = 0; t < 9; ++t)
+                    taps[t] = vec4(Half2At(s_Half3[TileTap(c, t % 3 - 1, t / 3 - 1)]), 0.0, 0.0);
+                s_Half2[i] = packHalf2x16(Median9(taps).xy);
+            }
+            barrier();
+
+            // 7. UE :374-442: MaxRMinG3x3 of the median, ClampPlus3x3(PrevFlickeringHistory, InputLuma), Blur3x3 of
+            // InputLumaModification, the simulated history update and the gradient variation; (GradientVariation,
+            // IsFlicker) into s_Half3.
+            float currentGradient[kPerLane];
+            float finalFlickeringGCS[kPerLane];
+            float isFlicker[kPerLane];
+            bool  thinGeometryRegion[kPerLane];
+            for (int k = 0; k < kPerLane; ++k)
+            {
+                const int   i                = lane + k * kLaneCount;
+                const ivec2 c                = TileCoord(i);
+                const vec2  luma             = Half2At(s_Half0[i]); // (InputLuma, PrevFlickeringHistory)
+                float       clampedEnergy    = 0.0;
+                float       clampBlend       = 1.0;
+                float       lumaModification = 0.0;
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const int  j      = TileTap(c, x, y);
+                        const vec2 median = Half2At(s_Half2[j]);
+                        clampedEnergy     = max(clampedEnergy, median.x);
+                        clampBlend        = min(clampBlend, median.y);
+                        lumaModification += (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5) * Half2At(s_Half1[j]).x;
+                    }
+                }
+                lumaModification *= kFilteringWeight;
+
+                // UE MinMaxPlus3x3: the plus-shaped neighbourhood.
+                float lumaMin = luma.x;
+                float lumaMax = luma.x;
+                for (int t = 0; t < 4; ++t)
+                {
+                    const ivec2 o = t < 2 ? ivec2(t * 2 - 1, 0) : ivec2(0, t * 2 - 5);
+                    const float v = Half2At(s_Half0[TileTap(c, o.x, o.y)]).x;
+                    lumaMin       = min(lumaMin, v);
+                    lumaMax       = max(lumaMax, v);
+                }
+
+                currentGradient[k] = AntiFlickerCurrentGradient(luma.x, luma.y, clamp(luma.y, lumaMin, lumaMax),
+                                                                clampedEnergy, delta[k], clampBlend, lumaModification,
+                                                                finalFlickeringGCS[k]);
+        #if TSR_THIN_GEOMETRY
+                const float relaxation = ThinGeometryRelaxationAt(origin + c);
+        #else
+                const float relaxation = 0.0;
+        #endif
+                const float variation = AntiFlickerGradientVariation(
+                     currentGradient[k], AntiFlickerUnpackHistory(prevMoire[k], kIsStatic).Gradient, relaxation, cameraCut,
+                     isFlicker[k], thinGeometryRegion[k]);
+                s_Half3[i] = packHalf2x16(vec2(variation, isFlicker[k]));
+            }
+            barrier();
+
+            // 8. UE :445 Max3x3(Max3x3((GradientVariation, IsFlicker))): the first Max3x3 into s_Half2.
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c = TileCoord(i);
+                vec2        m = vec2(0.0);
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
+                        m = max(m, Half2At(s_Half3[TileTap(c, x, y)]));
+                s_Half2[i] = packHalf2x16(m);
+            }
+            barrier();
+
+            // 9. The second Max3x3 and UE :447-490, the accumulation and the moire error.
+            const vec2 countInvThresholds = AntiFlickerCountInvThresholds(FlickeringFramePeriod);
+            for (int k = 0; k < kPerLane; ++k)
+            {
+                const int   i            = lane + k * kLaneCount;
+                const ivec2 c            = TileCoord(i);
+                vec2        contribution = vec2(0.0);
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
+                        contribution = max(contribution, Half2At(s_Half2[TileTap(c, x, y)]));
+
+                const ivec2 pixel       = origin + c;
+                const bool  disoccluded = texelFetch(ReprojectedGuideTexture, TsrClampRender(pixel), 0).a < 0.5;
+                float       moireError;
+                const vec4  history =
+                     AntiFlickerAccumulate(AntiFlickerUnpackHistory(prevMoire[k], kIsStatic), currentGradient[k],
+                                           isFlicker[k], contribution, disoccluded, thinGeometryRegion[k],
+                                           countInvThresholds, finalFlickeringGCS[k], Half2At(s_Half1[i]).x, kIsStatic,
+                                           moireError);
+
+                const ivec2 r = c - kRawOffset;
+                if (all(greaterThanEqual(r, ivec2(0))) && all(lessThan(r, ivec2(kRaw))))
+                    s_MoireError[r.y * kRaw + r.x] = moireError;
+                const ivec2 t = c - kApron;
+                if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, ivec2(kTile))) &&
+                    all(lessThan(pixel, ivec2(RenderSize))))
+                    imageStore(MoireOutTexture, pixel, history);
+            }
+            barrier();
         }
 
-        // UE MeasureRejection over the group's tile against s_History (or s_Resurrected): Blur3x3 -> clamp box ->
-        // Median3x3 -> MaxRGBMinA3x3. Every lane calls it (it has barriers); the result is this lane's pixel.
+        // UE MeasureRejection (TSRShadingAnalysis.ush :496-644) over the group's tile, after RejectShadingCS's mutual
+        // annihilation of the input and the guide (:704-709; AnnihilateMutually3x3 :767 for the resurrected frame,
+        // the same operation): Blur3x3 -> clamp box -> Median3x3 -> MaxRGBMinA3x3. Every lane calls it (it has
+        // barriers); the result is this lane's pixel.
         // @p withMoire: the flicker error widens the box (UE passes MoireError 0 for the resurrected frame).
         // @p tileLocal: this lane's output pixel in the tile (a lane past kTile reads the last one, writes none).
         void MeasureRejectionTile(ivec2 tileLocal, int lane, ivec2 origin, bool resurrected, bool withMoire,
                                   out float blendFinal, out float clampBlend)
         {
-            // 1. Blur3x3 of both (UE: 1, 0.5 cross, 0.25 diagonal, normalised by FilteringWeight).
+            // 1. Clamp3x3(Guide, ToClamp) of both, in SMCS: plane A = the guide clamped into the input's 3x3 box,
+            // plane B = the input clamped into the guide's.
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c          = TileCoord(i);
+                const vec3  inputSm      = GCSToSMCS(s_Input[i]);
+                const vec3  history    = GuideSMCS(i, resurrected);
+                vec3        inputMin   = inputSm;
+                vec3        inputMax   = inputSm;
+                vec3        historyMin = history;
+                vec3        historyMax = history;
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const int  j = TileTap(c, x, y);
+                        const vec3 n = GCSToSMCS(s_Input[j]);
+                        const vec3 h = GuideSMCS(j, resurrected);
+                        inputMin     = min(inputMin, n);
+                        inputMax     = max(inputMax, n);
+                        historyMin   = min(historyMin, h);
+                        historyMax   = max(historyMax, h);
+                    }
+                }
+                StorePlaneA(i, clamp(history, inputMin, inputMax));
+                StorePlaneB(i, clamp(inputSm, historyMin, historyMax));
+            }
+            barrier();
+
+            // 2. InputC2 = Clamp3x3(Input, A) into plane A, HistoryC2 = Clamp3x3(History, B) into plane B; held in
+            // registers, as the step reads its neighbours' planes.
+            vec3 inputC2[kPerLane];
+            vec3 historyC2[kPerLane];
+            for (int k = 0; k < kPerLane; ++k)
+            {
+                const int   i    = lane + k * kLaneCount;
+                const ivec2 c    = TileCoord(i);
+                vec3        aMin = PlaneA(i);
+                vec3        aMax = aMin;
+                vec3        bMin = PlaneB(i);
+                vec3        bMax = bMin;
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const int  j = TileTap(c, x, y);
+                        const vec3 a = PlaneA(j);
+                        const vec3 b = PlaneB(j);
+                        aMin         = min(aMin, a);
+                        aMax         = max(aMax, a);
+                        bMin         = min(bMin, b);
+                        bMax         = max(bMax, b);
+                    }
+                }
+                inputC2[k]   = clamp(GCSToSMCS(s_Input[i]), aMin, aMax);
+                historyC2[k] = clamp(GuideSMCS(i, resurrected), bMin, bMax);
+            }
+            barrier();
+            for (int k = 0; k < kPerLane; ++k)
+            {
+                StorePlaneA(lane + k * kLaneCount, inputC2[k]);
+                StorePlaneB(lane + k * kLaneCount, historyC2[k]);
+            }
+            barrier();
+
+            // 3. :511, :523 FilteredHistory = Blur3x3(HistoryC2), FilteredInput = Blur3x3(InputC2) (UE: 1, 0.5
+            // cross, 0.25 diagonal, normalised by FilteringWeight).
             for (int i = lane; i < kBlur * kBlur; i += kLaneCount)
             {
                 const ivec2 c   = ivec2(i % kBlur, i / kBlur) + 1;
@@ -163,8 +555,8 @@ Shader "TSRRejectShading"
                     {
                         const float w = (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5);
                         const int   j = (c.y + y) * kLoad + c.x + x;
-                        sIn += w * s_Input[j];
-                        sHi += w * (resurrected ? s_Resurrected[j] : s_History[j]);
+                        sIn += w * PlaneA(j);
+                        sHi += w * PlaneB(j);
                     }
                 }
                 s_BlurInput[i]   = sIn * kFilteringWeight;
@@ -172,8 +564,32 @@ Shader "TSRRejectShading"
             }
             barrier();
 
+            // 4. :513-514 min(|TotalVariation3x3(|InputC0 - InputC2|)|, |TotalVariation3x3(InputC2)|) into plane B
+            // (HistoryC2 is blurred); UE TSRConvolutionNetwork.ush TotalVariation3x3 :662-666 = 1.125 X - 0.125 Sum3x3.
+            for (int i = lane; i < kTexels; i += kLaneCount)
+            {
+                const ivec2 c       = TileCoord(i);
+                vec3        sumDiff = vec3(0.0);
+                vec3        sumC2   = vec3(0.0);
+                for (int y = -1; y <= 1; ++y)
+                {
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const int  j  = TileTap(c, x, y);
+                        const vec3 c2 = PlaneA(j);
+                        sumDiff += abs(GCSToSMCS(s_Input[j]) - c2);
+                        sumC2 += c2;
+                    }
+                }
+                const vec3 c2 = PlaneA(i);
+                const vec3 totalVarInputDiffC0C2 = abs(1.125 * abs(GCSToSMCS(s_Input[i]) - c2) - 0.125 * sumDiff);
+                const vec3 totalVarInputC2       = abs(1.125 * c2 - 0.125 * sumC2);
+                StorePlaneB(i, min(totalVarInputDiffC0C2, totalVarInputC2));
+            }
+            barrier();
+
         #if TSR_THIN_GEOMETRY
-            // 1b. UE MeasureRejection :530-547 (thin geometry; never for the resurrected frame): the filtered input's
+            // 4b. UE MeasureRejection :530-547 (thin geometry; never for the resurrected frame): the filtered input's
             // 3x3 box lerped toward the filtered history's 3x3 box by the relaxation weight, and the filtered
             // history clamped into it, on the 12x12 region the raw factors' Min/Max3x3 below reads.
             for (int i = lane; i < kLerpClamp * kLerpClamp; i += kLaneCount)
@@ -202,26 +618,29 @@ Shader "TSRRejectShading"
             barrier();
         #endif
 
-            // 2. MeasureRejection's raw factors on the inner region (12x12, or 10x10 thin).
+            // 5. MeasureRejection's raw factors on the inner region (12x12, or 10x10 thin).
             for (int i = lane; i < kRaw * kRaw; i += kLaneCount)
             {
                 const ivec2 c = ivec2(i % kRaw, i / kRaw) + kRawOffset; // in the 16x16 tile
                 const ivec2 b = c - 1;                                   // in the 14x14 blurred tile
 
-                vec3 inputMin = s_Input[c.y * kLoad + c.x];
-                vec3 inputMax = inputMin;
-                vec3 boxMin   = s_BlurInput[b.y * kBlur + b.x];
-                vec3 boxMax   = boxMin;
+                vec3 inputMin       = PlaneA(c.y * kLoad + c.x);
+                vec3 inputMax       = inputMin;
+                vec3 boxMin         = s_BlurInput[b.y * kBlur + b.x];
+                vec3 boxMax         = boxMin;
+                vec3 totalVariation = vec3(0.0);
                 for (int y = -1; y <= 1; ++y)
                 {
                     for (int x = -1; x <= 1; ++x)
                     {
-                        const vec3 raw     = s_Input[(c.y + y) * kLoad + c.x + x];
+                        const int  j       = (c.y + y) * kLoad + c.x + x;
+                        const vec3 c2      = PlaneA(j);
                         const vec3 blurred = s_BlurInput[(b.y + y) * kBlur + b.x + x];
-                        inputMin           = min(inputMin, raw);
-                        inputMax           = max(inputMax, raw);
+                        inputMin           = min(inputMin, c2);
+                        inputMax           = max(inputMax, c2);
                         boxMin             = min(boxMin, blurred);
                         boxMax             = max(boxMax, blurred);
+                        totalVariation += (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5) * PlaneB(j);
                     }
                 }
         #if TSR_THIN_GEOMETRY
@@ -242,9 +661,12 @@ Shader "TSRRejectShading"
                     }
                 }
         #endif
-                const vec3 inputBoxSize    = inputMax - inputMin;
-                const vec3 quantization    = vec3(kQuantizationError);
-                const vec3 clampError      = max(quantization, inputBoxSize * (kFilteringWeight * 0.25)) + quantization;
+                // :516-520 the clamp error: the quantization, Blur3x3 of the total variation, InputC2's box size.
+                const vec3 inputBoxSize = inputMax - inputMin;
+                const vec3 quantization = vec3(kQuantizationError);
+                vec3       clampError   = max(quantization, totalVariation * kFilteringWeight);
+                clampError              = max(clampError, inputBoxSize * (kFilteringWeight * 0.25));
+                clampError              = clampError + quantization;
                 const vec3 filteredInput   = s_BlurInput[b.y * kBlur + b.x];
                 const vec3 filteredHistory = s_BlurHistory[b.y * kBlur + b.x];
                 boxMin -= clampError;
@@ -252,7 +674,7 @@ Shader "TSRRejectShading"
 
                 vec3        clamped     = clamp(filteredHistory, boxMin, boxMax);
                 vec3        boxSize     = inputBoxSize * kFilteringWeight + quantization * (2.0 * kFilteringWeight);
-                const float moireError  = withMoire ? MoireErrorAt(origin + c) : 0.0;
+                const float moireError  = withMoire ? s_MoireError[i] : 0.0;
                 if (moireError > 0.0)
                 {
                     const vec3 moireSize = vec3(kMoireLumaToChannel * moireError);
@@ -271,7 +693,7 @@ Shader "TSRRejectShading"
             }
             barrier();
 
-            // 3. Median3x3 of (energy, rejection) on the median region (10x10, or 8x8 thin).
+            // 6. Median3x3 of (energy, rejection) on the median region (10x10, or 8x8 thin).
             for (int i = lane; i < kMedian * kMedian; i += kLaneCount)
             {
                 const ivec2 c = ivec2(i % kMedian, i / kMedian) + 1; // in the raw tile
@@ -282,7 +704,7 @@ Shader "TSRRejectShading"
             }
             barrier();
 
-            // 4. UE MaxRGBMinA3x3: the largest clamped energy and the smallest rejection of the 3x3.
+            // 7. UE MaxRGBMinA3x3: the largest clamped energy and the smallest rejection of the 3x3.
             const ivec2 m              = tileLocal + 1; // in the median tile
             vec3        filteredEnergy = vec3(0.0);
             clampBlend                 = 1.0;
@@ -351,7 +773,22 @@ Shader "TSRRejectShading"
                 barrier();
             }
 
-            // 3. The rejection of the reprojected guide.
+            // 3. The flickering history and its moire error (UE RejectShadingCS :470-537). Off, the history is reset
+            // and the moire error is 0. EnableFlickeringHeuristic is uniform, so are the barriers.
+            if (EnableFlickeringHeuristic > 0.5)
+            {
+                ComputeMoireErrorTile(lane, origin);
+            }
+            else
+            {
+                for (int i = lane; i < kRaw * kRaw; i += kLaneCount)
+                    s_MoireError[i] = 0.0;
+                if (inside)
+                    imageStore(MoireOutTexture, pixel, kAntiFlickerResetHistory);
+                barrier();
+            }
+
+            // 4. The rejection of the reprojected guide.
             float blendFinal;
             float clampBlend;
             MeasureRejectionTile(tileLocal, lane, origin, false, true, blendFinal, clampBlend);
@@ -359,7 +796,7 @@ Shader "TSRRejectShading"
             const ivec2 clampedPixel = TsrClampRender(pixel);
             const bool  valid        = texelFetch(ReprojectedGuideTexture, clampedPixel, 0).a > 0.5;
 
-            // 4. History resurrection (UE :716-790). ResurrectionEnabled is uniform, so are the barriers below.
+            // 5. History resurrection (UE :716-790). ResurrectionEnabled is uniform, so are the barriers below.
             bool resurrect = false;
             if (resurrectionEnabled)
             {
@@ -425,29 +862,6 @@ Shader "TSRRejectShading"
                 const bool spatialAntiAlias  = aliasingIsVisible && (blendFinal < 0.25 || (!valid && !resurrect));
                 imageStore(AntiAliasInputTexture, pixel, vec4(ldrLuma, spatialAntiAlias ? 1.0 : 0.0, 0.0, 0.0));
             }
-
-            // The flickering history (UE TSRShadingAnalysis.ush :263-395): the luma's running mean over the period,
-            // the last frame-to-frame gradient, and the total variation of gradients that changed sign.
-            const float luma = TsrLuma(GCSToSMCS(current));
-            const vec4  prev = texelFetch(ReprojectedMoireTexture, pixel, 0);
-            vec4        moire = vec4(luma, 0.0, 0.0, 1.0);
-            if (EnableFlickeringHeuristic > 0.5 && valid && prev.w > 0.5)
-            {
-                const float blend     = 1.0 / max(FlickeringFramePeriod, 1.0);
-                const float gradient    = luma - prev.x;
-                bool        withinError = abs(gradient) <= kQuantizationError || abs(prev.y) <= kQuantizationError;
-            #if TSR_THIN_GEOMETRY
-                // UE ComputeMoireError :416-424: on a thin-geometry pixel a gradient above 0.00007 is not within
-                // the encoding error, so the residual flicker of a wire still widens its box.
-                const bool thinGeometryRegion = ThinGeometryRelaxationAt(pixel) > 0.0 &&
-                                                (abs(gradient) > 0.00007 || abs(prev.y) > 0.00007) && withinError;
-                withinError = withinError && !thinGeometryRegion;
-            #endif
-                const bool flickers = gradient * prev.y < 0.0 && !withinError;
-                const float variation = flickers ? min(abs(gradient), abs(prev.y)) : 0.0;
-                moire = vec4(mix(prev.x, luma, blend), gradient, max(variation, prev.z * (1.0 - blend * 0.25)), 1.0);
-            }
-            imageStore(MoireOutTexture, pixel, moire);
         }
     }
 }
