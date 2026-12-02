@@ -38,6 +38,9 @@ namespace Desert::Water
         // The river seed samples the ribbon's centre line at most this far apart (a quarter of the inner level's
         // seed block side at the default windows: the nearest point a block reads is that close).
         constexpr float kSeedSampleCm = 50.0f;
+        // The drift instrument logs a line when the level-0 water volume moved by more than this share of itself
+        // since its last line (a dimensionless ratio): a converged flow writes none.
+        constexpr double kFlowDriftLogShare = 0.01;
 
         // One level's row of WaterFlowWindowData: the lower corner snapped to the level's texel.
         glm::vec4 LevelRow( const WaterFlowDesc& desc, const uint32_t level, const glm::vec2 centreXZ )
@@ -72,6 +75,18 @@ namespace Desert::Water
     {
         const std::scoped_lock lock( m_Mutex );
         return m_Latest;
+    }
+
+    void WaterFlowReadbackSink::MarkStepped( const WaterFlowStepped stepped )
+    {
+        const std::scoped_lock lock( m_Mutex );
+        m_Stepped = stepped;
+    }
+
+    std::optional<WaterFlowStepped> WaterFlowReadbackSink::Stepped() const
+    {
+        const std::scoped_lock lock( m_Mutex );
+        return m_Stepped;
     }
 
     WaterFlowSample SampleFlow( const WaterFlowReadback& readback, const glm::vec2 xz, const float bedY ) noexcept
@@ -162,7 +177,10 @@ namespace Desert::Water
             m_World->Publish( nullptr ); // no view, no window to solve
             return;
         }
-        m_Time += seconds;
+        // The scene's time owes steps; the flow takes them of one fixed length, never of the frame's (a wall-clock
+        // delta in Edit), so the same frames give the same water.
+        m_Pending += seconds;
+        MeasureDrift();
 
         const std::shared_ptr<WaterFlowFrame> frame = NextFrame();
         frame->Desc                                 = m_Desc;
@@ -174,8 +192,10 @@ namespace Desert::Water
         GatherObstacles( registry, *frame, static_cast<float>( seconds ) );
         GatherSources( registry, *frame );
 
-        // The step: the frame's time, clamped to the finest level's Courant limit over the fastest signal known
-        // here (the inflows' current and celerity, the obstacles' speed).
+        // The step: the finest level's Courant limit over the fastest signal known here (the inflows' current and
+        // celerity, the obstacles' speed), whatever the frame's time. One step at most per frame, taken once the
+        // scene's time owes it; the debt past one step is dropped (a slow frame never makes a burst). No step: the
+        // flow time stays and the renderer holds the water (one step per flow time).
         float fastest = 1.0f;
         for ( const WaterFlowSource& source : frame->Sources )
         {
@@ -184,12 +204,18 @@ namespace Desert::Water
         }
         for ( const WaterFlowObstacleRow& obstacle : frame->Obstacles )
             fastest = std::max( fastest, glm::length( glm::vec3( obstacle.Velocity ) ) );
-        const float dt = std::min( static_cast<float>( seconds ), kFlowCourant * m_Desc.TexelCm( 0u ) / fastest );
+        const float dt = kFlowCourant * m_Desc.TexelCm( 0u ) / fastest;
+        if ( m_Pending >= static_cast<double>( dt ) )
+        {
+            m_Time += static_cast<double>( dt );
+            m_Pending = std::min( m_Pending - static_cast<double>( dt ), static_cast<double>( dt ) );
+        }
 
         frame->Window.Step = glm::vec4( static_cast<float>( m_Time ), dt, kWaveGravityCm, float( m_Desc.Size ) );
-        frame->Window.Counts =
-             glm::uvec4( 0u, m_Desc.MaxParticles, static_cast<uint32_t>( frame->Obstacles.size() ),
-                         static_cast<uint32_t>( frame->Sources.size() ) );
+        // The rows the renderer dispatches: the cap's first (WaterFlowInject and WaterFlowAdvect read no further).
+        const std::size_t rows = std::min( frame->Sources.size(), std::size_t( FlowSourceCap( m_Desc ) ) );
+        frame->Window.Counts   = glm::uvec4( 0u, m_Desc.MaxParticles, static_cast<uint32_t>( frame->Obstacles.size() ),
+                                             static_cast<uint32_t>( rows ) );
         m_World->Publish( frame );
     }
 
@@ -392,6 +418,29 @@ namespace Desert::Water
                 frame.Sources.push_back( row );
                 break;
             }
+            // Its outflow: the last spline point inside the outer window - the mouth when the window holds it, else
+            // where the river leaves the window. What the inflow brings in leaves here (UE's shallow-water river:
+            // a source at the spline's start, a sink at its end), so a river that ends in no sea keeps its level.
+            for ( uint32_t s = samples + 1u; s-- > 0u; )
+            {
+                const float     t = static_cast<float>( s ) / static_cast<float>( kSplineSamplesPerSegment );
+                const glm::vec3 p = RiverSplinePoint( m_SplineScratch, t );
+                if ( !InsideLevel( frame.Window.Level1, size, glm::vec2( p.x, p.z ), 0.0f ) )
+                    continue;
+                const glm::vec3 tangent = RiverSplineTangent( m_SplineScratch, t );
+                const float     length  = glm::length( glm::vec2( tangent.x, tangent.z ) );
+                if ( data.RiverFlowSpeed <= 0.0f || length <= 0.0f )
+                    break; // a still river has no inflow to carry away
+                const glm::vec2 along = glm::vec2( tangent.x, tangent.z ) / length;
+                const float     depth =
+                     std::max( p.y - SampleWaterShoreField( *shore, glm::vec2( p.x, p.z ) ).GroundCm, 0.0f );
+                WaterFlowSource row;
+                row.Place = glm::vec4( p.x, p.y, p.z, halfWidth );
+                row.Flow  = glm::vec4( along.x * data.RiverFlowSpeed, depth, along.y * data.RiverFlowSpeed,
+                                       kFlowSourceRiverOutflow );
+                frame.Sources.push_back( row );
+                break;
+            }
 
             // Its seed: a still river (no flow speed) has no inflow to carry and is not seeded either.
             if ( ( seedAll || seedNew ) && data.RiverFlowSpeed > 0.0f )
@@ -574,15 +623,15 @@ namespace Desert::Water
 
     void WaterFlowSim::PublishSeed( WaterFlowFrame& frame )
     {
-        // Rows a later step solved are done. Strictly later, not the same time: a readback can carry the flow time
-        // of the frame that first published a row while it was solved from the frame before (one step per flow
-        // time), so an equal stamp does not prove the row was injected; a kept row is idempotent and costs one
-        // more step at most. Only a readback of this life counts: one solved before a reset or in another world
-        // says nothing about the queue (its flow time is of another life).
-        const std::shared_ptr<const WaterFlowReadback> solved = m_World->Sink()->Latest();
-        if ( solved != nullptr && solved->Epoch == m_Epoch )
+        // Rows a recorded step injected are done. A row first published at flow time T rides the frame whose step
+        // ends at T + dt (this tick publishes before it advances the clock), so a recorded step later than T
+        // carried it; an equal one is the step before. The renderer records a step when it builds it, not when
+        // its readback lands: a row is dispatched once whatever the GPU's latency, so the same frames seed the
+        // same water. Only a step of this life counts (another world's, or one before a reset, is of another).
+        if ( const std::optional<WaterFlowStepped> stepped = m_World->Sink()->Stepped();
+             stepped && stepped->Epoch == m_Epoch )
         {
-            const float stepTime = solved->Window.Step.x;
+            const float stepTime = stepped->Time;
             std::erase_if( m_Seed, [stepTime]( const SeedRow& seed )
                            { return seed.FirstPublished && *seed.FirstPublished < stepTime; } );
         }
@@ -653,6 +702,37 @@ namespace Desert::Water
         }
     }
 
+    void WaterFlowSim::MeasureDrift()
+    {
+        // The level-0 water of the newest readback of this life: its volume (depth over the texel's area) and the
+        // mean depth of its wet texels. A flow whose inflows and outflows balance holds the volume.
+        const std::shared_ptr<const WaterFlowReadback> solved = m_World->Sink()->Latest();
+        if ( solved == nullptr || solved == m_Measured || solved->Epoch != m_Epoch )
+            return;
+        m_Measured           = solved;
+        const uint32_t  size = solved->Size;
+        const glm::vec4 row  = solved->Window.Level0;
+        if ( size == 0u || row.w <= 0.0f || solved->Texels.size() < std::size_t( size ) * size )
+            return;
+        double        depthSum = 0.0;
+        std::uint32_t wet      = 0u;
+        for ( std::size_t i = 0; i < std::size_t( size ) * size; ++i )
+        {
+            const float depth = solved->Texels[i].x;
+            if ( depth < kFlowWetCm )
+                continue;
+            depthSum += static_cast<double>( depth );
+            ++wet;
+        }
+        const double volumeM3 = depthSum * static_cast<double>( row.w ) * static_cast<double>( row.w ) * 1.0e-6;
+        if ( m_LoggedVolumeM3 &&
+             std::abs( volumeM3 - *m_LoggedVolumeM3 ) <= kFlowDriftLogShare * std::max( *m_LoggedVolumeM3, 1.0 ) )
+            return;
+        m_LoggedVolumeM3 = volumeM3;
+        LOG_INFO( "[Water] flow level 0 at flow time {:.3f} s: {:.2f} m3 over {} wet texels, mean depth {:.2f} cm",
+                  solved->Window.Step.x, volumeM3, wet, wet > 0u ? depthSum / static_cast<double>( wet ) : 0.0 );
+    }
+
     void WaterFlowSim::Reset()
     {
         // Play began or ended: the bodies jump to their saved places, no velocity is carried over the jump.
@@ -664,6 +744,9 @@ namespace Desert::Water
         m_SeedShore.reset();
         m_SeedWindow = glm::vec4( 0.0f );
         m_Time       = 0.0;
+        m_Pending    = 0.0;
+        m_Measured.reset();
+        m_LoggedVolumeM3.reset();
     }
 
     void WaterFlowSim::Clear()
@@ -678,7 +761,10 @@ namespace Desert::Water
         m_SeaEdge.clear();
         m_SeaShore.reset();
         m_SeaOceans.clear();
-        m_Time = 0.0;
+        m_Time    = 0.0;
+        m_Pending = 0.0;
+        m_Measured.reset();
+        m_LoggedVolumeM3.reset();
         m_World->Publish( nullptr );
         m_World->Sink()->Publish( nullptr );
     }

@@ -748,7 +748,8 @@ namespace Desert::Graphic::System
                             } );
         };
 
-        // 1. Inject: one group per source row (none: no pass), as many as own distinct particle slots.
+        // 1. Inject: one group per source row (none: no pass), as many as own distinct particle slots. The rows past
+        // the cap are never uploaded (the window's source count stops at the cap: WaterFlowSim::Tick).
         const size_t sourceCap   = Water::FlowSourceCap( desc );
         const size_t sourceCount = std::min( frame.Sources.size(), sourceCap );
         if ( sourceCount < frame.Sources.size() )
@@ -756,10 +757,12 @@ namespace Desert::Graphic::System
                       std::format( "[Water] the flow has {} sources, its {} particles hold {}: the sources past "
                                    "the first {} inject nothing (raise the flow's MaxParticles)",
                                    frame.Sources.size(), desc.MaxParticles, sourceCap, sourceCap ) );
+        const std::span<const Water::WaterFlowSource> rows =
+             std::span<const Water::WaterFlowSource>( frame.Sources ).first( sourceCount );
+        // Inject releases from them, Advect frees the particles past the outflows among them.
+        const RDG::BufferRef sources = UploadRows( graph, rows, "Water.FlowSources" );
         if ( sourceCount > 0 )
         {
-            const std::span<const Water::WaterFlowSource> rows =
-                 std::span<const Water::WaterFlowSource>( frame.Sources ).first( sourceCount );
             // A river seed fills its block to the surface from what the block holds now: the atlas is addressed from
             // the window's corner and the window follows the eye every frame, so the previous step's atlas would be
             // read shifted. A seeding step (and the first step of a new atlas, which Inject must never read
@@ -768,8 +771,7 @@ namespace Desert::Graphic::System
                                                       { return row.Flow.w == Water::kFlowSourceRiverSeed; } );
             if ( seeding || atlasFresh )
                 addSplatResolve( "Water: Flow Splat Held", "Water: Flow Resolve Held", "Water.FlowGridHeld" );
-            const RDG::BufferRef sources = UploadRows( graph, rows, "Water.FlowSources" );
-            FlowPass&            inject  = m_FlowPasses[kFlowInject];
+            FlowPass& inject = m_FlowPasses[kFlowInject];
             AddFlowCompute( graph, "Water: Flow Inject", inject.Pipeline, inject.Layout,
                             glm::uvec3( static_cast<uint32_t>( sourceCount ), 1u, 1u ),
                             [&]( RDG::BindingBlockBuilder& b )
@@ -787,7 +789,7 @@ namespace Desert::Graphic::System
         }
         // 2-3. Splat and Resolve: the particles, injected ones included, into the atlas the world reads.
         addSplatResolve( "Water: Flow Splat", "Water: Flow Resolve", "Water.FlowGrid" );
-        // 4. Advect: the particles through the atlas over the bed, around the obstacles.
+        // 4. Advect: the particles through the atlas over the bed, around the obstacles, out at the outflows.
         FlowPass& advect = m_FlowPasses[kFlowAdvect];
         AddFlowCompute( graph, "Water: Flow Advect", advect.Pipeline, advect.Layout,
                         glm::uvec3( particleGroups, 1u, 1u ),
@@ -797,6 +799,7 @@ namespace Desert::Graphic::System
                                  .Storage( P::WaterFlowParticles, particles, RDG::Access::StorageWrite )
                                  .Storage( P::WaterFlowAlive, alive, RDG::Access::StorageWrite )
                                  .Storage( P::WaterFlowObstacles, obstacles, RDG::Access::StorageRead )
+                                 .Storage( P::WaterFlowSources, sources, RDG::Access::StorageRead )
                                  .Texture( P::WaterFlowTexture, atlas, RDG::Access::SampledCompute,
                                            RDG::SubresourceRange::All() )
                                  .Storage( P::WaterTiles, tiles, RDG::Access::StorageRead )
@@ -841,6 +844,10 @@ namespace Desert::Graphic::System
                        { RDG::Access::StorageWrite, RDG::Access::SampledCompute } );
         m_FlowSteppedTime = time;
         m_FrameFlowAtlas  = atlas;
+        // The step is built with every row of its frame: the sim retires the seed rows it carried by this record,
+        // never by the readback's landing (a GPU latency the same frames do not repeat).
+        if ( m_FlowSink != nullptr )
+            m_FlowSink->MarkStepped( Water::WaterFlowStepped{ .Epoch = frame.Epoch, .Time = time } );
     }
 
     void WaterRenderer::PublishFlowReadback( const uint32_t slot )

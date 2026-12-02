@@ -9,7 +9,7 @@ Shader "WaterFlowAdvect"
         // a wall where the neighbour is a dry bank above it), loses speed to the bed's roughness (Manning), slides
         // around every obstacle (free slip against the obstacle's own motion; the blow is whitewater), climbs a bank only
         // as high as its speed carries it, and keeps the whitewater it met. It is freed when it leaves every window,
-        // returns to the open sea, or lies stranded on a dry bed.
+        // passes a river's outflow, returns to the open sea, or lies stranded on a dry bed.
         LocalSize(64, 1, 1);
 
         // Binding 24 WaterTiles (only its waves block, for the shore's frame) and binding 25 WaterShoreTexture: the bed.
@@ -36,6 +36,14 @@ Shader "WaterFlowAdvect"
         {
             uint FlowAlive;
         };
+        // The frame's source rows (FlowCounts.w, the cap's first): only the outflows are read here.
+        layout( std430, binding = 3 ) readonly buffer WaterFlowSources
+        {
+            WaterFlowSource FlowSources[];
+        };
+        // WaterFlowSource::Flow.w of an outflow, compared exactly (Water::kFlowSourceRiverOutflow).
+        const float kFlowSourceRiverOutflow = 3.0;
+
         layout( std430, binding = 6 ) readonly buffer WaterFlowObstacles
         {
             WaterFlowObstacleRow FlowObstacles[];
@@ -55,6 +63,25 @@ Shader "WaterFlowAdvect"
             FlowParticles[index].PositionVolume = vec4( 0.0 );
             FlowParticles[index].VelocityAge    = vec4( 0.0 );
             atomicAdd( FlowAlive, 0xFFFFFFFFu );
+        }
+        // Past a river's outflow: downstream of its line (at most two half widths on) and within its half width plus
+        // one texel across. The sink twin of the inflow: what crosses the line leaves the flow.
+        bool PastOutflow( vec2 worldXZ )
+        {
+            for ( uint s = 0u; s < FlowCounts.w; ++s )
+            {
+                const WaterFlowSource source = FlowSources[s];
+                const float           speed  = length( source.Flow.xz );
+                if ( source.Flow.w != kFlowSourceRiverOutflow || speed <= 0.0 || source.Place.w <= 0.0 )
+                    continue;
+                const vec2  along  = source.Flow.xz / speed;
+                const vec2  d      = worldXZ - source.Place.xz;
+                const float down   = dot( d, along );
+                const float across = abs( dot( d, vec2( -along.y, along.x ) ) );
+                if ( down > 0.0 && down <= 2.0 * source.Place.w && across <= source.Place.w + FlowTexelAt( worldXZ ) )
+                    return true;
+            }
+            return false;
         }
 
         // A neighbour column as the slope sees it: (bed, depth); a dry bank above our surface is a wall - our own column.
@@ -82,7 +109,7 @@ Shader "WaterFlowAdvect"
 
             const WaterFlow here = WaterFlowSample( position );
             if ( here.Simulated <= 0.0 || WaterShoreAt( position ).ShoreDistanceCm > kOpenSeaCm
-                 || ( here.DepthCm <= 0.0 && age > kStrandedAgeS ) )
+                 || ( here.DepthCm <= 0.0 && age > kStrandedAgeS ) || PastOutflow( position ) )
             {
                 Free( index );
                 return;

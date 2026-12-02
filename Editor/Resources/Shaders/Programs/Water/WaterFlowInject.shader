@@ -129,7 +129,7 @@ Shader "WaterFlowInject"
                 return;
             }
             if ( kind != kFlowSourceRiverInflow && kind != kFlowSourceSeaEdge )
-                return; // no other kind exists (Water::kFlowSource*)
+                return; // an outflow releases nothing (WaterFlowAdvect frees past it); no other kind exists
             const float dt      = FlowStep.y;
             const float texel0  = FlowLevel0.w;
             const float radius  = source.Place.w;

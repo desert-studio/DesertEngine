@@ -113,7 +113,7 @@ namespace Desert::Water
 #define DESERT_WATER_FLOW_SOURCE_FIELDS( X )                                                                      \
     /* x, z = inflow centre (world cm), y = its surface Y, w = radius cm */                                       \
     X( glm::vec4, Place, "Place", glm::vec4( 0.0f ) )                                                             \
-    /* x, z = velocity cm/s, w = kind (0 river inflow, 1 sea edge, 2 river seed: kFlowSource*). y = depth cm: */  \
+    /* x, z = velocity cm/s, w = kind (0 inflow, 1 sea edge, 2 seed, 3 outflow: kFlowSource*). y = depth cm: */  \
     /* kinds 0, 1 the column held at the inflow; kind 2 the channel depth on the centre line (the Courant */     \
     /* bound) - the seed fills each column of its block to Place.y - bed, never above. Kind 2: Place.xz = */    \
     /* the block centre, Place.w = half its side (a world-axis square of kFlowSeedBlockTexels^2 columns). */    \
@@ -130,6 +130,11 @@ namespace Desert::Water
     /// gets one particle of exactly that deficit (volume = deficit * spacing^2), moving at Flow.xz. A block that is
     /// already full receives nothing, so a row may be dispatched in any number of steps.
     inline constexpr float kFlowSourceRiverSeed = 2.0f;
+    /// A river's outflow, the sink twin of its inflow (UE's shallow-water river: a sink at the spline's end): Place.xz
+    /// the last spline point inside the outer window, Place.w the half width, Flow.xz the flow along the river there.
+    /// WaterFlowAdvect frees every particle past that line within the half width (and two of it downstream), so
+    /// what the inflow brings in leaves and a river that ends in no sea keeps its level. Inject releases nothing.
+    inline constexpr float kFlowSourceRiverOutflow = 3.0f;
 
     /// One Inject group is kFlowSourceLanes lanes, each releasing at most kFlowSpawnPerLane particles a step, each
     /// particle trying kFlowSpawnProbes slots (WaterFlowInject.shader, WATER_FLOW_GROUP).

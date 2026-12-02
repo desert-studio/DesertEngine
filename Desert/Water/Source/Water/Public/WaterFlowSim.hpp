@@ -51,16 +51,28 @@ namespace Desert::Water
         std::uint64_t Epoch = 0u;
     };
 
-    /// The slot the renderer publishes each landed readback into and the queries read the newest from.
+    /// The flow time a step was recorded for, and the epoch of its frame.
+    struct WaterFlowStepped
+    {
+        std::uint64_t Epoch = 0u;
+        float         Time  = 0.0f;
+    };
+
+    /// The slot the renderer publishes each landed readback into and the queries read the newest from; and the
+    /// flow time of the last step the renderer recorded (the sim retires its seed rows by it: a recorded step
+    /// injected every row its frame carried, whatever the readback's GPU latency).
     class WaterFlowReadbackSink final
     {
     public:
         void Publish( std::shared_ptr<const WaterFlowReadback> readback );
         [[nodiscard]] std::shared_ptr<const WaterFlowReadback> Latest() const;
+        void MarkStepped( WaterFlowStepped stepped );
+        [[nodiscard]] std::optional<WaterFlowStepped> Stepped() const;
 
     private:
         mutable std::mutex                       m_Mutex;
         std::shared_ptr<const WaterFlowReadback> m_Latest;
+        std::optional<WaterFlowStepped>          m_Stepped;
     };
 
     /// The flow at @p xz (world cm) over a bed at @p bedY: the finest level whose window holds the point, bilinear
@@ -148,7 +160,11 @@ namespace Desert::Water
         std::shared_ptr<WaterFlowWorld>                m_World;
         std::uint64_t                                  m_Epoch = NextEpoch(); // renewed by Reset and Clear
         WaterFlowDesc                                  m_Desc;
-        double                                         m_Time = 0.0;
+        double                                         m_Time = 0.0;    // the flow time: the sum of the steps taken
+        double                                         m_Pending = 0.0; // scene time not yet stepped, < one step
+        // The drift instrument: the level-0 water volume of the last readback logged (a change log, not per frame).
+        std::shared_ptr<const WaterFlowReadback>       m_Measured;
+        std::optional<double>                          m_LoggedVolumeM3;
         std::array<std::shared_ptr<WaterFlowFrame>, 3> m_Frames; // reused once no reader holds one
         std::unordered_map<entt::entity, Tracked>      m_Tracked;
         std::unordered_map<entt::entity, Tracked>      m_TrackedNext; // swapped each tick
@@ -164,8 +180,8 @@ namespace Desert::Water
         std::vector<StillWater>                m_SeaOceansNext; // swapped in when the key changes
 
         // WATER-RIVER-CHANNEL: the river seed - the window's channel filled as an initial condition (kind
-        // kFlowSourceRiverSeed rows). A row is published every frame until a readback solved at a later flow time
-        // than its first publication lands (the step that carried it is solved), then dropped for good.
+        // kFlowSourceRiverSeed rows). A row is published every step until the renderer records a step of this
+        // epoch at or after its first publication (that step injected it), then dropped for good.
         struct SeedRow
         {
             WaterFlowSource      Row;
@@ -195,6 +211,9 @@ namespace Desert::Water
         void FindSeedBlocks( float blockCm, glm::vec2 lo, glm::vec2 hi, float halfWidth );
         /// Publishes the seed rows the source cap leaves beside the inflows and the sea edge.
         void PublishSeed( WaterFlowFrame& frame );
+        /// The drift instrument: logs the level-0 volume and mean depth of a new readback of this epoch when the
+        /// volume moved by more than kFlowDriftLogShare of itself since the last line.
+        void MeasureDrift();
 
         std::vector<SeedRow>                   m_Seed;
         std::shared_ptr<const WaterShoreField> m_SeedShore;                 // the field the queue was built for

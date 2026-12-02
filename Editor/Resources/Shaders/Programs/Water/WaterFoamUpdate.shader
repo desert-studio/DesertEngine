@@ -56,6 +56,14 @@ Shader "WaterFoamUpdate"
         {
             return length( velocityCmS ) / sqrt( FlowStep.z * max( depthCm, 1.0e-3 ) );
         }
+        // The windows' blend bands are seams of the solve, not of the water: a level fades into the coarser one (or
+        // into the body's bake) there, so a depth or speed step across the band is the two answers meeting. No jump
+        // is read from a point in them; the solver's own turbulence still counts.
+        bool FlowBlendBand( vec2 world )
+        {
+            const float w0 = FlowLevelWeight( 0, world );
+            return FlowLevelWeight( 1, world ) < 1.0 || ( w0 > 0.0 && w0 < 1.0 );
+        }
         float FlowFoam( vec2 world, float texel )
         {
             const WaterFlow here = WaterFlowSample( world );
@@ -64,8 +72,9 @@ Shader "WaterFoamUpdate"
             // The jump: the column upstream (one texel of this foam window or of the solve, the coarser) shoots, this
             // one no longer does.
             const vec2      dir  = length( here.VelocityCmS ) > 1.0 ? normalize( here.VelocityCmS ) : vec2( 0.0 );
-            const WaterFlow up   = WaterFlowSample( world - dir * max( texel, FlowLevel0.w ) );
-            const float     jump = up.Simulated > 0.5
+            const vec2      upXZ = world - dir * max( texel, FlowLevel0.w );
+            const WaterFlow up   = WaterFlowSample( upXZ );
+            const float     jump = up.Simulated > 0.5 && !FlowBlendBand( world ) && !FlowBlendBand( upXZ )
                                        ? smoothstep( 1.0, 2.0, FlowFroude( up.VelocityCmS, up.DepthCm ) ) *
                                               ( 1.0 - smoothstep( 0.6, 1.0, FlowFroude( here.VelocityCmS, here.DepthCm ) ) )
                                        : 0.0;
