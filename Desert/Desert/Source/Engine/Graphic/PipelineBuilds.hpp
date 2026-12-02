@@ -40,12 +40,13 @@ namespace Desert::Graphic::PipelineBuilds
     // same way, r.ShaderPipelineCache.BatchSize / BackgroundBatchSize). The driver's compiler holds its memory
     // per compile: NVIDIA 610.88 on a cold cache put one DeferredLighting Direct variant at 2-4 s, and with one
     // compile per JobSystem worker (10) the process went from 1770 MB at scene open to the 16384 MB cap and died
-    // in nvgpucomp64 (LLVM out of memory): (16384 - 1770) / 10 = 1461 MB per compile, rounded up below. The
+    // in nvgpucomp64 (LLVM out of memory): (16384 - 1770) / 10 = 1461 MB per compile. Measured with 4 in flight (12-02, cold cache):
+    // the process peaked at 14473 MB beside ~4.3 GB of editor, (14473 - 4300) / 4 = 2543 MB per compile, rounded up below. The
     // budget is what an 8 GB process leaves the compiler beside the ~1.8 GB the editor holds when it opens a
     // scene. The bound is the budget over the per-compile peak, so a driver that grows its compiler changes the
     // measured number, never the bound by hand.
     inline constexpr size_t k_CompilerMemoryBudgetMiB = 6144;
-    inline constexpr size_t k_CompilePeakMiB          = 1536;
+    inline constexpr size_t k_CompilePeakMiB          = 2560;
     inline constexpr size_t k_DriverCompilesInFlight  = k_CompilerMemoryBudgetMiB / k_CompilePeakMiB;
     static_assert( k_DriverCompilesInFlight >= 1, "the compiler budget must hold at least one compile" );
 
