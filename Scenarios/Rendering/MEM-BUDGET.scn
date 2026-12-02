@@ -1,0 +1,79 @@
+# MEM-BUDGET: FIELD_Barn at High costs what a modern engine costs - VMA <= 4.5 GB with no spill, process peak <= 7 GB through the PathTraced switch, the frames unchanged.
+# Stage 0 reference: the frames below shot on the landed flicker batch are the reference every later stage is compared to (frames_triage.py within the noise floor).
+# Each `profile-dump` prints «[Profiler] memory: vma X MB, process peak Y MB, host tagged Z MB» (profile:vma-mb, profile:process-peak-mb, profile:host-mb); the device census by subsystem and the host census by tag print at every new footprint peak (editor.log «[Memory] census» and «[Memory] host census»).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+# The TSR still-field gate (TSR-REST's tsr100 block): the cuts must not make the resting meadow flicker.
+Когда frames 200
+Тогда-вид tsr100_0 TSR 100 %, still camera, shot 0
+Когда frames 1
+Тогда-вид tsr100_1 TSR 100 %, shot 1
+Когда frames 1
+Тогда-вид tsr100_2 TSR 100 %, shot 2
+Когда frames 1
+Тогда-вид tsr100_3 TSR 100 %, shot 3
+Когда frames 1
+Тогда-вид tsr100_4 TSR 100 %, shot 4
+Когда frames 1
+Тогда-вид tsr100_5 TSR 100 %, shot 5
+Когда frames 1
+Тогда-вид tsr100_6 TSR 100 %, shot 6
+Когда frames 1
+Тогда-вид tsr100_7 TSR 100 %, shot 7
+Когда frames 1
+Тогда-вид tsr100_8 TSR 100 %, shot 8
+Когда frames 1
+Тогда-вид tsr100_9 TSR 100 %, shot 9
+Когда frames 1
+Тогда-вид tsr100_10 TSR 100 %, shot 10
+Когда frames 1
+Тогда-вид tsr100_11 TSR 100 %, shot 11
+Когда frames 1
+Тогда-вид tsr100_12 TSR 100 %, shot 12
+Когда frames 1
+Тогда-вид tsr100_13 TSR 100 %, shot 13
+Когда frames 1
+Тогда-вид tsr100_14 TSR 100 %, shot 14
+Когда frames 1
+Тогда-вид tsr100_15 the still TSR meadow does not flicker, as in the reference frame
+# Measured poses: frozen noise, the world steps only inside `frames N`.
+Мерило
+Когда frames 60
+Когда profile-dump
+Тогда-вид rest_meadow the same field, barn and sky as the stage-0 frame; the census before it shows the stage's bytes gone
+Когда --subject viewport set Camera.Direction -0.85,-0.12,-0.5
+Когда frames 60
+Когда profile-dump
+Тогда-вид rest_turn the barn side as the stage-0 frame
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 64
+Когда profile-dump
+Тогда-вид pt_meadow the converged PathTraced meadow as the stage-0 frame; the raster GI rows absent from the census after stage 1
+Порог tsr100_15 flickerblock:tsr100_0 < 1.49
+Порог rest_meadow profile:vma-mb <= 4608
+Порог rest_turn profile:vma-mb <= 4608
+Порог pt_meadow profile:vma-mb <= 4608
+Порог pt_meadow profile:process-peak-mb <= 7168

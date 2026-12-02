@@ -2,6 +2,7 @@
 
 #include <Common/Core/JobSystem.hpp>
 #include <Common/Core/Logger.hpp>
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Core/PathText.hpp>
 
 #include <algorithm>
@@ -103,6 +104,26 @@ namespace Desert::Assets
 
     namespace
     {
+        /// The host census row an asset type's `Load()` is charged to (Common/Core/Memory/HostMemoryTag.hpp): the
+        /// scope is opened on the thread that runs the load, a loader worker or the flushing caller.
+        Common::Memory::HostMemoryTag HostTagOf( const AssetTypeID type ) noexcept
+        {
+            switch ( type )
+            {
+                case AssetTypeID::Shader:
+                    return Common::Memory::HostMemoryTag::Shaders;
+                case AssetTypeID::Mesh:
+                    return Common::Memory::HostMemoryTag::MeshAssets;
+                case AssetTypeID::Texture2D:
+                case AssetTypeID::Skybox:
+                    return Common::Memory::HostMemoryTag::TextureAssets;
+                case AssetTypeID::Material:
+                    return Common::Memory::HostMemoryTag::Materials;
+                default:
+                    return Common::Memory::HostMemoryTag::OtherAssets;
+            }
+        }
+
         /// Settle @p handle's whole waiting list with one outcome, under the caller's lock.
         void SettleWaitingLocked( AsyncAssetLoader::State& state, const AssetHandle& handle,
                                   const LoadOutcome outcome, const std::string& error )
@@ -294,7 +315,8 @@ namespace Desert::Assets
                      LoadOutcome outcome = LoadOutcome::Loaded;
                      std::string error;
 
-                     bool skip = false;
+                     bool        skip = false;
+                     AssetTypeID type = AssetTypeID::Unknown;
                      {
                          const std::lock_guard<std::mutex> guard( inner->Lock );
                          // CANCELLED BEFORE A WORKER PICKED IT UP — so the read never happens at all.
@@ -315,6 +337,7 @@ namespace Desert::Assets
                              const AssetMetadata& metadata = record->Payload->GetMetadata();
                              inner->CurrentPath            = Common::PathUtf8( metadata.Filepath.filename() );
                              inner->CurrentType            = metadata.AssetType;
+                             type                          = metadata.AssetType;
                          }
                      }
 
@@ -325,7 +348,8 @@ namespace Desert::Assets
                          // The only asset type in this tree that resolves anything is `CloudTypeAsset`,
                          // which stays eagerly loaded; a future type that needs resolving does it in its
                          // completion delegate, back on the main thread.
-                         const AsyncLoadMarker marker;
+                         const AsyncLoadMarker                 marker;
+                         const Common::Memory::HostMemoryScope hostTag( HostTagOf( type ) );
                          if ( const auto loaded = record->Payload->Load(); !loaded )
                          {
                              outcome = LoadOutcome::Failed;
@@ -447,10 +471,13 @@ namespace Desert::Assets
             // caller asked for, and SyncLoadLedger has to count it as one (as in-frame, inside a frame).
             LoadOutcome outcome = LoadOutcome::Loaded;
             std::string error;
-            if ( const auto loaded = reader->Payload->Load(); !loaded )
             {
-                outcome = LoadOutcome::Failed;
-                error   = loaded.GetError();
+                const Common::Memory::HostMemoryScope hostTag( HostTagOf( reader->Payload->GetMetadata().AssetType ) );
+                if ( const auto loaded = reader->Payload->Load(); !loaded )
+                {
+                    outcome = LoadOutcome::Failed;
+                    error   = loaded.GetError();
+                }
             }
             const std::lock_guard<std::mutex> guard( state.Lock );
             SettleWaitingLocked( state, handle, outcome, error );
