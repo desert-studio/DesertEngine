@@ -171,6 +171,11 @@ Shader "RayTracingGpuInstances"
             const uint traced = Levels & 0xFFFFu;
             const uint stride = max( ( Levels >> 16u ) & 0x7FFFu, 1u );
             const uint level  = Record / stride;
+            const uint record = ArgsWord + 4u + Record * 5u;
+            const bool lead   = level == uint( findLSB( traced ) );
+            // A level's threads past its drawn count have no row of their own: only the lead's zero the tail.
+            if ( !lead && i >= Arguments[record + 1u] )
+                return;
             uint before = 0u;
             uint filled = 0u;
             for ( uint l = 0u; l < 16u; ++l )
@@ -182,10 +187,9 @@ Shader "RayTracingGpuInstances"
                     before += drawn;
                 filled += drawn;
             }
-            const uint record = ArgsWord + 4u + Record * 5u;
             if ( i < Arguments[record + 1u] && before + i < Rows )
                 WriteInstance( RowBase + before + i, Arguments[record + 4u] + i );
-            if ( level == uint( findLSB( traced ) ) && i >= filled )
+            if ( lead && i >= filled )
                 for ( uint w = 0u; w < 16u; ++w )
                     TlasRowWords[( RowBase + i ) * 16u + w] = 0u;
         }
