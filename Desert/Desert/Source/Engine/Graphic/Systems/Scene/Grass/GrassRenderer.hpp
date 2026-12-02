@@ -633,7 +633,7 @@ namespace Desert::Graphic::System
             // ray-tracing cull radius, sized by the ones that pass): the full list's records within TraceSphere,
             // appended by the same cull into TraceIds through TraceArgs (Args' layout: its own counts, firsts and
             // capacities - TraceBucketCapacities, each bucket's capacity cut to TraceRows) and held with the full
-            // list. TraceRows: the variety's share of the view's traced rows (VarietyTraceRows) - the TLAS rows
+            // list. TraceRows: the variety's share of the view's traced rows (AssignRowBudgets) - the TLAS rows
             // its levels share; TraceSphere: xyz the field eye that culled it, w the radius whose disc holds at
             // most TraceRows records (TraceRadius).
             PoolRange             TraceIds;  // of m_IdsPool

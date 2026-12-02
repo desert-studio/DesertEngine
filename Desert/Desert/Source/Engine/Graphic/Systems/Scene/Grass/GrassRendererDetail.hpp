@@ -35,6 +35,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -385,21 +386,22 @@ namespace Desert::Graphic::System
         // (VulkanRayTracingScene), so 524 288 traced rows beside up to as many CPU rows are 1 048 576 rows:
         // 64 MB + 191.6 MB, where the raster's 4 194 304 rows at High made 8 388 608 (512 MB + 1532.6 MB).
         inline constexpr uint32_t kGrassTraceRowBudget = 524'288u;
-        // A variety's share of it: its share of the view's row budget (VarietyGpu::RowBudget of @p viewRows), so
-        // the shares sum to at most kGrassTraceRowBudget; a tier whose whole field fits traces all of it.
-        inline uint32_t VarietyTraceRows( const uint32_t rowBudget, const uint32_t viewRows )
-        {
-            if ( viewRows <= kGrassTraceRowBudget )
-                return rowBudget;
-            return static_cast<uint32_t>( uint64_t{ kGrassTraceRowBudget } * rowBudget / viewRows );
-        }
+        // THE NEAR DISC EVERY VARIETY TRACES: the traced disc is about the field eye (the centre of the camera's
+        // tile, FieldEye), which the camera stands up to half a tile's diagonal from, so a variety's traced rows
+        // first cover the disc that reaches kGrassTraceNearCells cells past the camera wherever it stands in the
+        // tile (VarietyTraceNearRows) - a sparse variety's small share of the budget alone left the camera
+        // outside its disc. The rest of the budget is shared after them (GrassRenderer::AssignRowBudgets).
+        inline constexpr uint32_t kGrassTraceNearCells = kGrassTileCells / 2u;
         // The ray-tracing cull radius of a variety (cm, about the field eye, in the ground plane as RingCapacity
         // counts): the largest whose disc holds at most @p traceRows records - RingCapacity( 0, radius ) x
         // @p rowsPerCell <= traceRows, inverted - so every record GrassCull keeps inside it has a TLAS row and the
-        // cut is the radius alone, never the order the lists were appended in. 0: no cell fits.
-        inline float TraceRadius( const uint32_t traceRows, const uint32_t rowsPerCell, const double cell,
-                                  const double moved )
+        // cut is the radius alone, never the order the lists were appended in. 0: no cell fits. A variety whose
+        // traced rows are its whole @p rowBudget traces every record of its list: no radius.
+        inline float TraceRadius( const uint32_t traceRows, const uint32_t rowBudget, const uint32_t rowsPerCell,
+                                  const double cell, const double moved )
         {
+            if ( traceRows >= rowBudget )
+                return std::numeric_limits<float>::max();
             const double cells = static_cast<double>( traceRows / std::max( rowsPerCell, 1u ) );
             return static_cast<float>(
                  std::max( 0.0, cell * std::sqrt( cells / 3.14159265 ) - 1.5 * cell - moved ) );
@@ -416,6 +418,18 @@ namespace Desert::Graphic::System
                 return 0u;
             const double cell = CellSizeCm( p );
             return RingCapacity( 0.0, p.EndCullDistance, cell, ScatterReach( variety, cell ) );
+        }
+        // GRASS-MEM: the records of a variety's near traced disc (kGrassTraceNearCells): the disc about the field
+        // eye of half a tile's diagonal + kGrassTraceNearCells cells, a mesh's counted twice (a record of a mesh
+        // with levels may sit in two buckets, its fade twin) - TraceRadius of them is at least that radius.
+        inline uint32_t VarietyTraceNearRows( const GrassVarietyDraw& variety, const GrassQuality& quality )
+        {
+            const GrassPlacement p = ScaledPlacement( variety.Placement, quality );
+            if ( !( p.Density > 0.0f ) || !( p.EndCullDistance > 0.0f ) )
+                return 0u;
+            const double cell = CellSizeCm( p );
+            const double reach = cell * ( kGrassTileCells * 0.70710678 + kGrassTraceNearCells );
+            return ( variety.Blade ? 1u : 2u ) * RingCapacity( 0.0, reach, cell, ScatterReach( variety, cell ) );
         }
 
         // The view's four side planes (Gribb-Hartmann on the unjittered ViewProjection), normalised; the near and
@@ -631,6 +645,9 @@ namespace Desert::Graphic::System
         // where it starts in the view's one range of rows (the prefix of the shares before it).
         uint32_t RowBudget = 0u;
         uint32_t RowBase   = 0u;
+        // GRASS-MEM, PrepareFrame's too: the variety's rows of the view's traced rows (kGrassTraceRowBudget) -
+        // its near disc's first, then its share of the rest (AssignRowBudgets); at most RowBudget.
+        uint32_t TraceRows = 0u;
         // PlanVariety's, on a task: the params and the tile build's inputs (UpdateTiles).
         GrassParamsGpu        Params{};
         std::vector<uint32_t> TilePlacement;

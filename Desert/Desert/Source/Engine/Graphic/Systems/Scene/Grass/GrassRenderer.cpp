@@ -358,8 +358,9 @@ namespace Desert::Graphic::System
         // the view's traced rows, the radius whose disc holds at most that many records (a mesh with levels may
         // hold a record twice, its fade twin: LawChunk), and each bucket's capacity cut to the share - the
         // records inside the radius are at most the share however the buckets split them.
-        const uint32_t traceRows   = VarietyTraceRows( plan.RowBudget, ViewRowBudget( m_Quality ) );
-        const float    traceRadius = TraceRadius( traceRows, !variety.Blade && buckets > 1u ? 2u : 1u, cell, moved );
+        const uint32_t traceRows   = plan.TraceRows;
+        const float    traceRadius =
+             TraceRadius( traceRows, plan.RowBudget, !variety.Blade && buckets > 1u ? 2u : 1u, cell, moved );
         std::array<uint32_t, kLawBuckets> traceCapacities{}; // [0, buckets) used
         uint32_t                          traceCapacity = 0;
         for ( uint32_t b = 0; b < buckets; ++b )
@@ -1169,6 +1170,47 @@ namespace Desert::Graphic::System
                  weights == 0u ? 0u : static_cast<uint32_t>( uint64_t{ viewRows } * plan.RowBudget / weights );
             plan.RowBase = base;
             base += plan.RowBudget;
+        }
+        // GRASS-MEM, THE VIEW'S TRACED ROWS (UE r.RayTracing.Culling.Radius: the TLAS takes what its own cull
+        // keeps): kGrassTraceRowBudget rows shared by the plan's varieties, decided here with the row budgets.
+        // Every variety's near disc first (VarietyTraceNearRows: the disc about the field eye that reaches
+        // kGrassTraceNearCells cells past the camera wherever it stands in its tile - a share alone left a sparse
+        // variety a disc smaller than the camera's distance from the field eye), then what is left in proportion
+        // to the rows each still has outside it. The rows sum to at most kGrassTraceRowBudget; a variety given
+        // its whole RowBudget traces its whole list (TraceRadius).
+        uint64_t nearRows = 0u;
+        uint64_t restRows = 0u;
+        for ( VarietyPlan& plan : plans )
+        {
+            plan.TraceRows = std::min( plan.RowBudget, VarietyTraceNearRows( *plan.Variety, m_Quality ) );
+            nearRows += plan.TraceRows;
+            restRows += plan.RowBudget - plan.TraceRows;
+        }
+        if ( nearRows > kGrassTraceRowBudget )
+        {
+            // The near discs alone pass the budget: each is cut in proportion (its radius falls short of the
+            // near disc's), said once per sum.
+            static std::unordered_set<uint64_t> s_Said;
+            if ( s_Said.insert( nearRows ).second )
+            {
+                LOG_ERROR( "[Grass] the near traced discs of {} varieties hold {} rows, past the view's {} traced "
+                           "rows (kGrassTraceRowBudget): each is cut in proportion, so grass next to the camera "
+                           "may be absent from the ray-tracing scene",
+                           plans.size(), nearRows, kGrassTraceRowBudget );
+            }
+            for ( VarietyPlan& plan : plans )
+            {
+                plan.TraceRows =
+                     static_cast<uint32_t>( uint64_t{ kGrassTraceRowBudget } * plan.TraceRows / nearRows );
+            }
+            return;
+        }
+        const uint64_t spare = kGrassTraceRowBudget - nearRows;
+        for ( VarietyPlan& plan : plans )
+        {
+            const uint64_t rest = plan.RowBudget - plan.TraceRows;
+            if ( rest != 0u )
+                plan.TraceRows += static_cast<uint32_t>( std::min( rest, spare * rest / restRows ) );
         }
     }
 
