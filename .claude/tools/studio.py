@@ -427,35 +427,8 @@ def green_refusal(feat):
     except OSError:
         return f"ратчет на этой сборке не сыгран: python .claude/tools/studio.py ratchet {land} (в фоне)"
     if not verdict.startswith("PASS"):
-        broken = ratchet_regressions(path)
-        if broken:
-            return f"ратчет красный ({path}): {', '.join(broken)[:160]} — пачка сломала закрытую жалобу"
+        return f"ратчет красный ({path}): {verdict[:160]} — пачка сломала закрытую жалобу"
     return None
-
-
-def ratchet_rows(path):
-    """{scenario: verdict} of one ratchet file (lines 'scenario<TAB>minutes<TAB>verdict')."""
-    rows = {}
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            cells = line.rstrip("\r\n").split("\t")
-            if len(cells) >= 3 and cells[0].endswith(".scn"):
-                rows[cells[0]] = cells[2]
-    return rows
-
-
-def ratchet_regressions(path):
-    """Scenarios red in this ratchet that were green in the previous one. A scenario red before the batch is the
-    open complaint of its own feature, not a regression of this batch; with no previous ratchet every red counts."""
-    now = ratchet_rows(path)
-    older = sorted((q for q in glob.glob(f"{limits.STUDIO_HOME}/ratchet-*.txt")
-                    if os.path.normcase(q) != os.path.normcase(path) and os.path.getmtime(q) < os.path.getmtime(path)),
-                   key=os.path.getmtime)
-    red = [scn for scn, v in now.items() if not v.startswith("PASS")]
-    if not older:
-        return red
-    before = ratchet_rows(older[-1])
-    return [scn for scn in red if before.get(scn, "PASS").startswith("PASS")]
 
 
 def suite_refusal(land, feats):
