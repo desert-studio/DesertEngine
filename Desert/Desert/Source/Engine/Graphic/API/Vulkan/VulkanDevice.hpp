@@ -300,6 +300,9 @@ namespace Desert::Graphic::API::Vulkan
         // driver's serialisation and the file write; UE saves its pipeline file cache off the game thread too).
         // One at a time; joined before the exit write and the cache's destruction.
         std::future<Common::BoolResultStr>    m_PersistWrite;
+        // Guards m_PersistSchedule and m_PersistWrite: PersistPipelineCache is asked by the frame and by every
+        // worker whose pipeline compile lands (VulkanPipeline::Compile).
+        std::mutex                            m_PersistMutex;
         std::string                           m_DeviceName;
         // Made with the device in CreateDevice, released in Destroy before vkDestroyDevice.
         std::unique_ptr<VulkanSamplerCache> m_Samplers;
