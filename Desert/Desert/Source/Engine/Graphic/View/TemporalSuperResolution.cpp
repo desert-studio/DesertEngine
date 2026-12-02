@@ -168,6 +168,7 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( StorageTexture, MoireOutTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, AntiAliasInputTexture );
             DESERT_SHADER_PARAMETER( Texture, ThinGeometryTexture );
+            DESERT_SHADER_PARAMETER( Texture, FlickeringLumaTexture );
         };
 
         // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
@@ -299,6 +300,13 @@ namespace Desert::Graphic
         return TsrThinGeometryVaryingRange( quality ) && kThinGeometryMinKeepLineContrast != 0.0f;
     }
 
+    // UE ShouldAddTSRMainFlickeringLumaPass: the flickering heuristic (TSR.RejectShading's moire input; the period
+    // is kFlickeringFramePeriod, never 0) or thin geometry's intensity lines read the opaque luma.
+    bool TsrMeasuresFlickeringLuma( const TsrQuality& quality )
+    {
+        return quality.ShadingRejectionFlickering || TsrThinGeometryIntensityLines( quality );
+    }
+
     const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrDecimateHistoryLayout( const bool thinGeometry )
     {
         const auto slots = []( const bool withCoverage )
@@ -342,7 +350,8 @@ namespace Desert::Graphic
                                              { "HistoryRejectionTexture", Kind::StorageTexture },
                                              { "GuideOutTexture", Kind::StorageTexture },
                                              { "MoireOutTexture", Kind::StorageTexture },
-                                             { "AntiAliasInputTexture", Kind::StorageTexture } };
+                                             { "AntiAliasInputTexture", Kind::StorageTexture },
+                                             { "FlickeringLumaTexture", Kind::Texture } };
             if ( withThinGeometry )
                 list.push_back( { "ThinGeometryTexture", Kind::Texture } );
             return list;
@@ -675,7 +684,8 @@ namespace Desert::Graphic
                  "{}", "TSR: TemporalUpscalerInputs::Quality is null (its r.TSR.* rows are read from it)" );
         const TsrQuality  quality         = ReadTsrQuality( *inputs.Quality );
         const bool        intensityLines  = TsrThinGeometryIntensityLines( quality );
-        if ( intensityLines && !inputs.OpaqueLuma.IsValid() )
+        const bool        flickeringLuma  = TsrMeasuresFlickeringLuma( quality );
+        if ( flickeringLuma && !inputs.OpaqueLuma.IsValid() )
             return missing( "OpaqueLuma (AddOpaquePasses' TSR.FlickeringLuma)" );
         const std::size_t declaredHistory = DeclaredHistoryCount( quality );
         if ( quality.ThinGeometryDetection && !inputs.ThinGeometryCoverage.IsValid() )
@@ -944,7 +954,11 @@ namespace Desert::Graphic
                       .Storage( TSRRejectShadingShaderParameters::MoireOutTexture, moire.Current,
                                 RDG::Access::StorageWrite, 0 )
                       .Storage( TSRRejectShadingShaderParameters::AntiAliasInputTexture, antiAliasInput,
-                                RDG::Access::StorageWrite, 0 );
+                                RDG::Access::StorageWrite, 0 )
+                      // Read only under EnableFlickeringHeuristic; otherwise the slot holds System.Black (UE:
+                      // BlackDummy).
+                      .Texture( TSRRejectShadingShaderParameters::FlickeringLumaTexture,
+                                quality.ShadingRejectionFlickering ? inputs.OpaqueLuma : inputs.Black, sampled, all );
                  if ( quality.ThinGeometryDetection )
                      bindings.Texture( TSRRejectShadingShaderParameters::ThinGeometryTexture, thinGeometry,
                                        sampled, all );
@@ -1072,7 +1086,7 @@ namespace Desert::Graphic
             return Common::MakeFormattedError<RDG::TextureRef>(
                  "{}", "TSR: TemporalUpscalerOpaqueInputs::Quality is null (its r.TSR.* rows are read from it)" );
         const TsrQuality quality = ReadTsrQuality( *inputs.Quality );
-        if ( !TsrThinGeometryIntensityLines( quality ) )
+        if ( !TsrMeasuresFlickeringLuma( quality ) )
             return Common::MakeSuccess( RDG::TextureRef{} );
         if ( !inputs.SceneColor.IsValid() || !inputs.Exposure.IsValid() )
             return Common::MakeFormattedError<RDG::TextureRef>(

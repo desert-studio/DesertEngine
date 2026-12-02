@@ -33,9 +33,9 @@ namespace Desert::Graphic
     // Resolves Upscale and Native splits (AntiAliasingMethod::TSR at any percent <= 100). Pure compute, the same
     // pass chain as UE:
     //
-    //   TSR.MeasureFlickeringLuma Render (AddOpaquePasses, before the translucency) with thin geometry's
-    //                                    intensity lines: the opaque scene's luma (UE
-    //                                    TSRMeasureFlickeringLuma.usf)
+    //   TSR.MeasureFlickeringLuma Render (AddOpaquePasses, before the translucency) with the flickering
+    //                                    heuristic or thin geometry's intensity lines: the opaque scene's luma
+    //                                    (UE TSRMeasureFlickeringLuma.usf)
     //   TSR.ClearPrevTextures   Render   the parallax scatter buffer -> 0 (UE TSRClearPrevTextures.usf)
     //   TSR.DilateVelocity      Render   3x3 closest depth -> dilated velocity + closest depth; scatters each
     //                                    pixel's closest depth to where it was last frame (UE
@@ -105,8 +105,9 @@ namespace Desert::Graphic
         AddPasses( RDG::Builder& graph, const ViewFrame& frame,
                    const TemporalUpscalerInputs& inputs ) const override;
         // TSR.MeasureFlickeringLuma (UE TSRMeasureFlickeringLuma.usf, AddTSRMeasureFlickeringLuma in the main
-        // renderer): with thin-geometry detection's intensity lines (TsrThinGeometryIntensityLines), the luma of
-        // the opaque scene in UE's guide space, RenderExtent R32F; no pass otherwise.
+        // renderer): with the flickering heuristic or thin-geometry detection's intensity lines
+        // (TsrMeasuresFlickeringLuma, UE ShouldAddTSRMainFlickeringLumaPass), the luma of the opaque scene in UE's
+        // guide space, RenderExtent R32F; no pass otherwise.
         [[nodiscard]] Common::ResultStr<RDG::TextureRef>
         AddOpaquePasses( RDG::Builder& graph, const ViewFrame& frame,
                          const TemporalUpscalerOpaqueInputs& inputs ) const override;

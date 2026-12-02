@@ -4,7 +4,8 @@
 // TSR (Graphic::TemporalSuperResolution) — what every pass of the chain shares. Ported from UE 5.8
 // Engine/Shaders/Private/TemporalSuperResolution/TSRCommon.ush (ComputePrevWeightMultiplier :497,
 // RejectionFactorToBlendFactor :502, WeightedLerpFactors :455), TSRColorSpace.ush (LinearToGCS :59, GCSToLinear :72,
-// GCSToSMCS :102, kGCSPreceptionAdd :50, kMoireLumaToChannel :46, MeasureBackbufferLDRQuantizationError :244),
+// GCSToSMCS :102, kGCSPreceptionAdd :50, MeasureBackbufferLDRQuantizationError :244; kMoireLumaToChannel :46 is
+// Common/TemporalAntiFlicker.glslh's),
 // TSRReprojectionField.ush (the offset / boundary / jacobian encodings, IsHistoryPixelWithinOffsetBoundary,
 // ComputeReprojectionUpscaleFactorFromJacobian), TSRSpatialAntiAliasing.ush (the offset encoding :637-679) and
 // TSRDepthVelocityAnalysis.ush ComputePixelDeviceZError :41, adapted: GLSL, full precision (no tsr_half), one
@@ -15,12 +16,12 @@
 // offsets pinned there by static_asserts.
 
 #include <Common/ReconstructPosition.glslh>
+#include <Common/TemporalAntiFlicker.glslh>
 
 #include <Generated/Post/TsrParams.glslh>
 layout(std430, binding = 0) readonly buffer TSRParamsBuffer { DESERT_TsrParams_MEMBERS };
 
 const float kGCSPreceptionAdd   = 0.17;          // UE TSRColorSpace.ush
-const float kMoireLumaToChannel = 3.0;           // UE TSRColorSpace.ush
 const float kQuantizationError  = 0.5 / 1024.0;  // UE MeasureBackbufferLDRQuantizationError: a 10-bit backbuffer
 const float kFilteringWeight    = 1.0 / (1.0 + 4.0 * 0.5 + 4.0 * 0.25); // UE TSRShadingAnalysis.ush :25
 

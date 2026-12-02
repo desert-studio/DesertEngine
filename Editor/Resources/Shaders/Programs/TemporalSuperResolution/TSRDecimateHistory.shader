@@ -14,7 +14,8 @@ Shader "TSRDecimateHistory"
         // scene colour pre-exposed by that frame's ViewFrame::PreExposure), so the resurrected guide is brought to
         // this frame's pre-exposure (UE ResurrectionPreExposureCorrection) and re-exposed with this frame's exposure.
         // Writes the reprojected guide (rgb) with its validity in a (0: off screen, no history, or parallax
-        // disoccluded: UE bIsOffScreen / bIsDisoccluded), the reprojected moire history, and the resurrected guide
+        // disoccluded: UE bIsOffScreen / bIsDisoccluded), the reprojected moire history (all four channels, w its
+        // variation count; TSR.RejectShading reads the disocclusion from the guide's a), and the resurrected guide
         // (rgb, GCS) with a = 1 where the resurrection frame sees the pixel on screen (UE !bIsResurrectionOffScreen;
         // 0 everywhere while ResurrectionEnabled is 0).
         // TSR_THIN_GEOMETRY (the project's r.TSR.ThinGeometryDetection, UE DIM_THIN_GEOMETRY_COVERAGE_REPROJECTION,
@@ -107,7 +108,7 @@ Shader "TSRDecimateHistory"
             const vec4  guide       = offScreen ? vec4(0.0) : textureLod(PreviousGuideTexture, prevUv, 0.0);
             const vec4  moire       = offScreen ? vec4(0.0) : textureLod(PreviousMoireTexture, prevUv, 0.0);
             imageStore(ReprojectedGuideTexture, pixel, vec4(guide.rgb, validity));
-            imageStore(ReprojectedMoireTexture, pixel, vec4(moire.xyz, validity));
+            imageStore(ReprojectedMoireTexture, pixel, moire);
 #if TSR_THIN_GEOMETRY
             const ivec2 prevCoveragePixel = clamp(ivec2(floor(prevUv * RenderSize)), ivec2(0), ivec2(RenderSize) - 1);
             const float coverage = HistoryValid > 0.5 ? texelFetch(PreviousCoverageTexture, prevCoveragePixel, 0).r : 0.0;

@@ -141,6 +141,7 @@ set(DESERT_SOURCES
     "Common/TSRCommon.glslh"
     "Common/TSRSpatialAntiAliasing.glslh"
     "Common/TangentNormal.glslh"
+    "Common/TemporalAntiFlicker.glslh"
     "Common/TerrainInstance.glslh"
     "Common/ThinGeometryCoverage.glslh"
     "Common/TimeUB.glslh"

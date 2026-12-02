@@ -1,0 +1,151 @@
+# TSR-REST: TSR at 100 % at a still camera must be calmer than TAA at 100 % (16 shots each, wind off).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид taa100_0 TAA 100 %, shot 0
+Когда frames 1
+Тогда-вид taa100_1 TAA 100 %, shot 1
+Когда frames 1
+Тогда-вид taa100_2 TAA 100 %, shot 2
+Когда frames 1
+Тогда-вид taa100_3 TAA 100 %, shot 3
+Когда frames 1
+Тогда-вид taa100_4 TAA 100 %, shot 4
+Когда frames 1
+Тогда-вид taa100_5 TAA 100 %, shot 5
+Когда frames 1
+Тогда-вид taa100_6 TAA 100 %, shot 6
+Когда frames 1
+Тогда-вид taa100_7 TAA 100 %, shot 7
+Когда frames 1
+Тогда-вид taa100_8 TAA 100 %, shot 8
+Когда frames 1
+Тогда-вид taa100_9 TAA 100 %, shot 9
+Когда frames 1
+Тогда-вид taa100_10 TAA 100 %, shot 10
+Когда frames 1
+Тогда-вид taa100_11 TAA 100 %, shot 11
+Когда frames 1
+Тогда-вид taa100_12 TAA 100 %, shot 12
+Когда frames 1
+Тогда-вид taa100_13 TAA 100 %, shot 13
+Когда frames 1
+Тогда-вид taa100_14 TAA 100 %, shot 14
+Когда frames 1
+Тогда-вид taa100_15 TAA 100 %, shot 15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 200
+Тогда-вид tsr100_0 TSR 100 %, shot 0
+Когда frames 1
+Тогда-вид tsr100_1 TSR 100 %, shot 1
+Когда frames 1
+Тогда-вид tsr100_2 TSR 100 %, shot 2
+Когда frames 1
+Тогда-вид tsr100_3 TSR 100 %, shot 3
+Когда frames 1
+Тогда-вид tsr100_4 TSR 100 %, shot 4
+Когда frames 1
+Тогда-вид tsr100_5 TSR 100 %, shot 5
+Когда frames 1
+Тогда-вид tsr100_6 TSR 100 %, shot 6
+Когда frames 1
+Тогда-вид tsr100_7 TSR 100 %, shot 7
+Когда frames 1
+Тогда-вид tsr100_8 TSR 100 %, shot 8
+Когда frames 1
+Тогда-вид tsr100_9 TSR 100 %, shot 9
+Когда frames 1
+Тогда-вид tsr100_10 TSR 100 %, shot 10
+Когда frames 1
+Тогда-вид tsr100_11 TSR 100 %, shot 11
+Когда frames 1
+Тогда-вид tsr100_12 TSR 100 %, shot 12
+Когда frames 1
+Тогда-вид tsr100_13 TSR 100 %, shot 13
+Когда frames 1
+Тогда-вид tsr100_14 TSR 100 %, shot 14
+Когда frames 1
+Тогда-вид tsr100_15 TSR 100 %, shot 15
+Порог tsr100_15 flickerblock:tsr100_0 < 1.49
+Порог taa100_15 flickerblock:taa100_0 < 2
+# Moving camera (Camera.Glide, the same path for both): TSR must not flicker more than TAA on it (+10 %).
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Glide 2.69
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 200
+Тогда-вид taa100glide_0 TAA 100 %, gliding camera, shot 0
+Когда frames 1
+Тогда-вид taa100glide_1 TAA 100 %, gliding camera, shot 1
+Когда frames 1
+Тогда-вид taa100glide_2 TAA 100 %, gliding camera, shot 2
+Когда frames 1
+Тогда-вид taa100glide_3 TAA 100 %, gliding camera, shot 3
+Когда frames 1
+Тогда-вид taa100glide_4 TAA 100 %, gliding camera, shot 4
+Когда frames 1
+Тогда-вид taa100glide_5 TAA 100 %, gliding camera, shot 5
+Когда frames 1
+Тогда-вид taa100glide_6 TAA 100 %, gliding camera, shot 6
+Когда frames 1
+Тогда-вид taa100glide_7 TAA 100 %, gliding camera, shot 7
+Когда frames 1
+Тогда-вид taa100glide_8 TAA 100 %, gliding camera, shot 8
+Когда frames 1
+Тогда-вид taa100glide_9 TAA 100 %, gliding camera, shot 9
+Когда frames 1
+Тогда-вид taa100glide_10 TAA 100 %, gliding camera, shot 10
+Когда frames 1
+Тогда-вид taa100glide_11 TAA 100 %, gliding camera, shot 11
+Когда frames 1
+Тогда-вид taa100glide_12 TAA 100 %, gliding camera, shot 12
+Когда frames 1
+Тогда-вид taa100glide_13 TAA 100 %, gliding camera, shot 13
+Когда frames 1
+Тогда-вид taa100glide_14 TAA 100 %, gliding camera, shot 14
+Когда frames 1
+Тогда-вид taa100glide_15 TAA 100 %, gliding camera, shot 15
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 200
+Тогда-вид tsr100glide_0 TSR 100 %, gliding camera, shot 0
+Когда frames 1
+Тогда-вид tsr100glide_1 TSR 100 %, gliding camera, shot 1
+Когда frames 1
+Тогда-вид tsr100glide_2 TSR 100 %, gliding camera, shot 2
+Когда frames 1
+Тогда-вид tsr100glide_3 TSR 100 %, gliding camera, shot 3
+Когда frames 1
+Тогда-вид tsr100glide_4 TSR 100 %, gliding camera, shot 4
+Когда frames 1
+Тогда-вид tsr100glide_5 TSR 100 %, gliding camera, shot 5
+Когда frames 1
+Тогда-вид tsr100glide_6 TSR 100 %, gliding camera, shot 6
+Когда frames 1
+Тогда-вид tsr100glide_7 TSR 100 %, gliding camera, shot 7
+Когда frames 1
+Тогда-вид tsr100glide_8 TSR 100 %, gliding camera, shot 8
+Когда frames 1
+Тогда-вид tsr100glide_9 TSR 100 %, gliding camera, shot 9
+Когда frames 1
+Тогда-вид tsr100glide_10 TSR 100 %, gliding camera, shot 10
+Когда frames 1
+Тогда-вид tsr100glide_11 TSR 100 %, gliding camera, shot 11
+Когда frames 1
+Тогда-вид tsr100glide_12 TSR 100 %, gliding camera, shot 12
+Когда frames 1
+Тогда-вид tsr100glide_13 TSR 100 %, gliding camera, shot 13
+Когда frames 1
+Тогда-вид tsr100glide_14 TSR 100 %, gliding camera, shot 14
+Когда frames 1
+Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, shot 15
+Порог taa100glide_15 flickerblock:taa100glide_0 <= 2
+Порог tsr100glide_15 flickerblock:tsr100glide_0 <= 2.2
