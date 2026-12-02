@@ -472,9 +472,7 @@ namespace Desert::Graphic
         uint64_t        m_PendingCameraIdentity   = 0; // the camera of m_Pending (written by BeginFrame)
         bool            m_FrameOpen               = false; // a BeginFrame succeeded and its EndFrame has not run
         bool            m_PendingFaultReset       = false;
-        // THE TEMPORAL CYCLE's one counter: the next frame's ViewFrame::NoiseIndex unless reset or frozen, wrapped
-        // by EndFrame at ViewFrame::NoiseCycleLength (TemporalCycleLength); the jitter index is derived from it.
-        uint64_t                                  m_NoiseIndex = 0;
+        uint64_t        m_NoiseIndex = 0; // THE TEMPORAL CYCLE: next NoiseIndex, wraps at NoiseCycleLength
         TemporalHistory m_History;
         Geometry::TemporalLODState m_TemporalLOD; // the view's dithered LOD transition (BeginFrame)
         std::shared_ptr<ITemporalUpscalerHistory> m_UpscalerHistory;
