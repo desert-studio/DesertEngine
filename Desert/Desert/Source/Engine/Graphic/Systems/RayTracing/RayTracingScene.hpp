@@ -320,10 +320,9 @@ namespace Desert::Graphic::RayTracing
         // capacity): Refs is the producer's TRACED list (GpuInstancedRenderData::TraceRefs), Rows the rows the
         // producer's levels SHARE (GpuInstancedRenderData::TraceRows; every source of one producer names the same,
         // its sources are consecutive) - each level's traced instances packed after the traced levels before it,
-        // the rest inactive. LevelRows: the most of them this level takes (its bucket's traced capacity, the
-        // threads it runs).
+        // the rest inactive. A level runs up to Rows threads: the GPU packs the levels by their own counts
+        // (GRASS-GPU-BASES: no level has a CPU share of the rows).
         uint32_t               Rows      = 0;
-        uint32_t               LevelRows = 0;
         uint32_t               Record = 0; // the indexed-indirect record (submesh) that states count and first
         uint32_t RecordStride = 1; // the records from one level's first to the next's (its level: Record / stride)
         uint32_t  PressedPrimitive    = kNoPressedPrimitive; // a blade level's first pressed primitive; none: never

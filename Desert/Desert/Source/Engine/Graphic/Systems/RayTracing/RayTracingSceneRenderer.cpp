@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <format>
 #include <iterator>
 #include <unordered_set>
@@ -122,7 +121,7 @@ namespace Desert::Graphic::RayTracing
                         continue;
                     }
                     // A producer with no room this frame generated nothing: no row to trace.
-                    if ( source.Refs == nullptr || source.Rows == 0 || source.LevelRows == 0 )
+                    if ( source.Refs == nullptr || source.Rows == 0 )
                         continue;
                     if ( source.RecordStride == 0u || source.RecordStride > kMaxStride ||
                          source.Record / source.RecordStride >= kLevelBits )
@@ -162,10 +161,10 @@ namespace Desert::Graphic::RayTracing
                         if ( Common::BoolResultStr pressed = PressOf( source, primitive, primitives, field, push );
                              !pressed )
                             return pressed;
-                    m_Sources.push_back( { *source.Refs, push, std::min( source.LevelRows, source.Rows ), producers } );
-                    for ( const uint64_t value : { address, uint64_t{ source.Rows }, uint64_t{ source.LevelRows },
-                                                   uint64_t{ push.Record }, uint64_t{ push.IndexAndMask },
-                                                   uint64_t{ push.SbtAndFlags }, uint64_t{ push.ArgsWord } } )
+                    m_Sources.push_back( { *source.Refs, push, producers } );
+                    for ( const uint64_t value : { address, uint64_t{ source.Rows }, uint64_t{ push.Record },
+                                                   uint64_t{ push.IndexAndMask }, uint64_t{ push.SbtAndFlags },
+                                                   uint64_t{ push.ArgsWord } } )
                         m_Key = ( m_Key ^ value ) * 1099511628211ull;
                     // DEFORM-RT-TRAMPLE: the pressed BLASes the rows may trace. The trample box is not keyed: a row
                     // that swaps BLAS or transform (a new press inside or outside the old box) is an instance update,
@@ -178,8 +177,8 @@ namespace Desert::Graphic::RayTracing
                               { uint64_t{ push.PressSteps }, uint64_t{ push.PressSbtStride } } )
                             m_Key = ( m_Key ^ value ) * 1099511628211ull;
                 }
-                // Every source of a producer names the producer's traced levels; its lead runs all its rows (the
-                // inactive tail), the others their level's.
+                // Every source of a producer names the producer's traced levels. Each runs all the producer's
+                // rows: the GPU packs every level by its counts, the lead also makes the tail past them inactive.
                 for ( std::size_t first = 0; first < m_Sources.size(); )
                 {
                     std::size_t end    = first;
@@ -187,12 +186,7 @@ namespace Desert::Graphic::RayTracing
                     for ( ; end < m_Sources.size() && m_Sources[end].Producer == m_Sources[first].Producer; ++end )
                         traced |= 1u << levelOf( m_Sources[end].Push );
                     for ( std::size_t k = first; k < end; ++k )
-                    {
-                        Source& one = m_Sources[k];
-                        one.Push.Levels |= traced;
-                        if ( levelOf( one.Push ) == static_cast<uint32_t>( std::countr_zero( traced ) ) )
-                            one.Threads = one.Push.Rows;
-                    }
+                        m_Sources[k].Push.Levels |= traced;
                     m_Key = ( m_Key ^ traced ) * 1099511628211ull;
                     first = end;
                 }
@@ -255,7 +249,7 @@ namespace Desert::Graphic::RayTracing
                          {
                              RDG::PassBindings bindings( context, context.GetBindingBlock( i ) );
                              bindings.PushConstants( sources[i].Push );
-                             const uint32_t groups = ( sources[i].Threads + kGpuInstanceRowsGroupSize - 1 ) /
+                             const uint32_t groups = ( sources[i].Push.Rows + kGpuInstanceRowsGroupSize - 1 ) /
                                                      kGpuInstanceRowsGroupSize;
                              if ( auto dispatched = renderer.DispatchCompute( bindings, *program, groups, 1, 1 );
                                   !dispatched )
@@ -321,7 +315,6 @@ namespace Desert::Graphic::RayTracing
             {
                 GpuInstanceRefs     Refs;
                 ShaderPush::RayTracingGpuInstances Push;
-                uint32_t Threads  = 0; // the rows it runs: its producer's lead all of Rows, the others LevelRows
                 uint32_t Producer = 0; // which producer's range it shares (consecutive sources, one Refs)
             };
             std::shared_ptr<ComputePipeline> m_Program;
