@@ -263,11 +263,13 @@ Shader "GrassCull"
         shared uint s_HeldGroups[64]; // FPS-GRASS-SETUP-FUSE: the rows' held setup groups (LayOutRows)
         // FPS-GRASS-CULL-COST: whether this mode 1 / mode 8 group is the dispatch's last to finish (LastGroupDone).
         shared bool s_LastGroup;
-        // GRASS-GPU-BASES: the buckets a variety's lists have, at most (GrassRenderer kLawBuckets = the mesh
-        // section's levels, GrassLayout.hpp kGrassMeshSectionLevels), and mode 1's group counts - bucket b of the
-        // full list at b, of the camera's at kLawBuckets + b, of the traced list at 2 x kLawBuckets + b -, one atomic
-        // per bucket and list into the row's count words (CameraCountGroup).
-        const uint  kLawBuckets      = GRASS_MESH_SECTION_LEVELS;
+        // GRASS-GPU-BASES: the buckets a variety's lists have, at most (GrassRenderer kLawBuckets, GrassVarietyRows
+        // kGrassLawBuckets), the levels a mesh section's rows name (GrassLayout.hpp kGrassMeshSectionLevels: a
+        // camera slot of a deeper level gets no rows and is cut, SectionRows), and mode 1's group counts - bucket b
+        // of the full list at b, of the camera's at kLawBuckets + b, of the traced list at 2 x kLawBuckets + b -, one
+        // atomic per bucket and list into the row's count words (CameraCountGroup).
+        const uint  kLawBuckets      = kGrassLawBuckets;
+        const uint  kSectionLevels   = GRASS_MESH_SECTION_LEVELS;
         const uint  kCountFull       = 0u;
         const uint  kCountCamera     = kLawBuckets;
         const uint  kCountTrace      = 2u * kLawBuckets;
@@ -2079,7 +2081,7 @@ Shader "GrassCull"
                         r      = section.Info.x;
                         levels = min( section.Info.z, min( VarietyRows[r].Info.x, kLawBuckets ) );
                         GrassWords camera = GrassWords( VarietyRows[r].CameraArgs );
-                        for ( uint b = 0u; b < levels; ++b )
+                        for ( uint b = 0u; b < min( levels, kSectionLevels ); ++b )
                             want = min( want + SectionLevelRows( camera.Words[VarietyRows[r].Info.y + b * 4u + 2u],
                                                                  section.LevelRows[b / 4u][b % 4u], end ),
                                         end );
@@ -2102,7 +2104,7 @@ Shader "GrassCull"
                     uint  cursor   = first;
                     uint  given    = first;
                     uint  cut      = 0u;
-                    for ( uint b = 0u; b < kLawBuckets; ++b )
+                    for ( uint b = 0u; b < kSectionLevels; ++b )
                     {
                         base[b / 4u][b % 4u] = cursor;
                         if ( b >= levels )
@@ -2118,6 +2120,9 @@ Shader "GrassCull"
                             given = cursor + fit * rows;
                         cursor = min( cursor + SectionLevelRows( count, rows, end ), end );
                     }
+                    // A level past the section's rows (kSectionLevels) draws none of its camera slots: all cut.
+                    for ( uint b = kSectionLevels; b < levels; ++b )
+                        cut += GrassWords( VarietyRows[r].CameraArgs ).Words[VarietyRows[r].Info.y + b * 4u + 2u];
                     uint record = section.Info.y;
                     if ( record + 1u < SetupRecordCount() )
                     {
