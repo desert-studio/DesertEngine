@@ -96,6 +96,8 @@ set(DESERT_SOURCES
     "Core/Memory/Buffer.hpp"
     "Core/Memory/CommandBuffer.hpp"
     "Core/Memory/FrameArena.hpp"
+    "Core/Memory/HostMemoryTag.cpp"
+    "Core/Memory/HostMemoryTag.hpp"
     "Core/Memory/not_null.hpp"
     "Core/MouseButton.hpp"
     "Core/Notifier.cpp"

@@ -10,6 +10,7 @@
 #include <Engine/Core/FrameManager.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Common/Core/JobSystem.hpp>
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Utilities/ProcessMemory.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRenderGraph.hpp>
@@ -39,12 +40,29 @@ namespace Desert::Graphic::API::Vulkan
         // (vmaBuildStatsString, detailedMap) is the census nothing can slip past: an allocation without a name
         // is one no creation path recorded, grouped by its suballocation type and Vulkan usage flags so the
         // group says what it is. Read at the census only (a footprint peak), never per frame.
-        std::string DetailedMapByName( VmaAllocator allocator, std::size_t rows )
+        // The map's printed groups and its four class sums: every live allocation falls in exactly one class, so
+        // the four sum to VMA's allocation total and the census rows subtract the map's sums, not a category's.
+        struct DetailedMap
         {
-            char* json = nullptr;
+            std::string Text;
+            bool        Read         = false; // vmaBuildStatsString returned a map; the sums below are zero otherwise
+            std::size_t LedgerTags   = 0;     // named, not "RDG ...": the allocator's tag ledger should hold them
+            std::size_t RdgExtracted = 0;     // "RDG <resource>": RdgDedicatedLedger should hold them
+            std::size_t RdgHeaps     = 0;     // "RDG heap <graph>": the ResourceLedger's transient heap rows
+            std::size_t Unnamed      = 0;     // no creation path named them
+        };
+
+        DetailedMap DetailedMapByName( VmaAllocator allocator, std::size_t rows )
+        {
+            DetailedMap result;
+            char*       json = nullptr;
             vmaBuildStatsString( allocator, &json, VK_TRUE );
             if ( json == nullptr )
-                return " (vmaBuildStatsString returned nothing)";
+            {
+                result.Text = " (vmaBuildStatsString returned nothing)";
+                return result;
+            }
+            result.Read = true;
             const std::string_view map( json );
             struct Group
             {
@@ -88,6 +106,10 @@ namespace Desert::Graphic::API::Vulkan
                     continue;
                 const uint64_t         size = numberAfter( object, "\"Size\"" );
                 const std::string_view name = stringAfter( object, "\"Name\"" );
+                ( name.empty()                      ? result.Unnamed
+                  : name.starts_with( "RDG heap " ) ? result.RdgHeaps
+                  : name.starts_with( "RDG " )      ? result.RdgExtracted
+                                                    : result.LedgerTags ) += static_cast<std::size_t>( size );
                 Group&                 group =
                      name.empty()
                                           ? unnamed[std::format( "{} usage {:#x}", type, numberAfter( object, "\"Usage\"" ) )]
@@ -113,8 +135,9 @@ namespace Desert::Graphic::API::Vulkan
                                         static_cast<double>( sorted[i].second.Bytes ) / ( 1024.0 * 1024.0 ) );
                 return out;
             };
-            return print( "named (ledger / RDG extracted / RDG heaps by graph)", named ) +
-                   print( "UNNAMED (no creation path recorded it)", unnamed );
+            result.Text = print( "named (ledger / RDG extracted / RDG heaps by graph)", named ) +
+                          print( "UNNAMED (no creation path recorded it)", unnamed );
+            return result;
         }
 #endif
 
@@ -485,7 +508,7 @@ namespace Desert::Graphic::API::Vulkan
                                                 { "uniform/storage buffers" },
                                                 { "staging" },
                                                 { "other images/buffers" },
-                                                { "owed deletion (freed after its frame)" } } };
+                                                { "  of which owed deletion (in the rows above)" } } };
             const auto subsystemOf = []( std::string_view tag ) -> std::size_t
             {
                 const auto has = [&]( std::string_view part ) { return tag.find( part ) != std::string_view::npos; };
@@ -530,14 +553,17 @@ namespace Desert::Graphic::API::Vulkan
                 bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", subsystem.Name, subsystem.Count,
                                             static_cast<double>( subsystem.Bytes ) / MB );
             std::size_t allocated = 0;
+            std::size_t vmaBlocks = 0;
             for ( const VmaBudget& budget : budgets )
+            {
                 allocated += static_cast<std::size_t>( budget.statistics.allocationBytes );
+                vmaBlocks += static_cast<std::size_t>( budget.statistics.blockBytes );
+            }
             const std::size_t ledgered = m_Ledger.LiveBytes();
             // The render graph's transient heaps are VMA allocations outside the tag ledger: their own row, from
             // the ResourceLedger rows VulkanRdgTransientAllocator opens with each heap (retired heaps included).
             const ResourceCensus owners = ResourceLedger::Take();
             const auto transient = static_cast<std::size_t>( owners.BytesFor( ResourceOwner::Device, ResourceKind::TransientHeap ) );
-            const std::size_t untagged = allocated > ledgered ? allocated - ledgered : 0;
             bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", "render graph transient heaps (RDG)",
                                         owners.KnownFor( ResourceOwner::Device, ResourceKind::TransientHeap ),
                                         static_cast<double>( transient ) / MB );
@@ -547,14 +573,45 @@ namespace Desert::Graphic::API::Vulkan
             const std::size_t       dedicatedBytes = dedicated.LiveBytes();
             bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", "render graph extracted resources (RDG)",
                                         dedicated.LiveCount(), static_cast<double>( dedicatedBytes ) / MB );
-            const std::size_t accounted = transient + dedicatedBytes;
-            bySubsystem +=
-                 std::format( "\n  {:<40} {:<7} {:9.1f} MB (VMA allocations {:.1f} MB - ledger {:.1f} MB - RDG "
-                              "heaps - RDG extracted)",
-                              "not in any ledger", "",
-                              static_cast<double>( untagged > accounted ? untagged - accounted : 0 ) / MB,
-                              static_cast<double>( allocated ) / MB, static_cast<double>( ledgered ) / MB );
-            bySubsystem += DetailedMapByName( s_VmaAllocator, 16 );
+            // THE GAP ROWS SUBTRACT THE MAP, NOT THE CATEGORIES (MEM-BUDGET D1). VMA's detailed map puts every live
+            // allocation in one class by its name; each class minus the ledger that should hold it is the bytes
+            // that ledger misses (signed: a ledger can also still hold what VMA already freed). So the ledger
+            // rows (owed deletion is inside them), the two RDG rows and these four sum to the map's total - VMA's
+            // allocation total - and no row is a difference between two counts of different objects.
+            const DetailedMap map      = DetailedMapByName( s_VmaAllocator, 16 );
+            const auto        signedMB = []( std::size_t from, std::size_t minus )
+            { return ( static_cast<double>( from ) - static_cast<double>( minus ) ) / MB; };
+            if ( map.Read )
+            {
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:+9.1f} MB (VMA named tags {:.1f} - ledger {:.1f})",
+                                            "ledger misses (VMA map - ledger rows)", "",
+                                            signedMB( map.LedgerTags, ledgered ),
+                                            static_cast<double>( map.LedgerTags ) / MB,
+                                            static_cast<double>( ledgered ) / MB );
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:+9.1f} MB (VMA 'RDG heap' {:.1f} - heap rows {:.1f})",
+                                            "RDG heaps the ResourceLedger misses", "",
+                                            signedMB( map.RdgHeaps, transient ),
+                                            static_cast<double>( map.RdgHeaps ) / MB,
+                                            static_cast<double>( transient ) / MB );
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:+9.1f} MB (VMA 'RDG' {:.1f} - its ledger {:.1f})",
+                                            "RDG extracted its ledger misses", "",
+                                            signedMB( map.RdgExtracted, dedicatedBytes ),
+                                            static_cast<double>( map.RdgExtracted ) / MB,
+                                            static_cast<double>( dedicatedBytes ) / MB );
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:9.1f} MB", "unnamed in VMA (no creation path)", "",
+                                            static_cast<double>( map.Unnamed ) / MB );
+                const std::size_t mapTotal = map.LedgerTags + map.RdgHeaps + map.RdgExtracted + map.Unnamed;
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:9.1f} MB (VMA budget allocations {:.1f} MB)",
+                                            "rows sum = VMA detailed map total", "",
+                                            static_cast<double>( mapTotal ) / MB,
+                                            static_cast<double>( allocated ) / MB );
+            }
+            else
+                bySubsystem += std::format( "\n  gap rows not printed: VMA returned no detailed map (allocations "
+                                            "{:.1f} MB, ledger {:.1f} MB)",
+                                            static_cast<double>( allocated ) / MB,
+                                            static_cast<double>( ledgered ) / MB );
+            bySubsystem += map.Text;
             {
                 const auto byName = dedicated.ByTag();
                 for ( std::size_t i = 0; i < byName.size() && i < 12; ++i )
@@ -585,6 +642,27 @@ namespace Desert::Graphic::API::Vulkan
             // the footprint is named by the kind of region charging it.
             LOG_INFO( "[Memory] {}", Common::Utils::ReadFootprintBreakdown().Describe( peak ) );
             LOG_INFO( "[Resources] {}", ResourceLedger::Report() );
+            // THE HOST CENSUS (MEM-BUDGET D2, UE LLM): operator new's live bytes by the scope open at the
+            // allocation (HostMemoryTag.hpp), at the same peak, and what neither it nor VMA's blocks name.
+            {
+                const ::Common::Memory::HostMemorySnapshot host = ::Common::Memory::ReadHostMemory();
+                std::string                                rows;
+                for ( std::size_t tag = 0; tag < host.Rows.size(); ++tag )
+                    rows += std::format( "\n  {:<16} live {:9.1f} MB  peak {:9.1f} MB  x{}",
+                                         ::Common::Memory::HostMemoryTagName(
+                                              static_cast<::Common::Memory::HostMemoryTag>( tag ) ),
+                                         static_cast<double>( host.Rows[tag].LiveBytes ) / MB,
+                                         static_cast<double>( host.Rows[tag].PeakBytes ) / MB,
+                                         host.Rows[tag].LiveCount );
+                LOG_INFO( "[Memory] host census (operator new live {:.1f} MB):{}\n  not tagged = private {:.1f} MB - "
+                          "tagged {:.1f} MB - VMA blocks {:.1f} MB = {:+.1f} MB (direct malloc, vendor DLL heaps, "
+                          "driver, images)",
+                          static_cast<double>( host.TaggedLiveBytes ) / MB, rows, static_cast<double>( peak ) / MB,
+                          static_cast<double>( host.TaggedLiveBytes ) / MB, static_cast<double>( vmaBlocks ) / MB,
+                          ( static_cast<double>( peak ) - static_cast<double>( host.TaggedLiveBytes ) -
+                            static_cast<double>( vmaBlocks ) ) /
+                               MB );
+            }
         }
 #endif
 

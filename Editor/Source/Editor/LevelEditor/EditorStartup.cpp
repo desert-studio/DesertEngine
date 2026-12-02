@@ -12,6 +12,7 @@
 #include "Editor/Core/ToastManager.hpp"
 #include <Common/Core/AssetHandle.hpp>
 #include <Common/Core/Constants.hpp>
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 #include <Engine/Graphic/SceneRenderState.hpp>
 #include <Engine/Assets/GrassCoverLook.hpp>
@@ -370,7 +371,12 @@ namespace Desert::Editor
             // this layer's own arrangement and has nothing to do with timing.
             StartupStage& stage = m_StartupStages[m_StartupNext];
             BeginPhase( stage.Key );
-            stage.Run( m_Startup.get() );
+            {
+                // A stage's host memory on this thread is the host census's Boot row (HostMemoryTag.hpp); the
+                // asset loads it starts are re-tagged by type inside the loader's own scopes.
+                const ::Common::Memory::HostMemoryScope hostTag( ::Common::Memory::HostMemoryTag::Boot );
+                stage.Run( m_Startup.get() );
+            }
             ++m_StartupNext;
 
             if ( !StartupLoading() )

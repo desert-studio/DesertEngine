@@ -10,6 +10,7 @@
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Common/Content/AssetRedirector.hpp>
 #include <Common/Core/Core.hpp>
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Engine/Runtime/Services/AssetServiceRegistration.hpp>
 #include <Engine/Scripting/ScriptEngine.hpp>
 #include <Engine/Core/Serialize/SceneSerializer.hpp>
@@ -412,7 +413,14 @@ namespace Desert::Editor
                  Editor::ToastLevel::Error );
             return;
         }
-        auto loadable = Desert::Core::ParseLoadableScene( path.string(), content );
+        // The scene's host memory - the parsed text, its typed records, the entities made from them - is the host
+        // census's SceneLoad row (Common/Core/Memory/HostMemoryTag.hpp), on this thread, for the parse here and
+        // the deserialize below; the teardown between them and the asset reads of the closure are not the scene's.
+        auto loadable = [&]
+        {
+            const ::Common::Memory::HostMemoryScope hostTag( ::Common::Memory::HostMemoryTag::SceneLoad );
+            return Desert::Core::ParseLoadableScene( path.string(), content );
+        }();
         if ( !loadable )
         {
             LOG_ERROR( "{0}", loadable.GetError() );
@@ -446,15 +454,18 @@ namespace Desert::Editor
         phases.Lap( "release the old world's GPU resources, drain deferred deletions", outgoing );
 
         stepTo( "Deserializing the scene" );
-        const Desert::Core::SceneSerializer serializer( m_Workspace.ActiveScene().get(), m_Assets.get() );
-        // Cannot fire - the same text passed the same check above, before anything was torn down. It is
-        // reported and NOT returned from on purpose: the scene is already cleared by this point, so the
-        // rebuild below is what leaves the editor in a coherent (empty) state rather than one holding a
-        // render registry for entities that no longer exist.
-        if ( const auto loaded = serializer.Deserialize( loadable.ExtractValue(), path.string() ); !loaded )
         {
-            LOG_ERROR( "{0}", loaded.GetError() );
-            Editor::ToastManager::Push( "Scene failed to load — see the log", Editor::ToastLevel::Error );
+            const ::Common::Memory::HostMemoryScope hostTag( ::Common::Memory::HostMemoryTag::SceneLoad );
+            const Desert::Core::SceneSerializer     serializer( m_Workspace.ActiveScene().get(), m_Assets.get() );
+            // Cannot fire - the same text passed the same check above, before anything was torn down. It is
+            // reported and NOT returned from on purpose: the scene is already cleared by this point, so the
+            // rebuild below is what leaves the editor in a coherent (empty) state rather than one holding a
+            // render registry for entities that no longer exist.
+            if ( const auto loaded = serializer.Deserialize( loadable.ExtractValue(), path.string() ); !loaded )
+            {
+                LOG_ERROR( "{0}", loaded.GetError() );
+                Editor::ToastManager::Push( "Scene failed to load — see the log", Editor::ToastLevel::Error );
+            }
         }
         const std::size_t incoming = m_Workspace.ActiveScene()->GetAllEntities().size();
         phases.Lap( "deserialize (its own phases are logged above)", incoming );

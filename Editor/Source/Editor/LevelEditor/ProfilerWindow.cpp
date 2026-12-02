@@ -5,11 +5,14 @@
 #include "Editor/LevelEditor/SceneWorkspace.hpp"
 #include "Editor/LevelEditor/ShotDirector.hpp"
 
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Core/Profiler.hpp>
+#include <Common/Utilities/ProcessMemory.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 #include <Engine/Core/Application.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Core/WorldStreamer.hpp>
+#include <Engine/Graphic/API/Vulkan/VulkanAllocator.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Engine/Graphic/DrawCounters.hpp>
 #include <Engine/Graphic/GpuDriven/DrawCommandCache.hpp>
@@ -226,6 +229,49 @@ namespace Desert::Editor
                       Water::kFlowSurfaceDumpPrefix, m.Ratio, m.OutlierCm, m.AllowedCm, m.WorldXZ.x, m.WorldXZ.y,
                       m.Level, m.WetTexels );
         }
+
+        // MEM-BUDGET D3: the dump's three memory totals, the numbers the goal gates (frames_metric.py
+        // profile:vma-mb, profile:process-peak-mb, profile:host-mb). VMA: the bytes its live allocations hold in
+        // every heap (the census's «VMA allocations»), not the driver usage the device-local line reads, which
+        // saturates at the budget under spill. Process peak: the footprint's high-water mark since the process
+        // started (Common/Utilities/ProcessMemory.hpp ProcessFootprint::Peak). Host: operator new's live bytes,
+        // every tag (Common/Core/Memory/HostMemoryTag.hpp). A value the platform cannot read is printed
+        // `unknown (<why>)`, which the metric refuses, never a 0.
+        void LogMemoryTotals()
+        {
+            constexpr double MB = 1024.0 * 1024.0;
+            std::string      vma;
+            const VmaAllocator allocator = Graphic::API::Vulkan::VulkanAllocator::GetVMAAllocator();
+            const VkPhysicalDeviceMemoryProperties* props = nullptr;
+            if ( allocator != VK_NULL_HANDLE )
+                vmaGetMemoryProperties( allocator, &props );
+            if ( props == nullptr )
+                vma = "vma unknown (no VMA allocator)";
+            else
+            {
+                std::vector<VmaBudget> budgets( props->memoryHeapCount );
+                vmaGetHeapBudgets( allocator, budgets.data() );
+                uint64_t allocations = 0;
+                uint64_t blocks      = 0;
+                for ( const VmaBudget& budget : budgets )
+                {
+                    allocations += budget.statistics.allocationBytes;
+                    blocks += budget.statistics.blockBytes;
+                }
+                vma = std::format( "vma {:.0f} MB (blocks {:.0f} MB)", static_cast<double>( allocations ) / MB,
+                                   static_cast<double>( blocks ) / MB );
+            }
+            const ::Common::Utils::ProcessFootprint footprint = ::Common::Utils::ReadProcessFootprint();
+            const std::string peak = footprint.Known ? std::format( "process peak {:.0f} MB (resident high-water)",
+                                                                    static_cast<double>( footprint.Peak ) / MB )
+                                                     : std::string( "process peak unknown (the footprint query failed)" );
+            const ::Common::Memory::HostMemorySnapshot host = ::Common::Memory::ReadHostMemory();
+            LOG_INFO( "[Profiler] memory: {}, {}, host tagged {:.0f} MB (operator new live; Untagged {:.0f} MB)", vma,
+                      peak, static_cast<double>( host.TaggedLiveBytes ) / MB,
+                      static_cast<double>(
+                           host.Rows[static_cast<std::size_t>( ::Common::Memory::HostMemoryTag::Untagged )].LiveBytes ) /
+                           MB );
+        }
     } // namespace
 
     void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, ::Desert::Core::Scene* const scene )
@@ -287,6 +333,7 @@ namespace Desert::Editor
                       static_cast<double>( usage ) / MB, static_cast<double>( budget ) / MB, state,
                       static_cast<double>( Graphic::MemoryWatch::PeakDeviceLocalUsage() ) / MB );
         }
+        LogMemoryTotals();
         LogFlowSurface( scene );
         // cpu self: the row with its nested CPU scopes subtracted; cpu wait: the part of cpu ms blocked in a
         // Wait scope (fence, acquire, present, pacer) - cpu ms minus cpu wait is the row's real work.

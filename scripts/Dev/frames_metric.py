@@ -36,7 +36,12 @@ the printed number itself. METRIC is one of:
                               «GPU per system» table; a system with no row is an error, not a zero
   profile:frame-ms            wall ms of a frame in the `profile-dump` taken before FRAME was shot
   profile:gpu-frame-ms        GPU ms of a frame in that dump
-  profile:device-local-mb     device-local memory in that dump, MB
+  profile:device-local-mb     device-local memory in that dump, MB (the driver's usage: saturates at the budget)
+  profile:vma-mb              the bytes VMA's live allocations hold in every heap in that dump, MB
+  profile:process-peak-mb     the editor's resident-set high-water mark since start in that dump, MB (paged-out
+                              private memory is not in it: a private-memory gate is peak-mb)
+  profile:host-mb             operator new's live bytes, every host census tag, in that dump, MB
+                              (the three: the dump's `memory:` line; `unknown (...)` there is refused with its reason)
   profile:water-spike-ratio   the water surface's worst height outlier over 2 x its amplitude in that dump (GOALS 1,
                               Water/Public/WaterFlowSurfaceMeasure.hpp); <= 1 is whole. A dump that says
                               `Water surface: none (...)` has nothing to measure: refused with its reason, never 0
@@ -66,10 +71,15 @@ FRAME_LEVEL = {
     "gpu-frame-ms": re.compile(r"GPU frame ([0-9.]+) ms"),
     "device-local-mb": re.compile(r"device-local ([0-9.]+) MB"),
     "water-spike-ratio": re.compile(r"Water surface: spike ratio ([0-9.]+)"),
+    "vma-mb": re.compile(r"memory: vma ([0-9.]+) MB"),
+    "process-peak-mb": re.compile(r"process peak ([0-9.]+) MB"),
+    "host-mb": re.compile(r"host tagged ([0-9.]+) MB"),
 }
 # A frame-level line that says the value has nothing to measure, and why: the metric refuses with it.
 FRAME_LEVEL_NONE = {
     "water-spike-ratio": re.compile(r"Water surface: none \(.*\)"),
+    "vma-mb": re.compile(r"vma unknown \([^)]*\)"),
+    "process-peak-mb": re.compile(r"process peak unknown \([^)]*\)"),
 }
 
 
