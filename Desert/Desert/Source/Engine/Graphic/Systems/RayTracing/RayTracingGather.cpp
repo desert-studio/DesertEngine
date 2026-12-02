@@ -371,7 +371,7 @@ namespace Desert::Graphic::RayTracing
         std::vector<std::pair<const MeshRenderer::GpuInstancedRenderData*, std::vector<SectionSource>>> producers;
         for ( const MeshRenderer::GpuInstancedRenderData& data : inputs.GpuInstanced )
         {
-            if ( data.Mesh == nullptr || data.Refs == nullptr )
+            if ( data.Mesh == nullptr || data.Refs == nullptr || data.TraceRefs == nullptr )
                 continue;
             const SectionSource section = SourceOf( ~data.HiddenSubmeshes, MeshRenderer::ShadingOf( data ) );
             const auto          same    = std::ranges::find_if( producers, [&data]( const auto& producer )
@@ -403,7 +403,7 @@ namespace Desert::Graphic::RayTracing
                 const bool withPress = data->BladeGeometry.size() == levels * ( 1u + kRayTracingBladePressSteps );
                 const std::size_t steps = withPress ? kRayTracingBladePressSteps : 0u;
                 if ( data->BladeGeometry.size() != levels * ( 1u + steps ) ||
-                     data->BucketCapacities.size() != levels )
+                     data->TraceBucketCapacities.size() != levels )
                 {
                     Count( out, RayTracingSkip::NoGeometry );
                     continue;
@@ -446,9 +446,9 @@ namespace Desert::Graphic::RayTracing
                             out.Primitives.push_back( step );
                         }
                     out.GpuInstanced.push_back( { .Primitive        = index,
-                                                  .Refs             = data->Refs,
+                                                  .Refs             = data->TraceRefs,
                                                   .Rows             = data->TraceRows,
-                                                  .LevelRows        = data->BucketCapacities[b],
+                                                  .LevelRows        = data->TraceBucketCapacities[b],
                                                   .Record           = static_cast<uint32_t>( b ),
                                                   .RecordStride     = 1u,
                                                   .PressedPrimitive = pressed,
@@ -469,7 +469,7 @@ namespace Desert::Graphic::RayTracing
             // Levels; one without a chain): each level's instances are rows of the mesh's BLAS, its first record
             // (level x submesh count, GpuInstances.hpp) stating the bucket's count and first.
             const uint32_t levels =
-                 data->BucketCapacities.size() == data->Levels && data->Levels > 1u ? data->Levels : 1u;
+                 data->TraceBucketCapacities.size() == data->Levels && data->Levels > 1u ? data->Levels : 1u;
             const auto submeshCount = static_cast<uint32_t>( data->Mesh->GetSubmeshes().size() );
             for ( uint32_t level = 0; level < levels; ++level )
             {
@@ -486,9 +486,9 @@ namespace Desert::Graphic::RayTracing
                 AppendSegmentRecords( *data->Mesh, sections, primitive, out );
                 out.GpuInstanced.push_back(
                      { .Primitive    = index,
-                       .Refs         = data->Refs,
+                       .Refs         = data->TraceRefs,
                        .Rows         = data->TraceRows,
-                       .LevelRows    = levels == 1u ? data->Capacity : data->BucketCapacities[level],
+                       .LevelRows    = levels == 1u ? data->TraceRows : data->TraceBucketCapacities[level],
                        .Record       = level * submeshCount,
                        .RecordStride = std::max( submeshCount, 1u ) } );
             }
@@ -583,10 +583,10 @@ namespace Desert::Graphic::RayTracing
         {
             key.MeshOf( data.Mesh );
             key.Pointer( data.Refs );
+            key.Pointer( data.TraceRefs );
             key.Value( static_cast<uint64_t>( data.Path ) );
             key.Section( SourceOf( ~data.HiddenSubmeshes, MeshRenderer::ShadingOf( data ) ) );
             key.Value( data.CastShadows ? 1u : 0u );
-            key.Value( data.Capacity );
             key.Value( data.TraceRows );
             key.Value( data.BladeGeometry.size() );
             for ( const RayTracingGeometryResource* geometry : data.BladeGeometry )
@@ -594,8 +594,8 @@ namespace Desert::Graphic::RayTracing
             for ( const glm::vec4& value : { data.BladeSize, data.BladeBend } )
                 for ( int c = 0; c < 4; ++c )
                     key.Float( value[c] );
-            key.Value( data.BucketCapacities.size() );
-            for ( const uint32_t capacity : data.BucketCapacities )
+            key.Value( data.TraceBucketCapacities.size() );
+            for ( const uint32_t capacity : data.TraceBucketCapacities )
                 key.Value( capacity );
         }
     }

@@ -486,7 +486,7 @@ namespace Desert::Graphic::System
             // The static half of the four args ranges (the records and bucket tables BuildVariety states), kept
             // so a remade args pool (Epoch: its ranges start empty) gets them anew; ArgsEpoch: the args pool's
             // Epoch they were last uploaded in (0: never - a (re)build uploads them on its first frame).
-            std::vector<uint32_t> ArgsWords, CameraArgsWords, PostArgsWords, CascadeArgsWords;
+            std::vector<uint32_t> ArgsWords, CameraArgsWords, PostArgsWords, CascadeArgsWords, TraceArgsWords;
             uint64_t              ArgsEpoch = 0;
             // CPU-GRASS-POOL-8: the instances and args pools' Epochs the lists were last culled in
             // (CommitListPools, once a frame after every variety applied): a remade pool's ranges hold nothing, so
@@ -541,7 +541,8 @@ namespace Desert::Graphic::System
             // GRASS-VIS, the camera's list (List not None: CameraIds / CameraArgs sized like FullIds / Args;
             // PlanesAndHzb: Candidates / PostArgs too; otherwise one-word stand-ins the passes bind and never
             // touch): CameraIds / CameraArgs the instances inside the camera's planes that last frame's HZB does
-            // not hide plus phase 2's, Candidates the hidden ones' spheres and rows, PostArgs phase 2's draw
+            // not hide plus phase 2's, Candidates the hidden ones' spheres, rows and buckets (GRASS-MEM: ONE
+            // list a variety, RowBudget records - never the buckets' capacities summed), PostArgs phase 2's draw
             // records.
             CameraList                                      List = CameraList::Planes;
             PoolRange                                       CameraIds;  // of m_IdsPool
@@ -571,6 +572,12 @@ namespace Desert::Graphic::System
             // tile's TileRowBase plus its rank in the tile, and a tile past it is not drawn (the far edge). A
             // remade instances pool is a new law generation (CommitListPools).
             uint32_t RowBudget = 0;
+            // GRASS-MEM (UE GPU Scene / Nanite: instance data is one record an instance, in a buffer made once per
+            // view): the variety's first record of the view's setup records (m_BladeSetup) - its first row of the
+            // view's rows (VarietyPlan::RowBase), so law row i's record is SetupFirst + i and the records are
+            // ViewRowBudget of them, never the raster-stream rows (a mesh section owns RowBudget x its rows per
+            // instance of those).
+            uint32_t SetupFirst = 0;
             // What the view law reads this frame (LawKey: the params with the field eye, the pool's identity, Args,
             // Instances and its room, the field's revision) and what the chunks were last lawed from (LawedKey);
             // LawGeneration counts its changes - a chunk whose law word carries another generation is lawed anew. A
@@ -622,6 +629,19 @@ namespace Desert::Graphic::System
             // (GrassCull.shader CullInstance: the records the views keep, in Args' buckets; Refs.Ids).
             std::shared_ptr<ShaderResources::StorageBuffer> FieldBuffer;
             PoolRange                                       FullIds;   // of m_IdsPool
+            // GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling: the TLAS takes the instances inside the
+            // ray-tracing cull radius, sized by the ones that pass): the full list's records within TraceSphere,
+            // appended by the same cull into TraceIds through TraceArgs (Args' layout: its own counts, firsts and
+            // capacities - TraceBucketCapacities, each bucket's capacity cut to TraceRows) and held with the full
+            // list. TraceRows: the variety's share of the view's traced rows (AssignRowBudgets) - the TLAS rows
+            // its levels share; TraceSphere: xyz the field eye that culled it, w the radius whose disc holds at
+            // most TraceRows records (TraceRadius).
+            PoolRange             TraceIds;  // of m_IdsPool
+            PoolRange             TraceArgs; // of m_ArgsPool
+            GpuInstanceRefs       TraceRefs;
+            std::vector<uint32_t> TraceBucketCapacities;
+            uint32_t              TraceRows = 0;
+            glm::vec4             TraceSphere{ 0.0f };
             uint32_t                                        Index = 0; // stable section key base
             // GRASS-TILE-1, THE TILE CACHE (UE LandscapeGrass.cpp: a component's grass is built once by
             // FAsyncGrassBuilder into its HISM and kept while the component is within the cull distance, the
@@ -903,6 +923,9 @@ namespace Desert::Graphic::System
         // pool may grow (CommitListPools says any other).
         PoolRange m_ViewRows;
         uint32_t  m_ViewRowsHeld   = 0u;
+        // GRASS-MEM: the near traced discs' sum AssignRowBudgets last said passed kGrassTraceRowBudget (0: none) -
+        // the cut is said once per sum, not every frame.
+        uint64_t m_TraceNearRowsSaid = 0u;
         bool      m_ViewRowsHanded = false;
         // GRASS-STABLE, THE DROP STAT: the records the read-back stats dropped past RowBudget and the tiles the
         // walks dropped for want of a slot, summed over a frame's varieties; the log says them once a frame when
@@ -965,8 +988,9 @@ namespace Desert::Graphic::System
         // refs: the table, and the cull's dispatch buffer (a graph buffer, AddFrame).
         std::shared_ptr<ShaderResources::StorageBuffer> m_Table;
         RDG::ExternalBuffer                             m_TableImport;
-        // FPS-GRASS-RESOLVE-2: the blade setup program, the view's setup records (device-local, one per raster-stream
-        // row, grown with m_VisibilityRows, CommitBladeSetup) and the blade varieties CommitFrame drew this frame
+        // FPS-GRASS-RESOLVE-2: the blade setup program, the view's setup records (device-local; GRASS-MEM: one
+        // per row of the view's rows m_ViewRows, made once per (view, Foliage tier), a variety's from
+        // VarietyGpu::SetupFirst; CommitBladeSetup) and the blade varieties CommitFrame drew this frame
         // with their view wind (the raster's draw row's, PackViewInstanceWind).
         struct BladeSetupVariety
         {
@@ -996,7 +1020,8 @@ namespace Desert::Graphic::System
         bool m_FrameCameraHeld = false; // WriteVarietyTable held a row's camera list (mode 7 sets it up)
         // Writes the refs above for this graph's cull passes (CommitFrame, before the first BindCull).
         void WriteCullSetup( RDG::Builder& graph, const ViewFrame& frame, const MeshRenderer& meshes );
-        // Grows and imports the setup records for this frame's m_VisibilityRows; m_BladeSetupAddress 0 on failure.
+        // Makes (once per view and Foliage tier: one record a row of m_ViewRows) and imports the setup records;
+        // m_BladeSetupAddress 0 on failure.
         [[nodiscard]] Common::BoolResultStr CommitBladeSetup( RDG::Builder& graph );
         // CPU-GRASS-POOL-1: the pooled kinds (VarietyGpu::Candidates), committed by CommitListPools.
         BufferPool m_CandidatesPool{ "GrassCandidates", 7u };
@@ -1058,8 +1083,10 @@ namespace Desert::Graphic::System
         uint32_t                         m_NextIndex = 0;
         GrassBladeRayTracing             m_BladeRayTracing;
         // GRASS-VIS: the raster-stream rows handed out this frame (AddFrame resets it; PrepareVariety hands each
-        // blade variety its capacity's worth). A visibility word holds the row in its upper 32 - kVisTriangleBits
-        // bits (VirtualGeometryLayout.hpp): past kGrassVisibilityMaxRows the ids would alias (VisibilityRowsOverflow).
+        // blade variety its RowBudget, a mesh section RowBudget x its rows per instance; GRASS-VISROWS: never the
+        // buckets' capacities summed). A visibility word holds the row in its upper 32 - kVisTriangleBits
+        // bits (VirtualGeometryLayout.hpp): past kGrassVisibilityMaxRows the ids would alias
+        // (VisibilityRowsOverflow).
         static constexpr uint64_t kGrassVisibilityMaxRows = uint64_t{ 1 }
                                                             << ( 32u - VirtualGeometry::kVisTriangleBits );
         uint64_t                  m_VisibilityRows = 0;

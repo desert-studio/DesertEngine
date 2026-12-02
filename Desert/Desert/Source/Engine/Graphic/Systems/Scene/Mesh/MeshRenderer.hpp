@@ -801,19 +801,17 @@ namespace Desert::Graphic::System
             // draws the rest part, the movable layer the movers, each with no per-instance rule in its vertex
             // stage (GrassGenerate.shader splits, GrassCull.shader counts).
             uint32_t                                        CascadeRestShift = 0;
-            // The instances Instances holds room for (GpuInstances.hpp header word 1): the slots of every bucket's
-            // list together.
-            uint32_t Capacity = 0;
-            // GRASS-ROWS-TLAS (UE: the ray-tracing instances are what the GPU culled and kept, never the raster's
-            // list capacity): the most instances the producer's buckets hold TOGETHER this frame - each instance
-            // in one bucket only, so at most its row budget however its buckets split them. The TLAS rows
-            // reserved for the producer (RayTracingGpuInstanceSource::Rows): its buckets' drawn instances packed
-            // in bucket order, the rest inactive.
-            uint32_t TraceRows = 0;
-            // Per bucket (a strip level for GrassBlade), the instances its record holds room for: the most rows
-            // that level's instances take of TraceRows (RayTracingGpuInstanceSource::LevelRows). Owned by the
-            // producer, this frame.
-            std::span<const uint32_t> BucketCapacities;
+            // GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling, r.RayTracing.Culling.Radius: the instances
+            // that enter the TLAS are the ones inside the ray-tracing cull radius, and the TLAS is sized by them,
+            // never by the raster's lists): the producer's list of the instances its own ray-tracing cull kept
+            // (Refs' layout: one record per level x submesh, its count and first slot of Ids), the rows the TLAS
+            // reserves for it (RayTracingGpuInstanceSource::Rows: its levels' traced instances packed in level
+            // order, the rest inactive - the producer keeps at most that many inside its radius) and, per bucket
+            // (a strip level for GrassBlade), the most of them that level holds
+            // (RayTracingGpuInstanceSource::LevelRows). Owned by the producer, this frame.
+            const GpuInstanceRefs*    TraceRefs = nullptr;
+            uint32_t                  TraceRows = 0;
+            std::span<const uint32_t> TraceBucketCapacities;
             // Instanced only: the mesh's LOD levels the producer sorts its instances into, one bucket and one
             // group of records (one per submesh, level L at record L x submesh count) per level, each drawn by a
             // draw of its own (UE grass HISM: the instance's LOD by screen size). 1: one bucket, level 0.

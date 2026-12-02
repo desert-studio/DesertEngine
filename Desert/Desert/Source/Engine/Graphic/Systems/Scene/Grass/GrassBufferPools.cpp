@@ -256,11 +256,13 @@ namespace Desert::Graphic::System
             refsOf( gpu->CameraRefs, gpu->CameraArgs );
             refsOf( gpu->PostRefs, gpu->PostArgs );
             refsOf( gpu->CascadeRefs, gpu->CascadeArgs ); // the cascades' bins gather them
+            refsOf( gpu->TraceRefs, gpu->TraceArgs );     // the TLAS's rows read them
             if ( gpu->ArgsEpoch == epoch || gpu->Args.Bytes == 0u )
                 continue;
             for ( const auto& [range, words] : { std::pair{ &gpu->Args, &gpu->ArgsWords },
                                                  std::pair{ &gpu->CameraArgs, &gpu->CameraArgsWords },
                                                  std::pair{ &gpu->PostArgs, &gpu->PostArgsWords },
+                                                 std::pair{ &gpu->TraceArgs, &gpu->TraceArgsWords },
                                                  std::pair{ &gpu->CascadeArgs, &gpu->CascadeArgsWords } } )
                 if ( range->Bytes != 0u && !words->empty() )
                 {

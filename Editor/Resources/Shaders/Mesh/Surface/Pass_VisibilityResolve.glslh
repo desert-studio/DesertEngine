@@ -2,7 +2,7 @@
 // material pass over VisBuffer64, NaniteVertexFactory.ush FetchNaniteMaterialPixelParameters + the base pass PS).
 // Two triangles per tile holding the variety's rows (Vertex_GrassBlade.glslh's resolve branch; FPS-GRASS-RESOLVE
 // tiles, Common/VisibilityTiles.glslh - a tile it misses runs no fragment) into the G-buffer: a pixel
-// whose word (Common/VisibilityBuffer.glslh) names a row of THIS variety (Blade.Visibility.x, + its capacity) rebuilds
+// whose word (Common/VisibilityBuffer.glslh) names a row of THIS variety (Blade.Visibility.x, + its RowBudget) rebuilds
 // the blade triangle that won it - from the blade's setup record (FPS-GRASS-RESOLVE-2, "Grass: Blade Setup": the
 // raster's BladeCurveAt with its wind, evaluated once a blade; BladeCurvePoint places the corners) - takes the perspective-correct barycentrics of the pixel centre, evaluates the surface ONCE and
 // writes the texel through the G-buffer's one writer (GBufferOutputs.glslh). No depth is written here
@@ -24,8 +24,9 @@ layout( std430, binding = 17 ) readonly buffer InstanceTransforms
 };
 #endif
 #ifdef DESERT_SURFACE_INSTANCE_IDS
-// The camera's list of ids (GPU-COST-22, as Vertex_GrassBlade.glslh): a row names a SLOT of it (the raster wrote
-// Visibility.x + its instance index), the slot the blade's row of InstanceTransforms.
+// The camera's list of ids (GPU-COST-22, as Vertex_GrassBlade.glslh): GRASS-VISROWS, a row names a LAW ROW (the
+// raster wrote Visibility.x + its id less the variety's first row); the mesh resolve checks against the list that
+// the slot its setup record names holds that very row this frame.
 layout( std430, binding = 18 ) readonly buffer GpuInstanceIds
 {
     uint instanceIds[];
@@ -35,7 +36,8 @@ layout( std430, binding = 18 ) readonly buffer GpuInstanceIds
 #include <Mesh/Surface/GrassBlade.glslh>
 // FPS-GRASS-RESOLVE-2: the view's blade setup records (Programs/Grass/GrassBladeSetup.shader, "Grass: Blade Setup"),
 // in GrassRenderer::CommitBladeSetup's buffer: each drawn blade's curve now and one wind step before - the raster's wind, local
-// wind, gust and deformation field already applied - its width, card and strip level, at its raster-stream row.
+// wind, gust and deformation field already applied - its width, card and strip level, at its law row of the view's
+// rows (GRASS-MEM: record Lists.w + law row, one an instance, never one a raster-stream row).
 // The rebuild reads it instead of the transform, the ids and the field. FPS-GRASS-BLADE-SETUP-BIND: as the bound
 // block GrassBladeSetupRecords (GrassBlade.glslh GRASS_BLADE_SETUP_BINDING, the raster's own declaration), bounded
 // by its length - never by the address a per-frame shape copy held (Lists.yz, retired by a growth of the records).
@@ -146,18 +148,19 @@ void main()
     uint  row, triangle;
     if ( !DesertReadVisibility( ivec2( gl_FragCoord.xy ), depth, row, triangle ) )
         discard;
-    // The variety owns rows [x, x + w) (GrassRenderer::PrepareVariety): the mesh grass's rows follow in the same
-    // stream (GRASS-VIS-MESH-1), so a row past w is another section's, never this blade's - the ids' length is
-    // no bound (a list's buffer may hold more than the variety's rows).
+    // The variety owns rows [x, x + w) (GrassRenderer::PrepareVariety; GRASS-VISROWS: w = its RowBudget, row x + i
+    // the blade of law row i): the mesh grass's rows follow in the same stream (GRASS-VIS-MESH-1), so a row past w
+    // is another section's, never this blade's.
     if ( row < Blade.Visibility.x || row - Blade.Visibility.x >= Blade.Visibility.w )
         discard;
-    const uint instance = row - Blade.Visibility.x;
-    // FPS-GRASS-RESOLVE-2: the blade's setup record, at its raster-stream row (a row a word names was drawn, so
-    // "Grass: Blade Setup" wrote it this frame). No records this frame (Lists.y 0) or a row past the bound records
-    // (FPS-GRASS-BLADE-SETUP-BIND: never read): no blade pixel to rebuild.
-    if ( Blade.Lists.y == 0u || row >= uint( BladeSetupRows.length() ) )
+    // FPS-GRASS-RESOLVE-2: the blade's setup record, at its law row of the view's setup records (GRASS-MEM:
+    // Lists.w the variety's first; a row a word names was drawn, so the cull wrote its record this frame). No
+    // records this frame (Lists.y 0) or a record past the bound ones (FPS-GRASS-BLADE-SETUP-BIND: never read): no
+    // blade pixel to rebuild.
+    const uint record = Blade.Lists.w + ( row - Blade.Visibility.x );
+    if ( Blade.Lists.y == 0u || record >= uint( BladeSetupRows.length() ) )
         discard;
-    const GrassBladeSetupData setup = BladeSetupRows[row];
+    const GrassBladeSetupData setup = BladeSetupRows[record];
     const uint                segments = max( BladeSetupSegments( setup ), 1u );
     vec2                      corner[3];
     BladeTriangleCorners( segments, triangle, corner[0], corner[1], corner[2] );
@@ -352,20 +355,14 @@ void main()
     const uint perInstance = MeshRows.Visibility.y;
     if ( perInstance == 0u || row < MeshRows.Visibility.x )
         discard;
-    const uint local = row - MeshRows.Visibility.x;
-    const uint slot  = local / perInstance;
-    if ( slot >= MeshRows.Slots.x )
+    // GRASS-VISROWS: law row i of the variety owns rows [x + i * y, x + (i + 1) * y); its transform is row
+    // Instances.x + i of InstanceTransforms.
+    const uint local  = row - MeshRows.Visibility.x;
+    const uint lawRow = local / perInstance;
+    if ( lawRow >= MeshRows.Slots.x )
         discard; // another section's row
-    const uint inside = local - slot * perInstance;
-#ifdef DESERT_SURFACE_INSTANCE_IDS
-    // CPU-GRASS-POOL-6: the section's slot in the shared ids pool is the camera list's first (Slots.y) + slot.
-    const uint idSlot = MeshRows.Slots.y + slot;
-    if ( idSlot >= uint( instanceIds.length() ) )
-        discard;
-    const uint instance = instanceIds[idSlot];
-#else
-    const uint instance = slot;
-#endif
+    const uint inside       = local - lawRow * perInstance;
+    const uint instance     = MeshRows.Instances.x + lawRow;
     const uint prevInstance = instance + floatBitsToUint( m_PushConstants.WindB.w );
     if ( instance >= uint( transforms.length() ) || prevInstance >= uint( transforms.length() ) )
         discard;
@@ -375,24 +372,38 @@ void main()
     // SetUpMeshInstance), at the slot's first row: its wind sway now and one step before and its LOD level, written
     // this frame for every slot the raster drew (a row a word names was drawn). No records this frame (address 0):
     // no mesh pixel to rebuild, as the blade's resolve. FPS-GRASS-BLADE-SETUP: one record an instance for all the
-    // variety's sections, Slots.z the row of its slot 0 (GrassRenderer.cpp MeshSetupSection).
+    // variety's sections, Slots.z the record of its law row 0 (GRASS-MEM: VarietyGpu::SetupFirst).
     // FPS-GRASS-MESH-SETUP-5: in the bound block (GrassMeshSetup), Slots.w = 0 no records; a row past the bound
     // buffer is never read.
     if ( MeshRows.Slots.w == 0u || MeshRows.Slots.z >= uint( MeshSetupRecords.length() ) ||
-         slot >= uint( MeshSetupRecords.length() ) - MeshRows.Slots.z )
+         lawRow >= uint( MeshSetupRecords.length() ) - MeshRows.Slots.z )
         discard;
-    const GrassMeshSetupData setup = MeshSetupRecords[MeshRows.Slots.z + slot];
-    // GRASS-MESH-RESOLVE-LOST: only a record written for THIS slot (Info.y = slot + 1, SetUpMeshInstance) and a
-    // level the section has. A row holding another record (a blade's Frame words, another variety's, never
+    const GrassMeshSetupData setup = MeshSetupRecords[MeshRows.Slots.z + lawRow];
+    // GRASS-MESH-RESOLVE-LOST: only a record written for THIS law row (Info.z = row + 1, GrassCull SetUpMeshSlot)
+    // and a level the section has. A row holding another record (a blade's Frame words, another variety's, never
     // written) gave an unbounded level whose level x w + s wrapped onto another submesh's range: its indices plus
     // this submesh's VertexOffset fetched past the mesh's vertex buffer by address (VK_ERROR_DEVICE_LOST in
     // "Grass: Mesh Visibility Resolve", FIELD_Barn TURN).
+    if ( setup.Info.z != lawRow + 1u || setup.Info.y == 0u )
+        discard;
+    // GRASS-VISROWS: the record names the camera list's slot that drew the row (Info.y - 1); this frame's list must
+    // hold the very row there (CPU-GRASS-POOL-6: the section's slot in the shared ids pool is the camera list's
+    // first, Slots.y, + slot), so a record of another frame or view is refused.
+    const uint slot   = setup.Info.y - 1u;
+    const uint idSlot = MeshRows.Slots.y + slot;
+#ifdef DESERT_SURFACE_INSTANCE_IDS
+    if ( idSlot >= uint( instanceIds.length() ) || instanceIds[idSlot] != instance )
+        discard;
+#else
+    if ( idSlot != instance )
+        discard;
+#endif
     // FPS-GRASS-MESH-SETUP-2: the level that steers every fetch below is this section's own (the raster's rule over
-    // ITS table, GrassMeshVisibilityLevel), never the record's: a record only supplies the sway, and is used only
-    // when it says the very slot and level this section's table gives. Was: level = Info.x, so a record written
-    // for another view, frame or variety layout chose the Ranges (index list) the vertex fetch followed.
+    // ITS table, GrassMeshVisibilityLevel), never the record's: a record only supplies the sway and the slot, and
+    // is used only when it says the very slot and level this section's table gives. Was: level = Info.x, so a
+    // record written for another view, frame or variety layout chose the Ranges (index list) the fetch followed.
     const uint level = GrassMeshVisibilityLevel( slot );
-    if ( setup.Info.y != slot + 1u || setup.Info.x != level )
+    if ( setup.Info.x != level )
         discard;
 
     // This section's submesh whose rows hold `inside` at the level the slot was drawn with.

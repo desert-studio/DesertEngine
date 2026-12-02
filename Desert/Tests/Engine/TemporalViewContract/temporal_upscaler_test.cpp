@@ -217,23 +217,24 @@ TEST( TemporalUpscaler, EachMethodSupportsExactlyItsSplits )
     EXPECT_FALSE( taau.Supports( kSuper ) );
 }
 
-// Mutation: TAAU HistoryDescs at the Render extent -> red.
-TEST( TemporalUpscaler, HistoryIsOneRgba16fTextureAtTheResolveExtent )
+// Mutation: TAAU HistoryDescs at the Render extent, or the envelope history dropped -> red.
+TEST( TemporalUpscaler, ColorHistoryIsRgba16fAtTheResolveExtentBesideTheFlickerEnvelope )
 {
     const TemporalAA taa( TemporalMethod::TAA );
     const TemporalAA taau( TemporalMethod::TAAU );
     const auto       native = taa.HistoryDescs( kNative, kResolvedQuality );
     const auto       super  = taa.HistoryDescs( kSuper, kResolvedQuality );
     const auto       up     = taau.HistoryDescs( kUpscale, kResolvedQuality );
-    ASSERT_EQ( native.size(), 1u );
-    ASSERT_EQ( super.size(), 1u );
-    ASSERT_EQ( up.size(), 1u );
+    ASSERT_EQ( native.size(), 2u );
+    ASSERT_EQ( super.size(), 2u );
+    ASSERT_EQ( up.size(), 2u );
     EXPECT_EQ( native[0].Desc.Size, ( Extent3D{ 64, 32, 1 } ) );
     EXPECT_EQ( super[0].Desc.Size, ( Extent3D{ 96, 48, 1 } ) ) << "under SSAA the downsample follows at Render";
     EXPECT_EQ( up[0].Desc.Size, ( Extent3D{ 64, 32, 1 } ) ) << "TAAU's history is the OUTPUT it reconstructs";
     EXPECT_EQ( up[0].Desc.Format, ImageFormat::RGBA16F );
     EXPECT_EQ( std::string( up[0].Name ), "TAA.History" );
     EXPECT_EQ( std::string( up[0].PreviousName ), "TAA.History.Previous" );
+    EXPECT_EQ( std::string( up[1].Name ), "TAA.FlickerEnvelope" );
 }
 
 // Mutation: AddPasses not writing History.Current -> red.

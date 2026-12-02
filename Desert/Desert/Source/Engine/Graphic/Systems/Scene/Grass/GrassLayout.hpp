@@ -40,7 +40,6 @@ namespace Desert::Graphic::System
     using Vec4ArrayBladeHullLines = std::array<glm::vec4, kGrassBladeMaxCards * kGrassBladeHullClasses>;
     using Vec4ArrayBladeHulls =
          std::array<glm::vec4, kGrassBladeMaxCards * kGrassBladeHullClasses * kGrassBladeHullBands / 2u>;
-    using Uint32Array3            = std::array<uint32_t, 3>;
     using Vec4ArrayCascadeRings   = std::array<glm::vec4, kGrassCascadeLists / 2u>;
     using Vec4ArrayCascadePlanes  = std::array<glm::vec4, kGrassCascadeLists * 6u>;
     using Uvec4Array2             = std::array<glm::uvec4, 2>;
@@ -55,10 +54,10 @@ namespace Desert::Graphic::System
     X( glm::vec4, Bend, "Bend", glm::vec4( 0.0f ) ) /* CurvatureSpread, BendSpread, TrampledLength */             \
     /* atlas rect: u0, v tip, u1, v root (texture space, v down the image) */                                     \
     X( Vec4ArrayBladeCards, Cards, "Cards", {} )                                                                  \
-    /* GRASS-VIS: x = the variety's first visibility-buffer raster-stream row (instance i is row x + i), y = the  \
+    /* GRASS-VIS: x = the variety's first visibility-buffer raster-stream row (GRASS-VISROWS: law row i, its id   \
      */                                                                                                           \
-    /* strip's level-0 segments, z = its bucket (= strip level) count, w = the rows it owns */                    \
-    /* (GrassRenderer::PrepareVariety) */                                                                         \
+    /* less Lists.z, is row x + i), y = the strip's level-0 segments, z = its bucket (= strip level) count, */    \
+    /* w = the rows it owns, its RowBudget (GrassRenderer::PrepareVariety) */                                     \
     X( glm::uvec4, Visibility, "Visibility", glm::uvec4( 0u ) )                                                   \
     /* the first instance of bucket b < 8, [b / 4][b % 4] (GrassRenderer's bucket table) */                       \
     X( Uvec4Array2, BucketFirst, "BucketFirst", {} )                                                              \
@@ -66,7 +65,10 @@ namespace Desert::Graphic::System
     /* raster's gl_InstanceIndex - x is the variety's own slot; y = 1 when the view's blade setup records exist   \
      */                                                                                                           \
     /* this frame (FPS-GRASS-RESOLVE-2, GrassRenderer::CommitBladeSetup; 0: none), read through the bound */      \
-    /* GrassBladeSetupRecords block, never by address (FPS-GRASS-BLADE-SETUP-BIND), z = w = 0 */                  \
+    /* GrassBladeSetupRecords block, never by address (FPS-GRASS-BLADE-SETUP-BIND), z = the variety's first */    \
+    /* row of InstanceTransforms (its InstancesBase: an id less z is the blade's law row), w = the variety's */   \
+    /* first setup record (GRASS-MEM, VarietyGpu::SetupFirst: law row i's record is w + i of the view's setup */  \
+    /* records; a mesh variety's cull row carries it in the same word) */                                         \
     X( glm::uvec4, Lists, "Lists", glm::uvec4( 0u ) )
     DESERT_SHADER_STRUCT( GrassBladeShapeDataGpu, "GrassBladeShapeData", Std430,
                           DESERT_GRASS_BLADE_SHAPE_DATA_GPU_FIELDS );
@@ -90,17 +92,21 @@ namespace Desert::Graphic::System
 #undef DESERT_GRASS_BLADE_SHAPE_GPU_FIELDS
 
     // GRASS-VIS-MESH-1: a mesh grass SECTION's raster-stream rows (GLSL GrassMeshVisibilityData; GrassRenderer::
-    // PrepareVariety writes it every frame: the mesh's device addresses are read when used). Slot i of the
-    // camera's list owns rows [x + i * y, x + (i + 1) * y) of Visibility; the draw of level L, submesh s fills
-    // them from Ranges[L * w + s].z on, one row per 128 of its triangles.
+    // PrepareVariety writes it every frame: the mesh's device addresses are read when used). Law row i of the
+    // variety (GRASS-VISROWS: never the list slot - the buckets' capacities sum past RowBudget) owns rows
+    // [x + i * y, x + (i + 1) * y) of Visibility; the draw of level L, submesh s fills them from Ranges[L * w +
+    // s].z on, one row per 128 of its triangles.
 #define DESERT_GRASS_MESH_VISIBILITY_GPU_FIELDS( X )                                                              \
     /* first row, rows per instance, level (bucket) count, submesh count */                                       \
     X( glm::uvec4, Visibility, "Visibility", glm::uvec4( 0u ) )                                                   \
-    /* x = the slots the section's list holds (its capacity), y = the camera list's first slot in the ids pool,   \
-     */                                                                                                           \
+    /* x = the law rows the section's rows span (the variety's RowBudget), y = the camera list's first slot in */ \
+    /* the ids pool, */                                                                                           \
     /* z = the setup records' first row in the bound setup buffer, w = 1: records this frame */                   \
     /* (FPS-GRASS-MESH-SETUP-5) */                                                                                \
     X( glm::uvec4, Slots, "Slots", glm::uvec4( 0u ) )                                                             \
+    /* x = the variety's first row of InstanceTransforms (its InstancesBase: an id less x is the law row), */     \
+    /* y = z = w = 0 */                                                                                           \
+    X( glm::uvec4, Instances, "Instances", glm::uvec4( 0u ) )                                                     \
     /* the first slot of bucket (= level) b < 8, [b / 4][b % 4] */                                                \
     X( Uvec4Array2, BucketFirst, "BucketFirst", {} )                                                              \
     /* [0] vertex address lo, hi, stream address lo, hi; [1] index address lo, hi (uint32 indices), vertex */     \
@@ -158,24 +164,37 @@ namespace Desert::Graphic::System
     X( glm::uvec2, Field, "Field", {} )                                                                           \
     X( glm::uvec2, TilePool, "TilePool", {} )                                                                     \
     X( glm::uvec2, FullIds, "FullIds", {} )                                                                       \
-    /* GRASS-STABLE, THE VARIETY'S ROWS (UE Nanite MaxVisibleClusters; LandscapeGrass MaxInstancesPerComponent): */  \
-    /* the law generation (never 0) and RowBudget, the variety's FIXED share of the view's row budget (Foliage */    \
-    /* tier x the variety's RingCapacity share, decided on the CPU from the plan, never from a read-back). */        \
-    /* A record's row is its tile's TileRowBase (a prefix over the culled tiles, nearest first) plus its rank */     \
-    /* in the tile; a tile whose base + kept passes RowBudget is not drawn (the far edge), counted in Stats. */      \
+    /* GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling: the TLAS takes the instances inside the */       \
+    /* ray-tracing cull radius): TraceArgs' address (Args' layout: the traced buckets' counts, firsts and */      \
+    /* capacities, the TLAS's records) and TraceIds', the full list's records inside TraceSphere */               \
+    X( glm::uvec2, TraceArgs, "TraceArgs", {} )                                                                   \
+    X( glm::uvec2, TraceIds, "TraceIds", {} )                                                                     \
+    /* GRASS-STABLE, THE VARIETY'S ROWS (UE Nanite MaxVisibleClusters; LandscapeGrass */                          \
+    /* MaxInstancesPerComponent): */                                                                              \
+    /* the law generation (never 0) and RowBudget, the variety's FIXED share of the view's row budget (Foliage */ \
+    /* tier x the variety's RingCapacity share, decided on the CPU from the plan, never from a read-back). */     \
+    /* A record's row is its tile's TileRowBase (a prefix over the culled tiles, nearest first) plus its rank */  \
+    /* in the tile; a tile whose base + kept passes RowBudget is not drawn (the far edge), counted in Stats. */   \
     X( uint32_t, LawGeneration, "LawGeneration", 0u )                                                             \
-    X( uint32_t, RowBudget, "RowBudget", 0u )                                                                        \
+    X( uint32_t, RowBudget, "RowBudget", 0u )                                                                     \
     /* CPU-GRASS-POOL-5: the ranges' first row of Instances and first slot of each id list in their pools */      \
     /* (GrassCull.shader adds them to the ids it writes and to the records' firstInstance) */                     \
     X( uint32_t, InstancesBase, "InstancesBase", 0u )                                                             \
     X( uint32_t, FullIdsBase, "FullIdsBase", 0u )                                                                 \
     X( uint32_t, CameraIdsBase, "CameraIdsBase", 0u )                                                             \
     X( uint32_t, CascadeIdsBase, "CascadeIdsBase", 0u )                                                           \
-    /* GRASS-STABLE: the mark FinalizeFull stamps into the stats words (kept, dropped past RowBudget, drawn): */     \
-    /* read back for the profiler and the log only; nothing is sized or gated by it */                               \
-    X( uint32_t, StatsMark, "StatsMark", 0u )                                                                        \
-    /* std430 places LodEyes at the next 16 bytes (256); glm::vec4 aligns to 4 in C++, so the gap is spelt out */ \
-    X( Uint32Array3, Pad, "Pad", {} )                                                                             \
+    /* GRASS-STABLE: the mark FinalizeFull stamps into the stats words (kept, dropped past RowBudget, drawn): */  \
+    /* read back for the profiler and the log only; nothing is sized or gated by it */                            \
+    X( uint32_t, StatsMark, "StatsMark", 0u )                                                                     \
+    /* GRASS-MEM: TraceIds' first slot in the ids pool (the traced records' firstInstance) */                     \
+    X( uint32_t, TraceIdsBase, "TraceIdsBase", 0u )                                                               \
+    /* std430 places TraceSphere at the next 16 bytes (272); glm::vec4 aligns to 4 in C++, so the gap is spelt */ \
+    /* out */                                                                                                     \
+    X( uint32_t, Pad0, "Pad0", 0u )                                                                               \
+    X( uint32_t, Pad1, "Pad1", 0u )                                                                               \
+    /* GRASS-MEM: xyz = the field eye the full list was culled at, w = the ray-tracing cull radius (cm, in the */ \
+    /* ground plane; VarietyGpu::TraceSphere) - a record of the full list inside it is a traced one */            \
+    X( glm::vec4, TraceSphere, "TraceSphere", {} )                                                                \
     /* LOD-DITHER-GRASS-SIDE: the law's two LOD eyes (VarietyGpu::LodEyes; GrassCull.shader GrassViewLaw), xyz */ \
     /* = the view's two temporal LOD samples snapped to the field eye's tile grid */                              \
     X( Vec4Array2, LodEyes, "LodEyes", ( Vec4Array2{ glm::vec4( 0.0f ), glm::vec4( 0.0f ) } ) )
