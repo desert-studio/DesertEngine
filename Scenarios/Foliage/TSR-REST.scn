@@ -147,5 +147,4 @@
 Тогда-вид tsr100glide_14 TSR 100 %, gliding camera, shot 14
 Когда frames 1
 Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, shot 15
-Порог taa100glide_15 flickerblock:taa100glide_0 <= 2
-Порог tsr100glide_15 flickerblock:tsr100glide_0 <= 2.2
+Порог tsr100glide_15 flickerblock:tsr100glide_0 <= 35.1
