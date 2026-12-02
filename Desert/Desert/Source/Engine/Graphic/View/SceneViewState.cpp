@@ -656,6 +656,11 @@ namespace Desert::Graphic
 
         ViewFrame f;
         f.FrameIndex = m_HasCommitted ? m_Committed.FrameIndex + 1 : 0;
+        // THE NOISE FRAME (FrameDeterminism.hpp): decided here once; FrameIndex keeps counting for the history
+        // stamps, rings and ages, so a frozen measure keeps its histories valid.
+        const FrameDeterminism& determinism = inputs.Determinism;
+        f.NoiseIndex = determinism.FreezeSequences ? static_cast<uint64_t>( determinism.FrozenNoiseIndex )
+                                                   : f.FrameIndex;
         f.Split      = split.GetValue();
         // The scene is rasterised into the whole render target (VulkanRenderGraph: the render pass's viewport is
         // the target's extent, which the view's targets are built at, Split.Render).
@@ -675,7 +680,13 @@ namespace Desert::Graphic
         // The method's own sample pattern (ITemporalUpscaler::JitterSequenceLength / JitterPixels; the engine's
         // Halton sequence unless a vendor SDK prescribes another). No upscaler = method None = no jitter.
         f.JitterSequenceLength = upscaler != nullptr ? upscaler->JitterSequenceLength( f.Split ) : 0;
-        f.JitterIndex  = ( isReset || f.JitterSequenceLength == 0 ) ? 0 : m_JitterIndex % f.JitterSequenceLength;
+        // Frozen: the sequence stands at FrozenNoiseIndex every frame (a reset included), whatever m_JitterIndex holds.
+        if ( f.JitterSequenceLength == 0 )
+            f.JitterIndex = 0;
+        else if ( determinism.FreezeSequences )
+            f.JitterIndex = determinism.FrozenNoiseIndex % f.JitterSequenceLength;
+        else
+            f.JitterIndex = isReset ? 0 : m_JitterIndex % f.JitterSequenceLength;
         f.JitterPixels         = f.JitterSequenceLength == 0
                                       ? glm::vec2( 0.0f )
                                       : upscaler->JitterPixels( f.JitterIndex, f.JitterSequenceLength );
