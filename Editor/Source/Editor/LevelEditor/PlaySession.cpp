@@ -5,6 +5,7 @@
 #include <Engine/GameplayDebugger/GameplayDebuggerCategoryWorldPartition.hpp>
 
 #include "Editor/Core/CommandHistory.hpp"
+#include "Editor/Core/LwcProbe.hpp"
 #include "Editor/Core/PlayKeptChanges.hpp"
 #include "Editor/Core/Selection/SelectionManager.hpp"
 #include "Editor/Core/ShotOptions.hpp"
@@ -24,6 +25,7 @@
 #include <Engine/Core/Serialize/SceneLoadPhases.hpp>
 #include <Engine/Core/Serialize/SceneSerializer.hpp>
 #include <Engine/Core/Serialize/SceneFormat.hpp>
+#include <Engine/Core/Serialize/WorldPartitionStreamingPerformance.hpp>
 #include <Engine/Core/Serialize/ExternalEntities.hpp>
 #include <Engine/Runtime/Services/AssetServiceRegistration.hpp>
 #include <Destruction/Public/DestructionFieldComponents.hpp>
@@ -32,6 +34,7 @@
 #include <ImGui/imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <Engine/ECS/PlayerStartComponent.hpp>
@@ -282,6 +285,7 @@ namespace Desert::Editor
         // PlayLevel.cpp:2972): no record of it may fire into the played world, and Stop gives it back.
         CommandHistory::Get().SetUndoBarrier();
         m_State = State::Play;
+        m_FrameLog.OnPlayStarted();
         if ( request.Simulate )
             LOG_INFO( "[Play] Simulate In Editor: the world runs with no player; Stop restores the level" );
     }
@@ -369,6 +373,7 @@ namespace Desert::Editor
         // The session ends with the world: without this the editor kept reporting Play (MCP state "playing")
         // after every Stop — only a closed scene view used to end it (EndIfBoundTo).
         m_State = State::Paused;
+        m_FrameLog.OnPlayEnded();
         m_PlayScene.reset();
     }
 
@@ -514,6 +519,7 @@ namespace Desert::Editor
                   sceneViewId );
         m_State       = State::Paused;
         m_PendingStop = false;
+        m_FrameLog.OnPlayEnded();
         m_PlayWorld.Discard( scene->Travel() );
         m_EditPackages.reset();
         EndNetClient(); // the ended world still exists here and goes after this returns
@@ -543,6 +549,7 @@ namespace Desert::Editor
     void PlaySession::EndForExit()
     {
         EndNetClient();
+        m_FrameLog.OnPlayEnded();
         m_WorldStreamer.reset();
         m_PlayScene.reset();
         m_PendingStop = false;
@@ -557,6 +564,7 @@ namespace Desert::Editor
             m_NetClient->Tick( scene, *m_Assets ); // real time (ClientNetDriver::Tick)
         }
         // BEFORE the systems run, so no system sees an entity whose cell has just left.
+        const auto tickStarted = std::chrono::steady_clock::now();
         if ( m_WorldStreamer && m_WorldStreamer->Streams( scene ) )
         {
             DESERT_PROFILE_SCOPE( "WorldStreamer::Tick" );
@@ -570,7 +578,22 @@ namespace Desert::Editor
                 m_WorldStreamer.reset();
             }
         }
-        return m_WorldStreamer && m_WorldStreamer->Streams( scene ) && m_WorldStreamer->BlocksPlay();
+        const bool streams = m_WorldStreamer && m_WorldStreamer->Streams( scene );
+        const bool holds   = streams && m_WorldStreamer->BlocksPlay();
+        if ( m_State == State::Play && m_PlayScene.lock().get() == &scene )
+        {
+            // The camera before this frame's update moves it: the pose the previous frame was drawn from, which is
+            // the frame the recorder completes now (FrameLogRecorder.hpp, THE ALIGNMENT).
+            const std::shared_ptr<Desert::Core::Camera> camera = scene.GetActiveCamera();
+            m_FrameLog.OnFrame( { .StepSeconds = ts.GetSeconds(),
+                                  .WorldHeld   = holds,
+                                  .StreamMs    = std::chrono::duration<float, std::milli>(
+                                                       std::chrono::steady_clock::now() - tickStarted )
+                                                       .count(),
+                                  .Streamer    = streams ? m_WorldStreamer.get() : nullptr,
+                                  .Camera      = camera.get() } );
+        }
+        return holds;
     }
 
     std::vector<::Desert::Core::Rules::StreamingSource> PlaySession::InstrumentStreamingSources() const
@@ -852,5 +875,38 @@ namespace Desert::Editor
                        return PaletteCommandOutcome( true, "" );
                    } } );
         }
+    }
+    std::optional<double> PlaySession::SimulatedSeconds() const
+    {
+        const auto scene = m_Workspace.ActiveScene();
+        if ( !InPlayMode() || !scene )
+            return std::nullopt;
+        const auto* system = scene->FindSystem<ECS::PhysicsECSSystem>();
+        const auto* world  = system != nullptr ? system->GetPhysicsWorld() : nullptr;
+        if ( world == nullptr )
+            return std::nullopt;
+        return world->GetSimulatedSeconds();
+    }
+
+    bool PlaySession::WaitsBehindStreaming() const
+    {
+        const auto scene = m_Workspace.ActiveScene();
+        if ( !InPlayMode() || !scene )
+            return false;
+        const auto* wait = scene->GetRegistry().try_ctx<::Desert::Core::WorldStreamingWait>();
+        return wait != nullptr && wait->Assessment.Blocks();
+    }
+
+    Common::BoolResultStr PlaySession::ProbeLwc( const uint64_t entityId ) const
+    {
+        const auto                    scene    = m_Workspace.ActiveScene();
+        const Graphic::SceneRenderer* renderer = m_Workspace.PrimaryRenderer();
+        if ( !scene || renderer == nullptr )
+            return Common::MakeError<bool>( std::string( "lwc-probe: no open scene with a view to measure in" ) );
+        const auto report = LwcProbe::Measure( *scene, *renderer, entityId );
+        if ( !report )
+            return Common::MakeError<bool>( std::format( "lwc-probe: {}", report.GetError() ) );
+        LOG_INFO( "{}", LwcProbe::Line( report.GetValue() ) );
+        return Common::MakeSuccess( true );
     }
 } // namespace Desert::Editor
