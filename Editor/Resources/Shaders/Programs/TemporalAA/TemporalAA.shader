@@ -30,7 +30,11 @@ Shader "TemporalAA"
         //   6. convergence at rest (THE STILL HISTORY below): a pixel that has stood still with its history kept
         //      for N frames takes 1 / (N + 1) of the current frame once that is below the 4 %, N up to
         //      kMaxStillFrames, so the jitter stops showing in a frame at rest (UE TSRUpdateHistory.usf
-        //      :1110-1168: the current contribution over the history's accumulated validity).
+        //      :1110-1168: the current contribution over the history's accumulated validity);
+        //   7. THE CYCLE (TAA-CYCLE): the jitter and every per-frame noise repeat together every CycleLength frames,
+        //      so a pixel AT REST through a whole cycle (Common/TemporalAntiFlicker.glslh AntiFlickerCycleRest)
+        //      closes it into the exact mean of one sample sequence, which stands as its history and output until
+        //      the next cycle closes; motion, a shading change or the first cycle take steps 4-6.
         // Writes the same value to HistoryOutTexture (next frame's history) and ResolvedColorTexture (the post chain's input; the
         // overlays draw into that one, never into the history).
         //
@@ -75,11 +79,17 @@ Shader "TemporalAA"
         // THE LUMA ENVELOPE). The material class of each render pixel (0 none, 0.5 a regular surface, 1 foliage).
         Uniform(11) texture2D ThinGeometryCoverageTexture; // RenderExtent
         #define ThinGeometryCoverageTexture sampler2D(ThinGeometryCoverageTexture, PointClampSampler)
-        // The envelope history (x min, y max of the YCoCg luma box, linear and pre-exposed as the colour history),
-        // this pass's extent: read at the reprojected texel, written for the next frame.
+        // The envelope history (x, y min / max of the YCoCg luma box over the last closed cycle, z, w over the open
+        // one; linear and pre-exposed as the colour history), this pass's extent: read at the reprojected texel,
+        // written for the next frame.
         Uniform(12) texture2D PreviousFlickerEnvelopeTexture;
         #define PreviousFlickerEnvelopeTexture sampler2D(PreviousFlickerEnvelopeTexture, PointClampSampler)
-        layout(binding = 13, rg16f) restrict writeonly uniform image2D FlickerEnvelopeOutTexture;
+        layout(binding = 13, rgba16f) restrict writeonly uniform image2D FlickerEnvelopeOutTexture;
+        // TAA-CYCLE: the cycle accumulator (rgb the sum of weight x filtered over the open cycle, a the sum of the
+        // weights, a < 0 the cycle was broken; pre-exposed as the colour history), this pass's extent.
+        Uniform(14) texture2D PreviousCycleAccumTexture;
+        #define PreviousCycleAccumTexture sampler2D(PreviousCycleAccumTexture, PointClampSampler)
+        layout(binding = 15, rgba16f) restrict writeonly uniform image2D CycleAccumOutTexture;
 
         #include <Common/TemporalAntiFlicker.glslh>
 
@@ -99,10 +109,15 @@ Shader "TemporalAA"
         // stillness of the pixel (AntiFlickerStillness: a moving pixel is back at the 4 % of UE's TAA), by what the
         // responsive mask leaves, by the share of the history the rejection box kept (UE MeasureRejection: the
         // clamped energy over max(|input - history|, box size)) and by the share of this frame's luma range the
-        // pixel has shown over the flicker period (the anti-flicker envelope before this frame: a range it has
+        // pixel has shown over the last cycles (the anti-flicker envelope before this frame: a range it has
         // not shown is a shading change, not the jitter). kMaxStillFrames is the ceiling of UE's
         // r.TSR.History.SampleCount: a change inside those ranges reaches a still pixel within that many frames.
         const float kMaxStillFrames = 32.0;
+        // THE CYCLE (step 7). The history alpha's magnitude kClosedCycle + 1 marks a history that IS a closed
+        // cycle's mean (above every still-frame count + 1); a pixel at rest holds it. The accumulator's broken
+        // state: no weight, a < 0.
+        const float kClosedCycle = kMaxStillFrames + 1.0;
+        const vec4  kCycleBroken = vec4(0.0, 0.0, 0.0, -1.0);
 
         // UE ComputeSampleWeigth / ComputePixelWeigth: 1 - 1.9 x^2 + 0.905 x^4 of x^2 = saturate(u2 * d.d), d in
         // render pixels, u2 = (upscale * filter scale)^2. Never negative (0.005 at x^2 = 1).
@@ -248,6 +263,9 @@ Shader "TemporalAA"
             // The ONE history texel the reprojection lands in (the anti-ghost flag and the envelope: neither blends).
             const ivec2 historyTexel = clamp(ivec2(historyUv * vec2(textureSize(PreviousResolvedColorTexture, 0))),
                                              ivec2(0), textureSize(PreviousResolvedColorTexture, 0) - 1);
+            // That texel of the colour history: its alpha (the anti-ghost sign, the still-frame count or the CLOSED
+            // mark) and, for a pixel at rest on a closed cycle, the colour it holds.
+            const vec4  historyAtTexel = texelFetch(PreviousResolvedColorTexture, historyTexel, 0);
 
             // Dynamic anti-ghosting (UE AA_DYNAMIC_ANTIGHOST, TemporalAA.usf :2175-2190, :2336-2337; High). The
             // history's alpha says whether a MOVING object covered that pixel when it was resolved. A pixel whose
@@ -264,7 +282,7 @@ Shader "TemporalAA"
             // is above 0 wherever ANY of four texels was dynamic, which dropped the history of every static pixel
             // bordering a swaying leaf or blade every frame -- that edge then showed the jittered, aliased current
             // frame alone and blinked (FOLIAGE-WIND-POP: half the frame-to-frame flicker of a windy field).
-            if (!ignoreHistory && !dynamicAny && texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a < 0.0)
+            if (!ignoreHistory && !dynamicAny && historyAtTexel.a < 0.0)
                 ignoreHistory = true;
             const float historySign = dynamicK ? -1.0 : 1.0;
         #else
@@ -362,29 +380,46 @@ Shader "TemporalAA"
                 boxHi = upHi;
             }
 
-            // 4b. The anti-flicker envelope (Common/TemporalAntiFlicker.glslh, UE TSRRejectShading.usf :464-520,
-            // :644-665). A STILL thin-geometry pixel's luma box widens to the envelope, the range it showed over the
-            // flicker period (a blade's sub-pixel coverage changes with the jitter, the box of one frame holds only
-            // that frame's share and clamped the converged history to it: the meadow at rest flickered under TAA
-            // alone, GRASS-STABLE D6). A moving pixel and every pixel off foliage keep the frame's own box (the
-            // widening fades out with AntiFlickerStillness, so no velocity draws an edge in the picture). The
-            // envelope resets with the colour history (FlickerHistoryValid).
+            // 4b. The anti-flicker envelope (Common/TemporalAntiFlicker.glslh THE CYCLE ENVELOPE, UE
+            // TSRRejectShading.usf :464-520, :644-665). A STILL thin-geometry pixel's luma box widens to the envelope,
+            // the range it showed over its last closed cycle and the open one (a blade's sub-pixel coverage changes
+            // with the jitter, the box of one frame holds only that frame's share and clamped the converged history
+            // to it: the meadow at rest flickered under TAA alone, GRASS-STABLE D6). A moving pixel and every pixel
+            // off foliage keep the frame's own box (the widening fades out with AntiFlickerStillness, so no velocity
+            // draws an edge in the picture). The envelope resets with the colour history (FlickerHistoryValid).
             const vec2  frameBox     = vec2(boxLo.x, boxHi.x);
             const float stillness    = AntiFlickerStillness(velocityPixels);
             const bool  keepEnvelope = !ignoreHistory && FlickerHistoryValid > 0.5;
-            const vec2  prevEnvelope =
-                 keepEnvelope ? texelFetch(PreviousFlickerEnvelopeTexture, historyTexel, 0).xy * HistoryPreExposureCorrection
-                              : frameBox;
-            const vec2  envelope     = AntiFlickerEnvelope(prevEnvelope, frameBox, FlickerPeriodFrames);
+            const vec4  prevEnvelope =
+                 keepEnvelope ? texelFetch(PreviousFlickerEnvelopeTexture, historyTexel, 0) * HistoryPreExposureCorrection
+                              : frameBox.xyxy;
+            const vec2  prevRange     = AntiFlickerEnvelopeRange(prevEnvelope); // before this frame
+            const vec4  envelope      = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
+            const vec2  envelopeRange = AntiFlickerEnvelopeRange(envelope);
             if (thinCoverage >= kAntiFlickerThinGeometryCoverage)
             {
-                boxLo.x = mix(boxLo.x, envelope.x, stillness);
-                boxHi.x = mix(boxHi.x, envelope.y, stillness);
+                boxLo.x = mix(boxLo.x, envelopeRange.x, stillness);
+                boxHi.x = mix(boxHi.x, envelopeRange.y, stillness);
             }
 
-            vec3  result      = filtered;
-            float stillFrames = 0.0; // frames the kept history has converged over at rest; 0 without history
-            if (!ignoreHistory)
+            // 7a. AT REST: still for a whole cycle, not responsive, a history kept, and this frame's box inside the
+            // range of the last closed cycle (envelope.xy: the cycle that closed before this frame).
+            const float responsive = clamp(texelFetch(ResponsiveAaTexture, renderPixel, 0).r, 0.0, 1.0);
+            const bool  atRest =
+                 !ignoreHistory && AntiFlickerCycleRest(envelope.xy, frameBox, velocityPixels, CycleLength, responsive);
+            const bool  closedHistory = abs(historyAtTexel.a) > kClosedCycle + 0.5;
+
+            vec3  result       = filtered;
+            float stillFrames  = 0.0; // frames the kept history has converged over at rest; 0 without history
+            float historyCount = 1.0; // the history alpha's magnitude: stillFrames + 1, or kClosedCycle + 1
+            if (atRest && closedHistory)
+            {
+                // 7b. The closed cycle's mean stands: the history as it is, no clip, no blend (the picture at rest
+                // does not move until the next cycle closes).
+                result       = max(historyAtTexel.rgb * HistoryPreExposureCorrection, vec3(0.0));
+                historyCount = kClosedCycle + 1.0;
+            }
+            else if (!ignoreHistory)
             {
                 vec3 history = SampleHistory(historyUv, upsample) * HistoryPreExposureCorrection;
                 if (any(isnan(history)) || any(isinf(history)))
@@ -403,8 +438,7 @@ Shader "TemporalAA"
                 // 5. The current frame's share.
                 float blend = temporalWeight * kCurrentWeight;
                 blend       = mix(blend, kMovingCurrentWeight, clamp(velocityPixels / kMovingPixels, 0.0, 1.0));
-                const float responsive = texelFetch(ResponsiveAaTexture, renderPixel, 0).r;
-                blend                  = mix(blend, kResponsiveWeight, clamp(responsive, 0.0, 1.0));
+                blend = mix(blend, kResponsiveWeight, responsive);
 
                 // 6. Convergence at rest (THE STILL HISTORY). The count: last frame's (read at the one texel the
                 // reprojection lands in, a count does not blend) times the share of the history the box kept, the
@@ -413,10 +447,11 @@ Shader "TemporalAA"
                 const float clampedEnergy = abs(RGBToYCoCg(history).x - historyYCoCg.x);
                 const float clampDelta    = max(abs(RGBToYCoCg(filtered).x - historyYCoCg.x), boxHi.x - boxLo.x);
                 const float kept          = 1.0 - clamp(clampedEnergy / max(clampDelta, 1e-6), 0.0, 1.0);
-                const float unseen = max(prevEnvelope.x - frameBox.x, 0.0) + max(frameBox.y - prevEnvelope.y, 0.0);
-                const float seen   = 1.0 - clamp(unseen / max(prevEnvelope.y - prevEnvelope.x, 1e-6), 0.0, 1.0);
-                const float prevFrames = abs(texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a);
-                stillFrames = min(prevFrames * kept * seen * stillness * (1.0 - clamp(responsive, 0.0, 1.0)), kMaxStillFrames);
+                const float unseen = max(prevRange.x - frameBox.x, 0.0) + max(frameBox.y - prevRange.y, 0.0);
+                const float seen   = 1.0 - clamp(unseen / max(prevRange.y - prevRange.x, 1e-6), 0.0, 1.0);
+                const float prevFrames = abs(historyAtTexel.a);
+                stillFrames  = min(prevFrames * kept * seen * stillness * (1.0 - responsive), kMaxStillFrames);
+                historyCount = stillFrames + 1.0;
                 if (stillFrames + 1.0 > 1.0 / kCurrentWeight)
                     blend = temporalWeight / (stillFrames + 1.0);
 
@@ -426,10 +461,38 @@ Shader "TemporalAA"
                 result = (filtered * wCurrent + history * wHistory) / max(wCurrent + wHistory, 1e-6);
             }
 
-            imageStore(HistoryOutTexture, pixel, vec4(result, historySign * (stillFrames + 1.0)));
+            // 7c. The cycle accumulator: phase 0 opens it at a pixel at rest; every later frame at rest adds to an
+            // unbroken one; a frame not at rest breaks it until the next phase 0. The weight is step 6's (the
+            // output pixel's temporal weight x the tonemapped HdrWeight), so the closed mean is the quantity the
+            // running mean converges to: no brightness step between rest and motion.
+            const float cycleWeight = temporalWeight * HdrWeight(filtered, exposure);
+            vec4        cycleAccum  = kCycleBroken;
+            if (atRest)
+            {
+                if (CyclePhase < 0.5)
+                    cycleAccum = vec4(filtered * cycleWeight, cycleWeight);
+                else if (CycleHistoryValid > 0.5)
+                {
+                    const vec4 prevAccum = texelFetch(PreviousCycleAccumTexture, historyTexel, 0);
+                    if (prevAccum.a > 0.0)
+                        cycleAccum = vec4(prevAccum.rgb * HistoryPreExposureCorrection + filtered * cycleWeight,
+                                          prevAccum.a + cycleWeight);
+                }
+            }
+            // 7d. The last phase closes an unbroken cycle: its mean becomes the history and the output, marked
+            // CLOSED. The accumulator is consumed (the next frame is phase 0 and opens a new one), so a phase that
+            // stands frozen never sums without bound.
+            if (CyclePhase > CycleLength - 1.5 && cycleAccum.a > 0.0)
+            {
+                result       = cycleAccum.rgb / cycleAccum.a;
+                historyCount = kClosedCycle + 1.0;
+                cycleAccum   = kCycleBroken;
+            }
+
+            imageStore(HistoryOutTexture, pixel, vec4(result, historySign * historyCount));
             imageStore(ResolvedColorTexture, pixel, vec4(result, 1.0));
-            imageStore(FlickerEnvelopeOutTexture, pixel,
-                       vec4(AntiFlickerEnvelopeToKeep(envelope, frameBox, stillness), 0.0, 0.0));
+            imageStore(FlickerEnvelopeOutTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, stillness));
+            imageStore(CycleAccumOutTexture, pixel, cycleAccum);
         }
     }
 }
