@@ -9,6 +9,7 @@
 #include <Engine/Graphic/Materials/Deferred/MaterialDeferredLighting.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/SceneRendererFrame.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
 #include <Engine/Graphic/ViewTargetFormats.hpp>
@@ -161,6 +162,7 @@ namespace Desert::Graphic
 
     RDG::BufferRef SceneRendererImpl::AddFrameInstanceSurfaceCacheRows( RDG::Builder& graph )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         if ( m_TracedFrameShared.InstanceSurfaceCacheRows.IsValid() )
             return m_TracedFrameShared.InstanceSurfaceCacheRows;
         SurfaceCache::SurfaceCacheRenderer* const cache = ReadSurfaceCache();
@@ -199,6 +201,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameSurfaceCache( RDG::Builder& graph, FrameTextures& textures,
                                                   const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         m_SurfaceCacheFrame.reset();
         if ( !SurfaceCacheRuns() )
             return;
@@ -283,8 +286,10 @@ namespace Desert::Graphic
         // nothing that writes the atlases (capture, copy, direct and indirect lighting) is recorded again.
         std::vector<SurfaceCache::SceneGroup> groups;
         meshRenderer->GatherSurfaceCacheInstances( groups );
-        auto update =
-             cache->UpdateScene( groups, engineFrame, GetFrameLightingHistoryKey(), GatherFrameLocalLighting() );
+        // The traces' seeds are the updating view's noise frame (SceneResources::ViewNoiseFrame), never the clock.
+        auto update = cache->UpdateScene( groups, engineFrame,
+                                          static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ),
+                                          GetFrameLightingHistoryKey(), GatherFrameLocalLighting() );
         if ( !update )
         {
             LOG_ERROR( "[SceneRenderer] Surface Cache: {}", update.GetError() );
@@ -501,4 +506,78 @@ namespace Desert::Graphic
         m_SurfaceCacheFrame.reset();
     }
 #endif // DESERT_DEV_INSTRUMENTS
+
+    Common::BoolResultStr SceneRendererImpl::AddFrameRadianceCacheFinish( RDG::Builder&         graph,
+                                                                          FrameTextures&        textures,
+                                                                          const TracedGIUpdate& update )
+    {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
+        // An update after its readers (FPS-ASYNC-WAIT) is filtered by AddFrameRadianceCacheDeferredUpdate; the
+        // radiosity below reads the cache as the last update left it, like every other reader of this frame.
+        if ( !update.UpdateAfterReaders )
+            if ( const auto filtered = m_RadianceCache->AddFilterPass( graph ); !filtered )
+                return filtered;
+        const GlobalIllumination::RadianceCacheUpdateInputs& inputs = update.Inputs;
+        const auto import = [&textures]( const std::shared_ptr<Image>& image, const std::string_view name )
+        { return textures.Import( image, name ); };
+        // The cards' radiosity (UE LumenRadiosity, this frame's tracer): the frame's relit pages - by the view
+        // that updated the cache this frame (a lent cache already updated this frame is read, not relit).
+        SurfaceCache::SurfaceCacheRenderer* const surfaceCache = ReadSurfaceCache();
+        if ( surfaceCache != nullptr && m_SurfaceCacheFrame && m_SurfaceCacheFrame->Updated )
+        {
+            const GlobalIllumination::RadianceCacheFrame& rc = update.Cache;
+            if ( const auto lit = surfaceCache->AddIndirectLightingPass(
+                      graph, import, m_SurfaceCacheFrame->Scene, m_SurfaceCacheFrame->Buffers,
+                      { .Params          = rc.Params,
+                        .Indirection     = rc.Indirection,
+                        .Probes          = rc.Probes,
+                        .Irradiance      = rc.Irradiance,
+                        .Depth           = rc.Depth,
+                        .Tracer          = inputs.Tracer,
+                        .Hits            = inputs.SurfaceCache,
+                        .GIFrame         = inputs.GIFrame,
+                        .PointLights     = inputs.PointLights,
+                        .SpotLights      = inputs.SpotLights,
+                        .LightFunctionAtlas = inputs.LightFunctionAtlas,
+                        .WorldGridParams = inputs.WorldGridParams,
+                        .WorldGridCells  = inputs.WorldGridCells,
+                        .EnvSpecular     = inputs.EnvSpecular,
+                        .GBufferDepth    = inputs.GBufferDepth,
+                        .GBufferA        = inputs.GBufferA,
+                        .GBufferEmissive = inputs.GBufferEmissive,
+                        .GBufferShadingWord = inputs.GBufferShadingWord,
+                        .Async           = m_SurfaceCacheAsyncRadiosity } );
+                 !lit )
+            {
+                if ( m_TracedGICardLightingRefusal.Claim( lit.GetError() ) )
+                    LOG_ERROR( "[SceneRenderer] Surface Cache: {}", lit.GetError() );
+            }
+            else
+                m_TracedGICardLightingRefusal.Clear();
+        }
+        return BOOLSUCCESS;
+    }
+
+    void SceneRendererImpl::AddFrameRadianceCacheDeferredUpdate( RDG::Builder& graph, FrameTextures& textures )
+    {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
+        std::optional<TracedGIUpdate> update = std::move( m_FrameRadianceCacheUpdate );
+        m_FrameRadianceCacheUpdate.reset();
+        if ( !update || !update->UpdateAfterReaders || !m_RadianceCache )
+            return;
+        const auto import = [&textures]( const std::shared_ptr<Image>& image, const std::string_view name )
+        { return textures.Import( image, name ); };
+        // Mark .. Trace and the Filter of this frame, after every reader declared above read the last update:
+        // the async run forks after the last of them and joins at the graph end, beside the frame's tail.
+        const auto  cache = m_RadianceCache->AddUpdatePasses( graph, import, m_RadianceCacheInputs, update->Inputs,
+                                                              &*update->UpdateAfterReaders );
+        std::string refused;
+        if ( !cache )
+            refused = cache.GetError();
+        else if ( const Common::BoolResultStr filtered = m_RadianceCache->AddFilterPass( graph ); !filtered )
+            refused = filtered.GetError();
+        if ( !refused.empty() && m_TracedGIRefusal.Claim( std::format(
+                                      "RadianceCache: not updated after its readers: {}", refused ) ) )
+            LOG_ERROR( "[SceneRenderer] {}", m_TracedGIRefusal.Last() );
+    }
 } // namespace Desert::Graphic

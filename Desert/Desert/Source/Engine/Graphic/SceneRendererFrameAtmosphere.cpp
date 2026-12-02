@@ -1,5 +1,6 @@
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/FallbackTextures.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 
@@ -19,6 +20,7 @@ namespace Desert::Graphic
 {
     void SceneRendererImpl::AddFrameParticlesSimulate( RDG::Builder& graph )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         // UE PreRender: the FX system's PreOpaque chain, this view's sort and its Mesh rows' instances, before the
         // cascades and the base pass build their draws (the VFX module's ISceneFXSystem::AddPreOpaque).
         if ( auto* particles = m_Systems.Particle.get() )
@@ -27,6 +29,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameParticlesPostOpaque( RDG::Builder& graph, const RDG::TextureRef sceneDepth )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         // UE PostRenderOpaque: the stacks that read the resolved scene depth, then the readbacks.
         if ( auto* particles = m_Systems.Particle.get() )
             particles->AddPostOpaque( graph, sceneDepth );
@@ -34,6 +37,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameCloudShadowMap( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Clouds );
         // The cloud layer's shadow on the world. HERE, and not beside the cloud march at the other end of the
         // frame, because its readers are the lit passes (the deferred Composite, the forward meshes and terrain),
         // which take it as a scene view input (SceneViewInputsOf). It reads no scene depth, no G-buffer and no
@@ -53,6 +57,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameCloudSkyOcclusion( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Clouds );
         // A path-traced frame draws no screen clouds, but the layer's sky-occlusion volume is an input of the sky
         // capture that marches the clouds into the environment the paths read (PathTracerSky "Prepare"): without
         // it the capture waits on an undecided volume and the path-traced sky has no clouds.
@@ -66,6 +71,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameSkyLight( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Atmosphere );
         auto* sky = m_Systems.Skybox.get();
         if ( sky == nullptr )
             return;
@@ -81,6 +87,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameSkyAtmosphereLuts( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Atmosphere );
         auto* sky = m_Systems.Skybox.get();
         if ( sky != nullptr )
             sky->SettleAtmosphereLutNodes( AddComputeNodes(
@@ -127,6 +134,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameVolumetricFog( RDG::Builder& graph, FrameTextures& textures,
                                                    const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Fog );
         auto* volume = m_Systems.VolumetricFog.get();
         if ( volume == nullptr )
             return;
@@ -155,6 +163,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameTranslucencyLightingVolume( RDG::Builder& graph, FrameTextures& textures,
                                                                 const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         auto* volume    = m_Systems.TranslucencyLightingVolume.get();
         auto* particles = m_Systems.Particle.get();
         // Zero cost when unused: no lit particle in this view's frame, no node and no volume read. Asked here,
@@ -177,6 +186,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameOpaqueFog( RDG::Builder& graph, FrameTextures& textures,
                                                const ViewFrame& frame, const OpaqueFogFroxels froxels )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Fog );
         AddFrameSceneDepthResolve( graph, textures );
         if ( froxels == OpaqueFogFroxels::AddHere )
             AddFrameVolumetricFog( graph, textures, frame );
@@ -185,6 +195,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameAtmosphericFog( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Fog );
         auto* fog = m_Systems.HeightFog.get();
         auto* volume = m_Systems.VolumetricFog.get();
         const System::VolumetricFogFrameResult volumeResult =
@@ -228,6 +239,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameVolumetricClouds( RDG::Builder& graph, FrameTextures& textures,
                                                       const ViewFrame& frame, const CloudQueue queue )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Clouds );
         auto* clouds = m_Systems.VolumetricCloud.get();
         if ( clouds == nullptr )
             return;

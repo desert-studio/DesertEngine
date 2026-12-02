@@ -2,6 +2,8 @@
 #include <Engine/Runtime/Services/Texture/TextureService.hpp>
 #include <Engine/Runtime/Services/Image/ImageService.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/SceneRendererBetweenRecordings.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/PostProcessing/LensFlareRules.hpp>
 #include <Engine/Graphic/PostProcessing/LightShaftRules.hpp>
@@ -60,6 +62,7 @@ namespace Desert::Graphic
     RDG::TextureRef SceneRendererImpl::AddFrameJumpFlood( RDG::Builder& graph, FrameTextures& textures,
                                                           const RDG::TextureRef scene )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* jfa = m_Systems.JumpFlood.get();
         if ( jfa == nullptr || !scene.IsValid() )
             return {};
@@ -150,6 +153,7 @@ namespace Desert::Graphic
                                                   const std::vector<RDG::TextureRef>& sceneColor,
                                                   const RDG::TextureRef               previous )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* autoExp = m_Systems.AutoExposure.get();
         if ( autoExp == nullptr || sceneColor.empty() || !previous.IsValid() )
             return;
@@ -201,6 +205,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameLocalExposure( RDG::Builder& graph, FrameTextures& textures,
                                                    const std::vector<RDG::TextureRef>& sceneColor )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* le = m_Systems.LocalExposure.get();
         auto* tonemap = m_Systems.Tonemap.get();
         if ( tonemap == nullptr )
@@ -281,6 +286,7 @@ namespace Desert::Graphic
                                                          const System::TonemapRenderer& tonemap,
                                                          RDG::TextureRef scene, uint32_t width, uint32_t height )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         // UE 5.4 AddLocalExposureFusionPass: setup at full resolution, the exposures and weights downsampled to a
         // texel (two Gaussian pyramids), then the blend coarsest-first through the Laplacian bands. The setup
         // exposes with the composite's own inputs (the same 1x1 adapted luminance the tonemap imports).
@@ -349,6 +355,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameBloom( RDG::Builder& graph, FrameTextures& textures,
                                            const std::vector<RDG::TextureRef>& sceneColor )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* bloom = m_Systems.Bloom.get();
         if ( bloom == nullptr || sceneColor.empty() || !bloom->GetFrameParams().On )
             return;
@@ -486,6 +493,7 @@ namespace Desert::Graphic
                                                  const std::vector<RDG::TextureRef>& sceneColor,
                                                  const std::shared_ptr<FrameValues>& values )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         // The sun's screen position is the frame's, known when the graph is built (the camera and the atmosphere
         // are); the shafts here and the lens flare after them read it from the frame's shared values, whether or
         // not the shafts run.
@@ -555,6 +563,7 @@ namespace Desert::Graphic
                                                const std::vector<RDG::TextureRef>& sceneColor,
                                                const std::shared_ptr<FrameValues>& values )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* flare = m_Systems.LensFlare.get();
         auto* tonemap = m_Systems.Tonemap.get();
         if ( flare == nullptr || tonemap == nullptr || sceneColor.empty() )
@@ -610,14 +619,17 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameTonemap( RDG::Builder& graph, FrameTextures& textures,
                                              const RDG::TextureRef source, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* tonemap = m_Systems.Tonemap.get();
         if ( tonemap == nullptr )
             return;
         // The lens's view (LENS-POST): the projection's [0][0] / [1][1] are 1 / tan(half FOV), signed by the
-        // flips.
+        // flips. The grain's seed is the view's noise frame (NG-MEASURE: frozen by FrameDeterminism), not
+        // ViewNoiseFrame: grain is a display term no integrator converges, so it animates on a view without a
+        // temporal method too.
         tonemap->SetLensView( glm::vec2( 1.0f / std::max( std::abs( frame.Projection[0][0] ), 1e-6f ),
                                          1.0f / std::max( std::abs( frame.Projection[1][1] ), 1e-6f ) ),
-                              frame.FrameIndex );
+                              frame.NoiseIndex );
         const System::TonemapRenderer::Inputs inputs = tonemap->GetInputs();
         // Without an auto-exposure node the shader's AverageLuminanceTexture reads System.White; the manual exposure is
         // used then (the auto flag is off), so the value is never read as a measurement.
@@ -732,6 +744,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameFXAA( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::AntiAliasing );
         auto* fxaa = m_Systems.FXAA.get();
         if ( fxaa == nullptr )
             return;
@@ -749,6 +762,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::AntiAliasing );
         auto* smaa = m_Systems.SMAA.get();
         if ( smaa == nullptr )
             return;
@@ -795,6 +809,7 @@ namespace Desert::Graphic
     RDG::TextureRef SceneRendererImpl::AddFrameBackdropBlur( RDG::Builder& graph, FrameTextures& textures,
                                                              const std::vector<RDG::TextureRef>& sceneColor )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PostProcess );
         auto* backdrop = m_Systems.BackdropBlur.get();
         if ( backdrop == nullptr || sceneColor.empty() )
             return {};
@@ -816,5 +831,100 @@ namespace Desert::Graphic
                  { return backdrop->RecordDownsample( context, pyramidDesc, mip ); } );
         // The UI extension point samples the pyramid: the caller declares that read on the UI passes.
         return pyramid;
+    }
+    void SceneRendererImpl::AddFrameLinearCapture( RDG::Builder& graph, FrameTextures& textures,
+                                                   const RDG::TextureRef source, const ViewFrame& frame )
+    {
+        if ( !m_LinearCaptureRequested )
+            return;
+        m_LinearCaptureRequested = false;
+        // THE MEASURE'S LINEAR IMAGE (NG-MEASURE): the post chain's input resampled to the OUTPUT extent into the
+        // view's own RGBA16F image, by the scene-colour copy's full-screen draw (same RGBA16F texel, so at equal
+        // extents a texel-exact copy). Published only by the recorded copy: a refused frame leaves the image null
+        // (RequestLinearCapture cleared it), never the last capture passed off as this one's.
+        auto* const    copy   = m_Systems.SceneColorCopy.get();
+        const uint32_t width  = frame.Split.Output.Width;
+        const uint32_t height = frame.Split.Output.Height;
+        if ( copy == nullptr || !source.IsValid() || width == 0 || height == 0 )
+        {
+            LOG_ERROR( "[SceneRenderer] {}: no linear capture this frame: {}", m_ViewResources.GetName(),
+                       copy == nullptr ? "no scene-colour copy system" : "the frame has no post input or no extent" );
+            return;
+        }
+        if ( !m_LinearCaptureTarget || m_LinearCaptureTarget->GetWidth() != width ||
+             m_LinearCaptureTarget->GetHeight() != height )
+        {
+            // Reused across captures (a measure run asks for one every step); made again only on a new extent.
+            m_LinearCaptureTarget = Image2D::Create( Core::Formats::Image2DSpecification{
+                 .Tag        = m_ViewResources.GetName() + ".LinearCapture",
+                 .Width      = width,
+                 .Height     = height,
+                 .Format     = ViewTargetFormats::kSceneColorCopy,
+                 .Mips       = 1,
+                 .Samples    = 1,
+                 .Usage      = Core::Formats::Image2DUsage::Attachment,
+                 .Properties = Core::Formats::Sample } );
+            if ( !m_LinearCaptureTarget )
+            {
+                LOG_ERROR( "[SceneRenderer] {}: no linear capture this frame: the {}x{} RGBA16F image was not made",
+                           m_ViewResources.GetName(), width, height );
+                return;
+            }
+        }
+        // Left shader-readable at the graph's end: the editor reads it back after the frame.
+        const RDG::TextureRef target =
+             textures.Import( m_LinearCaptureTarget, "Measure.LinearCapture", RDG::Access::SampledGraphics );
+        if ( !target.IsValid() )
+            return; // Import logged the refusal
+        graph.AddPass(
+             "Measure: LinearCapture", RDG::PassFlags::Raster,
+             [&]( RDG::PassBuilder& pass )
+             {
+                 copy->DeclareBindings( pass, source );
+                 pass.ColorTarget( 0, target, RDG::LoadOp::DontCare() ); // the full-screen draw writes every texel
+             },
+             [this, copy, image = m_LinearCaptureTarget,
+              preExposure = frame.PreExposure]( RDG::PassContext& context ) -> Common::BoolResultStr
+             {
+                 Common::BoolResultStr recorded = copy->Record( context );
+                 if ( recorded.IsSuccess() )
+                 {
+                     m_LinearCaptureImage       = image;
+                     m_LinearCapturePreExposure = preExposure;
+                 }
+                 return recorded;
+             } );
+    }
+
+    void SceneRendererImpl::SetFrameDeterminism( const FrameDeterminism& determinism )
+    {
+        BetweenRecordings(
+             [this, determinism]
+             {
+                 CheckWriteBetweenRecordings( "SceneRendererImpl::SetFrameDeterminism" );
+                 m_FrameDeterminism = determinism;
+             } );
+    }
+
+    void SceneRendererImpl::RequestLinearCapture()
+    {
+        BetweenRecordings(
+             [this]
+             {
+                 CheckWriteBetweenRecordings( "SceneRendererImpl::RequestLinearCapture" );
+                 // Null until the asked frame's copy is recorded (AddFrameLinearCapture publishes it).
+                 m_LinearCaptureRequested = true;
+                 m_LinearCaptureImage.reset();
+             } );
+    }
+
+    std::shared_ptr<Image2D> SceneRendererImpl::GetLinearCaptureImage() const
+    {
+        return m_LinearCaptureImage;
+    }
+
+    float SceneRendererImpl::GetLinearCapturePreExposure() const
+    {
+        return m_LinearCapturePreExposure;
     }
 } // namespace Desert::Graphic
