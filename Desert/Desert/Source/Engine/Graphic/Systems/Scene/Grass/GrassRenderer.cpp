@@ -689,8 +689,8 @@ namespace Desert::Graphic::System
                 }
                 // The section's GrassMeshSectionRows records follow the view's law-row records in the setup
                 // buffer (CommitBladeSetup sizes it by m_MeshSectionsReserved); FIRSTS writes them every frame.
-                const uint64_t viewRecords = std::max<uint64_t>( m_ViewRows.Bytes / kBladeSetupRecordBytes, 1u );
-                const uint64_t record      = viewRecords + uint64_t{ kGrassMeshSectionRecords } * m_MeshSectionsReserved;
+                const uint64_t record = SetupViewRecords( m_ViewRows.Bytes ) +
+                                        uint64_t{ kGrassMeshSectionRecords } * m_MeshSectionsReserved;
                 ++m_MeshSectionsReserved;
                 rows.Visibility = glm::uvec4( static_cast<uint32_t>( record ), 0u, buckets, submeshCount );
                 const auto cameraFirst = static_cast<uint32_t>( gpu.CameraIds.Offset / kGrassIdBytes );
@@ -1212,8 +1212,7 @@ namespace Desert::Graphic::System
         const uint64_t bladeRows = m_VisibilityRows;
         const uint64_t meshEnd =
              std::max( bladeRows, std::min( kGrassVisibilityMaxRows, bladeRows + m_MeshRowsWanted ) );
-        m_VisibilityMeshRows = glm::uvec2( static_cast<uint32_t>( std::min( bladeRows, kGrassVisibilityMaxRows ) ),
-                                           static_cast<uint32_t>( std::min( meshEnd, kGrassVisibilityMaxRows ) ) );
+        m_VisibilityMeshRows = glm::uvec2( static_cast<uint32_t>( bladeRows ), static_cast<uint32_t>( meshEnd ) );
         m_VisibilityRows     = meshEnd;
         // RISK 9 (UE ParallelFor MinBatchSize / FParallelMeshDrawCommandPass): the plans in contiguous slices, one
         // task each (a TaskGroup inside a task: its Join runs the unstarted slices here), never under

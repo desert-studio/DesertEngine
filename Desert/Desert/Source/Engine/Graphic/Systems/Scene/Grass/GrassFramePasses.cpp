@@ -308,7 +308,7 @@ namespace Desert::Graphic::System
         // in steps of kSectionStep sections and never shrunk while the view's rows stay - a frame's section count
         // never remakes the buffer (and drops the held lists' records) back and forth.
         constexpr uint32_t kSectionStep = 64u;
-        const uint64_t     rows = std::max<uint64_t>( m_ViewRows.Bytes / kBladeSetupRecordBytes, 1u );
+        const uint64_t     rows = SetupViewRecords( m_ViewRows.Bytes );
         if ( rows != m_BladeSetupCapacity || m_BladeSetup == nullptr ||
              m_MeshSectionsReserved > m_BladeSetupSections )
         {

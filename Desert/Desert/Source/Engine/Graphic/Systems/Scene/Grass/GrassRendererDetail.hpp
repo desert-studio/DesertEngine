@@ -533,6 +533,12 @@ namespace Desert::Graphic::System
         };
 
         inline constexpr uint64_t kBladeSetupRecordBytes = 64u; // GrassBlade.glslh GrassBladeSetupData
+        // The setup buffer's records of the view's law rows (one a row of @p viewRowBytes, at least one): the mesh
+        // sections' GrassMeshSectionRows records follow them (PrepareVariety reserves, CommitBladeSetup sizes).
+        inline uint64_t SetupViewRecords( const uint64_t viewRowBytes )
+        {
+            return std::max<uint64_t>( viewRowBytes / kBladeSetupRecordBytes, 1u );
+        }
 
         // FPS-GRASS-BLADE-SETUP, ONE MESH SETUP A VARIETY (UE 5 Nanite: instance data is per instance, never per
         // material bin): a mesh variety's setup record - the instance's wind sway now and before, its LOD level -
