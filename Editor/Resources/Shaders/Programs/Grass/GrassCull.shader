@@ -212,10 +212,10 @@ Shader "GrassCull"
         // planes: CullInstance does not test them.
         const uint kInsideShift   = 10u;
         const uint kCameraInside  = 1u << 18u;
-        // GRASS-STABLE: Feedback's word past the bucket counts that takes the row layout's census, Chunks' header y
-        // as RowLayout wrote it - the tiles kept (low 16 bits) and the tiles dropped past RowBudget (high 16)
-        // (GrassRenderer's stat word: after the written mark, three drawn counts and eight cascade views').
-        const uint kFeedbackRowsWord = 12u;
+        // GRASS-STABLE: Feedback's word past the bucket counts that takes the records of the tiles RowLayout dropped
+        // past RowBudget (Chunks' header y; GrassRendererDetail kFeedbackDroppedWord: after the written mark, three
+        // drawn counts and eight cascade views'). A stat, never a size.
+        const uint kFeedbackDroppedWord = 12u;
         // FPS-GRASS-VIS, THE RASTER'S CENSUS (UE's GPU-culling stats per LOD): Feedback's words past the law word, one
         // per bucket - the instances the camera's phase-1 list drew of that bucket (GrassRenderer
         // kFeedbackCameraWord; a camera without a list of its own: the full list's), so the renderer prices the
@@ -251,7 +251,6 @@ Shader "GrassCull"
         shared uint s_TileBand[kCullGroupThreads];
         shared uint s_TileRows[kCullGroupThreads];
         shared uint s_RowCut;
-        shared uint s_RowKept;
         shared uint s_RowDropped;
 
         // The command that runs @p groups groups (x, y, z; w = @p groups, which the passes exit past): one row up to
@@ -963,24 +962,57 @@ Shader "GrassCull"
             }
         }
 
-        // GRASS-STABLE: the rows a record of row @p r takes - its own, and a mesh with more than one level its
-        // fade twin's (LawChunk) - so a tile's range holds both.
-        uint RowsPerRecord( uint r )
+        // GRASS-STABLE: whether a record of mesh row @p r's tile node (root box @p lo .. @p hi, largest scale
+        // @p largest) may select different levels at the row's two LOD eyes (GrassViewLaw, GrassMeshLevel) - so the
+        // tile reserves its records' fade twins' rows (LawChunk). Not for a blade or a one-level mesh (older is its
+        // bucket), nor at one eye; past the distance at which every instance of the node takes the coarsest level
+        // from both eyes (its half size squared passes screenSq for the law's largest scale at the node's farthest,
+        // its centres no nearer than the node's nearest less the reach, as TileMayMeet bounds them), no record
+        // fades. Any doubt (no coarsest size, no projection) reserves.
+        bool TileMayFade( uint r, GrassParams p, vec3 lo, vec3 hi, float largest )
         {
-            return ( VarietyRows[r].Info.z & kGrassRowBlade ) == 0u && VarietyRows[r].Info.x > 1u ? 2u : 1u;
+            if ( ( floatBitsToUint( p.ScaleX.w ) & kFlagBlade ) != 0u || p.Buckets.x <= 1u )
+                return false;
+            vec3 olderEye = VarietyRows[r].LodEyes[0].xyz;
+            vec3 newerEye = VarietyRows[r].LodEyes[1].xyz;
+            if ( olderEye == newerEye )
+                return false;
+            float coarsest = uintBitsToFloat(
+                 GrassWords( VarietyRows[r].Args ).Words[p.Buckets.y + ( p.Buckets.x - 1u ) * 4u + 3u] );
+            if ( !( coarsest > 0.0 ) || !( p.Lod.y > 0.0 ) )
+                return true;
+            lo.y -= p.Lean.z;
+            hi.y -= p.Lean.z;
+            float farthest = max( length( max( abs( lo - olderEye ), abs( hi - olderEye ) ) ),
+                                  length( max( abs( lo - newerEye ), abs( hi - newerEye ) ) ) ) +
+                             kTileNodePad;
+            float scale  = GrassLawScaleBound( p, farthest, largest ) * ( 1.0 + kTileNodeSlack );
+            vec4  bounds = VarietyRows[r].Bounds;
+            float reach  = ( ( abs( bounds.y ) + bounds.x ) * scale + bounds.z ) * ( 1.0 + kChunkReachSlack ) +
+                          kTileNodePad;
+            // GrassMeshLevel takes the coarsest level where coarsest^2 > ( Lod.x scale )^2 / max( 1, d^2 Lod.y ):
+            // every centre farther than max( Lod.x scale / coarsest, 1 ) / sqrt( Lod.y ) does.
+            float coarse  = max( p.Lod.x * scale / coarsest, 1.0 ) * inversesqrt( p.Lod.y ) *
+                               ( 1.0 + kTileNodeSlack ) +
+                           kTileNodePad;
+            float nearest = min( length( clamp( olderEye, lo, hi ) - olderEye ),
+                                 length( clamp( newerEye, lo, hi ) - newerEye ) );
+            return nearest - reach <= coarse;
         }
 
-        // GRASS-STABLE: the rows tile slot @p slot of row @p r takes (its chunks' records x RowsPerRecord) and its
-        // distance band @p band (kRowBands: none - past the slots, empty, or past the cull radius from the field
-        // eye, where the law keeps nothing).
-        uint TileRows( uint r, uint slot, GrassParams p, out uint band )
+        // GRASS-STABLE: tile slot @p slot of row @p r - its chunks' records (returned), whether it reserves their
+        // fade twins' rows too (@p twins: TileMayFade) and its distance band @p band (kRowBands: none - past the
+        // slots, empty, or past the cull radius from the field eye, where the law keeps nothing).
+        uint TileRecords( uint r, uint slot, GrassParams p, out uint band, out bool twins )
         {
-            band = kRowBands;
+            band  = kRowBands;
+            twins = false;
             if ( slot >= TileCount( r ) )
                 return 0u;
-            GrassWords chunks = GrassWords( VarietyRows[r].Chunks );
-            uint       at     = GrassTileNodeAt( chunks.Words[2], slot );
-            if ( chunks.Words[at + kGrassTileNodeScaleWord] == 0u )
+            GrassWords chunks  = GrassWords( VarietyRows[r].Chunks );
+            uint       at      = GrassTileNodeAt( chunks.Words[2], slot );
+            uint       largest = chunks.Words[at + kGrassTileNodeScaleWord];
+            if ( largest == 0u )
                 return 0u;
             vec3  lo      = uintBitsToFloat( uvec3( chunks.Words[at], chunks.Words[at + 1u], chunks.Words[at + 2u] ) );
             vec3  hi      = uintBitsToFloat( uvec3( chunks.Words[at + 3u], chunks.Words[at + 4u], chunks.Words[at + 5u] ) );
@@ -995,21 +1027,23 @@ Shader "GrassCull"
                 kept += chunks.Words[GrassChunkAt( c ) + kGrassChunkCountWord];
             if ( kept == 0u )
                 return 0u;
-            band = min( kRowBands - 1u, uint( nearest / max( p.Cull.y, 1.0 ) * float( kRowBands ) ) );
-            return kept * RowsPerRecord( r );
+            band  = min( kRowBands - 1u, uint( nearest / max( p.Cull.y, 1.0 ) * float( kRowBands ) ) );
+            twins = TileMayFade( r, p, lo, hi, uintBitsToFloat( largest ) );
+            return kept;
         }
 
         // GRASS-STABLE, THE ROW LAYOUT (UE Nanite: a fixed MaxVisibleClusters per view, never sized by a read-back;
         // LandscapeGrass: grass.MaxInstancesPerComponent, the far components the first to go): row @p r's tiles get
         // their ranges of Instances - a tile's TileRowBase, word kGrassChunkSlotWord of its first chunk (the chunk
-        // contract) - as an exclusive prefix of their rows, nearest distance band first and slot order within a band,
+        // contract; kGrassTileTwinsBit: its range holds its records' fade twins after them, TileMayFade) - as an
+        // exclusive prefix of their rows, nearest distance band first and slot order within a band,
         // by the row's first group of mode 6 in uniform control flow. The bands whose prefix would pass RowBudget are
         // dropped whole: their tiles get kGrassLawNoSlot, the law keeps nothing of them and no list names them. The
         // same tiles at the same field eye lay out the same rows, so a frame drops the same far edge as the last.
         // It runs when the row's law generation (the field eye, the budget) or its tiles (GrassGenerate writes
         // Chunks' header w = 0) changed since its last layout; a tile whose base moves has its chunks' law words
         // cleared, so the law writes its rows anew and no row is named by two tiles' records. Chunks' header y
-        // takes the census (kept / dropped tiles), w the generation.
+        // takes the records of the tiles dropped (the stat), w the generation.
         void RowLayout( uint r )
         {
             GrassWords chunks     = GrassWords( VarietyRows[r].Chunks );
@@ -1018,7 +1052,6 @@ Shader "GrassCull"
             if ( lane == 0u )
             {
                 s_RowCut     = chunks.Words[kGrassChunkRowsGenWord] == generation ? 1u : 0u;
-                s_RowKept    = 0u;
                 s_RowDropped = 0u;
             }
             for ( uint b = lane; b < kRowBands; b += kCullGroupThreads )
@@ -1032,9 +1065,10 @@ Shader "GrassCull"
             for ( uint slot = lane; slot < slots; slot += kCullGroupThreads )
             {
                 uint band;
-                uint rows = TileRows( r, slot, p, band );
+                bool twins;
+                uint records = TileRecords( r, slot, p, band, twins );
                 if ( band < kRowBands )
-                    atomicAdd( s_RowBands[band], rows );
+                    atomicAdd( s_RowBands[band], twins ? 2u * records : records );
             }
             barrier();
             // (2) The bands' exclusive prefix, and the first band past the budget: the cut.
@@ -1062,9 +1096,11 @@ Shader "GrassCull"
             {
                 uint slot = k * kCullGroupThreads + lane;
                 uint band;
-                uint rows         = TileRows( r, slot, p, band );
-                s_TileBand[lane]  = band;
-                s_TileRows[lane]  = rows;
+                bool twins;
+                uint records     = TileRecords( r, slot, p, band, twins );
+                uint rows        = twins ? 2u * records : records;
+                s_TileBand[lane] = band;
+                s_TileRows[lane] = rows;
                 barrier();
                 uint base = kGrassLawNoSlot;
                 if ( band < cut )
@@ -1072,15 +1108,13 @@ Shader "GrassCull"
                     base = s_RowBands[band];
                     for ( uint j = 0u; j < lane; ++j )
                         base += s_TileBand[j] == band ? s_TileRows[j] : 0u;
+                    base |= twins ? kGrassTileTwinsBit : 0u;
                 }
                 barrier();
                 if ( band < cut )
-                {
                     atomicAdd( s_RowBands[band], rows );
-                    atomicAdd( s_RowKept, 1u );
-                }
                 else if ( band < kRowBands )
-                    atomicAdd( s_RowDropped, 1u );
+                    atomicAdd( s_RowDropped, records );
                 if ( slot < slots )
                 {
                     uint first = slot * kGrassTileChunks;
@@ -1097,8 +1131,7 @@ Shader "GrassCull"
             barrier();
             if ( lane == 0u )
             {
-                chunks.Words[kGrassChunkRowsStatsWord] =
-                     min( s_RowKept, 0xFFFFu ) | ( min( s_RowDropped, 0xFFFFu ) << 16u );
+                chunks.Words[kGrassChunkRowsStatsWord] = s_RowDropped;
                 chunks.Words[kGrassChunkRowsGenWord]   = generation;
             }
         }
@@ -1234,8 +1267,10 @@ Shader "GrassCull"
                 firstInTile += k < c - tileFirst ? s_LawCounts[k] : 0u;
                 tileKept    += s_LawCounts[k];
             }
-            uint base = chunks.Words[GrassChunkAt( tileFirst ) + kGrassChunkSlotWord];
-            uint slot = run == 0u || base == kGrassLawNoSlot ? kGrassLawNoSlot : base + firstInTile;
+            uint base  = chunks.Words[GrassChunkAt( tileFirst ) + kGrassChunkSlotWord];
+            bool twins = base != kGrassLawNoSlot && ( base & kGrassTileTwinsBit ) != 0u;
+            uint slot  = run == 0u || base == kGrassLawNoSlot ? kGrassLawNoSlot
+                                                              : ( base & ~kGrassTileTwinsBit ) + firstInTile;
 
             g_Field                  = GrassWords( VarietyRows[r].Field );
             GrassWords        args   = GrassWords( VarietyRows[r].Args );
@@ -1276,13 +1311,13 @@ Shader "GrassCull"
             // LOD-DITHER-GRASS-SIDE, THE FADE TWIN (UE DitheredLODTransition: both levels drawn during the fade,
             // complementary dither; the cascade lists' rest twins are the same idea): a kept record whose two LOD
             // eyes select different levels takes a second row of Instances in its tile's second half (GRASS-STABLE:
-            // RowsPerRecord; the record's row + the tile's record count, inside the tile's range). Its row is the
-            // record's with column 0 w = +1 (the older level fades out); the record's own row carries -1 (the newer fades in), the
+            // a tile RowLayout reserved them for, kGrassTileTwinsBit; the record's row + the tile's record count,
+            // inside the tile's range). Its row is the record's with column 0 w = +1 (the older level fades out); the record's own row carries -1 (the newer fades in), the
             // twin's slot in column 1 w and the older bucket in column 2 w (exact floats: InstancedWorldPosition and
             // the normal matrix read only the columns' xyz, a mesh row's w are 0 otherwise). The instance cull culls
             // the twin with its record (CameraCull). A twin past RowBudget, or past what a float holds exactly, is
             // not made: the record draws its newer level alone (side 0).
-            bool fades = code != 0u && older + 1u != code && RowsPerRecord( r ) == 2u;
+            bool fades = code != 0u && older + 1u != code && twins;
             if ( code != 0u )
             {
                 uint twin = slot + i + tileKept;
@@ -1336,7 +1371,9 @@ Shader "GrassCull"
                              chunks.Words[codes + 6u] );
             outHigh = uvec4( chunks.Words[codes + 1u], chunks.Words[codes + 3u], chunks.Words[codes + 5u],
                              chunks.Words[codes + 7u] );
-            outSlot = chunks.Words[at + kGrassChunkSlotWord];
+            // A tile's first chunk carries its base with the twins' bit (RowLayout); its rows are the base's.
+            uint slot = chunks.Words[at + kGrassChunkSlotWord];
+            outSlot   = slot == kGrassLawNoSlot ? slot : slot & ~kGrassTileTwinsBit;
         }
 
         // The records of a chunk below record @p n (bit i of the two code words: record i), all 64 from n = 64 on.
@@ -1621,7 +1658,7 @@ Shader "GrassCull"
                 feedback.Words[buckets + kFeedbackCameraWord + b] = camera.Words[phases + b * 4u + 2u];
             feedback.Words[buckets + 2u] = camera.Words[3];
             feedback.Words[buckets + 3u] = 0u;
-            feedback.Words[buckets + kFeedbackRowsWord] =
+            feedback.Words[buckets + kFeedbackDroppedWord] =
                  GrassWords( VarietyRows[r].Chunks ).Words[kGrassChunkRowsStatsWord];
             return candidates;
         }
@@ -1668,8 +1705,8 @@ Shader "GrassCull"
                 feedback.Words[buckets + kFeedbackCameraWord + b] = camera.Words[phases + b * 4u + 2u];
             feedback.Words[buckets + 2u] = drawn;
             feedback.Words[buckets + 3u] = 0u;
-            // GRASS-STABLE: the row layout's census (kept / dropped tiles) - a stat, never a size.
-            feedback.Words[buckets + kFeedbackRowsWord] =
+            // GRASS-STABLE: the records RowLayout dropped past RowBudget - a stat, never a size.
+            feedback.Words[buckets + kFeedbackDroppedWord] =
                  GrassWords( VarietyRows[r].Chunks ).Words[kGrassChunkRowsStatsWord];
             return candidates;
         }

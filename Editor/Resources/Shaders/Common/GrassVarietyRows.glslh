@@ -49,9 +49,11 @@ const uint kGrassRowCameraHeld = 4u;
 //   plus its rank in the tile - its cluster's place and its fade-draw rank in the cluster, both the build's - and
 //   no atomic hands a row out. A tile past the variety's RowBudget (the layout's far edge) or with no record has
 //   base kGrassLawNoSlot: none of its chunks is drawn.
-// Chunks' header y / w (GrassCull RowLayout alone writes them): y the layout's census - the tiles it kept (low 16
-// bits) and the tiles it dropped past RowBudget (high 16; each saturates at 0xFFFF) - and w the law generation it
-// laid the rows out for (0: lay them out again - GrassGenerate writes 0 when it builds or frees a tile).
+//   A mesh tile whose records may cross-fade (GrassCull TileMayFade) holds twice its records' rows - the fade
+//   twins' after the records' - and its base carries kGrassTileTwinsBit (a base is below 2^24, kGrassFadeTwinRows).
+// Chunks' header y / w (GrassCull RowLayout alone writes them): y the records of the tiles it dropped past RowBudget
+// (a stat), w the law generation it laid the rows out for (0: lay them out again - GrassGenerate writes 0 when it
+// builds or frees a tile).
 // THE ROWS (FPS-ARCH-GRASSROWS; UE GPU Scene: an instance's data is persistent, written when it changes, and the
 // instance cull emits compact id lists): Instances holds one mat4 per row, written by LawChunk once per law
 // generation and only read after it. Every list (CameraIds, CascadeIds, FullIds) holds ids - a row +
@@ -70,7 +72,7 @@ const uint kGrassChunkLawWord   = 10u;
 const uint kGrassChunkReachWord = 11u;
 const uint kGrassChunkCodeWord  = 17u;
 const uint kGrassChunkSlotWord  = 25u;
-// Chunks' header words: the row layout's census (y) and the law generation it was made for (w).
+// Chunks' header words: the row layout's dropped records (y) and the law generation it was made for (w).
 const uint kGrassChunkRowsStatsWord = 1u;
 const uint kGrassChunkRowsGenWord   = 3u;
 // THE TILES' NODES (FPS-GRASS-CULL-GPU2; UE InstanceCulling / Nanite's cull hierarchy: a node's conservative
@@ -90,6 +92,8 @@ uint GrassTileNodeAt( uint room, uint slot )
 }
 // A tile with no row (past RowBudget, or empty) and a chunk the law keeps nothing of: no row of Instances.
 const uint kGrassLawNoSlot = 0xFFFFFFFFu;
+// A tile's base (its first chunk's slot word) with this bit: its range holds its records' fade twins too.
+const uint kGrassTileTwinsBit = 0x80000000u;
 // The buckets a record's code holds: four bit planes, 0 for a dropped record (GrassRenderer kLawBuckets).
 const uint kGrassLawBuckets = 15u;
 
