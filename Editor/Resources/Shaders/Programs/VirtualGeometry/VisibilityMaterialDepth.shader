@@ -120,13 +120,14 @@ Shader "VisibilityMaterialDepth"
         }
 
         // Mesh section @p nth's rows this frame (GrassMeshSectionRows.Rows: x its first row, y the rows it was
-        // given, z the view's mesh range end), none (y = 0) when its record pair lies past the bound records.
+        // given, z the view's mesh range end); a record pair past the bound records is none - given no row, its
+        // first row past every row, so neither the blade rows below it nor the search take it.
         uvec4 MeshSectionRows(const uint nth)
         {
         	const uint record = SectionWords[SectionCounts.x + nth];
         	const uint count  = uint(SetupWords.length()) / 4u;
         	if (record >= count || count - record < GRASS_MESH_SECTION_RECORDS)
-        		return uvec4(0u);
+        		return uvec4(0xFFFFFFFFu, 0u, 0u, 0u);
         	return SetupWords[4u * record + 4u];
         }
 
