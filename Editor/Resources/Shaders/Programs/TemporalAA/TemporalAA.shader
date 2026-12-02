@@ -20,7 +20,9 @@ Shader "TemporalAA"
         //      IS the reconstruction);
         //   4. history at uv - velocity * (0.5, -0.5) (View/Velocity.hpp), rejected against K's neighbourhood
         //      (TAA_QUALITY below; under TAAU UE's sample-distance / plus+diagonal min/max clamp, Catmull-Rom
-        //      fetch at every quality); off screen or no valid history: the filtered current alone;
+        //      fetch at every quality); on thin geometry (foliage) the box's luma widened to the anti-flicker
+        //      envelope (Common/TemporalAntiFlicker.glslh, a second history beside the colour); off screen or no
+        //      valid history: the filtered current alone;
         //   5. blend: UE r.TemporalAA.CurrentFrameWeight 4 %, raised toward 20 % with the output-pixel motion
         //      (1/40 px), at least the anti-flicker minimum, and toward UE's responsive 1/4 by the responsive-AA
         //      mask (translucency that writes no velocity of its own: glass, particles); in a tonemapped weight
@@ -65,6 +67,17 @@ Shader "TemporalAA"
         layout(std430, binding = 7) readonly buffer TemporalAABuffer { DESERT_TemporalAAParams_MEMBERS };
         Uniform(8) texture2D ResponsiveAaTexture; // R8 coverage of responsive translucency, RenderExtent
         #define ResponsiveAaTexture sampler2D(ResponsiveAaTexture, PointClampSampler)
+        // GRASS-STABLE: the anti-flicker relaxation of the history clamp on thin geometry (Common/TemporalAntiFlicker.glslh,
+        // THE LUMA ENVELOPE). The material class of each render pixel (0 none, 0.5 a regular surface, 1 foliage).
+        Uniform(11) texture2D ThinGeometryCoverageTexture; // RenderExtent
+        #define ThinGeometryCoverageTexture sampler2D(ThinGeometryCoverageTexture, PointClampSampler)
+        // The envelope history (x min, y max of the YCoCg luma box, linear and pre-exposed as the colour history),
+        // this pass's extent: read at the reprojected texel, written for the next frame.
+        Uniform(12) texture2D PreviousFlickerEnvelopeTexture;
+        #define PreviousFlickerEnvelopeTexture sampler2D(PreviousFlickerEnvelopeTexture, PointClampSampler)
+        layout(binding = 13, rg16f) restrict writeonly uniform image2D FlickerEnvelopeOutTexture;
+
+        #include <Common/TemporalAntiFlicker.glslh>
 
 
         const float kCurrentWeight       = 0.04;  // UE r.TemporalAA.CurrentFrameWeight
@@ -214,6 +227,9 @@ Shader "TemporalAA"
             const vec2 historyUv     = uv - velocity * vec2(0.5, -0.5);
             const bool onScreen      = all(greaterThanEqual(historyUv, vec2(0.0))) && all(lessThanEqual(historyUv, vec2(1.0)));
             bool ignoreHistory = HistoryValid < 0.5 || !onScreen;
+            // The ONE history texel the reprojection lands in (the anti-ghost flag and the envelope: neither blends).
+            const ivec2 historyTexel = clamp(ivec2(historyUv * vec2(textureSize(PreviousResolvedColorTexture, 0))),
+                                             ivec2(0), textureSize(PreviousResolvedColorTexture, 0) - 1);
 
             // Dynamic anti-ghosting (UE AA_DYNAMIC_ANTIGHOST, TemporalAA.usf :2175-2190, :2336-2337; High). The
             // history's alpha says whether a MOVING object covered that pixel when it was resolved. A pixel whose
@@ -229,8 +245,6 @@ Shader "TemporalAA"
             // is above 0 wherever ANY of four texels was dynamic, which dropped the history of every static pixel
             // bordering a swaying leaf or blade every frame -- that edge then showed the jittered, aliased current
             // frame alone and blinked (FOLIAGE-WIND-POP: half the frame-to-frame flicker of a windy field).
-            const ivec2 historyTexel = clamp(ivec2(historyUv * vec2(textureSize(PreviousResolvedColorTexture, 0))),
-                                             ivec2(0), textureSize(PreviousResolvedColorTexture, 0) - 1);
             if (!ignoreHistory && !dynamicAny && texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a > 0.5)
                 ignoreHistory = true;
             const float historyFlag = dynamicK ? 1.0 : 0.0;
@@ -269,10 +283,15 @@ Shader "TemporalAA"
             vec3        upHi          = vec3(-1e30);
             const float distThreshold = mix(1.51, 1.3, clamp(upscale - 1.0, 0.0, 1.0));
             const ivec2 fifthOffset   = ivec2(dKO.x < 0.0 ? -1 : 1, dKO.y < 0.0 ? -1 : 1);
+            // The thin-geometry class of K's 3x3: the ground beside a blade flickers with the blade's sub-pixel
+            // coverage under the jitter, so the neighbourhood decides (UE TSRDetectThinGeometry looks at the 3x3).
+            float thinCoverage = 0.0;
             for (int y = -1; y <= 1; ++y)
             {
                 for (int x = -1; x <= 1; ++x)
                 {
+                    thinCoverage = max(thinCoverage, texelFetch(ThinGeometryCoverageTexture,
+                                                                clamp(renderPixel + ivec2(x, y), ivec2(0), renderLimit), 0).r);
                     const vec3  c = max(FetchRender(renderPixel + ivec2(x, y)), vec3(0.0));
                     const float w = KernelWeight(vec2(x, y) - dKO, u2) * HdrWeight(c, exposure);
                     filteredSum += c * w;
@@ -307,6 +326,43 @@ Shader "TemporalAA"
             // TAA and the stale reprojected history dominates every moving edge).
             const float temporalWeight = upsample ? u2 * KernelWeight(dKO, u2) : 1.0;
 
+            // 4a. The rejection box in YCoCg: under TAAU the samples near the output pixel; under TAA the 5-tap cross
+            // (Low) or mean +- kClipGamma sigma of the 3x3 (Medium / High, a clip toward its centre).
+        #if TAA_QUALITY == 0
+            vec3 boxLo = lo;
+            vec3 boxHi = hi;
+        #else
+            const vec3 mean  = m1 / 9.0;
+            const vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
+            vec3       boxLo = mean - kClipGamma * sigma;
+            vec3       boxHi = mean + kClipGamma * sigma;
+        #endif
+            if (upsample)
+            {
+                boxLo = upLo;
+                boxHi = upHi;
+            }
+
+            // 4b. The anti-flicker envelope (Common/TemporalAntiFlicker.glslh, UE TSRRejectShading.usf :464-520,
+            // :644-665). A thin-geometry pixel's luma box widens to the envelope: still, the range it showed over the
+            // flicker period (a blade's sub-pixel coverage changes with the jitter, the box of one frame holds only
+            // that frame's share and clamped the converged history to it: the meadow at rest flickered under TAA
+            // alone, GRASS-STABLE D6); moving, the previous frame's box too (a blade edge's box jumps with the
+            // jitter and pulled the history up for one frame: the edge flashes of a fly forward, D8). Elsewhere
+            // the box is the frame's own. The envelope resets with the colour history (FlickerHistoryValid).
+            const vec2  frameBox     = vec2(boxLo.x, boxHi.x);
+            const float stillness    = AntiFlickerStillness(velocityPixels);
+            const bool  keepEnvelope = !ignoreHistory && FlickerHistoryValid > 0.5;
+            const vec2  prevEnvelope =
+                 keepEnvelope ? texelFetch(PreviousFlickerEnvelopeTexture, historyTexel, 0).xy * HistoryPreExposureCorrection
+                              : frameBox;
+            const vec2  envelope     = AntiFlickerEnvelope(prevEnvelope, frameBox, FlickerPeriodFrames);
+            if (thinCoverage >= kAntiFlickerThinGeometryCoverage)
+            {
+                boxLo.x = envelope.x;
+                boxHi.x = envelope.y;
+            }
+
             vec3 result = filtered;
             if (!ignoreHistory)
             {
@@ -315,20 +371,14 @@ Shader "TemporalAA"
                     history = filtered;
                 const float lumaHistory = Luma(history);
 
-                // 4. Neighbourhood rejection in YCoCg.
+                // 4c. Neighbourhood rejection in YCoCg.
                 const vec3 historyYCoCg = RGBToYCoCg(history);
-                if (upsample)
-                    history = YCoCgToRGB(clamp(historyYCoCg, upLo, upHi));
-                else
-                {
         #if TAA_QUALITY == 0
-                history = YCoCgToRGB(clamp(historyYCoCg, lo, hi));
+                history = YCoCgToRGB(clamp(historyYCoCg, boxLo, boxHi));
         #else
-                const vec3 mean  = m1 / 9.0;
-                const vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
-                history = YCoCgToRGB(ClipToBox(historyYCoCg, mean, kClipGamma * sigma));
+                history = upsample ? YCoCgToRGB(clamp(historyYCoCg, boxLo, boxHi))
+                                   : YCoCgToRGB(ClipToBox(historyYCoCg, 0.5 * (boxLo + boxHi), 0.5 * (boxHi - boxLo)));
         #endif
-                }
                 history = max(history, vec3(0.0));
 
                 // 5. The current frame's share.
@@ -347,6 +397,8 @@ Shader "TemporalAA"
 
             imageStore(HistoryOutTexture, pixel, vec4(result, historyFlag));
             imageStore(ResolvedColorTexture, pixel, vec4(result, 1.0));
+            imageStore(FlickerEnvelopeOutTexture, pixel,
+                       vec4(AntiFlickerEnvelopeToKeep(envelope, frameBox, stillness), 0.0, 0.0));
         }
     }
 }
