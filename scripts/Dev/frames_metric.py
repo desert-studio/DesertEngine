@@ -20,6 +20,12 @@ the printed number itself. METRIC is one of:
   flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
+  flickerref:<series>,<ref>   the temporal error of a block against a reference series of the SAME path (the pan
+                              supersampled, e.g. flickerref:pan,refpan on pan_15): with A_k = <series>_k and R_k =
+                              <ref>_k, both blurred by a 2 px Gaussian (the reference's sharper detail is not motion),
+                              the mean over k = 1 .. FRAME's index of mean |(A_k - R_k) - (A_{k-1} - R_{k-1})|, 0-255.
+                              A constant difference between the two (the reference's own sharpness) cancels; what is
+                              left is the shimmer the series has and its reference does not
   sparkle:<stem>[_<first>]    one-frame flashes of a burst, <stem>_<first> (default 0) to FRAME: per frame, the
                               pixels brighter than BOTH motion-compensated neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
@@ -372,6 +378,44 @@ def excess_metric(run, frame, arg, root):
     return mine - block_metric(run, f"{ref}_{last}", f"{ref}_{start}", root, "flickerblock")
 
 
+# px, Pillow's GaussianBlur radius (its standard deviation): |pan_0 - refpan_0| falls from 14.3 at 0 to 7.0 at 2, the
+# two series' own change is then 2.18 against 2.13 (GRASS-ZERO Q1); the red run reads 1.12 with it (scn-1202-214157)
+FLICKERREF_SIGMA = 2.0
+
+
+def flickerref_metric(run, frame, arg):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import np  # exits 2 with its own reason when numpy/Pillow are missing
+    from PIL import Image, ImageFilter
+
+    series, _, ref = arg.partition(",")
+    if not series or not ref or "," in ref:
+        raise Refused("metric «flickerref» needs flickerref:<series>,<ref series>")
+    stem, _, last = frame.rpartition("_")
+    if stem != series or not last.isdigit() or int(last) < 1:
+        raise Refused(f"flickerref:{arg} is measured on a frame {series}_<k>, k >= 1, got «{frame}»")
+    if ref == series:
+        raise Refused(f"flickerref of series {series} against itself is always 0")
+
+    def blurred(name):
+        path = os.path.join(run, name + ".png")
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist")
+        img = Image.open(path).convert("RGB").filter(ImageFilter.GaussianBlur(FLICKERREF_SIGMA))
+        return np.asarray(img, dtype=np.float32)
+
+    errors, prev = [], None
+    for k in range(int(last) + 1):
+        a, r = blurred(f"{series}_{k}"), blurred(f"{ref}_{k}")
+        if a.shape != r.shape:
+            raise Refused(f"{ref}_{k}.png has another size than {series}_{k}.png")
+        diff = a - r
+        if prev is not None:
+            errors.append(float(np.abs(diff - prev).mean()))
+        prev = diff
+    return sum(errors) / len(errors)
+
+
 def editor_log_lines(run):
     """RUN_DIR/editor.log's lines; a run without one cannot be measured."""
     path = os.path.join(run, "editor.log")
@@ -408,6 +452,8 @@ def measure(run, frame, metric, k, root):
         return block_metric(run, frame, arg, root, kind)
     if kind == "flickerexcess":
         return excess_metric(run, frame, arg, root)
+    if kind == "flickerref":
+        return flickerref_metric(run, frame, arg)
     if kind == "sparkle":
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
@@ -419,7 +465,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
+                  "flickerexcess:, flickerref:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
 
 
 def main(argv):
