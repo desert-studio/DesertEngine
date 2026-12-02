@@ -806,12 +806,10 @@ namespace Desert::Graphic::System
             // never by the raster's lists): the producer's list of the instances its own ray-tracing cull kept
             // (Refs' layout: one record per level x submesh, its count and first slot of Ids), the rows the TLAS
             // reserves for it (RayTracingGpuInstanceSource::Rows: its levels' traced instances packed in level
-            // order, the rest inactive - the producer keeps at most that many inside its radius) and, per bucket
-            // (a strip level for GrassBlade), the most of them that level holds
-            // (RayTracingGpuInstanceSource::LevelRows). Owned by the producer, this frame.
-            const GpuInstanceRefs*    TraceRefs = nullptr;
-            uint32_t                  TraceRows = 0;
-            std::span<const uint32_t> TraceBucketCapacities;
+            // order by their GPU counts, the rest inactive - the producer keeps at most that many inside its
+            // radius; GRASS-GPU-BASES: no level has a CPU share of them). Owned by the producer, this frame.
+            const GpuInstanceRefs* TraceRefs = nullptr;
+            uint32_t               TraceRows = 0;
             // Instanced only: the mesh's LOD levels the producer sorts its instances into, one bucket and one
             // group of records (one per submesh, level L at record L x submesh count) per level, each drawn by a
             // draw of its own (UE grass HISM: the instance's LOD by screen size). 1: one bucket, level 0.

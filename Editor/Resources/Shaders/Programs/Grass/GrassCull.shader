@@ -38,8 +38,13 @@
 //     previous frame's HZB; the views whose volume holds the box whole are marked (kInsideViews: their planes
 //     are not tested again per instance, an instance's spheres lying inside its chunk's kept box).
 //     (c) THE INSTANCES (FPS-GRASS-CULL-2: was mode 5, a pass of its own over a work list): each kept record of a
-//     met chunk reads its law row and is tested only by the views its chunk met and does not lie inside whole; a
-//     list that takes it gets its 4-byte id (row +
+//     met chunk reads its law row and is tested only by the views its chunk met and does not lie inside whole.
+//     GRASS-GPU-BASES (UE 5 InstanceCulling: count, prefix, write): mode 1 only COUNTS what each list takes of each
+//     bucket (InstanceViews, the one statement of the lists' predicate; a group's counts summed in shared memory,
+//     one atomic per bucket and list), and its last group lays the lists out - FIRSTS: each bucket's first and
+//     capacity are the exclusive prefix of the frame's counts and the count, and each mesh section's rows the
+//     prefix of its camera counts times its levels' rows. Mode 8 then appends: a list that takes it gets its
+//     4-byte id (row +
 //     InstancesBase), never a copy of the row: into each cascade list whose box met the chunk (CascadeCull), and -
 //     the camera's planes met - by its own bounding sphere. Its bounding sphere - from its transform: the bounds centre along its up axis, the bounds radius at
 //     its largest axis scale plus a mesh's sway - inside the camera's side planes enters the camera's list in the
@@ -49,8 +54,12 @@
 //     records, counted in the row's first phase word). Hzb.z = 0: the camera's planes alone. A chunk the previous
 //     HZB hides whole makes its instances candidates without their own test (an instance's box lies inside its
 //     chunk's).
-//   2 THE CAMERA CULL'S FINALIZE (FPS-GRASS-CULL-COST: run by mode 1's LAST group, not a pass of its own - the
-//     last-group-done pattern of AMD SPD / UE's single-pass reductions: every mode 1 group counts itself done on
+//   8 THE CAMERA CULL'S APPEND (GRASS-GPU-BASES): mode 1's chunks again, over the same tiles (its indirect
+//     dispatch), each lawed this generation by mode 1: every record the counts took is appended at its bucket's
+//     FIRSTS slots - the full list, the cascades', the traced list and the camera's (or phase 2's candidates) -,
+//     and the camera's slot gets its setup record at the bucket the append took.
+//   2 THE CAMERA CULL'S FINALIZE (FPS-GRASS-CULL-COST: run by mode 8's LAST group, not a pass of its own - the
+//     last-group-done pattern of AMD SPD / UE's single-pass reductions: every mode 8 group counts itself done on
 //     CullDispatchData[1].w after its writes, and the group that brings the count to the dispatch's size, so the last
 //     to finish, finalizes; one barrier and one launch less on the async chain): per row the camera's records get phase
 //     1's counts (each bucket's min(count, capacity)) and first instances, each bucket's phase words freeze this
@@ -67,7 +76,7 @@
 // Both lists are appended to with one atomic per subgroup and counter (WaveAppend).
 // THE BLADE SETUP FUSED INTO THE CULL (FPS-GRASS-SETUP-FUSE; Ghost of Tsushima, GDC 2021 "Procedural Grass in Ghost
 // of Tsushima": the compute that appends a visible blade writes its render data in the same thread): the thread that
-// appends an instance to the camera's list - mode 1's CullInstance, phase 2's PostOcclusion, mode 7 for a held list
+// appends an instance to the camera's list - mode 8's CullInstance, phase 2's PostOcclusion, mode 7 for a held list
 // - writes that slot's GrassBladeSetupData (Mesh/Surface/GrassBlade.glslh) at record Shape.Lists.w + its law row
 // of the view's setup records (CullSetupRecords; GRASS-MEM: Lists.w the variety's first record, its first row of
 // the view's rows - one record an instance, never one a raster-stream row; GRASS-VISROWS: a variety's rows are its
@@ -138,7 +147,7 @@ Shader "GrassCull"
 
         // FPS-GRASS-SETUP-FUSE: per row of this pass (the variety table's row r) what its camera list's setup
         // records need (GrassCullSetupRow, GrassLayout.hpp GrassBladeSetupRowGpu): a blade variety's shape (without
-        // the hull; a mesh variety's setup section's rows in Visibility / BucketFirst), its view wind
+        // the hull; a mesh variety's setup rows in Visibility / Lists), its view wind
         // (Graphic::PackViewInstanceWind, the raster's draw row's WindA / WindB) and Kind.x (kCullSetupNone: nothing
         // reads this row's records this frame).
         ReadBuffer(5) CullSetupRows
@@ -146,10 +155,20 @@ Shader "GrassCull"
             GrassCullSetupRow CullSetup[];
         };
         // The view's setup records (GrassRenderer m_BladeSetup), one per row of the view's rows (GRASS-MEM, UE GPU
-        // Scene: one record an instance): a variety's from Shape.Lists.w, law row i's at Lists.w + i.
+        // Scene: one record an instance): a variety's from Shape.Lists.w, law row i's at Lists.w + i. GRASS-GPU-BASES:
+        // and a tabled mesh section's GrassMeshSectionRows (kGrassMeshSectionRecords records at its section row's
+        // Info.y, FIRSTS). Declared as words - four uvec4 a 64-byte record (StoreSetupRecord) - so the sections'
+        // rows go in as uint bits: a row below 2^25 is a denormal float, which a float store may flush.
         Buffer(6) CullSetupRecords
         {
-            GrassBladeSetupData CullSetupRecord[];
+            uvec4 CullSetupWords[];
+        };
+
+        // GRASS-GPU-BASES: the view's mesh section list (GrassLayout.hpp GrassMeshSectionRowGpu, at
+        // VarietyMeshSections.xy, VarietyMeshSections.z entries), read by FIRSTS.
+        layout( buffer_reference, std430, buffer_reference_align = 16 ) readonly buffer GrassMeshSectionList
+        {
+            GrassMeshSectionRow Sections[];
         };
         // The view's deformation field (FrameGraphRefs.hpp DeformationFieldReads; System.Black and zero levels where
         // the view has none: every read answers "untouched"), point-sampled as the raster reads it.
@@ -178,13 +197,14 @@ Shader "GrassCull"
         // tile pass's layout, mode 6's first group restarts the rows (RestartRows), each row's first group lays its
         // tiles' rows out (RowLayout).
         const uint kModeCameraCull    = 1u;
-        // 2: the camera cull's finalize - no mode of its own: mode 1's last group runs it (CameraCullGroup).
+        // 2: the camera cull's finalize - no mode of its own: mode 8's last group runs it (CameraAppendGroup).
         const uint kModePostOcclusion = 3u;
         const uint kModePostFinalize  = 4u;
         // 5: the camera cull's instances - no mode of its own (FPS-GRASS-CULL-2): mode 1's lanes cull their chunk's
         // records (CameraCull).
         const uint kModeCameraTiles   = 6u;
         const uint kModeHeldSetup     = 7u;
+        const uint kModeCameraAppend  = 8u; // GRASS-GPU-BASES: mode 1's appends at its FIRSTS (CameraAppendGroup)
         // GrassCullSetupRow Kind.x (GrassRenderer.cpp kCullSetup*).
         const uint kCullSetupNone  = 0u;
         const uint kCullSetupBlade = 1u;
@@ -220,11 +240,15 @@ Shader "GrassCull"
         // past RowBudget (Chunks' header y; GrassRendererDetail kFeedbackDroppedWord: after the written mark, three
         // drawn counts and eight cascade views'). A stat, never a size.
         const uint kFeedbackDroppedWord = 12u;
-        // FPS-GRASS-VIS, THE RASTER'S CENSUS (UE's GPU-culling stats per LOD): Feedback's words past the law word, one
+        // GRASS-GPU-BASES: Feedback's word past the dropped one - the camera slots of the variety's mesh sections
+        // whose rows FIRSTS found past the view's mesh range (VarietyMeshRows.y): cut, not drawn (GrassRendererDetail
+        // kFeedbackCutWord, the tail's last word). A stat, never a size.
+        const uint kFeedbackCutWord = kFeedbackDroppedWord + 1u;
+        // FPS-GRASS-VIS, THE RASTER'S CENSUS (UE's GPU-culling stats per LOD): Feedback's words past the tail, one
         // per bucket - the instances the camera's phase-1 list drew of that bucket (GrassRenderer
         // kFeedbackCameraWord; a camera without a list of its own: the full list's), so the renderer prices the
         // raster in triangles by the bucket's strip level or LOD.
-        const uint kFeedbackCameraWord = 13u;
+        const uint kFeedbackCameraWord = kFeedbackCutWord + 1u;
         const uint kCullGroupsX    = 65535u; // Vulkan's guaranteed maxComputeWorkGroupCount[0]
         const uint kDispatchHeader = 3u;     // CullDispatchData's three commands before the rows
         // A chunk's reach is grown by this share: the tile cull and this pass compute the same largest axis scale,
@@ -237,8 +261,19 @@ Shader "GrassCull"
 
         shared uint s_Groups[64];
         shared uint s_HeldGroups[64]; // FPS-GRASS-SETUP-FUSE: the rows' held setup groups (LayOutRows)
-        // FPS-GRASS-CULL-COST: whether this mode 1 group is the dispatch's last to finish (CameraCullGroup).
+        // FPS-GRASS-CULL-COST: whether this mode 1 / mode 8 group is the dispatch's last to finish (LastGroupDone).
         shared bool s_LastGroup;
+        // GRASS-GPU-BASES: the buckets a variety's lists have, at most (GrassRenderer kLawBuckets, GrassVarietyRows
+        // kGrassLawBuckets), the levels a mesh section's rows name (GrassLayout.hpp kGrassMeshSectionLevels: a
+        // camera slot of a deeper level gets no rows and is cut, SectionRows), and mode 1's group counts - bucket b
+        // of the full list at b, of the camera's at kLawBuckets + b, of the traced list at 2 x kLawBuckets + b -, one
+        // atomic per bucket and list into the row's count words (CameraCountGroup).
+        const uint  kLawBuckets      = kGrassLawBuckets;
+        const uint  kSectionLevels   = GRASS_MESH_SECTION_LEVELS;
+        const uint  kCountFull       = 0u;
+        const uint  kCountCamera     = kLawBuckets;
+        const uint  kCountTrace      = 2u * kLawBuckets;
+        shared uint s_Counts[3u * kLawBuckets];
         // FPS-GRASS-CULL, LawChunk's reductions across the workgroup's subgroups: the run's end, the kept box
         // (FloatOrder: min xyz, max xyz), the code planes (plane b's records 0..31 at 2b, 32..63 at 2b + 1), and
         // (GRASS-STABLE) the record counts of the chunk's tile's chunks.
@@ -288,25 +323,41 @@ Shader "GrassCull"
             return lo;
         }
 
+        // The view's setup records (CullSetupRecords' words, four a record).
+        uint SetupRecordCount()
+        {
+            return uint( CullSetupWords.length() ) / 4u;
+        }
+
+        // Record @p record of the view's setup records takes @p setup, its floats as their bits (exact).
+        void StoreSetupRecord( uint record, GrassBladeSetupData setup )
+        {
+            const uint at          = record * 4u;
+            CullSetupWords[at]      = floatBitsToUint( setup.Root );
+            CullSetupWords[at + 1u] = floatBitsToUint( setup.Tip );
+            CullSetupWords[at + 2u] = floatBitsToUint( setup.Before );
+            CullSetupWords[at + 3u] = setup.Frame;
+        }
+
         // FPS-GRASS-SETUP-FUSE (was GrassBladeSetup.shader SetUpMeshInstance; FPS-GRASS-MESH-SETUP, UE 5 Nanite's
         // instance scene data, computed once per instance and only fetched by the material pass): mesh row @p r's
-        // camera slot @p slot, the law row @p row (@p origin its root): ONE record a variety (FPS-GRASS-BLADE-SETUP:
-        // every section reads the same one - GrassRenderer.cpp MeshSetupSection), at record Lists.w + row of the
-        // view's setup records (GRASS-MEM: the variety's first record, its first row of the view's rows - never a
-        // raster-stream row, of which a section owns RowBudget x Visibility.y). GRASS-VISROWS (UE Nanite: one MaxVisibleClusters range shared by all): the
-        // record and the raster's rows are keyed by the LAW ROW, never the list slot - the law keeps at most
-        // RowBudget rows (Visibility.w) however the buckets' capacities sum, and the varieties' rows are disjoint
-        // ranges of the view's rows (GrassRenderer::AssignRowBudgets), so no other variety's record shares one.
-        // GrassMeshSetupData's layout (Mesh/Surface/GrassMeshVisibility.glslh) in GrassBladeSetupData's words:
-        // Root = the sway now (Common/FoliageWind.glslh FoliageWindInstanceSway at the raster's wind, gust and local
-        // wind), Tip = the sway one wind step before (WindB.z, the previous gust and local wind, at the previous row
-        // WindB.w further), Before = 0, Frame.x = the LOD level the slot was drawn with (GrassMeshVisibilityLevel's
-        // rule over the section's bucket firsts), Frame.y = the slot + 1, Frame.z = the law row + 1.
-        void SetUpMeshSlot( uint r, uint slot, uint row, vec3 origin )
+        // camera slot @p slot of bucket @p b, the law row @p row (@p origin its root): ONE record a variety
+        // (FPS-GRASS-BLADE-SETUP: every section reads the same one - GrassRenderer.cpp MeshSetupSection), at record
+        // Lists.w + row of the view's setup records (GRASS-MEM: the variety's first record, its first row of the
+        // view's rows). GRASS-VISROWS (UE Nanite: one MaxVisibleClusters range shared by all): the record is keyed by
+        // the LAW ROW, never the list slot - the law keeps at most RowBudget rows (Visibility.w), and the varieties'
+        // rows are disjoint ranges of the view's rows (GrassRenderer::AssignRowBudgets), so no other variety's record
+        // shares one. GrassMeshSetupData's layout (Mesh/Surface/GrassMeshVisibility.glslh) in GrassBladeSetupData's
+        // words: Root = the sway now (Common/FoliageWind.glslh FoliageWindInstanceSway at the raster's wind, gust and
+        // local wind), Tip = the sway one wind step before (WindB.z, the previous gust and local wind, at the previous
+        // row WindB.w further), Before = 0, Frame.x = the LOD level the slot was drawn with - GRASS-GPU-BASES: the
+        // bucket its append took, never a search of CPU bucket firsts -, Frame.y = the slot + 1, Frame.z = the law
+        // row + 1.
+        void SetUpMeshSlot( uint r, uint b, uint slot, uint row, vec3 origin )
         {
             const uvec4 visibility = CullSetup[r].Shape.Visibility;
             const uint  record     = CullSetup[r].Shape.Lists.w + row;
-            if ( visibility.y == 0u || row >= visibility.w || record >= uint( CullSetupRecord.length() ) )
+            if ( visibility.y == 0u || row >= visibility.w || record >= SetupRecordCount() )
                 return;
             const vec4 windA   = CullSetup[r].WindA;
             const vec4 windB   = CullSetup[r].WindB;
@@ -315,13 +366,6 @@ Shader "GrassCull"
                 return;
             const vec3 prevOrigin =
                  prevRow == row ? origin : vec3( GrassLawRows( VarietyRows[r].Instances ).Rows[prevRow][3] );
-            uint level = 0u;
-            for ( uint b = 1u; b < min( visibility.z, 8u ); ++b )
-            {
-                if ( slot < CullSetup[r].Shape.BucketFirst[b / 4u][b % 4u] )
-                    break;
-                level = b;
-            }
             GrassBladeSetupData setup;
             setup.Root   = FoliageWindInstanceSway( origin, windA, windB, cameraUB.WindGust,
                                                     LocalWindXZ( origin, false ) );
@@ -331,30 +375,30 @@ Shader "GrassCull"
             // GRASS-MESH-RESOLVE-LOST: Frame.z names the law row the record was written for and Frame.y the slot
             // (each + 1, never 0), so the resolve refuses a row holding anything else (a blade's record, another
             // variety's, never written) and finds the slot - its level and its id this frame - from the record.
-            setup.Frame             = uvec4( level, slot + 1u, row + 1u, 0u );
-            CullSetupRecord[record] = setup;
+            setup.Frame = uvec4( b, slot + 1u, row + 1u, 0u );
+            StoreSetupRecord( record, setup );
         }
 
         // FPS-GRASS-SETUP-FUSE: row @p r's camera list took law row @p row (@p instance, the transform the appending
-        // thread already holds) at slot @p slot - its setup record, the raster's blade (Vertex_GrassBlade.glslh):
-        // the field under the root, the local wind at it now and one step before, the curve at the draw row's wind
-        // and at its previous step (WindB.z), its strip width, card and level (from the slot's bucket), at
-        // record Lists.w + row of the view's setup records (GRASS-MEM; GRASS-VISROWS: the law row, < RowBudget = Visibility.w - the row
-        // the visibility word names). A mesh row: SetUpMeshSlot. A row nothing reads this frame (kCullSetupNone):
-        // none.
-        void SetUpSlot( uint r, uint slot, uint row, mat4 instance )
+        // thread already holds) at slot @p slot of bucket @p b - its setup record, the raster's blade
+        // (Vertex_GrassBlade.glslh): the field under the root, the local wind at it now and one step before, the
+        // curve at the draw row's wind and at its previous step (WindB.z), its strip width, card and level (the
+        // bucket's strip level, BladeLevelSegments), at record Lists.w + row of the view's setup records (GRASS-MEM;
+        // GRASS-VISROWS: the law row, < RowBudget = Visibility.w - the row the visibility word names). A mesh row:
+        // SetUpMeshSlot. A row nothing reads this frame (kCullSetupNone): none.
+        void SetUpSlot( uint r, uint b, uint slot, uint row, mat4 instance )
         {
             const uint kind = CullSetup[r].Kind.x;
             if ( kind == kCullSetupMesh )
             {
-                SetUpMeshSlot( r, slot, row, vec3( instance[3] ) );
+                SetUpMeshSlot( r, b, slot, row, vec3( instance[3] ) );
                 return;
             }
             if ( kind != kCullSetupBlade )
                 return;
             const GrassBladeShapeData shape  = CullSetup[r].Shape;
             const uint                record = shape.Lists.w + row;
-            if ( row >= shape.Visibility.w || record >= uint( CullSetupRecord.length() ) )
+            if ( row >= shape.Visibility.w || record >= SetupRecordCount() )
                 return;
             const vec3 root    = vec3( instance[3] );
             const vec4 windA   = CullSetup[r].WindA;
@@ -367,15 +411,15 @@ Shader "GrassCull"
             const BladeCurve before =
                  BladeCurveAt( shape.Size, shape.Bend, instance, windA, vec4( windB.x, windB.z, 0.0, 0.0 ),
                                cameraUB.PrevWindGust, LocalWindXZ( root, true ), trample );
-            CullSetupRecord[record] = BladeSetupOf( now, before, BladeWidth( shape, instance ),
+            StoreSetupRecord( record, BladeSetupOf( now, before, BladeWidth( shape, instance ),
                                                     BladeCardIndex( shape, instance[0].w ),
-                                                    BladeLevelSegments( shape, slot ), instance[2].w );
+                                                    BladeLevelSegments( shape, b ), instance[2].w ) );
         }
 
         // THE WAVE'S APPEND (GRASS-CULL-1; UE InstanceCulling: one atomic per wave and list): every invocation that
         // calls it takes one entry of the counter at word @p at of @p counters, row @p r's. The subgroup's
         // invocations that name the same counter of the same row add their number with ONE atomicAdd and each takes
-        // its rank among them. One round per distinct (row, counter) among the callers - mode 1's subgroup holds one
+        // its rank among them. One round per distinct (row, counter) among the callers - mode 8's subgroup holds one
         // chunk's records (FPS-GRASS-CULL: a workgroup per chunk), so it spans one row and few bucket boundaries,
         // and its instances split into the visible and the hidden.
         // Returns the entry's index: the counter before the subgroup's add, plus the rank.
@@ -400,7 +444,8 @@ Shader "GrassCull"
 
         // FPS-GRASS-CULL-COST, A COUNTER READ BY THE LAST GROUP: a word other workgroups of the same dispatch
         // appended to (WaveAppend's atomics), read at the device scope - an atomic, never a load another group's
-        // cache line could serve stale. The finalize (mode 2), now run by mode 1's last group, reads its counts so.
+        // cache line could serve stale. The finalize (mode 2), run by mode 8's last group, and FIRSTS, run by mode
+        // 1's, read their counts so.
         uint CounterRead( GrassWords counters, uint at )
         {
             return atomicAdd( counters.Words[at], 0u );
@@ -737,36 +782,31 @@ Shader "GrassCull"
             return dot( plane.xyz, centre ) + plane.w >= -dot( abs( plane.xyz ), extent );
         }
 
-        // The instance cull, one lane: row @p r's instance @p instance, the law's row @p row of Instances
-        // (FPS-ARCH-GRASSROWS; UE GPU Scene / InstanceCulling: an instance's data is written once when it
-        // changes, the views' lists hold ids), in bucket @p b, of a chunk whose views are @p views (BoxMeetsViews:
-        // the cascade lists it met - bit k: list k -, the camera's side planes and - inside them - whether the
-        // previous frame's HZB hid it whole; BoxInsideViews: the met views that hold it whole, whose planes this
-        // instance is not tested by again); @p held: the row's cascades and its full list hold from an earlier frame. A view
-        // that keeps it appends the row's id (row + InstancesBase) to its list - the cull writes 4 bytes per list,
-        // never the 64-byte row, which LawChunk wrote once this law generation. The cascades and the full list (the
-        // union of the cascades
-        // and the camera's planes - RT and the list-less cascades draw it, so grass the camera cannot see still
-        // casts and reflects) take a slot of the full list's bucket; the camera's list and its candidates their
-        // own. A held full list keeps the ids of the frame that culled it, as its cascades keep their depth: the
-        // law generation is in their key (GrassRenderer CascadeKey), so the rows they name stand.
-        void CullInstance( uint r, uint b, uint row, mat4 instance, uint views, bool held )
+        // GRASS-GPU-BASES, THE LISTS' PREDICATE (one statement for mode 1's count and mode 8's append, so the append
+        // never passes what the count gave it): the instance @p instance of row @p r, of a chunk whose views are
+        // @p views (BoxMeetsViews: the cascade lists it met - bit k: list k -, the camera's side planes and - inside
+        // them - whether the previous frame's HZB hid it whole; BoxInsideViews: the met views that hold it whole,
+        // whose planes this instance is not tested by again) - the cascade lists that hold it (CascadeHolds), whether
+        // its sphere (Centre, Radius) lies inside the camera's side planes, and whether it is rooted within the
+        // traced radius (TraceSphere).
+        struct InstanceViews
         {
-            uint       met          = views & kCascadeViews;
-            bool       seen         = ( views & kCameraView ) != 0u;
-            bool       chunkHidden  = ( views & kChunkHidden ) != 0u;
-            bool       cameraInside = ( views & kCameraInside ) != 0u;
-            uint       tables   = VarietyRows[r].Info.y;
-            uint       buckets  = VarietyRows[r].Info.x;
-            uint       table    = tables + b * 4u;
-            GrassWords args     = GrassWords( VarietyRows[r].Args );
-            uint       first    = args.Words[table + 1u];
-            uint       capacity = args.Words[table + 2u];
-            uint       id       = row + VarietyRows[r].InstancesBase;
-            vec4       bounds   = VarietyRows[r].Bounds;
-            float scale  = InstanceScale( instance );
-            float radius = bounds.x * scale + bounds.z;
-            vec3  centre = instance[3].xyz + bounds.y * instance[1].xyz;
+            uint  Holds;
+            bool  Inside;
+            bool  Traced;
+            vec3  Centre;
+            float Radius;
+        };
+        InstanceViews InstanceViewsOf( uint r, mat4 instance, uint views )
+        {
+            uint  met          = views & kCascadeViews;
+            bool  seen         = ( views & kCameraView ) != 0u;
+            bool  cameraInside = ( views & kCameraInside ) != 0u;
+            vec4  bounds       = VarietyRows[r].Bounds;
+            float scale        = InstanceScale( instance );
+            InstanceViews v;
+            v.Radius = bounds.x * scale + bounds.z;
+            v.Centre = instance[3].xyz + bounds.y * instance[1].xyz;
             // DEFORM-GRASS-3 (UE: a deformed instance widens its bounds by its largest displacement): a blade rooted
             // inside the deformation field's window may lie flat in any direction, so the camera tests the
             // root-centred sphere of its laid-flat reach - the cascades' sphere (CascadeHolds), which the chunk and
@@ -776,35 +816,82 @@ Shader "GrassCull"
                  all( greaterThanEqual( root, VarietyTrampleWindow.xy ) ) &&
                  all( lessThanEqual( root, VarietyTrampleWindow.zw ) ) )
             {
-                centre = instance[3].xyz;
-                radius = ( abs( bounds.y ) + bounds.x ) * scale + bounds.z;
+                v.Centre = instance[3].xyz;
+                v.Radius = ( abs( bounds.y ) + bounds.x ) * scale + bounds.z;
             }
             // The shadow views first: an instance outside the camera's volume still casts into a cascade.
-            uint holds  = CascadeHolds( r, instance[3].xyz, scale, met, ( views >> kInsideShift ) & kCascadeViews );
-            bool inside = seen;
-            for ( int i = 0; i < 4 && inside && !cameraInside; ++i )
+            v.Holds  = CascadeHolds( r, instance[3].xyz, scale, met, ( views >> kInsideShift ) & kCascadeViews );
+            v.Inside = seen;
+            for ( int i = 0; i < 4 && v.Inside && !cameraInside; ++i )
             {
                 vec4 plane = VarietyCameraPlanes[i];
-                inside     = dot( plane.xyz, centre ) + plane.w >= -radius;
+                v.Inside   = dot( plane.xyz, v.Centre ) + plane.w >= -v.Radius;
             }
-            if ( holds == 0u && !inside )
+            // GRASS-MEM, THE TRACED LIST (UE r.RayTracing.Culling.Radius, RayTracingInstanceCulling: the instances
+            // that enter the TLAS are the ones inside the ray-tracing cull radius, and the TLAS is sized by them,
+            // never by the raster's lists): a record of the full list rooted within TraceSphere's radius of the field
+            // eye, in the ground plane. The radius is the one whose disc holds at most the variety's traced rows
+            // (GrassRendererDetail TraceRadius), so the cut is the radius, never the order of the appends.
+            vec4 sphere = VarietyRows[r].TraceSphere;
+            v.Traced    = distance( instance[3].xz, sphere.xz ) <= sphere.w;
+            return v;
+        }
+
+        // Mode 1, one lane: what the lists take of row @p r's instance @p instance in bucket @p b (InstanceViewsOf;
+        // @p held: the row's cascades and its full list hold from an earlier frame) - added to the group's counts
+        // (s_Counts): the full list (the cascades' union with the camera's planes), within it the traced list, and
+        // the camera's list (every instance inside its planes, hidden or not: phase 1 and phase 2 share the slots).
+        void CountInstance( uint r, uint b, mat4 instance, uint views, bool held )
+        {
+            if ( b >= min( VarietyRows[r].Info.x, kLawBuckets ) )
+                return;
+            InstanceViews v = InstanceViewsOf( r, instance, views );
+            if ( v.Holds == 0u && !v.Inside )
+                return;
+            if ( !held )
+            {
+                atomicAdd( s_Counts[kCountFull + b], 1u );
+                if ( v.Traced )
+                    atomicAdd( s_Counts[kCountTrace + b], 1u );
+            }
+            if ( v.Inside )
+                atomicAdd( s_Counts[kCountCamera + b], 1u );
+        }
+
+        // The instance cull's append (mode 8), one lane: row @p r's instance @p instance, the law's row @p row of
+        // Instances (FPS-ARCH-GRASSROWS; UE GPU Scene / InstanceCulling: an instance's data is written once when it
+        // changes, the views' lists hold ids), in bucket @p b, of a chunk whose views are @p views; @p held: the
+        // row's cascades and its full list hold from an earlier frame. A view that keeps it (InstanceViewsOf, the
+        // predicate mode 1 counted by) appends the row's id (row + InstancesBase) to its list - the cull writes 4
+        // bytes per list, never the 64-byte row, which LawChunk wrote once this law generation. The cascades and the
+        // full list (the union of the cascades and the camera's planes - RT and the list-less cascades draw it, so
+        // grass the camera cannot see still casts and reflects) take a slot of the full list's bucket (Args' FIRSTS
+        // first and capacity); the camera's list (CameraArgs' own FIRSTS) and its candidates their own. A held full
+        // list keeps the ids of the frame that culled it, as its cascades keep their depth: the law generation is in
+        // their key (GrassRenderer CascadeKey), so the rows they name stand.
+        void CullInstance( uint r, uint b, uint row, mat4 instance, uint views, bool held )
+        {
+            uint buckets = VarietyRows[r].Info.x;
+            if ( b >= min( buckets, kLawBuckets ) )
+                return;
+            bool       chunkHidden = ( views & kChunkHidden ) != 0u;
+            uint       tables      = VarietyRows[r].Info.y;
+            uint       table       = tables + b * 4u;
+            GrassWords args        = GrassWords( VarietyRows[r].Args );
+            GrassWords camera      = GrassWords( VarietyRows[r].CameraArgs );
+            uint       id          = row + VarietyRows[r].InstancesBase;
+            InstanceViews v = InstanceViewsOf( r, instance, views );
+            if ( v.Holds == 0u && !v.Inside )
                 return;
             if ( !held )
             {
                 uint full = WaveAppend( args, table, r );
-                if ( full < capacity )
+                if ( full < args.Words[table + 2u] )
                 {
-                    GrassWords( VarietyRows[r].FullIds ).Words[first + full] = id;
-                    CascadeCull( r, b, table, id, instance[3].xyz, holds );
-                    // GRASS-MEM, THE TRACED LIST (UE r.RayTracing.Culling.Radius, RayTracingInstanceCulling: the
-                    // instances that enter the TLAS are the ones inside the ray-tracing cull radius, and the TLAS
-                    // is sized by them, never by the raster's lists): a record of the full list rooted within
-                    // TraceSphere's radius of the field eye, in the ground plane, takes a slot of its bucket in
-                    // TraceIds (TraceArgs: Args' layout, the traced counts, firsts and capacities). The radius is
-                    // the one whose disc holds at most the variety's traced rows (GrassRendererDetail
-                    // TraceRadius), so the cut is the radius, never the order of the appends.
-                    vec4 sphere = VarietyRows[r].TraceSphere;
-                    if ( distance( instance[3].xz, sphere.xz ) <= sphere.w )
+                    GrassWords( VarietyRows[r].FullIds ).Words[args.Words[table + 1u] + full] = id;
+                    CascadeCull( r, b, table, id, instance[3].xyz, v.Holds );
+                    // The traced list (TraceArgs: Args' layout, the traced counts, FIRSTS' firsts and capacities).
+                    if ( v.Traced )
                     {
                         GrassWords trace  = GrassWords( VarietyRows[r].TraceArgs );
                         uint       traced = WaveAppend( trace, table, r );
@@ -813,7 +900,7 @@ Shader "GrassCull"
                     }
                 }
             }
-            if ( !inside )
+            if ( !v.Inside )
                 return;
             // Hidden by the previous frame's HZB: its chunk's whole box was, or its own sphere's box is.
             bool hidden = chunkHidden;
@@ -822,27 +909,28 @@ Shader "GrassCull"
                 GpuCullView view;
                 view.HzbExtent = uvec4( Hzb.xyz, 0u );
                 hidden = GpuCull_IsOccludedByHzb( GrassHzbTexture, PointClampSampler, view, HzbViewProjection,
-                                                  centre - vec3( radius ), centre + vec3( radius ) );
+                                                  v.Centre - vec3( v.Radius ), v.Centre + vec3( v.Radius ) );
             }
             // The bucket's count in the camera's list, or the variety's candidate count. GRASS-MEM (UE Nanite: one
             // candidate buffer a view - MaxCandidateClusters -, never one per list): the candidates are ONE list a
             // variety, counted in the row's first phase word (bucket 0's) and bounded by its rows - a law row is
             // culled once a frame, so the list holds every candidate - and a candidate names its bucket for phase 2.
             uint at    = hidden ? tables + buckets * 4u : table;
-            uint index = WaveAppend( GrassWords( VarietyRows[r].CameraArgs ), at, r );
-            if ( index >= ( hidden ? VarietyRows[r].RowBudget : capacity ) )
+            uint index = WaveAppend( camera, at, r );
+            if ( index >= ( hidden ? VarietyRows[r].RowBudget : camera.Words[table + 2u] ) )
                 return;
             if ( hidden )
             {
                 GrassQuads candidates = GrassQuads( VarietyRows[r].Candidates );
-                candidates.Quads[2u * index]      = floatBitsToUint( vec4( centre, radius ) );
+                candidates.Quads[2u * index]      = floatBitsToUint( vec4( v.Centre, v.Radius ) );
                 candidates.Quads[2u * index + 1u] = uvec4( row, b, 0u, 0u );
             }
             else
             {
-                GrassWords( VarietyRows[r].CameraIds ).Words[first + index] = id;
+                uint slot = camera.Words[table + 1u] + index;
+                GrassWords( VarietyRows[r].CameraIds ).Words[slot] = id;
                 // FPS-GRASS-SETUP-FUSE: the slot just taken gets its setup record from this thread's transform.
-                SetUpSlot( r, first + index, row, instance );
+                SetUpSlot( r, b, slot, row, instance );
             }
         }
 
@@ -974,16 +1062,19 @@ Shader "GrassCull"
 
         // FPS-GRASS-CULL-COST, THE ROWS' RESTART (was mode 0's, a one-group pass of its own): by mode 6's first
         // group, a row a lane, before the chunk pass (LawChunk's slots) and the instance pass (the full list's
-        // appends) - a barrier after it. A row whose cascades are culled this frame appends its full list anew
-        // (CullInstance: Args' bucket counts zeroed). No atomic hands the law's rows out (GRASS-STABLE: RowLayout).
+        // appends) - a barrier after it. A row whose cascades are culled this frame counts and appends its full list
+        // anew (CountInstance, CullInstance: Args' bucket count words zeroed), a row whose camera is culled this frame
+        // its camera's list (CameraArgs' - FinalizeCamera zeroed them already; a list that held since starts from 0
+        // too). GRASS-GPU-BASES: a bucket's count word is mode 1's count, then FIRSTS zeroes it for mode 8's appends.
+        // No atomic hands the law's rows out (GRASS-STABLE: RowLayout).
         void RestartRows()
         {
             for ( uint r = gl_LocalInvocationIndex; r < Rows.x; r += kCullGroupThreads )
             {
+                uint tableAt = VarietyRows[r].Info.y;
                 if ( ( VarietyRows[r].Info.z & kGrassRowCascadesHeld ) == 0u )
                 {
-                    GrassWords args    = GrassWords( VarietyRows[r].Args );
-                    uint       tableAt = VarietyRows[r].Info.y;
+                    GrassWords args = GrassWords( VarietyRows[r].Args );
                     // GRASS-MEM: and the traced list's, cut from the full list by the same appends.
                     GrassWords trace = GrassWords( VarietyRows[r].TraceArgs );
                     for ( uint b = 0u; b < VarietyRows[r].Info.x; ++b )
@@ -991,6 +1082,12 @@ Shader "GrassCull"
                         args.Words[tableAt + b * 4u]  = 0u;
                         trace.Words[tableAt + b * 4u] = 0u;
                     }
+                }
+                if ( ( VarietyRows[r].Info.z & kGrassRowCameraHeld ) == 0u )
+                {
+                    GrassWords camera = GrassWords( VarietyRows[r].CameraArgs );
+                    for ( uint b = 0u; b < VarietyRows[r].Info.x; ++b )
+                        camera.Words[tableAt + b * 4u] = 0u;
                 }
             }
         }
@@ -1420,53 +1517,64 @@ Shader "GrassCull"
             return mask;
         }
 
-        // Mode 1 (GRASS-CULL-COST-3, FPS-GRASS-CULL; UE InstanceCulling / Nanite's cluster cull, Ghost of Tsushima's
-        // grass: a node that survives has its elements culled, one thread each): A WORKGROUP PER CHUNK of the tiles
-        // mode 6 let through (CullTiles, indirect by its TileCommand: kGrassTileChunks groups a tile), lane i = the
-        // chunk's record i (a chunk holds at most kGrassTilePageRecords = kCullGroupThreads records). The chunk's
-        // words are uniform across the group: (1) the law, once per law generation - a chunk a view may meet whose
-        // law word carries another generation is lawed by the whole group (LawChunk), its lanes keeping the rows they
-        // wrote; (2) the chunk's kept box meets the views and, the camera's planes met, the previous frame's HZB -
-        // a chunk no view met, or with no kept record, leaves the group at once; (3) each lane whose record the chunk
-        // keeps (below RowBudget, FPS-DEVLOST) culls it (CullInstance) with its fade twin, by the views its chunk
-        // met and does not lie inside whole (BoxInsideViews). FPS-GRASS-CULL: was a lane per chunk and its subgroup
-        // looping over the met chunks' records compacted across them (CullSubgroupRecords) - a subgroup carried 32
-        // chunks' records (up to 64 rounds of the instance cull and blade setup, each a chain of dependent atomics,
-        // row and HZB reads) and the field's few hundred subgroups ran them serially; now every record has its own
-        // lane in its own short group, so the GPU runs them concurrently and the latency hides. A still or turning
-        // camera laws nothing (the law generation holds).
-        void CameraCull()
+        // Mode 1 and mode 8 (GRASS-CULL-COST-3, FPS-GRASS-CULL; UE InstanceCulling / Nanite's cluster cull, Ghost of
+        // Tsushima's grass: a node that survives has its elements culled, one thread each): A WORKGROUP PER CHUNK of
+        // the tiles mode 6 let through (CullTiles, indirect by its TileCommand: kGrassTileChunks groups a tile), lane
+        // i = the chunk's record i (a chunk holds at most kGrassTilePageRecords = kCullGroupThreads records). The
+        // chunk's words are uniform across the group: (1) the law, once per law generation - in mode 1 (@p law) a
+        // chunk a view may meet whose law word carries another generation is lawed by the whole group (LawChunk), its
+        // lanes keeping the rows they wrote; in mode 8 such a chunk is one mode 1 found no view met, so it is passed
+        // over; (2) the chunk's kept box meets the views and, the camera's planes met, the previous frame's HZB - a
+        // chunk no view met, or with no kept record, leaves the group at once (the same tests in both modes, so mode 8
+        // appends exactly the chunks mode 1 counted); (3) each lane whose record the chunk keeps (below RowBudget,
+        // FPS-DEVLOST) is culled by the views its chunk met and does not lie inside whole (BoxInsideViews).
+        // FPS-GRASS-CULL: was a lane per chunk and its subgroup looping over the met chunks' records compacted across
+        // them (CullSubgroupRecords); now every record has its own lane in its own short group, so the GPU runs them
+        // concurrently and the latency hides. A still or turning camera laws nothing (the law generation holds).
+        // Returns whether lane i holds a record: its row @p r (kNoCountRow while the group works in none; uniform
+        // across the group), bucket @p b, law row @p row, transform @p instance, the chunk's @p views and @p held
+        // (the row's cascades hold).
+        const uint kNoCountRow = 0xFFFFFFFFu;
+        bool ChunkRecord( bool law, out uint r, out uint b, out uint row, out mat4 instance, out uint views,
+                          out bool held )
         {
+            r        = kNoCountRow;
+            b        = 0u;
+            row      = 0u;
+            instance = mat4( 0.0 );
+            views    = 0u;
+            held     = false;
             uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
             uint entry = group / kGrassTileChunks;
             if ( entry >= TilesListed() )
-                return;
+                return false;
             uvec2 tile = TileList[entry];
-            uint  r    = tile.x;
             uint  c    = tile.y * kGrassTileChunks + group % kGrassTileChunks;
-            if ( c >= ChunkCount( r ) )
-                return;
-            GrassWords chunks = GrassWords( VarietyRows[r].Chunks );
-            uint       at     = GrassChunkAt( c );
-            uint       count  = chunks.Words[at + kGrassChunkCountWord];
+            if ( c >= ChunkCount( tile.x ) )
+                return false;
+            r                  = tile.x;
+            GrassWords chunks  = GrassWords( VarietyRows[r].Chunks );
+            uint       at      = GrassChunkAt( c );
+            uint       count   = chunks.Words[at + kGrassChunkCountWord];
             if ( count == 0u )
-                return;
-            bool  held     = ( VarietyRows[r].Info.z & kGrassRowCascadesHeld ) != 0u;
-            uint  i        = gl_LocalInvocationIndex;
-            vec3  lo       = vec3( 0.0 );
-            vec3  hi       = vec3( 0.0 );
-            uvec4 low      = uvec4( 0u );
-            uvec4 high     = uvec4( 0u );
-            uint  slot     = kGrassLawNoSlot;
-            mat4  instance = mat4( 0.0 );
+                return false;
+            held        = ( VarietyRows[r].Info.z & kGrassRowCascadesHeld ) != 0u;
+            uint  i     = gl_LocalInvocationIndex;
+            vec3  lo    = vec3( 0.0 );
+            vec3  hi    = vec3( 0.0 );
+            uvec4 low   = uvec4( 0u );
+            uvec4 high  = uvec4( 0u );
+            uint  slot  = kGrassLawNoSlot;
             // (1) Every lane read the chunk's law word before any lane of this group (its only writer) writes it:
             // the branch is uniform, LawChunk's barriers with it.
             bool fresh = chunks.Words[at + kGrassChunkLawWord] != VarietyRows[r].LawGeneration;
             if ( fresh )
             {
+                if ( !law )
+                    return false;
                 GrassParams p = GrassParamsRef( VarietyRows[r].Params ).Data[0];
                 if ( !ChunkMayMeet( r, at, p, held ) )
-                    return;
+                    return false;
                 LawChunk( r, c, at, count, p, lo, hi, low, high, slot, instance );
             }
             else
@@ -1475,10 +1583,10 @@ Shader "GrassCull"
             // (2) The chunk's kept box against the views - uniform across the group, so one scalar test.
             uvec2 kept = uvec2( low.x | low.y | low.z | low.w, high.x | high.y | high.z | high.w );
             if ( ( kept.x | kept.y ) == 0u || slot == kGrassLawNoSlot || slot >= VarietyRows[r].RowBudget )
-                return;
-            uint views = BoxMeetsViews( r, lo, hi, held );
+                return false;
+            views = BoxMeetsViews( r, lo, hi, held );
             if ( views == 0u )
-                return;
+                return false;
             if ( ( views & kCameraView ) != 0u && Hzb.z != 0u )
             {
                 GpuCullView view;
@@ -1492,29 +1600,54 @@ Shader "GrassCull"
             uvec2 records = kept & RecordsBelow( VarietyRows[r].RowBudget - slot );
             uint  bit     = i % 32u;
             if ( ( ( ( i < 32u ? records.x : records.y ) >> bit ) & 1u ) == 0u )
-                return;
+                return false;
             uvec4 planes = i < 32u ? low : high;
             uint  code   = ( ( planes.x >> bit ) & 1u ) | ( ( ( planes.y >> bit ) & 1u ) << 1u ) |
                          ( ( ( planes.z >> bit ) & 1u ) << 2u ) | ( ( ( planes.w >> bit ) & 1u ) << 3u );
             // The record's row as LawChunk wrote it this law generation (its slot: the chunk's first + i) - this
             // lane's own registers when the group lawed it just now.
-            uint         row  = slot + i;
-            GrassLawRows rows = GrassLawRows( VarietyRows[r].Instances );
+            row = slot + i;
+            b   = code - 1u;
             if ( !fresh )
-                instance = rows.Rows[row];
-            CullInstance( r, code - 1u, row, instance, views, held );
-            // LOD-DITHER-GRASS-SIDE: a record in a LOD cross-fade (column 0 w = -1, LawChunk's fade twin) brings its
-            // twin - the older level's row, at the slot its column 1 w names, into the older bucket (column 2 w) - to
-            // the same views (the same transform, so the same tests): the two levels' dithers are complementary. A
-            // blade's column 0 w is its draw (>= 0), never a side. The twin's row: written by this very lane when
-            // the group lawed the chunk now.
-            if ( ( VarietyRows[r].Info.z & kGrassRowBlade ) == 0u && instance[0].w < 0.0 )
+                instance = GrassLawRows( VarietyRows[r].Instances ).Rows[row];
+            return true;
+        }
+
+        // LOD-DITHER-GRASS-SIDE: a record in a LOD cross-fade (column 0 w = -1, LawChunk's fade twin) of row @p r
+        // brings its twin - the older level's row @p twin, at the slot its column 1 w names, into the older bucket
+        // @p older (column 2 w) - to the same views (the same transform, so the same tests): the two levels' dithers
+        // are complementary. A blade's column 0 w is its draw (>= 0), never a side. The twin's row: LawChunk wrote it
+        // this law generation (in mode 1 this very lane, when the group lawed the chunk now).
+        bool FadeTwinOf( uint r, mat4 instance, out uint twin, out uint older )
+        {
+            twin  = 0u;
+            older = 0u;
+            if ( ( VarietyRows[r].Info.z & kGrassRowBlade ) != 0u || instance[0].w >= 0.0 )
+                return false;
+            twin  = uint( instance[1].w );
+            older = uint( instance[2].w );
+            return twin < VarietyRows[r].RowBudget && older < VarietyRows[r].Info.x;
+        }
+
+        // FPS-GRASS-CULL-COST: the dispatch's groups count themselves done on CullDispatchData[1].w after their
+        // writes (every invocation's made visible first, one atomic per group); returns, uniformly, whether this
+        // group is the last to finish - its reads of other groups' counters then go through CounterRead. Every group
+        // of the dispatch counts, a group past the tiles' list too (mode 0's TileCommand gives mode 1 and mode 8 one
+        // group at least), so the last group's work runs exactly once, after every write of the pass.
+        bool LastGroupDone()
+        {
+            memoryBarrierBuffer();
+            barrier();
+            if ( gl_LocalInvocationIndex == 0u )
             {
-                uint twin  = uint( instance[1].w );
-                uint older = uint( instance[2].w );
-                if ( twin < VarietyRows[r].RowBudget && older < VarietyRows[r].Info.x )
-                    CullInstance( r, older, twin, rows.Rows[twin], views, held );
+                uint groups = gl_NumWorkGroups.x * gl_NumWorkGroups.y * gl_NumWorkGroups.z;
+                s_LastGroup = atomicAdd( CullDispatchData[1].w, 1u ) + 1u == groups;
             }
+            barrier();
+            if ( !s_LastGroup )
+                return false;
+            memoryBarrierBuffer();
+            return true;
         }
 
         // Mode 3: one thread per frozen candidate of every row.
@@ -1525,7 +1658,6 @@ Shader "GrassCull"
                 return;
             uint       r       = RowOfGroup( group, 1u );
             uint       t       = ( group - FirstGroup( r, 1u ) ) * kCullGroupThreads + gl_LocalInvocationIndex;
-            GrassWords args    = GrassWords( VarietyRows[r].Args );
             GrassWords camera  = GrassWords( VarietyRows[r].CameraArgs );
             uint       buckets = VarietyRows[r].Info.x;
             uint       tables  = VarietyRows[r].Info.y;
@@ -1537,11 +1669,13 @@ Shader "GrassCull"
             GrassQuads candidates = GrassQuads( VarietyRows[r].Candidates );
             uvec4      named      = candidates.Quads[2u * t + 1u];
             uint       b          = named.y;
-            if ( b >= buckets )
+            if ( b >= min( buckets, kLawBuckets ) )
                 return;
             uint       table      = tables + b * 4u;
             uint       phase      = phases + b * 4u;
-            uint       first      = args.Words[table + 1u];
+            // GRASS-GPU-BASES: the camera list's own FIRSTS first and capacity (mode 1's count of the bucket, which
+            // took every instance inside the camera's planes - phase 1's and the candidates).
+            uint       first      = camera.Words[table + 1u];
             vec4       sphere     = uintBitsToFloat( candidates.Quads[2u * t] );
             GpuCullView view;
             view.HzbExtent = uvec4( Hzb.xyz, 0u );
@@ -1550,14 +1684,14 @@ Shader "GrassCull"
                                           sphere.xyz - vec3( sphere.w ), sphere.xyz + vec3( sphere.w ) ) )
                 return;
             uint index = camera.Words[phase + 2u] + WaveAppend( camera, phase + 3u, r );
-            if ( index >= args.Words[table + 2u] )
+            if ( index >= camera.Words[table + 2u] )
                 return;
             uint row = named.x;
             GrassWords( VarietyRows[r].CameraIds ).Words[first + index] = row + VarietyRows[r].InstancesBase;
             // FPS-GRASS-SETUP-FUSE: phase 2's slots follow phase 1's in the same list, so its records land on rows
             // phase 1 did not write.
             if ( CullSetup[r].Kind.x != kCullSetupNone && row < VarietyRows[r].RowBudget )
-                SetUpSlot( r, first + index, row, GrassLawRows( VarietyRows[r].Instances ).Rows[row] );
+                SetUpSlot( r, b, first + index, row, GrassLawRows( VarietyRows[r].Instances ).Rows[row] );
         }
 
         // Mode 7 (FPS-GRASS-SETUP-FUSE): one thread per phase-1 drawn slot of every row whose camera list holds - the
@@ -1571,7 +1705,6 @@ Shader "GrassCull"
                 return;
             uint       r       = RowOfGroup( group, 2u );
             uint       t       = ( group - FirstGroup( r, 2u ) ) * kCullGroupThreads + gl_LocalInvocationIndex;
-            GrassWords args    = GrassWords( VarietyRows[r].Args );
             GrassWords camera  = GrassWords( VarietyRows[r].CameraArgs );
             uint       buckets = VarietyRows[r].Info.x;
             uint       tables  = VarietyRows[r].Info.y;
@@ -1579,20 +1712,21 @@ Shader "GrassCull"
             uint       b       = 0u;
             for ( ; b < buckets; ++b )
             {
-                uint seen = min( camera.Words[phases + b * 4u + 2u], args.Words[tables + b * 4u + 2u] );
+                // GRASS-GPU-BASES: within the camera list's own capacity (its FIRSTS words, held with it).
+                uint seen = min( camera.Words[phases + b * 4u + 2u], camera.Words[tables + b * 4u + 2u] );
                 if ( t < seen )
                     break;
                 t -= seen;
             }
             if ( b == buckets )
                 return;
-            uint slot = args.Words[tables + b * 4u + 1u] + t;
+            uint slot = camera.Words[tables + b * 4u + 1u] + t;
             uint id   = GrassWords( VarietyRows[r].CameraIds ).Words[slot];
             uint base = VarietyRows[r].InstancesBase;
             if ( id < base || id - base >= VarietyRows[r].RowBudget )
                 return;
             uint row = id - base;
-            SetUpSlot( r, slot, row, GrassLawRows( VarietyRows[r].Instances ).Rows[row] );
+            SetUpSlot( r, b, slot, row, GrassLawRows( VarietyRows[r].Instances ).Rows[row] );
         }
 
         // Row @p r's cascade lists held (kGrassRowCascadesHeld): this frame in flight's Feedback copy gets each view's
@@ -1786,7 +1920,7 @@ Shader "GrassCull"
             return ( FinalizeCamera( r ) + kCullGroupThreads - 1u ) / kCullGroupThreads;
         }
 
-        // Mode 2, one group (mode 1's last): row i's work by thread i % 64, 64 rows at a time, and the rows' groups
+        // Mode 2, one group (mode 8's last): row i's work by thread i % 64, 64 rows at a time, and the rows' groups
         // of phase 2 laid end to end in row order - row i's first group into its CullDispatchData entry (y for
         // @p command 1; x, the tile pass's, the renderer lays out), their sum into command @p command.
         // FPS-GRASS-SETUP-FUSE: with them the held setup's (mode 7) - a row whose camera list holds and whose records
@@ -1842,28 +1976,248 @@ Shader "GrassCull"
             }
         }
 
-        // Mode 1's workgroup (FPS-GRASS-CULL-COST, FPS-GRASS-CULL-2: was mode 5's): its lanes' chunks and their
-        // instances (CameraCull), then the group counts itself done on CullDispatchData[1].w (mode 0 zeroed it; the
-        // finalize's layout overwrites it) - every invocation's writes made visible first, one atomic per group - and
-        // the dispatch's last group to finish runs the camera cull's finalize (mode 2: LayOutRows( 1u )), its counter
-        // reads atomic (CounterRead). Every group of the dispatch counts, a group past the tiles' list too (mode 0's
-        // TileCommand gives mode 1 one group at least), so the finalize runs exactly once, after every append of the
-        // pass.
-        void CameraCullGroup()
+        // GRASS-GPU-BASES, FIRSTS of row @p r (UE 5 InstanceCulling: count, prefix, write): each list's bucket b gets
+        // first = the exclusive prefix of the frame's counts (mode 1's, in the bucket's count word) and capacity = its
+        // count, within the list's room, and its count word zeroed for mode 8's appends. The full list and the
+        // camera's take RowBudget ids (GrassRenderer's pools), the traced list its header's capacity (TraceArgs word
+        // 1: the variety's TraceIds), cascade list k the full list's buckets at k x RowBudget (CascadeIds: a list's
+        // bucket never passes the full list's). A held list (kGrassRowCascadesHeld: the full, traced and cascade
+        // lists; kGrassRowCameraHeld: the camera's) keeps the words of the frame that culled it. The cut word of
+        // Feedback restarts (SectionRows adds to it).
+        void FirstsOfRow( uint r )
         {
-            CameraCull();
+            uint buckets = min( VarietyRows[r].Info.x, kLawBuckets );
+            uint tables  = VarietyRows[r].Info.y;
+            uint flags   = VarietyRows[r].Info.z;
+            uint budget  = VarietyRows[r].RowBudget;
+            if ( ( flags & kGrassRowCascadesHeld ) == 0u )
+            {
+                GrassWords args      = GrassWords( VarietyRows[r].Args );
+                GrassWords trace     = GrassWords( VarietyRows[r].TraceArgs );
+                GrassWords cascade   = GrassWords( VarietyRows[r].CascadeArgs );
+                uint       traceRoom = trace.Words[1];
+                uint       words     = VarietyRows[r].CascadeWords.x;
+                uint       lists     = uint( bitCount( VarietyRows[r].Info.w ) );
+                uint       full      = 0u;
+                uint       traced    = 0u;
+                for ( uint b = 0u; b < buckets; ++b )
+                {
+                    uint at       = tables + b * 4u;
+                    uint count    = CounterRead( args, at );
+                    uint first    = min( full, budget );
+                    uint capacity = min( count, budget - first );
+                    full          = first + capacity;
+                    args.Words[at]      = 0u;
+                    args.Words[at + 1u] = first;
+                    args.Words[at + 2u] = capacity;
+                    uint tracedCount    = CounterRead( trace, at );
+                    uint tracedFirst    = min( traced, traceRoom );
+                    uint tracedCapacity = min( tracedCount, traceRoom - tracedFirst );
+                    traced              = tracedFirst + tracedCapacity;
+                    trace.Words[at]      = 0u;
+                    trace.Words[at + 1u] = tracedFirst;
+                    trace.Words[at + 2u] = tracedCapacity;
+                    for ( uint k = 0u; k < lists; ++k )
+                    {
+                        cascade.Words[k * words + at + 1u] = k * budget + first;
+                        cascade.Words[k * words + at + 2u] = capacity;
+                    }
+                }
+            }
+            if ( ( flags & kGrassRowCameraHeld ) == 0u )
+            {
+                GrassWords camera = GrassWords( VarietyRows[r].CameraArgs );
+                uint       seen   = 0u;
+                for ( uint b = 0u; b < buckets; ++b )
+                {
+                    uint at       = tables + b * 4u;
+                    uint count    = CounterRead( camera, at );
+                    uint first    = min( seen, budget );
+                    uint capacity = min( count, budget - first );
+                    seen          = first + capacity;
+                    camera.Words[at]      = 0u;
+                    camera.Words[at + 1u] = first;
+                    camera.Words[at + 2u] = capacity;
+                }
+            }
+            GrassWords( VarietyRows[r].Feedback ).Words[VarietyRows[r].Info.x + kFeedbackCutWord] = 0u;
+        }
+
+        // @p count instances of @p rows rows each, saturated at @p cap (no product passes 32 bits).
+        uint SectionLevelRows( uint count, uint rows, uint cap )
+        {
+            if ( rows == 0u )
+                return 0u;
+            return count > cap / rows ? cap : min( count * rows, cap );
+        }
+
+        // GRASS-GPU-BASES, THE MESH SECTIONS' ROWS (UE 5 Nanite: visible clusters take rows of one
+        // MaxVisibleClusters range on the GPU, only when drawn and at the level drawn): section s of the view's list
+        // (VarietyMeshSections, a lane each, 64 at a time) wants, per level b, its variety's camera capacity of bucket
+        // b (FIRSTS' or the held list's) x LevelRows[b]; the sections take consecutive rows of the view's mesh range
+        // [VarietyMeshRows.x, .y) in list order, each its levels in level order (a prefix across the group, as
+        // LayOutRows lays out groups). Its GrassMeshSectionRows goes to its setup records (Info.y) as uint words: each
+        // level's first row and first camera slot, its first row, the rows its whole slots got below the range's end,
+        // the end and the slots cut - a slot whose rows pass the end is not drawn (the raster collapses it), counted
+        // into its variety's Feedback cut word. A level past the section's has no slot (FirstSlot ~0).
+        void SectionRows()
+        {
+            uvec4                list     = VarietyMeshSections;
+            uint                 end      = VarietyMeshRows.y;
+            uint                 next     = min( VarietyMeshRows.x, end );
+            GrassMeshSectionList sections = GrassMeshSectionList( list.xy );
+            for ( uint chunk = 0u; chunk < list.z; chunk += kCullGroupThreads )
+            {
+                uint                s       = chunk + gl_LocalInvocationIndex;
+                uint                r       = kNoCountRow;
+                uint                levels  = 0u;
+                uint                want    = 0u;
+                GrassMeshSectionRow section; // read only below list.z
+                if ( s < list.z )
+                {
+                    section = sections.Sections[s];
+                    if ( section.Info.x < Rows.x )
+                    {
+                        r      = section.Info.x;
+                        levels = min( section.Info.z, min( VarietyRows[r].Info.x, kLawBuckets ) );
+                        GrassWords camera = GrassWords( VarietyRows[r].CameraArgs );
+                        for ( uint b = 0u; b < min( levels, kSectionLevels ); ++b )
+                            want = min( want + SectionLevelRows( camera.Words[VarietyRows[r].Info.y + b * 4u + 2u],
+                                                                 section.LevelRows[b / 4u][b % 4u], end ),
+                                        end );
+                    }
+                }
+                s_Groups[gl_LocalInvocationIndex] = want;
+                barrier();
+                uint first = next;
+                uint total = next;
+                for ( uint k = 0u; k < kCullGroupThreads; ++k )
+                {
+                    if ( k < gl_LocalInvocationIndex )
+                        first = min( first + s_Groups[k], end );
+                    total = min( total + s_Groups[k], end );
+                }
+                if ( s < list.z )
+                {
+                    uvec4 base[2]  = uvec4[2]( uvec4( 0u ), uvec4( 0u ) );
+                    uvec4 slots[2] = uvec4[2]( uvec4( 0xFFFFFFFFu ), uvec4( 0xFFFFFFFFu ) );
+                    uint  cursor   = first;
+                    uint  given    = first;
+                    uint  cut      = 0u;
+                    for ( uint b = 0u; b < kSectionLevels; ++b )
+                    {
+                        base[b / 4u][b % 4u] = cursor;
+                        if ( b >= levels )
+                            continue;
+                        GrassWords camera = GrassWords( VarietyRows[r].CameraArgs );
+                        uint       at     = VarietyRows[r].Info.y + b * 4u;
+                        uint       count  = camera.Words[at + 2u];
+                        uint       rows   = section.LevelRows[b / 4u][b % 4u];
+                        uint       fit    = rows == 0u ? count : min( count, ( end - cursor ) / rows );
+                        slots[b / 4u][b % 4u] = camera.Words[at + 1u];
+                        cut += count - fit;
+                        if ( fit != 0u && rows != 0u )
+                            given = cursor + fit * rows;
+                        cursor = min( cursor + SectionLevelRows( count, rows, end ), end );
+                    }
+                    // A level past the section's rows (kSectionLevels) draws none of its camera slots: all cut.
+                    for ( uint b = kSectionLevels; b < levels; ++b )
+                        cut += GrassWords( VarietyRows[r].CameraArgs ).Words[VarietyRows[r].Info.y + b * 4u + 2u];
+                    uint record = section.Info.y;
+                    if ( record + 1u < SetupRecordCount() )
+                    {
+                        uint at                 = record * 4u;
+                        CullSetupWords[at]      = base[0];
+                        CullSetupWords[at + 1u] = base[1];
+                        CullSetupWords[at + 2u] = slots[0];
+                        CullSetupWords[at + 3u] = slots[1];
+                        CullSetupWords[at + 4u] = uvec4( first, given - first, end, cut );
+                        CullSetupWords[at + 5u] = uvec4( 0u );
+                        CullSetupWords[at + 6u] = uvec4( 0u );
+                        CullSetupWords[at + 7u] = uvec4( 0u );
+                    }
+                    if ( r != kNoCountRow && cut != 0u )
+                    {
+                        GrassWords feedback = GrassWords( VarietyRows[r].Feedback );
+                        atomicAdd( feedback.Words[VarietyRows[r].Info.x + kFeedbackCutWord], cut );
+                    }
+                }
+                next = total;
+                barrier();
+            }
+        }
+
+        // GRASS-GPU-BASES, FIRSTS (mode 1's last group, every lane): the rows' firsts and capacities (a lane a row),
+        // then - those written - the mesh sections' rows; the done count restarts for mode 8's groups.
+        void Firsts()
+        {
+            for ( uint r = gl_LocalInvocationIndex; r < Rows.x; r += kCullGroupThreads )
+                FirstsOfRow( r );
             memoryBarrierBuffer();
             barrier();
+            SectionRows();
             if ( gl_LocalInvocationIndex == 0u )
+                CullDispatchData[1].w = 0u;
+        }
+
+        // Mode 1's workgroup (GRASS-GPU-BASES; FPS-GRASS-CULL-COST, FPS-GRASS-CULL-2: was mode 5's): its chunk's
+        // records (ChunkRecord, the law first) COUNTED into each list's buckets - the group's sums in shared memory,
+        // one atomic per list and bucket into the row's count words -, then the dispatch's last group to finish
+        // (LastGroupDone) lays the lists out (Firsts).
+        void CameraCountGroup()
+        {
+            for ( uint k = gl_LocalInvocationIndex; k < 3u * kLawBuckets; k += kCullGroupThreads )
+                s_Counts[k] = 0u;
+            barrier();
+            uint r;
+            uint b;
+            uint row;
+            mat4 instance;
+            uint views;
+            bool held;
+            if ( ChunkRecord( true, r, b, row, instance, views, held ) )
             {
-                uint groups = gl_NumWorkGroups.x * gl_NumWorkGroups.y * gl_NumWorkGroups.z;
-                s_LastGroup = atomicAdd( CullDispatchData[1].w, 1u ) + 1u == groups;
+                CountInstance( r, b, instance, views, held );
+                uint twin;
+                uint older;
+                if ( FadeTwinOf( r, instance, twin, older ) )
+                    CountInstance( r, older, GrassLawRows( VarietyRows[r].Instances ).Rows[twin], views, held );
             }
             barrier();
-            if ( !s_LastGroup )
-                return;
-            memoryBarrierBuffer();
-            LayOutRows( 1u );
+            uint k = gl_LocalInvocationIndex;
+            if ( r != kNoCountRow && k < 3u * kLawBuckets && s_Counts[k] != 0u )
+            {
+                uint  list    = k / kLawBuckets;
+                uvec2 address = list == 0u   ? VarietyRows[r].Args
+                                : list == 1u ? VarietyRows[r].CameraArgs
+                                             : VarietyRows[r].TraceArgs;
+                atomicAdd( GrassWords( address ).Words[VarietyRows[r].Info.y + ( k % kLawBuckets ) * 4u], s_Counts[k] );
+            }
+            if ( LastGroupDone() )
+                Firsts();
+        }
+
+        // Mode 8's workgroup (GRASS-GPU-BASES): its chunk's records (ChunkRecord, lawed by mode 1) appended at the
+        // buckets' FIRSTS (CullInstance) with their fade twins, then the dispatch's last group to finish runs the
+        // camera cull's finalize (mode 2: LayOutRows( 1u )), its counter reads atomic (CounterRead).
+        void CameraAppendGroup()
+        {
+            uint r;
+            uint b;
+            uint row;
+            mat4 instance;
+            uint views;
+            bool held;
+            if ( ChunkRecord( false, r, b, row, instance, views, held ) )
+            {
+                CullInstance( r, b, row, instance, views, held );
+                uint twin;
+                uint older;
+                if ( FadeTwinOf( r, instance, twin, older ) )
+                    CullInstance( r, older, twin, GrassLawRows( VarietyRows[r].Instances ).Rows[twin], views, held );
+            }
+            if ( LastGroupDone() )
+                LayOutRows( 1u );
         }
 
         void main()
@@ -1875,7 +2229,12 @@ Shader "GrassCull"
             }
             if ( Hzb.w == kModeCameraCull )
             {
-                CameraCullGroup();
+                CameraCountGroup();
+                return;
+            }
+            if ( Hzb.w == kModeCameraAppend )
+            {
+                CameraAppendGroup();
                 return;
             }
             if ( Hzb.w == kModePostOcclusion )

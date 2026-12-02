@@ -33,6 +33,12 @@ namespace Desert::Graphic::System
     // GRASS-VIS-MESH-1: a mesh grass section's submeshes and (level x submesh) ranges its raster-stream rows hold.
     inline constexpr uint32_t kGrassMeshVisibilityMaxSubmeshes = 8u;
     inline constexpr uint32_t kGrassMeshVisibilityMaxRanges    = 32u;
+    // GRASS-GPU-BASES: the levels (= buckets) a mesh grass section's rows are stated for, at most (GrassCull's
+    // kLawBuckets; FIRSTS writes [0, levels) of them).
+    inline constexpr uint32_t kGrassMeshSectionLevels = 8u;
+    // GRASS-GPU-BASES: the view's setup records (64 bytes each) one GrassMeshSectionRows takes (128 bytes): a tabled
+    // mesh section's rows live in the setup buffer the raster and the resolve already bind (binding 14).
+    inline constexpr uint32_t kGrassMeshSectionRecords = 2u;
 
     using Vec4ArrayBladeCards     = std::array<glm::vec4, kGrassBladeMaxCards>;
     using Vec4Array2              = std::array<glm::vec4, 2>;
@@ -43,6 +49,7 @@ namespace Desert::Graphic::System
     using Vec4ArrayCascadeRings   = std::array<glm::vec4, kGrassCascadeLists / 2u>;
     using Vec4ArrayCascadePlanes  = std::array<glm::vec4, kGrassCascadeLists * 6u>;
     using Uvec4Array2             = std::array<glm::uvec4, 2>;
+    using Uvec4Array3             = std::array<glm::uvec4, 3>;
     using Uvec4ArrayMeshSubmeshes = std::array<glm::uvec4, kGrassMeshVisibilityMaxSubmeshes>;
     using Uvec4ArrayMeshRanges    = std::array<glm::uvec4, kGrassMeshVisibilityMaxRanges>;
 
@@ -54,13 +61,14 @@ namespace Desert::Graphic::System
     X( glm::vec4, Bend, "Bend", glm::vec4( 0.0f ) ) /* CurvatureSpread, BendSpread, TrampledLength */             \
     /* atlas rect: u0, v tip, u1, v root (texture space, v down the image) */                                     \
     X( Vec4ArrayBladeCards, Cards, "Cards", {} )                                                                  \
-    /* GRASS-VIS: x = the variety's first visibility-buffer raster-stream row (GRASS-VISROWS: law row i, its id   \
-     */                                                                                                           \
-    /* less Lists.z, is row x + i), y = the strip's level-0 segments, z = its bucket (= strip level) count, */    \
-    /* w = the rows it owns, its RowBudget (GrassRenderer::PrepareVariety) */                                     \
+    /* GRASS-VIS, a blade: x = the variety's first visibility-buffer raster-stream row (GRASS-VISROWS: law row */ \
+    /* i, its id less Lists.z, is row x + i; the blades' rows lie below the view's mesh range, */                 \
+    /* VarietyMeshRows.x), y = the strip's level-0 segments, z = its bucket (= strip level) count, w = the */     \
+    /* rows it owns, its RowBudget (GrassRenderer::PrepareVariety). GRASS-GPU-BASES, a mesh cull row */           \
+    /* (GrassCullSetupRow.Shape): x = 0, y = 1 when the variety has a tabled section, z = its level count, w = */ \
+    /* its RowBudget. A bucket's slots are never CPU-fixed: a setup's level is the bucket its append took */      \
+    /* (GrassCull SetUpSlot's b; a blade's strip is BladeLevelSegments( shape, b )) */                            \
     X( glm::uvec4, Visibility, "Visibility", glm::uvec4( 0u ) )                                                   \
-    /* the first instance of bucket b < 8, [b / 4][b % 4] (GrassRenderer's bucket table) */                       \
-    X( Uvec4Array2, BucketFirst, "BucketFirst", {} )                                                              \
     /* CPU-GRASS-POOL-5: x = the camera list's first slot in the shared ids pool (its CameraIds range), so the */ \
     /* raster's gl_InstanceIndex - x is the variety's own slot; y = 1 when the view's blade setup records exist   \
      */                                                                                                           \
@@ -92,12 +100,15 @@ namespace Desert::Graphic::System
 #undef DESERT_GRASS_BLADE_SHAPE_GPU_FIELDS
 
     // GRASS-VIS-MESH-1: a mesh grass SECTION's raster-stream rows (GLSL GrassMeshVisibilityData; GrassRenderer::
-    // PrepareVariety writes it every frame: the mesh's device addresses are read when used). Law row i of the
-    // variety (GRASS-VISROWS: never the list slot - the buckets' capacities sum past RowBudget) owns rows
-    // [x + i * y, x + (i + 1) * y) of Visibility; the draw of level L, submesh s fills them from Ranges[L * w +
-    // s].z on, one row per 128 of its triangles.
+    // PrepareVariety writes it every frame: the mesh's device addresses are read when used). GRASS-GPU-BASES (UE 5
+    // Nanite: visible clusters take rows of one MaxVisibleClusters range on the GPU, only when drawn): the rows are
+    // the GPU's - GrassCull's FIRSTS states each level's first row in the section's GrassMeshSectionRows (setup
+    // record Visibility.x); camera-list slot s of bucket b (FirstSlot[b] <= s) owns rows [Base[b] + (s -
+    // FirstSlot[b]) * LevelRows[b], + LevelRows[b]); the draw of level b, submesh k fills them from Ranges[b * w +
+    // k].z on, one row per 128 of its triangles.
 #define DESERT_GRASS_MESH_VISIBILITY_GPU_FIELDS( X )                                                              \
-    /* first row, rows per instance, level (bucket) count, submesh count */                                       \
+    /* x = the section's GrassMeshSectionRows record in the view's setup records (kGrassMeshSectionRecords of */  \
+    /* them, reserved by GrassRenderer), y = 0, z = level (bucket) count, w = submesh count */                    \
     X( glm::uvec4, Visibility, "Visibility", glm::uvec4( 0u ) )                                                   \
     /* x = the law rows the section's rows span (the variety's RowBudget), y = the camera list's first slot in */ \
     /* the ids pool, */                                                                                           \
@@ -107,8 +118,10 @@ namespace Desert::Graphic::System
     /* x = the variety's first row of InstanceTransforms (its InstancesBase: an id less x is the law row), */     \
     /* y = z = w = 0 */                                                                                           \
     X( glm::uvec4, Instances, "Instances", glm::uvec4( 0u ) )                                                     \
-    /* the first slot of bucket (= level) b < 8, [b / 4][b % 4] */                                                \
-    X( Uvec4Array2, BucketFirst, "BucketFirst", {} )                                                              \
+    /* GRASS-GPU-BASES: the rows one instance of level b < kGrassMeshSectionLevels takes, [b / 4][b % 4]: the */  \
+    /* sum over the section's drawn submeshes of ceil( level-b triangles / 128 ) (Ranges' row offsets of level */ \
+    /* b end there) */                                                                                            \
+    X( Uvec4Array2, LevelRows, "LevelRows", {} )                                                                  \
     /* [0] vertex address lo, hi, stream address lo, hi; [1] index address lo, hi (uint32 indices), vertex */     \
     /* stride, stream stride (bytes): the mesh's own spans (MeshGeometry byte offsets added) */                   \
     X( Uvec4Array2, Geometry, "Geometry", {} )                                                                    \
@@ -120,6 +133,42 @@ namespace Desert::Graphic::System
                           DESERT_GRASS_MESH_VISIBILITY_GPU_FIELDS );
 #undef DESERT_GRASS_MESH_VISIBILITY_GPU_FIELDS
 
+    // GRASS-GPU-BASES: a tabled mesh section's rows THIS FRAME (GLSL GrassMeshSectionRows), written by GrassCull's
+    // FIRSTS (the last group of mode 1) as uint words - never through a float: rows below 2^25 are denormal float
+    // bits - into kGrassMeshSectionRecords setup records of the view's setup buffer at GrassMeshVisibilityData::
+    // Visibility.x; read by the raster (Vertex_Instanced.glslh), the resolve (Pass_VisibilityResolve.glslh) and the
+    // material depth (VisibilityMaterialDepth.shader). The view's mesh sections take consecutive rows of
+    // [VarietyMeshRows.x, VarietyMeshRows.y) in the order of the section list (VarietyMeshSections), each section its
+    // levels in level order, so the sections' first rows ascend in that order.
+#define DESERT_GRASS_MESH_SECTION_ROWS_GPU_FIELDS( X )                                                            \
+    /* level b's first row, [b / 4][b % 4] (b < the section's levels; the levels' rows follow each other) */      \
+    X( Uvec4Array2, Base, "Base", {} )                                                                            \
+    /* bucket b's first slot of the variety's camera list this frame (CameraArgs' word 1 of bucket b, */          \
+    /* variety-relative: the raster's gl_InstanceIndex less Slots.y), [b / 4][b % 4] */                           \
+    X( Uvec4Array2, FirstSlot, "FirstSlot", {} )                                                                  \
+    /* x = the section's first row (Base[0]), y = the rows it was given (its instances' rows below the range's */ \
+    /* end), z = the end of the view's mesh range (VarietyMeshRows.y: a slot whose rows pass it is cut - not */   \
+    /* drawn, counted), w = the instances cut */                                                                  \
+    X( glm::uvec4, Rows, "Rows", glm::uvec4( 0u ) )                                                               \
+    X( Uvec4Array3, Pad, "Pad", {} ) /* 0: the record pair's last 48 bytes */
+    DESERT_SHADER_STRUCT( GrassMeshSectionRowsGpu, "GrassMeshSectionRows", Std430,
+                          DESERT_GRASS_MESH_SECTION_ROWS_GPU_FIELDS );
+#undef DESERT_GRASS_MESH_SECTION_ROWS_GPU_FIELDS
+    static_assert( sizeof( GrassMeshSectionRowsGpu ) == kGrassMeshSectionRecords * 64u );
+
+    // GRASS-GPU-BASES: one entry of the view's MESH SECTION LIST (GLSL GrassMeshSectionRow), written by GrassRenderer
+    // every frame in variety-table row order (a variety's tabled sections consecutive) and read by GrassCull's
+    // FIRSTS through VarietyMeshSections' address: what a section's rows are made of.
+#define DESERT_GRASS_MESH_SECTION_ROW_GPU_FIELDS( X )                                                             \
+    /* x = the variety table's row r (whose CameraArgs counts the section's instances), y = its */                \
+    /* GrassMeshSectionRows record in the view's setup records, z = its level count (<= */                        \
+    /* kGrassMeshSectionLevels), w = 0 */                                                                         \
+    X( glm::uvec4, Info, "Info", glm::uvec4( 0u ) )                                                               \
+    X( Uvec4Array2, LevelRows, "LevelRows", {} ) /* the section's GrassMeshVisibilityData::LevelRows */
+    DESERT_SHADER_STRUCT( GrassMeshSectionRowGpu, "GrassMeshSectionRow", Std430,
+                          DESERT_GRASS_MESH_SECTION_ROW_GPU_FIELDS );
+#undef DESERT_GRASS_MESH_SECTION_ROW_GPU_FIELDS
+
     // GRASS-CULL-2 (UE GPUScene / InstanceCulling: one table describes every primitive's instances, and one
     // dispatch culls them all): one row of THE VARIETY TABLE GrassCull reads (GLSL GrassVarietyRow), written once
     // per frame by GrassRenderer::WriteVarietyTable. A row names the variety's buffers by device address
@@ -127,13 +176,17 @@ namespace Desert::Graphic::System
     // params, so a pass over every variety binds the table once.
 #define DESERT_GRASS_VARIETY_ROW_GPU_FIELDS( X )                                                                  \
     X( glm::uvec2, Instances, "Instances", {} ) /* mat4 per row, RowBudget of them, fixed for the view    */      \
-    /* GpuInstances.hpp: header (bucket count, capacity, record count, drawn), the draw records, then per bucket  \
-     */                                                                                                           \
-    /* count, first, capacity, half screen size */                                                                \
+    /* GpuInstances.hpp: header (bucket count, capacity = RowBudget, record count, drawn), the draw records, */   \
+    /* then per bucket count, first, capacity, half screen size. GRASS-GPU-BASES (UE InstanceCulling: count, */   \
+    /* prefix, write): first and capacity are GrassCull's FIRSTS', every frame the list is culled - the */        \
+    /* exclusive prefix of the frame's counts and the count; the CPU writes 0 there. Args, TraceArgs and every */ \
+    /* CascadeArgs list take the full count, CameraArgs the camera's; a held list keeps the words of the frame */ \
+    /* that culled it */                                                                                          \
     X( glm::uvec2, Args, "Args", {} )                                                                             \
     X( glm::uvec2, CameraIds, "CameraIds",                                                                        \
        {} ) /* the camera's list: per slot the row of Instances (GPU-COST-22) */                                  \
-    X( glm::uvec2, CameraArgs, "CameraArgs", {} ) /* Args' layout, then four phase words per bucket */            \
+    /* Args' layout (its own firsts and capacities: the camera's counts), then four phase words per bucket */     \
+    X( glm::uvec2, CameraArgs, "CameraArgs", {} )                                                                 \
     /* per slot two uvec4: the hidden instance's sphere, its row of Instances */                                  \
     X( glm::uvec2, Candidates, "Candidates", {} )                                                                 \
     X( glm::uvec2, PostArgs, "PostArgs", {} ) /* Args' layout: phase 2's draws */                                 \
@@ -214,7 +267,15 @@ namespace Desert::Graphic::System
     /* DEFORM-GRASS-3: the deformation field's window (ViewVolumes::TrampleWindow): xy world X, Z min, zw max */  \
     /* (cm); min > max = nothing pressed. GrassCull's CullInstance tests a blade rooted inside it by its root */  \
     /* sphere of laid-flat reach */                                                                               \
-    X( glm::vec4, TrampleWindow, "VarietyTrampleWindow", {} )
+    X( glm::vec4, TrampleWindow, "VarietyTrampleWindow", {} )                                                     \
+    /* GRASS-GPU-BASES: the view's mesh section list (GrassMeshSectionRow): xy = its device address, z = its */   \
+    /* count, w = 0 */                                                                                            \
+    X( glm::uvec4, MeshSections, "VarietyMeshSections", {} )                                                      \
+    /* GRASS-GPU-BASES: the view's MESH RANGE of the visibility buffer's rows: x = its first row (the blades' */  \
+    /* rows end there), y = its end, the least of kGrassVisibilityMaxRows and x + the sum over the tabled */      \
+    /* sections of RowBudget x LevelRows[0] (GrassRenderer::VisibilityRows() = y; the VG's rows follow it), zw */ \
+    /* = 0 */                                                                                                     \
+    X( glm::uvec4, MeshRows, "VarietyMeshRows", {} )
     DESERT_SHADER_STRUCT( GrassVarietyTableGpu, "GrassVarietyTable", Std430,
                           DESERT_GRASS_VARIETY_TABLE_GPU_FIELDS );
 #undef DESERT_GRASS_VARIETY_TABLE_GPU_FIELDS
@@ -269,7 +330,7 @@ namespace Desert::Graphic::System
 
     // FPS-GRASS-SETUP-FUSE: per row of GrassCull's pass (the variety table's row r) what its camera list's setup
     // records need (GLSL GrassCullSetupRow): a blade variety's shape (the GrassBladeShapeData its cells read,
-    // without the hull) or a mesh variety's setup section's rows (in Shape.Visibility / BucketFirst / Lists), the
+    // without the hull) or a mesh variety's setup rows (in Shape.Visibility / Lists), the
     // raster draw row's view wind (PackViewInstanceWind) and what its camera slots' records are.
 #define DESERT_GRASS_BLADE_SETUP_ROW_GPU_FIELDS( X )                                                              \
     X( GrassBladeShapeDataGpu, Shape, "Shape", {} )                                                               \
@@ -282,15 +343,17 @@ namespace Desert::Graphic::System
 #undef DESERT_GRASS_BLADE_SETUP_ROW_GPU_FIELDS
 
     inline constexpr const ShaderProtocols::ShaderStructDecl* kGrassStructs[] = {
-         &kGrassBladeShapeDataGpuStruct, &kGrassBladeShapeGpuStruct,   &kGrassMeshVisibilityGpuStruct,
-         &kGrassVarietyRowGpuStruct,     &kGrassVarietyTableGpuStruct, &kGrassParamsGpuStruct,
-         &kGrassBladeSetupRowGpuStruct,
+         &kGrassBladeShapeDataGpuStruct,  &kGrassBladeShapeGpuStruct,     &kGrassMeshVisibilityGpuStruct,
+         &kGrassMeshSectionRowsGpuStruct, &kGrassMeshSectionRowGpuStruct, &kGrassVarietyRowGpuStruct,
+         &kGrassVarietyTableGpuStruct,    &kGrassParamsGpuStruct,         &kGrassBladeSetupRowGpuStruct,
     };
     inline constexpr ShaderProtocols::ShaderConstantDecl kGrassConstants[] = {
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_VISIBILITY_MAX_SUBMESHES",
            kGrassMeshVisibilityMaxSubmeshes },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_VISIBILITY_MAX_RANGES",
            kGrassMeshVisibilityMaxRanges },
+         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_SECTION_LEVELS", kGrassMeshSectionLevels },
+         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_SECTION_RECORDS", kGrassMeshSectionRecords },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_BLADE_HULL_CLASSES", kGrassBladeHullClasses },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_BLADE_HULL_BANDS", kGrassBladeHullBands },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_TILE_SEGMENT_PAGES", kGrassTileSegmentPages },
