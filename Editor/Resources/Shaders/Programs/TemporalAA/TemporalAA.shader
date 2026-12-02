@@ -90,22 +90,19 @@ Shader "TemporalAA"
         const float kResponsiveWeight    = 0.25;  // UE: "Responsive forces 1/4 of new frame."
         const float kClipGamma           = 1.25;
         // THE STILL HISTORY. The jittered current frame differs from the history every frame (another sub-pixel
-        // sample of every texture and edge), so a fixed 4 % share of it never lets a frame at rest stand: measured
-        // on a meadow at rest, 95 % of the output pixels changed every frame (GRASS-STILL-KO: 1.0 / 255 mean with
-        // every stochastic pass off, 0.001 with the jitter off). The history therefore counts the frames it has
-        // converged over (the history's alpha, with the dynamic flag as its sign) and, past 1 / kCurrentWeight
-        // frames, the current frame's share is 1 / (N + 1): the running mean of the frames, as UE's TSR weighs
-        // the current contribution against the history's validity. The mean is of the frames themselves, not of
-        // their tonemapped weights: what an accumulated reference computes, and 2-3 / 255 brighter on the
-        // meadow than the weighted 4 % the frame holds while it moves. The count multiplies
-        // by the stillness of the pixel (AntiFlickerStillness: a moving pixel is back at the 4 % of UE's TAA), by
-        // what the responsive mask leaves and by the share of the history the rejection box kept (UE
-        // MeasureRejection: the clamped energy over max(|input - history|, box size)), so light that changes
-        // beyond the neighbourhood's range restarts it. The cap bounds how long a change INSIDE that range takes
-        // to arrive on a still pixel: kMaxStillFrames frames. The frame's change at rest is the jitter's
-        // amplitude over N: on the same meadow 200 frames after a cut, 0.13 / 255 with a cap of 127 and 0.11
-        // with this one (GRASS-FLICKER still_15).
-        const float kMaxStillFrames = 255.0;
+        // sample of every texture and edge), so a frame at rest never stands: measured on a meadow at rest, 95 %
+        // of the output pixels changed every frame (GRASS-STILL-KO: 1.0 / 255 mean with every stochastic pass
+        // off, 0.001 with the jitter off). The history therefore counts the frames it has converged over (the
+        // history's alpha, with the dynamic flag as its sign) and, past 1 / kCurrentWeight frames, the current
+        // frame's share is the running mean's 1 / (N + 1), in the tonemapped weights of step 5 (UE TSR weighs the
+        // current contribution against the history's validity the same way). The count multiplies by the
+        // stillness of the pixel (AntiFlickerStillness: a moving pixel is back at the 4 % of UE's TAA), by what the
+        // responsive mask leaves, by the share of the history the rejection box kept (UE MeasureRejection: the
+        // clamped energy over max(|input - history|, box size)) and by the share of this frame's luma range the
+        // pixel has shown over the flicker period (the anti-flicker envelope before this frame: a range it has
+        // not shown is a shading change, not the jitter). kMaxStillFrames is the ceiling of UE's
+        // r.TSR.History.SampleCount: a change inside those ranges reaches a still pixel within that many frames.
+        const float kMaxStillFrames = 32.0;
 
         // UE ComputeSampleWeigth / ComputePixelWeigth: 1 - 1.9 x^2 + 0.905 x^4 of x^2 = saturate(u2 * d.d), d in
         // render pixels, u2 = (upscale * filter scale)^2. Never negative (0.005 at x^2 = 1).
@@ -409,21 +406,24 @@ Shader "TemporalAA"
                 const float responsive = texelFetch(ResponsiveAaTexture, renderPixel, 0).r;
                 blend                  = mix(blend, kResponsiveWeight, clamp(responsive, 0.0, 1.0));
 
+                // 6. Convergence at rest (THE STILL HISTORY). The count: last frame's (read at the one texel the
+                // reprojection lands in, a count does not blend) times the share of the history the box kept, the
+                // share of this frame's luma range the envelope held before it, the pixel's stillness and what the
+                // responsive mask leaves. Past 1 / kCurrentWeight frames the share is the running mean's.
+                const float clampedEnergy = abs(RGBToYCoCg(history).x - historyYCoCg.x);
+                const float clampDelta    = max(abs(RGBToYCoCg(filtered).x - historyYCoCg.x), boxHi.x - boxLo.x);
+                const float kept          = 1.0 - clamp(clampedEnergy / max(clampDelta, 1e-6), 0.0, 1.0);
+                const float unseen = max(prevEnvelope.x - frameBox.x, 0.0) + max(frameBox.y - prevEnvelope.y, 0.0);
+                const float seen   = 1.0 - clamp(unseen / max(prevEnvelope.y - prevEnvelope.x, 1e-6), 0.0, 1.0);
+                const float prevFrames = abs(texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a);
+                stillFrames = min(prevFrames * kept * seen * stillness * (1.0 - clamp(responsive, 0.0, 1.0)), kMaxStillFrames);
+                if (stillFrames + 1.0 > 1.0 / kCurrentWeight)
+                    blend = temporalWeight / (stillFrames + 1.0);
+
                 // Feedback in the weighted space (UE WeightedLerpFactors).
                 const float wCurrent = blend * HdrWeight(filtered, exposure);
                 const float wHistory = (1.0 - blend) * HdrWeight(history, exposure);
                 result = (filtered * wCurrent + history * wHistory) / max(wCurrent + wHistory, 1e-6);
-
-                // 6. Convergence at rest (THE STILL HISTORY). The count: last frame's (read at the one texel the
-                // reprojection lands in, a count does not blend) times the share of the history the box kept, the
-                // pixel's stillness and what the responsive mask leaves.
-                const float clampedEnergy = abs(RGBToYCoCg(history).x - historyYCoCg.x);
-                const float clampDelta    = max(abs(RGBToYCoCg(filtered).x - historyYCoCg.x), boxHi.x - boxLo.x);
-                const float kept          = 1.0 - clamp(clampedEnergy / max(clampDelta, 1e-6), 0.0, 1.0);
-                const float prevFrames    = abs(texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a);
-                stillFrames = min(prevFrames * kept * stillness * (1.0 - clamp(responsive, 0.0, 1.0)), kMaxStillFrames);
-                if (stillFrames + 1.0 > 1.0 / kCurrentWeight)
-                    result = mix(history, filtered, temporalWeight / (stillFrames + 1.0));
             }
 
             imageStore(HistoryOutTexture, pixel, vec4(result, historySign * (stillFrames + 1.0)));
