@@ -68,8 +68,9 @@
 // THE BLADE SETUP FUSED INTO THE CULL (FPS-GRASS-SETUP-FUSE; Ghost of Tsushima, GDC 2021 "Procedural Grass in Ghost
 // of Tsushima": the compute that appends a visible blade writes its render data in the same thread): the thread that
 // appends an instance to the camera's list - mode 1's CullInstance, phase 2's PostOcclusion, mode 7 for a held list
-// - writes that slot's GrassBladeSetupData (Mesh/Surface/GrassBlade.glslh) at the raster-stream row
-// Visibility.x + its law row of the view's setup records (CullSetupRecords; GRASS-VISROWS: a variety's rows are its
+// - writes that slot's GrassBladeSetupData (Mesh/Surface/GrassBlade.glslh) at record Shape.Lists.w + its law row
+// of the view's setup records (CullSetupRecords; GRASS-MEM: Lists.w the variety's first record, its first row of
+// the view's rows - one record an instance, never one a raster-stream row; GRASS-VISROWS: a variety's rows are its
 // one RowBudget range, never its buckets' capacities summed) from the transform it already holds, the row's shape
 // and view wind (CullSetupRows) and the view's camera block and deformation field. No pass of its own, no prefix
 // of drawn counts, no search of a blade's record: the law row IS the index the raster reads from its id. A blade
