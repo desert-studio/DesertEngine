@@ -136,7 +136,7 @@ namespace Desert::Graphic::SceneResources
         // handed, since there is nothing for the ray to hit.
         int      Steps                  = 0;
         float    TanHalfFovY            = 1.0f;  // turns a screen-fraction length into centimetres at a depth
-        uint32_t DitherFrame            = 0;     // ViewNoiseFrame % 8: 0..7 with history, 0 without
+        uint32_t DitherFrame            = 0;     // ViewNoiseFrame: the temporal cycle phase with history, 0 without
         float    SunLength              = 0.0f;  // DirectionalLightData::ContactShadowLength (0 = none)
         bool     SunInWorldSpace        = false; // DirectionalLightData::ContactShadowLengthInWorldSpace
         float    SunCastingIntensity    = 1.0f;  // DirectionalLightData::ContactShadowCastingIntensity
