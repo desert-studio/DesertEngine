@@ -554,6 +554,7 @@ namespace Desert::Graphic::API::Vulkan
 
             if ( m_PipelineCache != VK_NULL_HANDLE )
             {
+                const std::lock_guard persistLock( m_PersistMutex );
                 // The in-run write on a worker finishes first: it reads this cache and owns the hash.
                 if ( m_PersistWrite.valid() )
                     if ( const auto inRun = m_PersistWrite.get(); !inRun )
@@ -818,6 +819,8 @@ namespace Desert::Graphic::API::Vulkan
         // No file on this driver (MoltenVK) or no per-user path: nothing to schedule, no job per frame.
         if ( m_PipelineCacheFile.empty() )
             return Common::MakeSuccess( true );
+        // Asked by the frame and by every worker whose pipeline compile lands; one schedule, one write in flight.
+        const std::lock_guard lock( m_PersistMutex );
         Common::BoolResultStr previous = Common::MakeSuccess( true );
         if ( m_PersistWrite.valid() )
         {
