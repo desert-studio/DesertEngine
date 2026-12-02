@@ -402,8 +402,9 @@ Shader "TemporalAA"
                 boxHi.x = mix(boxHi.x, envelopeRange.y, stillness);
             }
 
-            // 7a. AT REST: still for a whole cycle, not responsive, a history kept, and this frame's box inside the
-            // range of the last closed cycle (envelope.xy: the cycle that closed before this frame).
+            // 7a. AT REST: still for a whole cycle, not responsive, a history kept, and this frame's box within the
+            // frame noise of the range of the last closed cycle (envelope.xy: the cycle that closed before this
+            // frame; kAntiFlickerRestExcursion).
             const float responsive = clamp(texelFetch(ResponsiveAaTexture, renderPixel, 0).r, 0.0, 1.0);
             const bool  atRest =
                  !ignoreHistory && AntiFlickerCycleRest(envelope.xy, frameBox, velocityPixels, CycleLength, responsive);
