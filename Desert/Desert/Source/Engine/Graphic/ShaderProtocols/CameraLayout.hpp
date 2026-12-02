@@ -52,8 +52,10 @@
     /* frame is rescaled by PreExposure / PrevPreExposure */                                                      \
     X( float, PreExposure, "PreExposure", 1.0f )         /* offset 468, ViewFrame::PreExposure */                 \
     X( float, PrevPreExposure, "PrevPreExposure", 1.0f ) /* offset 472, ViewFrame::PrevPreExposure */             \
-    /* UE View.StateFrameIndexMod8: the view's frame count mod 8, the temporal step of a dithered opacity mask */ \
-    X( float, FrameIndexMod8, "FrameIndexMod8", 0.0f ) /* offset 476 */                                           \
+    /* THE TEMPORAL PHASE (GRASS-ZERO): ViewFrame::NoiseIndex, 0 .. TemporalCycle.x - 1, restarted by a cut. */    \
+    /* Every per-frame sequence (opacity dither, contact shadow, shadow disk, clouds) is a function of it, so */   \
+    /* all of them repeat with the jitter once per cycle; replaces UE's StateFrameIndexMod8 (mod(phase, 8)). */    \
+    X( float, TemporalPhase, "TemporalPhase", 0.0f ) /* offset 476 */                                              \
     /* light views only: the shadow wind rule's measure (ViewFrame::CasterWindOrigin) */                          \
     X( glm::vec4, CasterWindOrigin, "CasterWindOrigin", {} ) /* offset 480 */                                     \
     /* scene views only: the view's grass field lens (ViewFrame::GrassLens, x DistanceScale, y */                 \
@@ -80,7 +82,11 @@
     X( CameraLocalWindSources, LocalWind, "LocalWind", {} )                  /* offset 592, vec4[8] */            \
     X( CameraLocalWindSpeeds, LocalWindSpeed, "LocalWindSpeed", {} )         /* offset 720, vec4[2] */            \
     X( CameraLocalWindSources, PrevLocalWind, "PrevLocalWind", {} )          /* offset 752 */                     \
-    X( CameraLocalWindSpeeds, PrevLocalWindSpeed, "PrevLocalWindSpeed", {} ) /* offset 880; block size 912 */
+    X( CameraLocalWindSpeeds, PrevLocalWindSpeed, "PrevLocalWindSpeed", {} ) /* offset 880 */                      \
+    /* every view: THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength; Common/ThinGeometryCoverage.glslh): x the */   \
+    /* cycle length C in frames, y 1 / C, z the jitter sequence length L, w the thin-geometry floor in render */   \
+    /* pixels a blade is drawn at least as wide as (LandscapeGrassType::MinScreenWidth, its one source) */         \
+    X( glm::vec4, TemporalCycle, "TemporalCycle", {} ) /* offset 912; block size 928 */
 
 namespace Desert::Graphic::ShaderProtocols
 {
@@ -90,7 +96,7 @@ namespace Desert::Graphic::ShaderProtocols
     using CameraLocalWindSpeeds  = std::array<glm::vec4, 2>;
 
     DESERT_SHADER_STRUCT( Camera, "CameraUB", Std140, DESERT_CAMERA_UB_FIELDS );
-    static_assert( sizeof( Camera ) == 912 );
+    static_assert( sizeof( Camera ) == 928 );
 
     // The block: binding 0 of set 0, held apart from the other scene protocols' slots (the generator refuses two
     // Fixed scene blocks on one number; IncludesScene.cpp checks the lit programs' own slots).
