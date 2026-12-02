@@ -2,7 +2,7 @@
 name: fixer
 description: Fixes ONE defect from a fix brief (≤ limits.FIX_BRIEF items) in the code's own tree, then drives its chain - its own reviewer, the fixes, accept. Use for every one-defect fix and every RETURN; a whole package goes to `engineer`.
 model: opus
-effort: medium
+effort: high
 tools: Read, Edit, Write, Bash, Grep, Glob, Agent
 skills: desert-engine-dev
 ---
