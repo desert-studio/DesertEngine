@@ -67,12 +67,13 @@ namespace Desert::Graphic::PipelineBuilds
         // A compile waiting in Admit is pending too: the reveal waits for it as for a running one.
         [[nodiscard]] uint64_t OnStarted( PipelineRole role, std::string_view name );
         // A worker compile of @p ticket asks for one of the k_DriverCompilesInFlight driver slots: @p start (which
-        // hands the compile to the JobSystem, it never compiles itself) runs now when a slot is free, else on the
-        // thread whose OnFinished frees one, oldest request first. It never blocks a worker, so the JobSystem
-        // keeps its other workers for the frame and for the pipeline-cache write while the driver is busy.
+        // hands the compile to the JobSystem, and compiles on this thread only when the pool refuses it at
+        // shutdown) runs now when a slot is free, else on the thread whose OnFinished frees one: Engine compiles
+        // before Material ones, oldest first within a role. It never blocks a worker, so the JobSystem keeps its
+        // other workers for the frame and for the pipeline-cache write while the driver is busy.
+        // An admitted compile frees its slot in OnFinished, which starts the next waiting one.
         void Admit( uint64_t ticket, std::function<void()> start );
-        // The compile is done (built or failed): nothing of the pipeline's inputs is read any more. An admitted
-        // compile frees its driver slot here and the oldest waiting one starts.
+        // The compile is done (built or failed): nothing of the pipeline's inputs is read any more.
         void OnFinished( uint64_t ticket );
 
         // Compiles of @p role still running.
@@ -119,9 +120,10 @@ namespace Desert::Graphic::PipelineBuilds
         std::array<uint64_t, 2>               m_Finished{};
         std::map<uint64_t, InFlightBuild>     m_InFlight;
         uint64_t                              m_NextTicket = 1;
-        // Admitted compiles in the driver now (<= k_DriverCompilesInFlight) and the ones waiting for a slot.
+        // Admitted compiles in the driver now (<= k_DriverCompilesInFlight) and, per role, the ones waiting for
+        // a slot (a freed slot serves Engine before Material).
         size_t                                                 m_InDriver = 0;
-        std::deque<std::pair<uint64_t, std::function<void()>>> m_WaitingForDriver;
+        std::array<std::deque<std::pair<uint64_t, std::function<void()>>>, 2> m_WaitingForDriver;
     };
 
     Tracker& Get();
