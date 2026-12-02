@@ -15,7 +15,7 @@
 namespace Desert::Graphic
 {
     // A field type with a template comma cannot pass through X( ... ): named here.
-    using TemporalAAPad = std::array<float, 3>;
+    using TemporalAAPad = std::array<float, 1>;
 } // namespace Desert::Graphic
 
 #define DESERT_TEMPORAL_AA_PARAMS_FIELDS( X )                                                                        \
@@ -27,6 +27,8 @@ namespace Desert::Graphic
     X( float, HistoryValid, "HistoryValid", 0.0f ) /* 1 when the history holds this view's previous frame */         \
     X( float, HistoryPreExposureCorrection, "HistoryPreExposureCorrection", 1.0f ) /* ViewFrame::PreExposure / PrevPreExposure (UE HistoryPreExposureCorrection) */ \
     X( float, PreExposure, "PreExposure", 1.0f ) /* ViewFrame::PreExposure: the scene colour arrives x this */       \
+    X( float, FlickerPeriodFrames, "FlickerPeriodFrames", 8.0f ) /* GRASS-STABLE (UE TSRRejectShading.usf:464-520): frames the luma envelope spans */\
+    X( float, FlickerHistoryValid, "FlickerHistoryValid", 0.0f ) /* 1 when the envelope history holds this view's previous frame */\
     X( TemporalAAPad, Pad, "Pad", {} )
 
 namespace Desert::Graphic

@@ -214,10 +214,19 @@ namespace Desert::Graphic::System
     {
         if ( m_Frame.empty() )
             return BOOLSUCCESS; // nothing reads the pools this frame
+        // GRASS-STABLE (UE Nanite: the visible-cluster buffers are made once per view and its settings): the rows
+        // are one range handed out once per (view, Foliage tier) (AssignRowBudgets, m_ViewRows), so the instances
+        // pool is (re)made only on the frame that handed it out; any other frame's remake is a defect, said as
+        // one.
+        const uint64_t instancesBefore = m_InstancesPool.Epoch();
         for ( BufferPool* pool :
               { &m_InstancesPool, &m_IdsPool, &m_ArgsPool, &m_CandidatesPool } )
             if ( const Common::BoolResultStr committed = pool->Commit( graph ); !committed )
                 return committed;
+        if ( m_InstancesPool.Epoch() != instancesBefore && !m_ViewRowsHanded )
+            LOG_ERROR( "[Grass] the instances pool was remade (epoch {}) on a frame that handed out no view rows "
+                       "(the Foliage tier as before): the rows are fixed per view and tier",
+                       m_InstancesPool.Epoch() );
         // GPU-COST-22: every list reads the one Instances through its ids (GpuInstanceRefs::Ids); the ids are
         // absolute, so only Args' offset is the list's own.
         const auto refsOf = [this]( GpuInstanceRefs& refs, const PoolRange& args ) noexcept

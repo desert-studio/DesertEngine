@@ -120,7 +120,7 @@ namespace Desert::Graphic::System
     // (StorageBuffer::GetDeviceAddress: the copies this frame imports) and carries what the cull reads of its
     // params, so a pass over every variety binds the table once.
 #define DESERT_GRASS_VARIETY_ROW_GPU_FIELDS( X )                                                                  \
-    X( glm::uvec2, Instances, "Instances", {} ) /* mat4 per law slot, LawCapacity of them: the law's rows */      \
+    X( glm::uvec2, Instances, "Instances", {} ) /* mat4 per row, RowBudget of them, fixed for the view    */      \
     /* GpuInstances.hpp: header (bucket count, capacity, record count, drawn), the draw records, then per bucket  \
      */                                                                                                           \
     /* count, first, capacity, half screen size */                                                                \
@@ -158,18 +158,22 @@ namespace Desert::Graphic::System
     X( glm::uvec2, Field, "Field", {} )                                                                           \
     X( glm::uvec2, TilePool, "TilePool", {} )                                                                     \
     X( glm::uvec2, FullIds, "FullIds", {} )                                                                       \
-    /* GRASS-CULL-COST-3, THE LAW'S SLOTS (GrassCull.shader LawChunk): the law generation */                      \
-    /* (VarietyGpu::LawGeneration, never 0: a chunk the build wrote carries 0) and the slots of Instances */      \
+    /* GRASS-STABLE, THE VARIETY'S ROWS (UE Nanite MaxVisibleClusters; LandscapeGrass MaxInstancesPerComponent): */  \
+    /* the law generation (never 0) and RowBudget, the variety's FIXED share of the view's row budget (Foliage */    \
+    /* tier x the variety's RingCapacity share, decided on the CPU from the plan, never from a read-back). */        \
+    /* A record's row is its tile's TileRowBase (a prefix over the culled tiles, nearest first) plus its rank */     \
+    /* in the tile; a tile whose base + kept passes RowBudget is not drawn (the far edge), counted in Stats. */      \
     X( uint32_t, LawGeneration, "LawGeneration", 0u )                                                             \
-    X( uint32_t, LawCapacity, "LawCapacity", 0u )                                                                 \
+    X( uint32_t, RowBudget, "RowBudget", 0u )                                                                        \
     /* CPU-GRASS-POOL-5: the ranges' first row of Instances and first slot of each id list in their pools */      \
     /* (GrassCull.shader adds them to the ids it writes and to the records' firstInstance) */                     \
     X( uint32_t, InstancesBase, "InstancesBase", 0u )                                                             \
     X( uint32_t, FullIdsBase, "FullIdsBase", 0u )                                                                 \
     X( uint32_t, CameraIdsBase, "CameraIdsBase", 0u )                                                             \
     X( uint32_t, CascadeIdsBase, "CascadeIdsBase", 0u )                                                           \
-    /* CPU-GRASS-POOL-7: the mark FinalizeFull writes into Feedback (VarietyGpu::FeedbackMark) */                 \
-    X( uint32_t, FeedbackMark, "FeedbackMark", 0u )                                                               \
+    /* GRASS-STABLE: the mark FinalizeFull stamps into the stats words (kept, dropped past RowBudget, drawn): */     \
+    /* read back for the profiler and the log only; nothing is sized or gated by it */                               \
+    X( uint32_t, StatsMark, "StatsMark", 0u )                                                                        \
     /* std430 places LodEyes at the next 16 bytes (256); glm::vec4 aligns to 4 in C++, so the gap is spelt out */ \
     X( Uint32Array3, Pad, "Pad", {} )                                                                             \
     /* LOD-DITHER-GRASS-SIDE: the law's two LOD eyes (VarietyGpu::LodEyes; GrassCull.shader GrassViewLaw), xyz */ \
