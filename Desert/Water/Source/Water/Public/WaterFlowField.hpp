@@ -113,27 +113,23 @@ namespace Desert::Water
 #define DESERT_WATER_FLOW_SOURCE_FIELDS( X )                                                                      \
     /* x, z = inflow centre (world cm), y = its surface Y, w = radius cm */                                       \
     X( glm::vec4, Place, "Place", glm::vec4( 0.0f ) )                                                             \
-    /* x, z = velocity cm/s, w = kind (0 inflow, 1 sea edge, 2 seed, 3 outflow: kFlowSource*). y = depth cm: */  \
-    /* kinds 0, 1 the column held at the inflow; kind 2 the channel depth on the centre line (the Courant */     \
-    /* bound) - the seed fills each column of its block to Place.y - bed, never above. Kind 2: Place.xz = */    \
-    /* the block centre, Place.w = half its side (a world-axis square of kFlowSeedBlockTexels^2 columns). */    \
+    /* x, z = velocity cm/s, w = kind (1 sea edge, 3 outflow: kFlowSource*). y = depth cm: the column held at */ \
+    /* the source (the Courant bound of the step: its current plus the celerity sqrt( g * depth )). */          \
     X( glm::vec4, Flow, "Flow", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( WaterFlowSource, "WaterFlowSource", Std430, DESERT_WATER_FLOW_SOURCE_FIELDS );
 #undef DESERT_WATER_FLOW_SOURCE_FIELDS
 
     /// WaterFlowSource::Flow.w, compared exactly by WaterFlowInject.shader (never "> 0.5").
-    inline constexpr float kFlowSourceRiverInflow = 0.0f; // a discharge: Q * dt of particles every step
-    inline constexpr float kFlowSourceSeaEdge     = 1.0f; // a discharge in surf pulses
-    /// WATER-RIVER-CHANNEL: an initial condition, not a discharge. One row is one square block of
-    /// kFlowSeedBlockTexels x kFlowSeedBlockTexels columns (spacing = 2 * Place.w / kFlowSeedBlockTexels); each column
-    /// whose target depth Place.y - bed exceeds the depth the previous step's atlas holds there by kFlowDryCm or more
-    /// gets one particle of exactly that deficit (volume = deficit * spacing^2), moving at Flow.xz. A block that is
-    /// already full receives nothing, so a row may be dispatched in any number of steps.
-    inline constexpr float kFlowSourceRiverSeed = 2.0f;
-    /// A river's outflow, the sink twin of its inflow (UE's shallow-water river: a sink at the spline's end): Place.xz
-    /// the last spline point inside the outer window, Place.w the half width, Flow.xz the flow along the river there.
-    /// WaterFlowAdvect frees every particle past that line within the half width (and two of it downstream), so
-    /// what the inflow brings in leaves and a river that ends in no sea keeps its level. Inject releases nothing.
+    /// A sea edge: a discharge in surf pulses (WaterFlowInject).
+    inline constexpr float kFlowSourceSeaEdge = 1.0f;
+    /// WATER-Z0-STABLE: a river has no inflow row and no seed. Its discharge Q = width * depth * speed of the spline
+    /// is its rest state (the bake WaterFlowResolve adds to every column): it enters at the head and leaves at the
+    /// mouth every step at the same rate by construction, so a calm river holds its volume from the first step and
+    /// on entering the window, and the particles carry only what disturbs it. Its outflow (UE's shallow-water river:
+    /// a sink at the spline's end): Place.xz the last spline point inside the outer window, Place.w the half width,
+    /// Flow.xz the flow along the river there, Flow.y the depth there. WaterFlowAdvect frees every particle past that
+    /// line within the half width (and two of it downstream): a disturbance leaves the river where its rest state
+    /// does. Inject releases nothing.
     inline constexpr float kFlowSourceRiverOutflow = 3.0f;
 
     /// One Inject group is kFlowSourceLanes lanes, each releasing at most kFlowSpawnPerLane particles a step, each
@@ -141,13 +137,8 @@ namespace Desert::Water
     inline constexpr std::uint32_t kFlowSourceLanes  = 64;
     inline constexpr std::uint32_t kFlowSpawnPerLane = 4;
     inline constexpr std::uint32_t kFlowSpawnProbes  = 8;
-    /// A seed block's side in columns: one row's whole release fills it in one step.
-    inline constexpr std::uint32_t kFlowSeedBlockTexels = 16;
-    static_assert( kFlowSeedBlockTexels * kFlowSeedBlockTexels == kFlowSourceLanes * kFlowSpawnPerLane );
-
     /// The source rows one step dispatches: every (row, lane, release, probe) owns a distinct particle slot.
-    /// WaterFlowSim never publishes more seed rows than this leaves beside the inflows and the sea edge; the
-    /// renderer warns (WaterWarning::FlowSourcesOverCap) about rows past it.
+    /// The renderer warns (WaterWarning::FlowSourcesOverCap) about rows past it.
     [[nodiscard]] constexpr std::uint32_t FlowSourceCap( const WaterFlowDesc& d ) noexcept
     {
         return d.MaxParticles / ( kFlowSourceLanes * kFlowSpawnPerLane * kFlowSpawnProbes );

@@ -1,0 +1,88 @@
+#ifndef DESERT_WATER_RIVER_BAKE_GLSLH
+#define DESERT_WATER_RIVER_BAKE_GLSLH
+
+// THE RIVERS' BAKE (UE WaterInfo's river height and velocity): the analytic rest state of every river of the frame,
+// from its spline - the flow, the bank mask and the still surface Y per texel of Water::RiverFlowField. One source for
+// the surface outside the flow windows (Mesh/Surface/WaterRiver.glslh) and for the flow solve's rest state inside them
+// (Programs/Water/WaterFlowResolve.shader: the solved column is this rest plus the particles' disturbance).
+// Needs WaterFlowFrame / WaterRiverFrame of the WaterTiles block. By default the texture is set 1 binding 9, the
+// surface draw's and the foam's; a pass that binds it elsewhere defines WATER_RIVER_BAKE_NO_BINDINGS and declares
+// WaterRiverTexture itself.
+
+// The drawn bank clip (Water::kRiverBankClip): the wet share at and above which a river column is drawn.
+#define WATER_RIVER_BANK_CLIP 0.5
+
+#ifndef WATER_RIVER_BAKE_NO_BINDINGS
+// (flow x, flow z cm/s, bank mask, still surface Y cm), one river's texels ARE its bake's grid, so the height here and
+// Water::SampleRiverSurfaceY's are one source. RGBA32F, fetched by texel. The stored bank mask is 1 + the index of the
+// river of the frame whose texel it is; WaterRiverTexel gives it back as the mask, WaterRiverOwner as the river.
+layout( set = 1, binding = 9 ) uniform texture2D WaterRiverTexture;
+#endif
+
+// The river region's texel at (x, z) of that region; zero (no flow, outside every bank) off it.
+vec4 WaterRiverStored( ivec2 texel )
+{
+    const ivec2 size = ivec2( WaterFlowFrame.zw + 0.5 );
+    if ( any( lessThan( texel, ivec2( 0 ) ) ) || any( greaterThanEqual( texel, size ) ) )
+        return vec4( 0.0 );
+    return texelFetch( WaterRiverTexture, texel, 0 );
+}
+vec4 WaterRiverTexel( ivec2 texel )
+{
+    const vec4 t = WaterRiverStored( texel );
+    return vec4( t.rg, min( t.b, 1.0 ), t.a );
+}
+
+// The river region's texel space at a world (X, Z): texel centres on integers (Water::SampleRiverSurfaceY's p).
+vec2 WaterRiverTexelSpace( vec2 worldXZ )
+{
+    return ( worldXZ - WaterRiverFrame.xy ) * WaterRiverFrame.zw - 0.5;
+}
+
+// THE BAKED RIVER FLOW (Water::SampleRiverFlowBilinear's twin): xy = the spline's surface velocity on the (X, Z)
+// plane (cm/s), z = the bank mask (1 inside a river's ribbon). Bilinear. Zero off the region or with no river.
+vec3 WaterRiverBakedFlow( vec2 worldXZ )
+{
+    if ( WaterFlowFrame.x < 0.5 )
+        return vec3( 0.0 );
+    const vec2  p  = WaterRiverTexelSpace( worldXZ );
+    const ivec2 i0 = ivec2( floor( p ) );
+    const vec2  f  = p - floor( p );
+    const vec3  a  = WaterRiverTexel( i0 ).rgb;
+    const vec3  b  = WaterRiverTexel( i0 + ivec2( 1, 0 ) ).rgb;
+    const vec3  c  = WaterRiverTexel( i0 + ivec2( 0, 1 ) ).rgb;
+    const vec3  d  = WaterRiverTexel( i0 + ivec2( 1, 1 ) ).rgb;
+    return mix( mix( a, b, f.x ), mix( c, d, f.x ), f.y );
+}
+
+// THE RIVER'S BAKED STILL LEVEL (UE: the river spline's height baked into WaterInfo, read by the water mesh and by the
+// CPU query alike): the baked surface Y filtered bilinearly over the in-bank texels only, exactly as the CPU's
+// Water::SampleRiverSurfaceY filters the same texels - a bank texel's 0 never drags the level down. False where no
+// in-bank texel is near. A function of the world (X, Z) alone: no step at the tile edges.
+bool WaterRiverBakedLevel( vec2 worldXZ, out float level )
+{
+    level = 0.0;
+    if ( WaterFlowFrame.x < 0.5 )
+        return false;
+    const vec2  p      = WaterRiverTexelSpace( worldXZ );
+    const ivec2 i0     = ivec2( floor( p ) );
+    const vec2  f      = p - floor( p );
+    float       sum    = 0.0;
+    float       weight = 0.0;
+    for ( int dz = 0; dz < 2; ++dz )
+        for ( int dx = 0; dx < 2; ++dx )
+        {
+            const vec4 t = WaterRiverTexel( i0 + ivec2( dx, dz ) );
+            if ( t.b <= 0.5 )
+                continue;
+            const float w = ( dx == 1 ? f.x : 1.0 - f.x ) * ( dz == 1 ? f.y : 1.0 - f.y );
+            sum += w * t.a;
+            weight += w;
+        }
+    if ( !( weight > 0.0 ) )
+        return false;
+    level = sum / weight;
+    return true;
+}
+
+#endif
