@@ -509,8 +509,11 @@ namespace Desert::Graphic::System
         if ( !drawRows && gpu.Path == MeshVertexPath::Instanced &&
              ( pass == MeshPass::Visibility || pass == MeshPass::VisibilityResolve ) )
             record.MeshRowsBlock = record.Cell->Get<StorageBufferProperty>( kGrassMeshVisibilityBlock );
-        // FPS-GRASS-MESH-SETUP-5: its resolve cell reads the view's setup records through a bound block.
-        if ( !drawRows && gpu.Path == MeshVertexPath::Instanced && pass == MeshPass::VisibilityResolve )
+        // FPS-GRASS-MESH-SETUP-5 / GRASS-GPU-BASES: its visibility raster (its bins' draw-row cell too) and its
+        // resolve read the view's setup records through a bound block (GrassMeshVisibility.glslh, binding 14):
+        // the raster takes the section's GPU-computed first row from them, as a blade's raster does below.
+        if ( gpu.Path == MeshVertexPath::Instanced &&
+             ( pass == MeshPass::Visibility || pass == MeshPass::VisibilityResolve ) )
             record.SetupBlock = record.Cell->Get<StorageBufferProperty>( kGrassMeshSetupBlock );
         // FPS-GRASS-BLADE-SETUP-BIND: a blade's visibility raster (its bins' draw-row cell too: the records are
         // the view's one buffer, indexed by the absolute raster-stream row) and its resolve read the blade setup
