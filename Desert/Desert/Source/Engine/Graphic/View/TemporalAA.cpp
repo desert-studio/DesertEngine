@@ -29,6 +29,9 @@ namespace
         DESERT_SHADER_PARAMETER( StorageTexture, ResolvedColorTexture );
         DESERT_SHADER_PARAMETER( StorageBuffer, TemporalAABuffer );
         DESERT_SHADER_PARAMETER( Texture, ResponsiveAaTexture );
+        DESERT_SHADER_PARAMETER( Texture, ThinGeometryCoverageTexture );
+        DESERT_SHADER_PARAMETER( Texture, PreviousFlickerEnvelopeTexture );
+        DESERT_SHADER_PARAMETER( StorageTexture, FlickerEnvelopeOutTexture );
     };
 } // namespace
 
@@ -43,6 +46,14 @@ namespace Desert::Graphic
         constexpr const char* kTaaOutputName   = "TAA.Output";
         constexpr const char* kParamsName      = "TAA.Params";
         constexpr auto        kHistoryFormat   = Core::Formats::ImageFormat::RGBA16F;
+        // The anti-flicker envelope (TemporalAA.shader 4b, Common/TemporalAntiFlicker.glslh): x min, y max of the
+        // luma box over the flicker period, the second history beside the colour.
+        constexpr const char* kEnvelopeName         = "TAA.FlickerEnvelope";
+        constexpr const char* kEnvelopePreviousName = "TAA.FlickerEnvelope.Previous";
+        constexpr auto        kEnvelopeFormat       = Core::Formats::ImageFormat::RG16F;
+        constexpr std::size_t kColorHistory         = 0; // HistoryDescs order
+        constexpr std::size_t kEnvelopeHistory      = 1;
+        constexpr std::size_t kHistoryCount         = 2;
         constexpr uint32_t    kQualityVariants = 3; // TemporalAAQuality Low / Medium / High
 
         uint32_t TaaGroupCount( uint32_t size )
@@ -73,7 +84,10 @@ namespace Desert::Graphic
                                                                    { "HistoryOutTexture", Kind::StorageTexture },
                                                                    { "ResolvedColorTexture", Kind::StorageTexture },
                                                                    { "TemporalAABuffer", Kind::StorageBuffer },
-                                                                   { "ResponsiveAaTexture", Kind::Texture } },
+                                                                   { "ResponsiveAaTexture", Kind::Texture },
+                                                                   { "ThinGeometryCoverageTexture", Kind::Texture },
+                                                                   { "PreviousFlickerEnvelopeTexture", Kind::Texture },
+                                                                   { "FlickerEnvelopeOutTexture", Kind::StorageTexture } },
                                             .PushConstantBytes = 0 } );
         return layout;
     }
@@ -90,6 +104,11 @@ namespace Desert::Graphic
         params.HistoryValid = frame.HistoryValid() ? 1.0f : 0.0f;
         params.HistoryPreExposureCorrection = frame.PreExposure / frame.PrevPreExposure;
         params.PreExposure                  = frame.PreExposure;
+        // FlickerPeriodFrames keeps the layout's initialiser (TemporalAALayout.hpp, its one source): the frames the
+        // envelope holds a luma excursion over, a jitter sequence repeating a sub-pixel coverage within it.
+        // Both histories are one TemporalHistory set, recreated and reset together (SceneViewState::BeginFrame):
+        // the envelope is valid exactly when the colour history is.
+        params.FlickerHistoryValid = params.HistoryValid;
         return params;
     }
 
@@ -127,7 +146,17 @@ namespace Desert::Graphic
         history.Desc.Format  = kHistoryFormat;
         history.Name         = kHistoryName;
         history.PreviousName = kPreviousName;
-        return { history };
+
+        HistoryTextureDesc envelope;
+        envelope.Desc.Size    = history.Desc.Size;
+        envelope.Desc.Format  = kEnvelopeFormat;
+        envelope.Name         = kEnvelopeName;
+        envelope.PreviousName = kEnvelopePreviousName;
+
+        std::vector<HistoryTextureDesc> descs( kHistoryCount );
+        descs[kColorHistory]    = history;
+        descs[kEnvelopeHistory] = envelope;
+        return descs;
     }
 
     Common::ResultStr<TemporalUpscalerOutputs> TemporalAA::AddPasses( RDG::Builder& graph, const ViewFrame& frame,
@@ -149,13 +178,18 @@ namespace Desert::Graphic
             return missing( "Exposure" );
         if ( !inputs.ResponsiveAA.IsValid() )
             return missing( "ResponsiveAA" );
-        if ( inputs.History.size() != 1 )
+        if ( !inputs.ThinGeometryCoverage.IsValid() )
+            return missing( "ThinGeometryCoverage" );
+        if ( inputs.History.size() != kHistoryCount )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
-                 "{}",
-                 std::format( "{}: {} histories given, HistoryDescs declares 1", name, inputs.History.size() ) );
-        const HistoryRefs history = inputs.History[0];
+                 "{}", std::format( "{}: {} histories given, HistoryDescs declares {}", name, inputs.History.size(),
+                                    kHistoryCount ) );
+        const HistoryRefs history = inputs.History[kColorHistory];
         if ( !history.Previous.IsValid() || !history.Current.IsValid() )
             return missing( !history.Previous.IsValid() ? kPreviousName : kHistoryName );
+        const HistoryRefs envelope = inputs.History[kEnvelopeHistory];
+        if ( !envelope.Previous.IsValid() || !envelope.Current.IsValid() )
+            return missing( !envelope.Previous.IsValid() ? kEnvelopePreviousName : kEnvelopeName );
         if ( !Supports( frame.Split ) || !IsTemporalSplit( frame.Split ) )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}", std::format( "{}: cannot resolve the split {}x{} -> {}x{} ({} %)", name,
@@ -199,7 +233,13 @@ namespace Desert::Graphic
                                 RDG::Access::StorageWrite, 0 )
                       .Storage( TemporalAAShaderParameters::TemporalAABuffer, buffer, RDG::Access::StorageRead )
                       .Texture( TemporalAAShaderParameters::ResponsiveAaTexture, inputs.ResponsiveAA,
-                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() );
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                      .Texture( TemporalAAShaderParameters::ThinGeometryCoverageTexture, inputs.ThinGeometryCoverage,
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                      .Texture( TemporalAAShaderParameters::PreviousFlickerEnvelopeTexture, envelope.Previous,
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                      .Storage( TemporalAAShaderParameters::FlickerEnvelopeOutTexture, envelope.Current,
+                                RDG::Access::StorageWrite, 0 );
              },
              [this, quality, extent]( RDG::PassContext& context ) -> Common::BoolResultStr
              {

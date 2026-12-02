@@ -27,6 +27,13 @@ namespace Desert::Graphic
     // overlays drawn after the temporal pass (Debug, UI) draw into that transient; drawn into the history they
     // would be smeared into the following frames.
     //
+    // TWO HISTORIES (HistoryDescs, one TemporalHistory set: made and reset together): the colour ("TAA.History",
+    // RGBA16F, alpha the anti-ghost flag) and the anti-flicker envelope ("TAA.FlickerEnvelope", RG16F: the luma
+    // box's min / max over TemporalAAParams::FlickerPeriodFrames, Common/TemporalAntiFlicker.glslh), which widens
+    // the history clamp on STILL thin geometry (ThinGeometryCoverage foliage) so a sub-pixel blade's converged
+    // history is not clamped to one jittered frame's box (GRASS-STABLE D6). Cost: one RG16F image pair at the resolve
+    // extent (2 x 14 MB at 2560x1440), one fetch, one store and nine R8 fetches per pixel.
+    //
     // TAA QUALITY is a shader variant (TAA_QUALITY=0/1/2, ShaderVariant defines): one pipeline per level, made on
     // first use; a quality change switches pipeline and keeps the history (ViewFrame.hpp, TemporalAAQuality).
     class TemporalAA final : public ITemporalUpscaler

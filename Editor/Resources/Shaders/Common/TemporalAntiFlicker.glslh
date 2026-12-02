@@ -1,7 +1,8 @@
 #ifndef TEMPORAL_ANTI_FLICKER_GLSLH
 #define TEMPORAL_ANTI_FLICKER_GLSLH
 //
-// Temporal anti-flicker: the per-pixel flickering history of a temporal accumulator and the moire error it widens
+// Temporal anti-flicker, one source for both resolves: TSR (below, the moire error) and TAA (THE LUMA ENVELOPE at
+// the end). The per-pixel flickering history of a temporal accumulator and the moire error it widens
 // the shading-rejection box by, so a detail that oscillates under the jitter (sub-pixel grass, far leaves) keeps its
 // history instead of being rejected every frame. Ported line for line from UE 5.8
 // Engine/Shaders/Private/TemporalSuperResolution/TSRShadingAnalysis.ush ComputeMoireError :215-491; the constants
@@ -179,6 +180,42 @@ vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float
 
     return vec4(finalFlickeringGCS, newGradient * (127.0 / 255.0) + 127.0 / 255.0, newTotalVariation,
                 quantizedCount / kAntiFlickerMaxPrevTotalVariationCount);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// THE LUMA ENVELOPE: the same relaxation for a resolve that holds no neighbourhood tile (TemporalAA.shader, one
+// invocation per output pixel, no shared memory for ComputeMoireError's 3x3 convolutions). UE TSRRejectShading.usf
+// :464-520 widens the rejection of a static (bIsStatic) flickering pixel to the luma range it oscillated over, and
+// :644-665 (ThinGeometryRelaxation) does it for thin geometry. One per-pixel history here: x the lowest, y the
+// highest luma of the clamp box over the flicker period (a peak hold that releases toward the current box by
+// 1 / period per frame), in the colour space of the box it widens; the resolve widens a still pixel's box only.
+//
+// Which pixel is relaxed is a material class, never content: ThinGeometryCoverage (Common/ThinGeometryCoverage.glslh)
+// is 1 for the two-sided foliage shading model (grass, leaves, bushes), 0.5 for a regular surface, 0 for none.
+const float kAntiFlickerThinGeometryCoverage = 0.75; // between a regular surface (0.5) and foliage (1)
+// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the period and
+// widens the box), from 2 x it is moving (UE bIsStatic false: the box is the frame's own, the envelope restarts).
+const float kAntiFlickerStillPixels = 0.25;
+
+// 1 still, 0 moving, linear between: the weight the period hold is kept and applied with.
+float AntiFlickerStillness(float velocityPixels)
+{
+    return clamp(2.0 - velocityPixels / kAntiFlickerStillPixels, 0.0, 1.0);
+}
+
+// The envelope this frame: @p box (x min, y max) widened by the reprojected envelope @p prevEnvelope, which
+// releases toward the box by 1 / @p periodFrames. Always contains @p box.
+vec2 AntiFlickerEnvelope(vec2 prevEnvelope, vec2 box, float periodFrames)
+{
+    const float release = 1.0 / max(periodFrames, 1.0);
+    return vec2(min(box.x, mix(prevEnvelope.x, box.x, release)), max(box.y, mix(prevEnvelope.y, box.y, release)));
+}
+
+// What the envelope history keeps for the next frame: the hold over the period on a still pixel, this frame's box
+// on a moving one (a moving pixel's history lands on another surface next frame; its hold would ghost there).
+vec2 AntiFlickerEnvelopeToKeep(vec2 envelope, vec2 box, float stillness)
+{
+    return mix(box, envelope, stillness);
 }
 
 #endif // TEMPORAL_ANTI_FLICKER_GLSLH
