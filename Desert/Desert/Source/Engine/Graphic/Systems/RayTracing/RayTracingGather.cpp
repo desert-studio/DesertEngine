@@ -402,8 +402,7 @@ namespace Desert::Graphic::RayTracing
                 // primitive, segment run or row stride exists.
                 const bool withPress = data->BladeGeometry.size() == levels * ( 1u + kRayTracingBladePressSteps );
                 const std::size_t steps = withPress ? kRayTracingBladePressSteps : 0u;
-                if ( data->BladeGeometry.size() != levels * ( 1u + steps ) ||
-                     data->TraceBucketCapacities.size() != levels )
+                if ( data->BladeGeometry.size() != levels * ( 1u + steps ) )
                 {
                     Count( out, RayTracingSkip::NoGeometry );
                     continue;
@@ -448,7 +447,6 @@ namespace Desert::Graphic::RayTracing
                     out.GpuInstanced.push_back( { .Primitive        = index,
                                                   .Refs             = data->TraceRefs,
                                                   .Rows             = data->TraceRows,
-                                                  .LevelRows        = data->TraceBucketCapacities[b],
                                                   .Record           = static_cast<uint32_t>( b ),
                                                   .RecordStride     = 1u,
                                                   .PressedPrimitive = pressed,
@@ -467,9 +465,9 @@ namespace Desert::Graphic::RayTracing
                 continue;
             // One bucket per LOD level the producer sorted its instances into (MeshRenderer::GpuInstancedRenderData::
             // Levels; one without a chain): each level's instances are rows of the mesh's BLAS, its first record
-            // (level x submesh count, GpuInstances.hpp) stating the bucket's count and first.
-            const uint32_t levels =
-                 data->TraceBucketCapacities.size() == data->Levels && data->Levels > 1u ? data->Levels : 1u;
+            // (level x submesh count, GpuInstances.hpp) stating the bucket's count and first. Every level shares
+            // the producer's TraceRows; the GPU packs each level's traced instances by its own counts.
+            const uint32_t levels = std::max( data->Levels, 1u );
             const auto submeshCount = static_cast<uint32_t>( data->Mesh->GetSubmeshes().size() );
             for ( uint32_t level = 0; level < levels; ++level )
             {
@@ -488,7 +486,6 @@ namespace Desert::Graphic::RayTracing
                      { .Primitive    = index,
                        .Refs         = data->TraceRefs,
                        .Rows         = data->TraceRows,
-                       .LevelRows    = levels == 1u ? data->TraceRows : data->TraceBucketCapacities[level],
                        .Record       = level * submeshCount,
                        .RecordStride = std::max( submeshCount, 1u ) } );
             }
@@ -594,9 +591,7 @@ namespace Desert::Graphic::RayTracing
             for ( const glm::vec4& value : { data.BladeSize, data.BladeBend } )
                 for ( int c = 0; c < 4; ++c )
                     key.Float( value[c] );
-            key.Value( data.TraceBucketCapacities.size() );
-            for ( const uint32_t capacity : data.TraceBucketCapacities )
-                key.Value( capacity );
+            key.Value( data.Levels );
         }
     }
 } // namespace Desert::Graphic::RayTracing
