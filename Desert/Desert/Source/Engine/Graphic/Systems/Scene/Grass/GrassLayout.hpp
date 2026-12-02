@@ -67,7 +67,9 @@ namespace Desert::Graphic::System
      */                                                                                                           \
     /* this frame (FPS-GRASS-RESOLVE-2, GrassRenderer::CommitBladeSetup; 0: none), read through the bound */      \
     /* GrassBladeSetupRecords block, never by address (FPS-GRASS-BLADE-SETUP-BIND), z = the variety's first */    \
-    /* row of InstanceTransforms (its InstancesBase: an id less z is the blade's law row), w = 0 */               \
+    /* row of InstanceTransforms (its InstancesBase: an id less z is the blade's law row), w = the variety's */   \
+    /* first setup record (GRASS-MEM, VarietyGpu::SetupFirst: law row i's record is w + i of the view's setup */  \
+    /* records; a mesh variety's cull row carries it in the same word) */                                         \
     X( glm::uvec4, Lists, "Lists", glm::uvec4( 0u ) )
     DESERT_SHADER_STRUCT( GrassBladeShapeDataGpu, "GrassBladeShapeData", Std430,
                           DESERT_GRASS_BLADE_SHAPE_DATA_GPU_FIELDS );

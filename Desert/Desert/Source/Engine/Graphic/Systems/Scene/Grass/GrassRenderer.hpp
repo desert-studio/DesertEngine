@@ -541,7 +541,8 @@ namespace Desert::Graphic::System
             // GRASS-VIS, the camera's list (List not None: CameraIds / CameraArgs sized like FullIds / Args;
             // PlanesAndHzb: Candidates / PostArgs too; otherwise one-word stand-ins the passes bind and never
             // touch): CameraIds / CameraArgs the instances inside the camera's planes that last frame's HZB does
-            // not hide plus phase 2's, Candidates the hidden ones' spheres and rows, PostArgs phase 2's draw
+            // not hide plus phase 2's, Candidates the hidden ones' spheres, rows and buckets (GRASS-MEM: ONE
+            // list a variety, RowBudget records - never the buckets' capacities summed), PostArgs phase 2's draw
             // records.
             CameraList                                      List = CameraList::Planes;
             PoolRange                                       CameraIds;  // of m_IdsPool
@@ -571,6 +572,12 @@ namespace Desert::Graphic::System
             // tile's TileRowBase plus its rank in the tile, and a tile past it is not drawn (the far edge). A
             // remade instances pool is a new law generation (CommitListPools).
             uint32_t RowBudget = 0;
+            // GRASS-MEM (UE GPU Scene / Nanite: instance data is one record an instance, in a buffer made once per
+            // view): the variety's first record of the view's setup records (m_BladeSetup) - its first row of the
+            // view's rows (VarietyPlan::RowBase), so law row i's record is SetupFirst + i and the records are
+            // ViewRowBudget of them, never the raster-stream rows (a mesh section owns RowBudget x its rows per
+            // instance of those).
+            uint32_t SetupFirst = 0;
             // What the view law reads this frame (LawKey: the params with the field eye, the pool's identity, Args,
             // Instances and its room, the field's revision) and what the chunks were last lawed from (LawedKey);
             // LawGeneration counts its changes - a chunk whose law word carries another generation is lawed anew. A
@@ -965,8 +972,9 @@ namespace Desert::Graphic::System
         // refs: the table, and the cull's dispatch buffer (a graph buffer, AddFrame).
         std::shared_ptr<ShaderResources::StorageBuffer> m_Table;
         RDG::ExternalBuffer                             m_TableImport;
-        // FPS-GRASS-RESOLVE-2: the blade setup program, the view's setup records (device-local, one per raster-stream
-        // row, grown with m_VisibilityRows, CommitBladeSetup) and the blade varieties CommitFrame drew this frame
+        // FPS-GRASS-RESOLVE-2: the blade setup program, the view's setup records (device-local; GRASS-MEM: one
+        // per row of the view's rows m_ViewRows, made once per (view, Foliage tier), a variety's from
+        // VarietyGpu::SetupFirst; CommitBladeSetup) and the blade varieties CommitFrame drew this frame
         // with their view wind (the raster's draw row's, PackViewInstanceWind).
         struct BladeSetupVariety
         {
@@ -996,7 +1004,8 @@ namespace Desert::Graphic::System
         bool m_FrameCameraHeld = false; // WriteVarietyTable held a row's camera list (mode 7 sets it up)
         // Writes the refs above for this graph's cull passes (CommitFrame, before the first BindCull).
         void WriteCullSetup( RDG::Builder& graph, const ViewFrame& frame, const MeshRenderer& meshes );
-        // Grows and imports the setup records for this frame's m_VisibilityRows; m_BladeSetupAddress 0 on failure.
+        // Makes (once per view and Foliage tier: one record a row of m_ViewRows) and imports the setup records;
+        // m_BladeSetupAddress 0 on failure.
         [[nodiscard]] Common::BoolResultStr CommitBladeSetup( RDG::Builder& graph );
         // CPU-GRASS-POOL-1: the pooled kinds (VarietyGpu::Candidates), committed by CommitListPools.
         BufferPool m_CandidatesPool{ "GrassCandidates", 7u };
