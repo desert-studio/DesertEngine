@@ -42,6 +42,10 @@ namespace Desert::Graphic::RayTracing
     namespace
     {
         constexpr uint32_t kGpuInstanceRowsGroupSize = 64; // the program's LocalSize
+        // GRASS-ROWS-TLAS: RayTracingGpuInstances' Levels word - bits [0, kLevelBits) the producer's traced
+        // levels, then the record stride between its levels (at most kMaxStride), bit 31 the ids bit.
+        constexpr uint32_t kLevelBits = 16u;
+        constexpr uint32_t kMaxStride = 0x7FFFu;
 
         // RayTracingGpuInstances.shader's buffers: bound through these members, checked against the shader's
         // reflected layout when the program is created. DEFORM-RT-TRAMPLE: the view's deformation field
@@ -94,6 +98,16 @@ namespace Desert::Graphic::RayTracing
                 }
                 const auto skip = [&list]( RayTracingSkip reason )
                 { ++list.Skipped[static_cast<std::size_t>( reason )]; };
+                // GRASS-ROWS-TLAS (UE: the instances the GPU kept are the TLAS's, never the raster's capacity): the
+                // sources of one producer (one Refs, consecutive) share its Rows from one RowBase - a level's drawn
+                // instances packed after those of the producer's traced levels before it, the rows past all of them
+                // made inactive by its lowest traced level (the lead). Levels: bits 0-15 the producer's traced
+                // levels (its kept sources'), 16-30 the record stride between levels, 31 the ids bit.
+                const GpuInstanceRefs* producer     = nullptr;
+                uint32_t               producerBase = 0u;
+                uint32_t               producers    = 0u;
+                const auto             levelOf      = []( const ShaderPush::RayTracingGpuInstances& push )
+                { return push.Record / ( ( push.Levels >> kLevelBits ) & kMaxStride ); };
                 for ( const RayTracingGpuInstanceSource& source : sources )
                 {
                     const RayTracingPrimitive& primitive = primitives[source.Primitive];
@@ -108,32 +122,50 @@ namespace Desert::Graphic::RayTracing
                         continue;
                     }
                     // A producer with no room this frame generated nothing: no row to trace.
-                    if ( source.Refs == nullptr || source.Rows == 0 )
+                    if ( source.Refs == nullptr || source.Rows == 0 || source.LevelRows == 0 )
                         continue;
+                    if ( source.RecordStride == 0u || source.RecordStride > kMaxStride ||
+                         source.Record / source.RecordStride >= kLevelBits )
+                        return Common::MakeError(
+                             std::format( "a GPU-instanced source's record {} at stride {} names no level of {}",
+                                          source.Record, source.RecordStride, kLevelBits ) );
+                    if ( source.Refs != producer )
+                    {
+                        producer     = source.Refs;
+                        producerBase = m_Rows;
+                        ++producers;
+                        m_Rows += source.Rows;
+                        list.InstancesByKind[static_cast<std::size_t>( RayTracingPrimitiveKind::GpuInstanced )] +=
+                             source.Rows;
+                    }
+                    else if ( source.Rows != m_Sources.back().Push.Rows )
+                        return Common::MakeError( std::format(
+                             "a GPU-instanced producer's levels name {} and {} shared rows: one range has one size",
+                             m_Sources.back().Push.Rows, source.Rows ) );
                     const uint64_t address =
                          static_cast<const RayTracingGeometryResource*>( primitive.Geometry )->GetDeviceAddress();
                     const auto mask =
                          static_cast<uint32_t>( kMaskOpaque | ( primitive.CastShadows ? kMaskShadowCaster : 0u ) );
                     ShaderPush::RayTracingGpuInstances push;
-                    push.RowBase      = m_Rows;
+                    push.RowBase      = producerBase;
                     push.Rows         = source.Rows;
                     push.Record       = source.Record;
+                    push.Levels       = source.RecordStride << kLevelBits;
                     push.IndexAndMask = kNoGpuSceneRow | ( mask << 24u );
                     push.SbtAndFlags  = primitive.FirstSegmentRecord & kMaxSegmentRecord;
                     push.AddressLo    = static_cast<uint32_t>( address );
                     push.AddressHi    = static_cast<uint32_t>( address >> 32u );
                     if ( source.Refs->Ids.IsValid() )
-                        push.ThroughIds = 1u;
+                        push.Levels |= 1u << 31u;
                     push.ArgsWord = static_cast<uint32_t>( source.Refs->ArgsOffset / 4u );
                     if ( source.PressedPrimitive != kNoPressedPrimitive )
                         if ( Common::BoolResultStr pressed = PressOf( source, primitive, primitives, field, push );
                              !pressed )
                             return pressed;
-                    m_Sources.push_back( { *source.Refs, push } );
-                    m_Rows += source.Rows;
-                    for ( const uint64_t value : { address, uint64_t{ source.Rows }, uint64_t{ push.Record },
-                                                   uint64_t{ push.IndexAndMask }, uint64_t{ push.SbtAndFlags },
-                                                   uint64_t{ push.ArgsWord } } )
+                    m_Sources.push_back( { *source.Refs, push, std::min( source.LevelRows, source.Rows ), producers } );
+                    for ( const uint64_t value : { address, uint64_t{ source.Rows }, uint64_t{ source.LevelRows },
+                                                   uint64_t{ push.Record }, uint64_t{ push.IndexAndMask },
+                                                   uint64_t{ push.SbtAndFlags }, uint64_t{ push.ArgsWord } } )
                         m_Key = ( m_Key ^ value ) * 1099511628211ull;
                     // DEFORM-RT-TRAMPLE: the pressed BLASes the rows may trace. The trample box is not keyed: a row
                     // that swaps BLAS or transform (a new press inside or outside the old box) is an instance update,
@@ -145,8 +177,24 @@ namespace Desert::Graphic::RayTracing
                         for ( const uint64_t value :
                               { uint64_t{ push.PressSteps }, uint64_t{ push.PressSbtStride } } )
                             m_Key = ( m_Key ^ value ) * 1099511628211ull;
-                    list.InstancesByKind[static_cast<std::size_t>( RayTracingPrimitiveKind::GpuInstanced )] +=
-                         source.Rows;
+                }
+                // Every source of a producer names the producer's traced levels; its lead runs all its rows (the
+                // inactive tail), the others their level's.
+                for ( std::size_t first = 0; first < m_Sources.size(); )
+                {
+                    std::size_t end    = first;
+                    uint32_t    traced = 0u;
+                    for ( ; end < m_Sources.size() && m_Sources[end].Producer == m_Sources[first].Producer; ++end )
+                        traced |= 1u << levelOf( m_Sources[end].Push );
+                    for ( std::size_t k = first; k < end; ++k )
+                    {
+                        Source& one = m_Sources[k];
+                        one.Push.Levels |= traced;
+                        if ( levelOf( one.Push ) == static_cast<uint32_t>( std::countr_zero( traced ) ) )
+                            one.Threads = one.Push.Rows;
+                    }
+                    m_Key = ( m_Key ^ traced ) * 1099511628211ull;
+                    first = end;
                 }
                 return BOOLSUCCESS;
             }
@@ -207,7 +255,7 @@ namespace Desert::Graphic::RayTracing
                          {
                              RDG::PassBindings bindings( context, context.GetBindingBlock( i ) );
                              bindings.PushConstants( sources[i].Push );
-                             const uint32_t groups = ( sources[i].Push.Rows + kGpuInstanceRowsGroupSize - 1 ) /
+                             const uint32_t groups = ( sources[i].Threads + kGpuInstanceRowsGroupSize - 1 ) /
                                                      kGpuInstanceRowsGroupSize;
                              if ( auto dispatched = renderer.DispatchCompute( bindings, *program, groups, 1, 1 );
                                   !dispatched )
@@ -273,6 +321,8 @@ namespace Desert::Graphic::RayTracing
             {
                 GpuInstanceRefs     Refs;
                 ShaderPush::RayTracingGpuInstances Push;
+                uint32_t Threads  = 0; // the rows it runs: its producer's lead all of Rows, the others LevelRows
+                uint32_t Producer = 0; // which producer's range it shares (consecutive sources, one Refs)
             };
             std::shared_ptr<ComputePipeline> m_Program;
             mutable ShaderBindingLayoutCache m_Layout;

@@ -86,7 +86,7 @@ namespace Desert::Graphic::System
                 row.Chunks       = split( m_ChunksPool.Address( gpu->Chunks ) );
                 row.TilePool     = split( m_SegmentTablesPool.Address( gpu->TilePool ) );
                 row.Feedback     = split( m_FeedbackPool.Address( gpu->Feedback ) );
-                row.FeedbackMark = gpu->FeedbackMark;
+                row.StatsMark    = gpu->StatsMark;
                 // CPU-GRASS-POOL-1: the pooled kinds, at the variety's range of their pool.
                 if ( gpu->Candidates.Bytes == 0u || gpu->Instances.Bytes == 0u || gpu->Args.Bytes == 0u )
                     return Common::MakeError( "a variety's pool range was not handed out" );
@@ -120,7 +120,7 @@ namespace Desert::Graphic::System
                 row.Info   = glm::uvec4( gpu->Buckets, gpu->TableWord, flags, gpu->CascadeMask );
                 // Never 0 (a chunk the build wrote carries 0), and consecutive generations differ.
                 row.LawGeneration = static_cast<uint32_t>( gpu->LawGeneration % 0xFFFFFFFFull ) + 1u;
-                row.LawCapacity   = gpu->LawCapacity;
+                row.RowBudget     = gpu->RowBudget;
                 row.LodEyes[0]    = gpu->LodEyes[0];
                 row.LodEyes[1]    = gpu->LodEyes[1];
                 row.Bounds = gpu->CullBounds;

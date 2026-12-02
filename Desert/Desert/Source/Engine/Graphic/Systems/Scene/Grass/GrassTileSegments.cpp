@@ -563,14 +563,15 @@ namespace Desert::Graphic::System
         }
         // TURN-CPU-SETUP-1: the same inputs as the last walk, which freed and built nothing in this pool - so the
         // resident tiles, their slots and their BuiltNear are what that walk read: it frees none, builds none
-        // (every tile it wants still waits for a slot) and culls the same tiles in the same order. Its table
-        // stands as written (the header, no frees, no builds, TileCulls tiles nearest first); nothing is uploaded
-        // for it (AddFrame writes the table only on a frame that frees or builds).
+        // (every tile it wants still has no slot: dropped again) and culls the same tiles in the same order. Its
+        // table stands as written (the header, no frees, no builds, TileCulls tiles nearest first); nothing is
+        // uploaded for it (AddFrame writes the table only on a frame that frees or builds).
         if ( sameWalk && !gpu.PoolFresh && gpu.TileWalkSettled )
         {
             gpu.TileFrees  = 0u;
             gpu.TileBuilds = 0u;
             m_Settling     = m_Settling || gpu.TilePending;
+            m_FrameDropped.Tiles += gpu.TilesDropped;
             return true;
         }
 
@@ -613,16 +614,26 @@ namespace Desert::Graphic::System
             }
         std::sort( wanted.begin(), wanted.end(),
                    []( const TileWant& a, const TileWant& b ) { return a.Nearest < b.Nearest; } );
-        // Tiles that draw short of what the view keeps (missing, stale, approached) until built:
-        // InstancesSettling.
+        // GRASS-STABLE (UE grass.MaxCreatePerFrame; Nanite: past the fixed capacity is dropped, never waited for):
+        // a tile that draws short of what the view keeps (missing, stale, approached) settles the view
+        // (InstancesSettling) only while a coming frame CAN build it - it holds a slot already, or a slot is free
+        // for it - and the builds per frame have not reached it yet. A missing tile with no free slot is dropped
+        // and counted (TilesDropped), never waited for: the pool's slots are the field's ceiling. So the gate
+        // clears within ceil(the tiles it can build / kGrassTileBuildsPerFrame) frames of a cut.
         bool                     pending = false;
+        uint32_t                 dropped = 0u;
         std::vector<glm::uvec4>& builds  = m_TileBuildScratch;
         builds.clear();
         for ( const TileWant& want : wanted )
         {
             VarietyGpu::ResidentTile* found = residentAt( want.X, want.Z );
             const bool drawsShort           = found == nullptr || found->Stale || want.Nearest < found->BuiltNear;
-            if ( builds.size() == kGrassTileBuildsPerFrame || ( found == nullptr && gpu.FreeSlots.empty() ) )
+            if ( found == nullptr && gpu.FreeSlots.empty() )
+            {
+                ++dropped;
+                continue;
+            }
+            if ( builds.size() == kGrassTileBuildsPerFrame )
             {
                 pending = pending || drawsShort;
                 continue;
@@ -680,7 +691,9 @@ namespace Desert::Graphic::System
         // no tile walks to itself again.
         gpu.TileWalkSettled = !gpu.PoolFresh && gpu.TileFrees == 0u && gpu.TileBuilds == 0u;
         gpu.TilePending     = pending;
+        gpu.TilesDropped    = dropped;
         m_Settling          = m_Settling || pending;
+        m_FrameDropped.Tiles += dropped;
         return true;
     }
 } // namespace Desert::Graphic::System

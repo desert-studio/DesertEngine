@@ -302,21 +302,29 @@ namespace Desert::Graphic::RayTracing
     // THE TLAS ROWS OF A GPU-INSTANCED PRIMITIVE (UE: the GPU-scene instances whose FRayTracingInstance
     // descriptors a compute pass writes into the instance buffer, RayTracingInstanceBufferUtil): the producer's
     // transform and argument buffers (the very ones the raster's indirect draw reads), the rows reserved for it
-    // after the CPU rows (its instance capacity, known on the CPU) and the indexed-indirect record whose count and
-    // first instance it traces. "RayTracingScene.GpuInstances" writes one row per reserved slot: an instance the
-    // GPU generated, or an inactive row (mask 0, no BLAS) past the drawn count.
-    // DEFORM-RT-TRAMPLE: a grass blade level's source also names its PRESSED primitives - kRayTracingBladePressSteps
-    // of them at [PressedPrimitive, PressedPrimitive + K), step k + 1 at PressedPrimitive + k, each the level's
-    // pressed BLAS of that step with its own segment run (so a hit on a pressed row reads the pressed blade's
-    // normals), laid right after the source's own run. They get no rows of their own: the source's rows the view's
-    // deformation field presses instance them (RayTracingGpuInstances.shader), with the blade's Size / Bend.
+    // after the CPU rows (the most instances it keeps, known on the CPU) and the indexed-indirect record whose
+    // count and first instance it traces. "RayTracingScene.GpuInstances" writes one row per reserved slot: an
+    // instance the GPU generated, or an inactive row (mask 0, no BLAS) past the producer's drawn ones.
+    // DEFORM-RT-TRAMPLE: a grass blade level's source also names its PRESSED primitives -
+    // kRayTracingBladePressSteps of them at [PressedPrimitive, PressedPrimitive + K), step k + 1 at
+    // PressedPrimitive + k, each the level's pressed BLAS of that step with its own segment run (so a hit on a
+    // pressed row reads the pressed blade's normals), laid right after the source's own run. They get no rows of
+    // their own: the source's rows the view's deformation field presses instance them
+    // (RayTracingGpuInstances.shader), with the blade's Size / Bend.
     inline constexpr uint32_t kNoPressedPrimitive = ~0u;
     struct RayTracingGpuInstanceSource
     {
         uint32_t Primitive            = 0; // RayTracingGatherResult::Primitives index: BLAS, segment run, shadows
         const GpuInstanceRefs* Refs   = nullptr;
-        uint32_t               Rows   = 0; // reserved rows: the producer's instance capacity
+        // GRASS-ROWS-TLAS (UE: the TLAS holds what the GPU kept, never the raster's capacity): the rows the
+        // producer's levels SHARE (GpuInstancedRenderData::TraceRows; every source of one producer names the same,
+        // its sources are consecutive) - each level's drawn instances packed after the traced levels before it,
+        // the rest inactive. LevelRows: the most of them this level takes (its bucket's capacity, the threads it
+        // runs).
+        uint32_t               Rows      = 0;
+        uint32_t               LevelRows = 0;
         uint32_t               Record = 0; // the indexed-indirect record (submesh) that states count and first
+        uint32_t RecordStride = 1; // the records from one level's first to the next's (its level: Record / stride)
         uint32_t  PressedPrimitive    = kNoPressedPrimitive; // a blade level's first pressed primitive; none: never
         glm::vec4 BladeSize{ 0.0f }; // GrassBladeShapeGpu::Size of a blade level (PressedPrimitive set)
         glm::vec4 BladeBend{ 0.0f }; // and its Bend
