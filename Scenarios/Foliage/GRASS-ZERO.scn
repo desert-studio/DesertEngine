@@ -1,4 +1,4 @@
-# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow (pan, fly, glide, fly-forward) shimmers no more than a 64-sample supersampled raster reference of the same path (refpan, reffly: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-ZERO.md. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
+# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow (pan, fly, glide, fly-forward) shimmers no more than a 64-sample supersampled raster reference of the same path (refpan: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-ZERO.md. The fly has no reference series: its own change does not line up with one (design Q3), it is gated by its replay. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -56,13 +56,6 @@
 Когда --subject viewport set Camera.Spin 0.02
 Когда frames 16 --series refpan --hold 64 --warmup 200
 Тогда-вид refpan_15 REFERENCE, the pan at 200 % held 64 frames per pose.
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Position 0,250,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
-Когда --subject viewport set Camera.Spin 1
-Когда --subject viewport set Camera.Glide 10
-Когда frames 16 --series reffly --hold 64 --warmup 200
 Когда run Quality "Quality: Textures High"
 Когда run Quality "Quality: Filtering Epic"
 Когда run Quality "Quality: Shadows High"
