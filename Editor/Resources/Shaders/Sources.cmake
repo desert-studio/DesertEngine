@@ -550,6 +550,7 @@ set(DESERT_SOURCES
     "Water/WaterFoamField.glslh"
     "Water/WaterInteractionContract.glslh"
     "Water/WaterInteractionField.glslh"
+    "Water/WaterRiverBake.glslh"
     "Water/WaterSurfaceField.glslh"
     "Water/WaterUnderwater.glslh"
 )
