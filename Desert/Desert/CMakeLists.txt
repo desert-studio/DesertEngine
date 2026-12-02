@@ -216,6 +216,11 @@ function(_desert_engine_module_library name)
         target_link_libraries(${target} PRIVATE FidelityFX)
     elseif(DESERT_IS_MACOS)
         target_sources(${target} PRIVATE ${_mac})
+        # The module's Objective-C++ (Platform/MacOS: NSScreen luminance, the NSWindow behind GLFW) calls AppKit and
+        # the Objective-C runtime; a module dylib resolves them at its own link (build #8 of dev 12-01, ApplicationCore).
+        if(_mac)
+            target_link_libraries(${target} PRIVATE "-framework AppKit" "-framework Foundation")
+        endif()
     endif()
     if(NOT DESERT_IS_WINDOWS)
         desert_platform_foreign_sources(${_windows})

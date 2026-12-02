@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -35,12 +36,27 @@ namespace Desert::Graphic
 
 namespace Desert::Graphic::PipelineBuilds
 {
-    // One compile running now: what the splash names and how long it has run.
+    // HOW MANY WORKER COMPILES MAY BE IN THE DRIVER AT ONCE (PSO-DRIVER-OOM; UE bounds its PSO precompile the
+    // same way, r.ShaderPipelineCache.BatchSize / BackgroundBatchSize). The driver's compiler holds its memory
+    // per compile: NVIDIA 610.88 on a cold cache put one DeferredLighting Direct variant at 2-4 s, and with one
+    // compile per JobSystem worker (10) the process went from 1770 MB at scene open to the 16384 MB cap and died
+    // in nvgpucomp64 (LLVM out of memory): (16384 - 1770) / 10 = 1461 MB per compile, rounded up below. The
+    // budget is what an 8 GB process leaves the compiler beside the ~1.8 GB the editor holds when it opens a
+    // scene. The bound is the budget over the per-compile peak, so a driver that grows its compiler changes the
+    // measured number, never the bound by hand.
+    inline constexpr size_t k_CompilerMemoryBudgetMiB = 6144;
+    inline constexpr size_t k_CompilePeakMiB          = 1536;
+    inline constexpr size_t k_DriverCompilesInFlight  = k_CompilerMemoryBudgetMiB / k_CompilePeakMiB;
+    static_assert( k_DriverCompilesInFlight >= 1, "the compiler budget must hold at least one compile" );
+
+    // One compile running now: what the splash names and how long it has run. A worker compile waiting for a
+    // driver slot (Admit) is listed from its request on and its Begin moves to the moment it enters the driver.
     struct InFlightBuild
     {
         std::string                           Name;
         std::chrono::steady_clock::time_point Begin;
         PipelineRole                          Role;
+        bool                                  HoldsDriverSlot = false; // admitted through Admit, not yet finished
     };
 
     class Tracker
@@ -48,7 +64,15 @@ namespace Desert::Graphic::PipelineBuilds
     public:
         // A compile begins, on the thread that runs or submits it — sync (CompileOn::CallingThread) and async
         // alike, so every graphics-pipeline compile is counted and named. Returns the ticket OnFinished takes.
+        // A compile waiting in Admit is pending too: the reveal waits for it as for a running one.
         [[nodiscard]] uint64_t OnStarted( PipelineRole role, std::string_view name );
+        // A worker compile of @p ticket asks for one of the k_DriverCompilesInFlight driver slots: @p start (which
+        // hands the compile to the JobSystem, and compiles on this thread only when the pool refuses it at
+        // shutdown) runs now when a slot is free, else on the thread whose OnFinished frees one: Engine compiles
+        // before Material ones, oldest first within a role. It never blocks a worker, so the JobSystem keeps its
+        // other workers for the frame and for the pipeline-cache write while the driver is busy.
+        // An admitted compile frees its slot in OnFinished, which starts the next waiting one.
+        void Admit( uint64_t ticket, std::function<void()> start );
         // The compile is done (built or failed): nothing of the pipeline's inputs is read any more.
         void OnFinished( uint64_t ticket );
 
@@ -96,6 +120,10 @@ namespace Desert::Graphic::PipelineBuilds
         std::array<uint64_t, 2>               m_Finished{};
         std::map<uint64_t, InFlightBuild>     m_InFlight;
         uint64_t                              m_NextTicket = 1;
+        // Admitted compiles in the driver now (<= k_DriverCompilesInFlight) and, per role, the ones waiting for
+        // a slot (a freed slot serves Engine before Material).
+        size_t                                                 m_InDriver = 0;
+        std::array<std::deque<std::pair<uint64_t, std::function<void()>>>, 2> m_WaitingForDriver;
     };
 
     Tracker& Get();

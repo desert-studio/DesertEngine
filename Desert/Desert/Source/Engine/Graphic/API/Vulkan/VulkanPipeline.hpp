@@ -19,6 +19,8 @@
 
 namespace Desert::Graphic::API::Vulkan
 {
+    class VulkanLogicalDevice;
+
     // The pipeline whose vkCreateGraphicsPipelines is running on THIS thread ("" outside a create). The
     // validation layer reports a create-time fault synchronously, before the pipeline has a debug name, and
     // pipelines compile on job workers whose "Created" lines interleave - the debug callback names the
@@ -229,7 +231,9 @@ namespace Desert::Graphic::API::Vulkan
         };
         void Build( CompileOn where );
         void CreateGraphicsPipeline( VkDevice device, CompileOn where );
-        void Compile( VkDevice device, VkPipelineCache pipelineCache, std::shared_ptr<BuiltPipeline> next );
+        // Runs the driver compile of @p next on the calling thread (a worker, or the caller of Invalidate) and
+        // publishes it; @p owner gives the shared pipeline cache and schedules its write to disk.
+        void Compile( VulkanLogicalDevice& owner, VkDevice device, std::shared_ptr<BuiltPipeline> next );
 
     private:
         std::pair<uint32_t, VkPushConstantRange> SetUpPushConstantRange() const;

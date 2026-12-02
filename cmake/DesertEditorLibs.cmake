@@ -14,7 +14,6 @@ set(DESERT_EDITOR_LAYER_EditorWidgets_DIRS Widgets Splash ImGuiIntegration)
 set(DESERT_EDITOR_LAYER_EditorPanels_DIRS  Panels)
 set(DESERT_EDITOR_LAYER_EditorLevel_DIRS   LevelEditor Builders Baking Panels/SceneProperties Panels/SceneHierarchy Panels/Modeling)
 set(DESERT_EDITOR_LAYER_EditorLevel_ROOT_FILES EditorLayer.cpp EditorLayer.hpp)
-set(DESERT_EDITOR_OBJC_LIB EditorObjC)
 set(DESERT_EDITOR_ENTRY_POINT Sandbox.cpp Sandbox.hpp)
 set(DESERT_EDITOR_CODEGEN_LIB EditorLevel)
 
@@ -23,16 +22,14 @@ foreach(layer IN LISTS DESERT_EDITOR_LAYERS)
 endforeach()
 
 # The editor's files are the committed list Editor/Source/Sources.cmake (scripts/Dev/sources_sync.py), never a
-# glob: Editor/... C++ files go to the layers, Editor/... Objective-C++ to EditorObjC, the root files to the claim check.
+# glob: Editor/... C++ and Objective-C++ files go to the layers (an .mm defines what its layer's C++ calls - LiveCoding's
+# backend in EditorCore - so a layer DLL resolves it at its own link), the root files to the claim check.
 desert_sources(_editor_all "${DESERT_EDITOR_SOURCE_ROOT}" RELATIVE)
 set(_editor_files "")
 set(_editor_root_files "")
-set(DESERT_EDITOR_OBJC_FILES "")
 foreach(rel IN LISTS _editor_all)
-    if(rel MATCHES "^Editor/(.+\\.(cpp|hpp|h|inl))$")
+    if(rel MATCHES "^Editor/(.+\\.(cpp|hpp|h|inl|mm))$")
         list(APPEND _editor_files "${CMAKE_MATCH_1}")
-    elseif(rel MATCHES "^Editor/.+\\.mm$")
-        list(APPEND DESERT_EDITOR_OBJC_FILES "${DESERT_EDITOR_SOURCE_ROOT}/${rel}")
     elseif(NOT rel MATCHES "/")
         list(APPEND _editor_root_files "${rel}")
     else()
@@ -81,7 +78,7 @@ foreach(file IN LISTS _editor_root_files)
     endif()
 endforeach()
 
-# DesertEditorLibs.Link(): the five layers top first (EditorObjC ahead of them on macOS). Component editors register
+# DesertEditorLibs.Link(): the five layers top first. Component editors register
 # themselves from static initialisers, so every object of a layer must reach the process. A layer DLL links all of
 # its objects and runs their initialisers when it loads. The Shipping monolith (DESERT_MONOLITHIC) links the layers
 # as archives, from which a linker takes only the objects something references: there the archives are linked whole
@@ -89,9 +86,6 @@ endforeach()
 function(desert_link_editor_libs target)
     set(_names ${DESERT_EDITOR_LAYERS})
     list(REVERSE _names)
-    if(DESERT_IS_MACOS)
-        list(PREPEND _names ${DESERT_EDITOR_OBJC_LIB})
-    endif()
     foreach(lib IN LISTS _names)
         if(DESERT_MONOLITHIC)
             target_link_libraries(${target} PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${lib}>")
