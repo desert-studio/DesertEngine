@@ -1,13 +1,16 @@
 #pragma once
 
 #include <Common/Core/ResultStr.hpp>
+#include <Common/Core/FrameBurst.hpp>
 #include <Common/Json/Document.hpp>
 #include <Common/Json/Json.hpp>
 #include <Editor/Core/TextList.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,6 +94,8 @@ namespace Desert::Editor::Control
                   ///< named capture): one [FrameLog] row per frame, flight = a frame stepped inside an `advance`
         LwcProbe, ///< log how far the float render and physics paths put an entity from its world position, mm
                   ///< ([LWC] line, Editor/Core/LwcProbe.hpp)
+        Measure, ///< the measuring mode on/off: frozen per-frame sequences, the world and the camera step only on
+                 ///< counted frames (`frames N`), GPU timing on, every viewport shot also writes its linear PFM
     };
 
     /// Op::FrameLog — what the request does to the segment (FrameLogRecorder Begin / End / Summary).
@@ -163,6 +168,7 @@ namespace Desert::Editor::Control
          { "spawn", Op::Spawn, RequiresReady::Yes },
          { "frame-log", Op::FrameLog, RequiresReady::Yes },
          { "lwc-probe", Op::LwcProbe, RequiresReady::Yes },
+         { "measure", Op::Measure, RequiresReady::Yes },
     };
 
     /// The longest `advance`. Its reply waits behind the settle gate (ControlPipeline.hpp
@@ -305,12 +311,21 @@ namespace Desert::Editor::Control
         /// Op::ShotWindow / Op::ShotViewport — where the PNG goes. Op::Spawn — the asset placed, as the Content
         /// Browser names it (Content/... or a path under the project); Value holds the world point (x, y, z, cm).
         std::string Path;
+        /// Op::ShotViewport — also write the scene's linear radiance (absolute, pre-exposure divided out) beside
+        /// the PNG as <path without .png>.pfm. Optional field "hdr"; absent = false.
+        bool Hdr = false;
+        /// Op::Measure — "value": "on" (true) or "off" (false).
+        bool MeasureOn = false;
 
         /// Op::State — which sections to include. Empty means all of them.
         std::vector<std::string> Sections;
 
         /// Op::Quit — the process exit status.
         int32_t ExitCode = 0;
+
+        /// Op::Frames with a 'series' — the frame burst (Common/Core/FrameBurst.hpp: the fields, their bounds and
+        /// what the editor does with them); Value[0] is then its pose count. Absent: the plain wait.
+        std::optional<Common::FrameBurst> Burst;
 
         /// Op::Drag — how many frames the pointer takes from `from` to `to` (Value holds fromX, fromY,
         /// toX, toY in the subject's image pixels). Optional: absent = PointerDrag::kDefaultSteps, said there.
@@ -735,6 +750,25 @@ namespace Desert::Editor::Control
                          "a shot needs a 'path' to write the PNG to. A capture with nowhere to go would "
                          "report success and leave no evidence." );
                 }
+                if ( const auto hdr = fields.Find( "hdr" ) )
+                {
+                    const auto flag = hdr->AsBool();
+                    if ( !flag )
+                        return Common::MakeError<Request>( "'hdr' is true or false." );
+                    if ( flag.GetValue() && spec->Operation == Op::ShotWindow )
+                        return Common::MakeError<Request>(
+                             "'hdr' is the 3D view's linear radiance; shot.window holds the interface, use "
+                             "shot.viewport." );
+                    request.Hdr = flag.GetValue();
+                }
+                break;
+            }
+            case Op::Measure:
+            {
+                const std::string value = ReadString( fields, "value" );
+                if ( value != "on" && value != "off" )
+                    return Common::MakeError<Request>( "'measure' needs 'value' \"on\" or \"off\"." );
+                request.MeasureOn = value == "on";
                 break;
             }
             case Op::State:
@@ -755,15 +789,63 @@ namespace Desert::Editor::Control
             }
             case Op::Frames:
             {
+                using Burst              = Common::FrameBurst;
+                const bool        series = fields.Find( Burst::kSeriesField ).has_value();
+                const std::size_t most   = series ? Burst::kMaxPoses : static_cast<std::size_t>( kMaxWaitFrames );
                 if ( ReadFloatArray( fields, "value", request.Value ) != NumberArray::Read ||
                      request.Value.size() != 1 || !( request.Value[0] >= 1.0f ) ||
-                     request.Value[0] > static_cast<float>( kMaxWaitFrames ) ||
+                     request.Value[0] > static_cast<float>( most ) ||
                      request.Value[0] != static_cast<float>( static_cast<int>( request.Value[0] ) ) )
                 {
+                    if ( series )
+                        return Common::MakeFormattedError<Request>(
+                             "'frames' with 'series' needs 'value' as one whole number: the poses, from 1 to {}.",
+                             most );
                     return Common::MakeFormattedError<Request>(
-                         "'frames' needs 'value' as one whole number: the frames to wait for, from 1 to {}.",
-                         kMaxWaitFrames );
+                         "'frames' needs 'value' as one whole number: the frames to wait for, from 1 to {}.", most );
                 }
+                if ( !series )
+                {
+                    if ( fields.Find( Burst::kHoldField ) || fields.Find( Burst::kWarmupField ) )
+                        return Common::MakeError<Request>(
+                             "'frames': 'hold' and 'warmup' belong to a frame burst, which needs 'series'." );
+                    break;
+                }
+                Burst burst;
+                burst.Series = ReadString( fields, std::string( Burst::kSeriesField ).c_str() );
+                burst.Poses  = static_cast<uint32_t>( request.Value[0] );
+                // An optional count: absent keeps the contract's default; a fraction is refused, never truncated;
+                // a value outside uint32 is carried as one past every bound, so Invalid() refuses it rather than a
+                // wrap or a clamp accepting it.
+                const auto readCount = [&fields]( const std::string_view key, uint32_t& into ) -> std::string
+                {
+                    const auto field = fields.Find( key );
+                    if ( !field )
+                        return {};
+                    int64_t stated = 0;
+                    if ( const auto whole = field->AsInteger() )
+                        stated = whole.GetValue();
+                    else if ( const auto real = field->AsNumber() )
+                    {
+                        const double value = real.GetValue();
+                        if ( value != std::floor( value ) )
+                            return std::format( "'{}' is one whole number.", key );
+                        stated = value < 0.0 ? -1
+                                 : value > static_cast<double>( UINT32_MAX ) ? int64_t{ UINT32_MAX } + 1
+                                                                            : static_cast<int64_t>( value );
+                    }
+                    else
+                        return std::format( "'{}' is one whole number.", key );
+                    into = ( stated < 0 || stated > int64_t{ UINT32_MAX } ) ? UINT32_MAX : static_cast<uint32_t>( stated );
+                    return {};
+                };
+                if ( const std::string error = readCount( Burst::kHoldField, burst.Hold ); !error.empty() )
+                    return Common::MakeFormattedError<Request>( "'frames': {}", error );
+                if ( const std::string error = readCount( Burst::kWarmupField, burst.Warmup ); !error.empty() )
+                    return Common::MakeFormattedError<Request>( "'frames': {}", error );
+                if ( const std::string_view why = burst.Invalid(); !why.empty() )
+                    return Common::MakeFormattedError<Request>( "'frames': {}", why );
+                request.Burst = std::move( burst );
                 break;
             }
             case Op::Quit:

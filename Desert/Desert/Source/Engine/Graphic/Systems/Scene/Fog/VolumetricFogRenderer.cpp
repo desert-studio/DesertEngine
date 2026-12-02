@@ -321,7 +321,7 @@ namespace Desert::Graphic::System
         // heterogeneous volumes' march reads too (PackVolumeLighting), so the two media can never be lit apart.
         PackVolumeLighting( p, frame, sun, atmosphere, m_Data.SkyAtmosphereAmbientContributionColorScale,
                             t.RainOcclusionMap.IsValid() );
-        const uint32_t jitterIndex = static_cast<uint32_t>( frame.FrameIndex % kJitterSequenceLength ) + 1u;
+        const uint32_t jitterIndex = static_cast<uint32_t>( frame.NoiseIndex % kJitterSequenceLength ) + 1u;
         p.GridSize                 = glm::uvec4( grid, jitterIndex );
         p.GridZParams              = zParams;
         p.GridPixel =

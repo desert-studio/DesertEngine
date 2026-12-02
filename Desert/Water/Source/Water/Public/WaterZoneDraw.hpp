@@ -18,6 +18,8 @@
 namespace Desert::Water
 {
     struct WaterShoreField;
+    struct WaterFlowFrame;
+    class WaterFlowReadbackSink;
 } // namespace Desert::Water
 
 namespace Desert::Graphic::System
@@ -61,5 +63,10 @@ namespace Desert::Graphic::System
         // The world's surface impacts since the last frame (Water::WaterImpactQueue, drained once a frame): carried
         // by the first zone of the frame only, empty in every other. WaterImpact::Body is a WaterZoneBodies::Ids value.
         std::vector<Water::WaterImpact> Impacts;
+        // The world's flow input of this scene update (Water::WaterFlowSim) and the slot its solved atlas is read
+        // back into (Water::WaterFlowWorld): carried by the first zone of the frame only, null in every other and
+        // before the world's first update with a camera. The solve is the world's, not a zone's.
+        std::shared_ptr<const Water::WaterFlowFrame>  Flow;
+        std::shared_ptr<Water::WaterFlowReadbackSink> FlowSink;
     };
 } // namespace Desert::Graphic::System

@@ -152,6 +152,7 @@
                 "Type": 0,
                 "RiverSpline": [],
                 "RiverWidth": 800.0,
+                "RiverDepth": 150.0,
                 "RiverFlowSpeed": 150.0,
                 "RiverFlowPeriod": 1.0,
                 "Liquid": {

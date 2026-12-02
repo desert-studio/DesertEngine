@@ -7,6 +7,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanContext.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanDevice.hpp>
 #include <Engine/Graphic/GpuTimestampLayout.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/ViewResources.hpp>
 
 #include <Common/Core/JobSystem.hpp>
@@ -250,6 +251,9 @@ namespace Desert::Graphic::API::Vulkan
         GrowIfNeeded( frame );
 
         frame.Recorder.Reset( GpuScopeCapacity( frame.QueryCount ) );
+        // Grows with the recorder, never while recording: a chunk's scope writes its slot with no lock.
+        if ( frame.Stats.size() < GpuScopeCapacity( frame.QueryCount ) )
+            frame.Stats.resize( GpuScopeCapacity( frame.QueryCount ), Common::Profiling::kGpuStatUnattributed );
         frame.FrameTotalWritten = false;
         frame.DrawScopes.clear();
         frame.DrawRequested     = 0;
@@ -424,7 +428,7 @@ namespace Desert::Graphic::API::Vulkan
         return ::Desert::Engine::RenderTask::OnRenderThread() || !::Desert::Engine::RenderTask::Get().InFlight();
     }
 
-    int32_t VulkanGpuProfiler::BeginScope( const char* name )
+    int32_t VulkanGpuProfiler::BeginScope( const char* name, const uint8_t stat )
     {
         VulkanRecordContext* const chunk = VulkanRecordContext::Bound();
         // A GPU scope on a thread that owns no recording target (the game thread while the views record on the
@@ -476,6 +480,12 @@ namespace Desert::Graphic::API::Vulkan
         }
         if ( index < 0 )
             return -1;
+        // The scope's own slot (claimed above), below the capacity BeginFrame sized Stats to. A scope with no stat
+        // of its own takes this thread's ambient one (RDG::GpuStatScope): inside a graph pass that is the pass's
+        // stat (Builder::Execute re-opens it while the pass records), outside the graph the system recording now.
+        // Still Unattributed, it falls back to its parent's at resolve (ResolveTimes).
+        m_Recording->Stats[static_cast<size_t>( index )] =
+             stat != Common::Profiling::kGpuStatUnattributed ? stat : static_cast<uint8_t>( RDG::CurrentGpuStat() );
 
         vkCmdWriteTimestamp( Target(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_Recording->Pool,
                              GpuScopeQueryBase( static_cast<uint32_t>( index ) ) );
@@ -650,6 +660,7 @@ namespace Desert::Graphic::API::Vulkan
         // THE JOB'S COPIES: the caller resets the recorder and may grow the pool as soon as this returns.
         const size_t scopeCount = scopes.size();
         m_ResolveScopes.assign( scopes.begin(), scopes.end() );
+        m_ResolveStats.assign( frame.Stats.begin(), frame.Stats.begin() + static_cast<std::ptrdiff_t>( scopeCount ) );
         m_Parents.resize( scopeCount );
         // A retracted scope (a discarded chunk's) is no one's parent (LiveParent skips it).
         for ( size_t i = 0; i < scopeCount; ++i )
@@ -742,9 +753,26 @@ namespace Desert::Graphic::API::Vulkan
         // Tests/Engine/GpuTimestampLayout.
         GpuSelfTimes( m_Inclusive, m_Parents, m_Self );
 
+        // GPU PER SYSTEM: a scope opened with a stat (a graph pass, RDG::GpuStatScope at its AddPass) is billed
+        // to it; one with none (a DESERT_PROFILE_PASS inside a pass, a graph's barrier row) to its live parent's,
+        // which is an earlier index, so one forward pass settles every depth. An async segment's row is the async
+        // queue's remainder, not a pass: billed to nobody, and a scope under it with no stat stays Unattributed.
+        m_Billed.resize( scopeCount );
+        for ( size_t i = 0; i < scopeCount; ++i )
+        {
+            uint8_t       billed = m_ResolveStats[i];
+            const int32_t parent = m_Parents[i];
+            if ( billed == Common::Profiling::kGpuStatUnattributed && parent != kGpuNoParent &&
+                 m_Billed[static_cast<size_t>( parent )] != Common::Profiling::kGpuStatNone )
+                billed = m_Billed[static_cast<size_t>( parent )];
+            if ( IsSegmentRow( scopes[i].Name ) )
+                billed = Common::Profiling::kGpuStatNone;
+            m_Billed[i] = billed;
+        }
+
         for ( size_t i = 0; i < scopeCount; ++i )
             if ( m_Inclusive[i] >= 0.0 )
-                profiler.AddGpuSample( scopes[i].Name, m_Inclusive[i], m_Self[i], scopes[i].Queue );
+                profiler.AddGpuSample( scopes[i].Name, m_Inclusive[i], m_Self[i], scopes[i].Queue, m_Billed[i] );
 
         if ( frameMs >= 0.0 )
             PublishUnaccounted( scopes );

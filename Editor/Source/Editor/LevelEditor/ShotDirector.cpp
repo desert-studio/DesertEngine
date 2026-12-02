@@ -428,7 +428,7 @@ namespace Desert::Editor
             m_ShotFailed = true;
         }
         if ( shot.GpuProfile )
-            ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer() );
+            ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
         if ( shot.FlightRoute )
         {
             const auto ended = m_Play.FrameLog().End( FrameLogRecorder::kFlightSegment );

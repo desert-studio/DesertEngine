@@ -627,6 +627,7 @@
                     0.0
                 ],
                 "RiverWidth": 800.0,
+                "RiverDepth": 150.0,
                 "RiverFlowSpeed": 200.0,
                 "RiverFlowPeriod": 1.0,
                 "FallSpray": "assets:VFX/Water/FallSpray.dfx",
@@ -744,6 +745,7 @@
                 "Type": 0,
                 "RiverSpline": [],
                 "RiverWidth": 800.0,
+                "RiverDepth": 150.0,
                 "RiverFlowSpeed": 200.0,
                 "RiverFlowPeriod": 1.0,
                 "FallSpray": "",
@@ -833,6 +835,7 @@
                 "Type": 0,
                 "RiverSpline": [],
                 "RiverWidth": 800.0,
+                "RiverDepth": 150.0,
                 "RiverFlowSpeed": 200.0,
                 "RiverFlowPeriod": 1.0,
                 "FallSpray": "",
@@ -935,6 +938,7 @@
                     -2000.0
                 ],
                 "RiverWidth": 400.0,
+                "RiverDepth": 150.0,
                 "RiverFlowSpeed": 120.0,
                 "RiverFlowPeriod": 1.0,
                 "FallSpray": "",

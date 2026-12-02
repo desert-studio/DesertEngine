@@ -113,11 +113,17 @@ void main()
     // the same two numbers, so the edge is at the same bits in both.
     const vec2 zoneLocal = t.Tile.xy + local;
     const vec2 restXZ    = vec2( t.Zone.x + zoneLocal.x, t.Zone.y + zoneLocal.y );
-    // A river's still level falls along its flow (UE: the river spline's height in WaterInfo): the baked level under
-    // the vertex, the very texels the CPU query reads (WaterRiverSurfaceY), not the tile's one mean level - a
-    // function of the world (X, Z), so tiles that share an edge meet at one height.
-    const bool riverTile = t.Body.y > 0.5;
-    const vec4 restPos   = vec4( restXZ.x, riverTile ? WaterRiverSurfaceY( restXZ, t.Tile.z ) : t.Tile.z, restXZ.y, 1.0 );
+    // THE LEVEL. A river's: inside a flow window the solver's surface (WaterRiverVertexY: the pile-up before a rock,
+    // the trough behind it, a dry column's bed so the water's edge meets the ground), outside it the baked level the
+    // CPU query reads - a function of the world (X, Z) either way, so tiles that share an edge meet at one height.
+    // An ocean's: its still level, raised to the flow's surface where the flow stands wet above it (the run-up's
+    // sheet on the beach, the pool it leaves in a hollow) - the fragment's beach test then finds water there.
+    const bool      riverTile = t.Body.y > 0.5;
+    const WaterFlow flow      = WaterFlowSample( restXZ );
+    const float     oceanY    = flow.Simulated > 0.5 && WaterFlowWet( flow ) >= WATER_RIVER_BANK_CLIP
+                                    ? max( t.Tile.z, flow.SurfaceY )
+                                    : t.Tile.z;
+    const vec4 restPos = vec4( restXZ.x, riverTile ? WaterRiverVertexY( restXZ, t.Tile.z ) : oceanY, restXZ.y, 1.0 );
 
     // THE WAVES: the grid point is a particle of still water, the one surface (WaterSurfaceAt) carries it to its
     // place at this instant; the grid's quad is the footprint, so it never aliases. A river has no still shore.
@@ -132,25 +138,13 @@ void main()
     vec3        offset   = water.Displacement * waveShare;
     vec3        before   = water.Previous * waveShare;
     vec2        slope    = water.Slope;
-    // THE ICE (design WATER-NEXTGEN «Лёд»): a floe heaves and tilts as one plate - every vertex of it takes the waves
-    // at the floe's centre (seen over the floe's size, so a plate rides the swell, not the ripples shorter than
-    // itself), tilted by their slope there. The cover calms the body's waves as a whole: none under a closed sheet.
+    // THE ICE: the surface holds only the fixed cover (a floe is a body of its own, WATER-SUPREME D). The cover
+    // calms the body's waves as a whole: none under a closed sheet.
     const int         body    = int( t.Body.w + 0.5 );
     const WaterIceRow iceRow  = WaterIceRowOf( body );
-    const WaterIce    ice     = WaterIceSample( body, restXZ, water.ShoreDistance );
+    const WaterIce    ice     = WaterIceHeldBySurface( body, water.ShoreDistance ) > 0.0
+                                    ? WaterIceSample( body, restXZ, water.ShoreDistance ) : WaterIce( 0.0, 0.0, 0.0 );
     const float       iceCalm = 1.0 - clamp( iceRow.CoverageThicknessFloeBias.x, 0.0, 1.0 );
-    // The plate is the whole Voronoi cell, its side of a lead too (Mask is 0 there): the floe's edge never dents.
-    const float plateShare = max( ice.Mask, ice.Crack );
-    if ( plateShare > 0.0 && waveSet >= 0 )
-    {
-        const WaterSurface plate = WaterSurfaceAt( waveSet, ice.FloeCentre, restPos.y, cameraUB.Time, cameraUB.PrevTime,
-                                                   max( quadSize, iceRow.CoverageThicknessFloeBias.z ),
-                                                   riverTile ? 0.0 : WaterShoreShape.y );
-        const vec3 tilt = vec3( 0.0, dot( plate.Slope, restXZ - ice.FloeCentre ), 0.0 );
-        offset = mix( offset, ( plate.Displacement + tilt ) * waveShare, plateShare );
-        before = mix( before, ( plate.Previous + tilt ) * waveShare, plateShare );
-        slope  = mix( slope, plate.Slope, plateShare );
-    }
     offset *= iceCalm;
     before *= iceCalm;
     slope *= iceCalm;
@@ -169,7 +163,8 @@ void main()
     }
     const vec4 worldPos = vec4( restPos.xyz + offset, 1.0 );
 
-    // The still surface's own normal: up, or a river's slope (WaterRiverSurfaceNormal, the CPU's PlaneNormal).
+    // The still surface's own normal: up, or a river's slope (WaterRiverSurfaceNormal: the flow's surface inside a
+    // window, the baked level's outside it - the CPU's PlaneNormal).
     const vec3 stillN = riverTile ? WaterRiverSurfaceNormal( restXZ ) : vec3( 0.0, 1.0, 0.0 );
     const vec3 N      = waveSet < 0     ? stillN
                         : riverTile     ? normalize( mix( stillN, WaterSurfaceNormal( slope ), waveShare ) )

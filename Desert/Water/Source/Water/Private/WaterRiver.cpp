@@ -1,5 +1,7 @@
 #include <Water/Public/WaterRiver.hpp>
 
+#include <Common/Core/Logger.hpp>
+
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -106,9 +108,20 @@ namespace Desert::Water
             return std::sqrt( flowSpeed * flowSpeed + 2.0f * std::max( gravity, 0.0f ) * std::max( drop, 0.0f ) );
         }
 
-        // The march's horizontal step (cm) and its bound (a fall flies at most this far, cm).
+        // The march's step (cm of path: in the air, or down the bed while sliding) and its bound (a fall flies at
+        // most this far from its lip, cm).
         constexpr float kFlightStepCm   = 5.0f;
         constexpr float kFlightMaxRunCm = 100000.0f;
+
+        constexpr size_t CeilToSize( const float v ) noexcept
+        {
+            const size_t n = static_cast<size_t>( v );
+            return static_cast<float>( n ) < v ? n + 1 : n;
+        }
+        // The march's bound in steps: the steps a horizontal kFlightMaxRunCm takes, four times over for a path
+        // steeper than horizontal (a slide down the bed, a plunge) and for the slow first steps off the lip, where
+        // a step covers less than kFlightStepCm. A march that ends on it never met the level below.
+        constexpr size_t kFlightMaxSteps = CeilToSize( kFlightMaxRunCm / kFlightStepCm ) * 4;
 
         // One point of the march: flight time, horizontal distance from the lip, height, velocity.
         struct FlightPoint
@@ -165,15 +178,27 @@ namespace Desert::Water
         // A steep run's fall: the water's flight from the lip (horizontal at flowSpeed, under gravity, sliding on
         // the bed where the bed stands above the flight) down to kRiverFallPlungeCm under the level below the run,
         // sampled kRiverFallSheetSamples times uniformly in flight time after one flat sample of overlap on the
-        // river above the lip; then its plunge where the flight meets the level below.
-        RiverFall MakeFall( const std::vector<Sample>& samples, const std::pair<size_t, size_t> run,
-                            const float width, const float flowSpeed, const float gravity ) noexcept
+        // river above the lip; then its plunge where the flight meets the level below. Bounded: the march ended on
+        // kFlightMaxRunCm or kFlightMaxSteps above the level below, the fall is the flight up to there.
+        struct FallFlight
         {
+            RiverFall Fall;
+            bool      Bounded = false;
+        };
+
+        // nullopt for a still river (no flow speed): nothing leaves the lip, the water stands above it - the march
+        // would never leave the lip (no speed, and the bed holds it at the lip's height).
+        std::optional<FallFlight> MakeFall( const std::vector<Sample>&      samples,
+                                            const std::pair<size_t, size_t> run, const float width,
+                                            const float flowSpeed, const float gravity ) noexcept
+        {
+            if ( !( flowSpeed > 0.0f ) )
+                return std::nullopt;
             RiverFall     fall;
             const Sample& lip        = samples[run.first];
             const float   lipY       = lip.Y;
             const float   levelBelow = samples[run.second + 1].Y;
-            const float   v0         = std::max( flowSpeed, 0.0f );
+            const float   v0         = flowSpeed;
             fall.Width               = width;
             fall.FlowSpeed           = v0;
             fall.Lip                 = glm::vec3( lip.Position.x, lipY, lip.Position.y );
@@ -198,7 +223,7 @@ namespace Desert::Water
             FlightPoint              p{ .T = 0.0f, .S = 0.0f, .Y = lipY, .Vh = v0, .Vy = 0.0f };
             path.push_back( p );
             const float end = levelBelow - kRiverFallPlungeCm;
-            while ( p.Y > end && p.S < kFlightMaxRunCm )
+            while ( p.Y > end && p.S < kFlightMaxRunCm && path.size() <= kFlightMaxSteps )
             {
                 const float speed = std::sqrt( p.Vh * p.Vh + p.Vy * p.Vy );
                 const float dt    = kFlightStepCm / std::max( speed, 1.0f );
@@ -218,6 +243,7 @@ namespace Desert::Water
                 }
                 path.push_back( p );
             }
+            const bool bounded = p.Y > end;
 
             // The flight at time @p t (linear between the march's points).
             const auto at = [&path]( const float t ) noexcept
@@ -276,6 +302,12 @@ namespace Desert::Water
             for ( size_t k = 1; k < fall.Samples.size(); ++k )
                 fall.Samples[k].Distance = fall.Samples[k - 1].Distance +
                                            glm::distance( fall.Samples[k - 1].Position, fall.Samples[k].Position );
+            // The run from the river above the lip, along the lip's direction (RiverFallSample::Run).
+            const glm::vec2 lipDownstream = glm::vec2( fall.Across.z, -fall.Across.x );
+            const glm::vec3 first         = fall.Samples.front().Position;
+            for ( RiverFallSample& sample : fall.Samples )
+                sample.Run = glm::dot( glm::vec2( sample.Position.x - first.x, sample.Position.z - first.z ),
+                                       lipDownstream );
 
             // THE PLUNGE: where the flight crosses the level below.
             FlightPoint landing = path.back();
@@ -293,10 +325,8 @@ namespace Desert::Water
             fall.Plunge.Across           = fall.Across;
             fall.Plunge.Downstream       = bed.DirectionAt( landing.S );
             fall.Plunge.HalfWidth        = 0.5f * width;
-            fall.Plunge.Radius           = fall.Plunge.HalfWidth + kPlungeRadiusPerDrop * fall.Height;
             fall.Plunge.LandingSpeed     = RiverFallSpeed( v0, fall.Height, gravity );
-            fall.Plunge.OutflowSpeed     = kPlungeOutflowShare * fall.Plunge.LandingSpeed;
-            return fall;
+            return FallFlight{ .Fall = std::move( fall ), .Bounded = bounded };
         }
 
         // Whether @p xz lies under a fall's flight (between its lip and its plunge, within its half width).
@@ -402,22 +432,6 @@ namespace Desert::Water
                                      .Immersion  = 0.5f * kRiverFallSheetThicknessCm - std::abs( off ) };
             }
         return best;
-    }
-
-    glm::vec2 PlungeVelocityAt( const FallPlunge& plunge, const glm::vec2 xz ) noexcept
-    {
-        const glm::vec2 foot = glm::vec2( plunge.Foot.x, plunge.Foot.z );
-        const float     d    = glm::distance( xz, foot );
-        if ( !( plunge.Radius > 0.0f ) || d >= plunge.Radius )
-            return glm::vec2( 0.0f );
-        // Away from the landing line (the segment Foot +- Across * HalfWidth); downstream on the line itself.
-        const glm::vec2 across = glm::vec2( plunge.Across.x, plunge.Across.z );
-        const float     along  = std::clamp( glm::dot( xz - foot, across ), -plunge.HalfWidth, plunge.HalfWidth );
-        const glm::vec2 away   = xz - ( foot + along * across );
-        const float     l      = glm::length( away );
-        const glm::vec2 dir    = l > 1e-3f ? away / l : plunge.Downstream;
-        const float     fade   = 1.0f - d / plunge.Radius;
-        return dir * ( plunge.OutflowSpeed * fade * fade );
     }
 
     float RiverMouthWeight( const RiverFlowField& field, const glm::vec2 xz ) noexcept
@@ -529,11 +543,30 @@ namespace Desert::Water
         if ( points.size() < 2 || !( width > 0.0f ) )
             return field;
         const std::vector<Sample> samples = SampleSpline( points );
-        // THE FALLS (each steep run of stretches flown as a sheet, RiverFall) and THE MOUTH: the field stops at the
-        // mouth, the receiver owns the water beyond it (its tiles, its waves, its queries).
+        // THE FALLS (each steep run of stretches flown as a sheet, RiverFall) and THE MOUTH: the field stops at
+        // the mouth, the receiver owns the water beyond it (its tiles, its waves, its queries). A still river
+        // builds no fall: its steep runs stay bare bed (no level over the drop, no sheet), so Falls is either one
+        // per run or empty.
         const std::vector<std::pair<size_t, size_t>> runs = SteepRuns( samples );
+        size_t                                       boundedCount = 0;
+        size_t                                       firstBounded = 0;
         for ( const std::pair<size_t, size_t>& run : runs )
-            field.Falls.push_back( MakeFall( samples, run, width, flowSpeed, gravity ) );
+            if ( std::optional<FallFlight> flight = MakeFall( samples, run, width, flowSpeed, gravity ) )
+            {
+                if ( flight->Bounded && boundedCount++ == 0 )
+                    firstBounded = field.Falls.size();
+                field.Falls.push_back( std::move( flight->Fall ) );
+            }
+        // One line per river, not per fall: its falls cut where the march's bound stopped them, said once.
+        if ( boundedCount > 0 )
+        {
+            const RiverFall& fall = field.Falls[firstBounded];
+            LOG_ERROR( "[Water] a river's fall never reaches the level below: {} of {} falls stop at the march's "
+                       "bound ({} steps, {:.0f} cm); first lip at ({:.0f}, {:.0f}) height {:.0f} cm, flow speed "
+                       "{:.1f} cm/s, gravity {:.1f} cm/s^2",
+                       boundedCount, field.Falls.size(), kFlightMaxSteps, kFlightMaxRunCm, fall.Lip.x, fall.Lip.z,
+                       fall.Lip.y, flowSpeed, gravity );
+        }
         size_t count = samples.size();
         if ( const auto mouth = FindMouth( samples, runs, field.Falls, receivers, width ) )
         {
@@ -609,7 +642,9 @@ namespace Desert::Water
         }
         // Under a fall, no level surface - no bank mask, no level - so neither the quadtree's river tiles nor a
         // CPU query lay a flat surface across the drop: the texels a steep stretch owns and the texels under the
-        // flight are the sheet's (WaterRenderer's fall rows draw it, RiverFallAt answers it).
+        // flight are the sheet's (WaterRenderer's fall rows draw it, RiverFallAt answers it). A still river's
+        // steep stretches are bare bed the same way; it has no flight to clear under.
+        const bool flown = !field.Falls.empty();
         if ( !runs.empty() )
             for ( size_t i = 0; i < field.Texels.size(); ++i )
             {
@@ -619,7 +654,7 @@ namespace Desert::Water
                                     step;
                 for ( size_t r = 0; r < runs.size(); ++r )
                     if ( ( owner[i] >= runs[r].first && owner[i] <= runs[r].second ) ||
-                         UnderFlight( field.Falls[r], centre ) )
+                         ( flown && UnderFlight( field.Falls[r], centre ) ) )
                     {
                         field.Texels[i]          = glm::vec4( 0.0f );
                         field.SurfaceHeightCm[i] = 0.0f;

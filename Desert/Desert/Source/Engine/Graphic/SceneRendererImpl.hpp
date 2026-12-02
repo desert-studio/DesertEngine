@@ -224,6 +224,10 @@ namespace Desert::Graphic
         [[nodiscard]] bool                     ReadsReflectionCaptures() const override;
         [[nodiscard]] uint64_t                 GetEnvironmentIdentity() override;
         [[nodiscard]] std::shared_ptr<Image2D> GetSceneColorImage() const override;
+        void                                   RequestLinearCapture() override;
+        [[nodiscard]] std::shared_ptr<Image2D> GetLinearCaptureImage() const override;
+        [[nodiscard]] float                    GetLinearCapturePreExposure() const override;
+        void                                   SetFrameDeterminism( const FrameDeterminism& determinism ) override;
         [[nodiscard]] std::shared_ptr<Image2D> GetHdrRenditionImage() const override;
         void                                   LogHdrRenditionPeak() const override;
         void                                   Resize( const uint32_t width, const uint32_t height ) override;
@@ -659,6 +663,12 @@ namespace Desert::Graphic
         ExposureReadout m_ExposureReadout;
         // The AverageLocalExposure the eye adaptation read back with it (1 = none): pre-exposure follows it.
         float m_LastAverageLocalExposure = 1.0f;
+        // NG-MEASURE: the measure mode's frozen stochastic terms (BeginFrame) and the linear capture it reads.
+        FrameDeterminism         m_FrameDeterminism;
+        bool                     m_LinearCaptureRequested = false;
+        std::shared_ptr<Image2D> m_LinearCaptureTarget;
+        std::shared_ptr<Image2D> m_LinearCaptureImage;
+        float                    m_LinearCapturePreExposure = 1.0f;
         // Scene::GetGeneration() of the scene BeginScene was handed (a reload at the same address is a new
         // generation, so a new identity: SceneViewState resets the history).
         uint64_t m_SceneGeneration = 0;
@@ -770,6 +780,9 @@ namespace Desert::Graphic
         // clears its cascade), the scene target's sky + mesh geometry + terrain (the sky clears, the rest load),
         // the outline mask (clears).
         void AddFrameShadowDepths( RDG::Builder& graph, FrameTextures& textures );
+        // NG-MEASURE: the linear scene colour of a frame that asked for it, copied into m_LinearCaptureTarget.
+        void AddFrameLinearCapture( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef source,
+                                    const ViewFrame& frame );
         // The directional lights' cascade depths (MeshRenderer::ShadowCascadePasses); declared only when
         // m_FrameCascades.
         void AddFrameSunCascades( RDG::Builder& graph, FrameTextures& textures, System::MeshRenderer& mesh );

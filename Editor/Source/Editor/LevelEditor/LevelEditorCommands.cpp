@@ -184,7 +184,7 @@ namespace Desert::Editor
         m_Commands.Register( "Debug (GPU profile)", [&workspace]( Out& out )
                              {
                                  AppendGpuProfileCommands( out, [&workspace]
-                                                           { ProfilerWindow::DumpProfilerToLog( workspace.PrimaryRenderer() ); } );
+                                                           { ProfilerWindow::DumpProfilerToLog( workspace.PrimaryRenderer(), workspace.ActiveScene().get() ); } );
                              } );
         m_Commands.Register( "Debug (scene record)", []( Out& out ) { AppendSceneRecordCommands( out ); } );
         m_Commands.Register( "Profiler (mesh draw split)",

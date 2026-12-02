@@ -10,6 +10,7 @@
 #include <Engine/Graphic/GpuDriven/DrawCommandCache.hpp>
 #include <Engine/Graphic/GpuDriven/CullPhaseCounts.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
 #include <ImGui/imgui.h>
 
@@ -17,6 +18,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <format>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -25,6 +28,12 @@
 #include <Engine/Graphic/GlobalIllumination/ScreenProbeGather.hpp>
 #include <Engine/Graphic/GlobalIllumination/WorldRadianceCache.hpp>
 #include <Engine/Graphic/Systems/Scene/Clouds/VolumetricCloudRenderer.hpp>
+#include <Water/Public/FFTOceanSpectrum.hpp>
+#include <Water/Public/GerstnerWaterWaves.hpp>
+#include <Water/Public/WaterBodyGather.hpp>
+#include <Water/Public/WaterFlowSim.hpp>
+#include <Water/Public/WaterFlowSurfaceMeasure.hpp>
+#include <Water/Public/WaterWaveSources.hpp>
 
 namespace Desert::Editor
 {
@@ -33,7 +42,80 @@ namespace Desert::Editor
     //
     // The GPU column comes from the backend's timestamp queries, so it is device time, not the CPU's wait
     // for it; the two columns disagreeing is the interesting case rather than a fault.
-    void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer )
+    namespace
+    {
+        // WATER-Z0 D3: the wholeness of the active world's water surface (GOALS 1) - MeasureFlowSurface of the
+        // flow's newest readback over the bed of its frame, against the highest wave preset of the world's bodies.
+        // One line, read by scripts/Dev/frames_metric.py profile:water-spike-ratio; `Water surface: none (...)`
+        // says why there is nothing to measure, and the gate refuses it rather than reading a zero.
+        void LogFlowSurface( ::Desert::Core::Scene* const scene )
+        {
+            if ( scene == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (no active scene)" );
+                return;
+            }
+            entt::registry&   registry = scene->GetRegistry();
+            const auto* const flow     = registry.try_ctx<std::shared_ptr<Water::WaterFlowWorld>>();
+            if ( flow == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (the world has no flow)" );
+                return;
+            }
+            const std::shared_ptr<const Water::WaterFlowFrame>    frame    = ( *flow )->Frame();
+            const std::shared_ptr<const Water::WaterFlowReadback> readback = ( *flow )->Sink()->Latest();
+            if ( frame == nullptr || frame->Shore == nullptr || readback == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (flow frame {}, shore {}, readback {})",
+                          frame != nullptr ? "published" : "not published",
+                          frame != nullptr && frame->Shore != nullptr ? "baked" : "missing",
+                          readback != nullptr ? "landed" : "not landed" );
+                return;
+            }
+            const auto* const sources = registry.try_ctx<std::shared_ptr<ECS::WaterWaveSources>>();
+            if ( sources == nullptr )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (the world has no wave record)" );
+                return;
+            }
+            // The preset's amplitude: the highest the waves of any body of the world rise (0 for a flat body).
+            ECS::WaterBodyGather gather;
+            float                presetCm = 0.0f;
+            for ( const Water::WaterBodyState& body : gather.Gather( registry, **sources ) )
+            {
+                if ( body.FFT )
+                {
+                    if ( body.FFTSurface == nullptr || body.FFTSurface->Spectrum == nullptr )
+                    {
+                        LOG_INFO( "[Profiler] Water surface: none (body {} draws an FFT ocean whose spectrum is not "
+                                  "read yet)",
+                                  body.Id );
+                        return;
+                    }
+                    presetCm = std::max( presetCm, body.FFTSurface->Spectrum->MaxWaveHeight );
+                }
+                else if ( body.Waves != nullptr )
+                {
+                    const std::span<const Water::GerstnerWave> waves( *body.Waves );
+                    presetCm = std::max( presetCm,
+                                         Water::MaxWaveHeight( waves.first(
+                                              std::min( waves.size(), Water::kMaxDrawnWaves ) ) ) );
+                }
+            }
+            const Water::FlowSurfaceMeasure m = Water::MeasureFlowSurface( *readback, *frame->Shore, presetCm );
+            if ( m.WetTexels == 0u )
+            {
+                LOG_INFO( "[Profiler] Water surface: none (no wet texel in the flow readback)" );
+                return;
+            }
+            LOG_INFO( "[Profiler] {}{:.3f} (outlier {:.1f} cm, allowed {:.1f} cm at {:.0f},{:.0f} level {}, {} wet "
+                      "texels)",
+                      Water::kFlowSurfaceDumpPrefix, m.Ratio, m.OutlierCm, m.AllowedCm, m.WorldXZ.x, m.WorldXZ.y,
+                      m.Level, m.WetTexels );
+        }
+    } // namespace
+
+    void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, ::Desert::Core::Scene* const scene )
     {
         auto& prof = ::Common::Profiling::Profiler::Get();
 
@@ -92,6 +174,7 @@ namespace Desert::Editor
                       static_cast<double>( usage ) / MB, static_cast<double>( budget ) / MB, state,
                       static_cast<double>( Graphic::MemoryWatch::PeakDeviceLocalUsage() ) / MB );
         }
+        LogFlowSurface( scene );
         // cpu self: the row with its nested CPU scopes subtracted; cpu wait: the part of cpu ms blocked in a
         // Wait scope (fence, acquire, present, pacer) - cpu ms minus cpu wait is the row's real work.
         // cpu max / cpu p99: the row's cpu ms in its costliest frame of the window and the 99th percentile over
@@ -188,6 +271,29 @@ namespace Desert::Editor
                 LOG_INFO( "[Profiler] {:<60} {:>10.3f} {:>10.3f} {:>6} {:>8}", s->Name, s->GpuSelfMs, s->GpuMs,
                           s->GpuCalls, queue );
             }
+        }
+
+        // GPU PER SYSTEM (UE "stat gpu" by DECLARE_GPU_STAT): the self time of every pass billed to the system
+        // whose RDG::GpuStatScope added it, one "<system> <ms>" line each, largest first; Unattributed (passes
+        // added outside every scope, the graph's own barrier rows) is its own last line, never folded into a
+        // system. Self times, so the lines add up with no pass counted twice; async compute passes are in them.
+        {
+            using Desert::Graphic::RDG::GpuStat;
+            const auto& statMs = prof.LastGpuStatSelfMs();
+            std::vector<GpuStat> billed;
+            for ( auto stat = static_cast<std::size_t>( GpuStat::Unattributed ) + 1;
+                  stat < static_cast<std::size_t>( GpuStat::Count ); ++stat )
+                if ( statMs[stat] > 0.0 )
+                    billed.push_back( static_cast<GpuStat>( stat ) );
+            std::sort( billed.begin(), billed.end(), [&statMs]( GpuStat a, GpuStat b )
+                       { return statMs[static_cast<std::size_t>( a )] > statMs[static_cast<std::size_t>( b )]; } );
+            LOG_INFO( "[Profiler] ---- GPU per system | ms ({} system(s), gpu self largest first) ----",
+                      billed.size() );
+            for ( const GpuStat stat : billed )
+                LOG_INFO( "[Profiler] {} {:.3f}", Desert::Graphic::RDG::GpuStatName( stat ),
+                          statMs[static_cast<std::size_t>( stat )] );
+            LOG_INFO( "[Profiler] {} {:.3f}", Desert::Graphic::RDG::GpuStatName( GpuStat::Unattributed ),
+                      statMs[static_cast<std::size_t>( GpuStat::Unattributed )] );
         }
 
         // [Hitch]: each frame of the window over kHitchFactor x its median wall time (slowest first, at most
@@ -649,7 +755,7 @@ namespace Desert::Editor
         }
         ImGui::SameLine();
         if ( ImGui::Button( "Dump to Log" ) )
-            DumpProfilerToLog( m_Workspace.PrimaryRenderer() );
+            DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
         if ( const Graphic::GrassDrawCounters grass = Graphic::DrawCounter::LastFrameGrass(); grass.Varieties > 0u )
             ImGui::Text( "Grass drawn: full %llu  camera %llu  post %llu",
                          static_cast<unsigned long long>( grass.Full ),

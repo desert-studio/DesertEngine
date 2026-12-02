@@ -17,6 +17,11 @@ namespace Desert::Engine
     class Application;
 }
 
+namespace Desert::Core
+{
+    class Scene;
+}
+
 namespace Desert::Graphic
 {
     class SceneRenderer;
@@ -53,7 +58,7 @@ namespace Desert::Editor
         /// @p renderer: the view whose draw bins and mesh passes the DrawBins / MeshPasses lines read (the
         /// workspace's primary renderer; null = those lines say none). A parameter, not m_Workspace: the
         /// dump is static, called by the shot director, the control channel and the palette.
-        static void DumpProfilerToLog( const Graphic::SceneRenderer* renderer );
+        static void DumpProfilerToLog( const Graphic::SceneRenderer* renderer, ::Desert::Core::Scene* scene );
 
     private:
         // THE TABLE'S CELLS, formatted ONCE PER PUBLICATION (UE: the stat HUD formats a group when the stats

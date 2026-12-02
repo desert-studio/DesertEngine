@@ -2422,10 +2422,13 @@ namespace Desert::Graphic::System
             return nodes;
         }
 
-        const CloudSubPixel subPixel       = CloudTraceSubPixel( m_FrameIndex );
+        // THE NOISE FRAME (ViewFrame::NoiseIndex, FrameDeterminism.hpp): the sub-pixel walk, the lattice phase and the
+        // march's dither cycle on the view's one noise sequence, which the measure freezes; no count of this system's.
+        const auto          noiseFrame     = static_cast<uint32_t>( frame.NoiseIndex & 0xFFFFFFFFu );
+        const CloudSubPixel subPixel       = CloudTraceSubPixel( noiseFrame );
         // The quarter of the trace grid this frame marches, one phase of its 2x2 lattice (CloudTraceGridPhase); the
         // resolve is handed the same phase, so the two agree on which texels hold a sample.
-        const CloudTracePhase gridPhase = CloudTraceGridPhase( m_FrameIndex );
+        const CloudTracePhase gridPhase = CloudTraceGridPhase( noiseFrame );
 
         // ---- THE SKY-LIGHT OCCLUSION VOLUME ----------------------------------------------------------
         //
@@ -2453,7 +2456,7 @@ namespace Desert::Graphic::System
         // The trace cycle, not the frame: the march's start offset advances once per trace of a pixel
         // (ShaderPush::CloudRaymarch::CameraPosition), and the walk visits each pixel once every kCloudTraceWalkFrames frames
         // (four sub-pixels times four lattice phases).
-        const uint32_t traceCycle = ( m_FrameIndex / kCloudTraceWalkFrames ) & 0xFFFFFFu;
+        const uint32_t traceCycle = ( noiseFrame / kCloudTraceWalkFrames ) & 0xFFFFFFu;
 
         ShaderPush::CloudRaymarch push{};
         // THE UNJITTERED INVERSE (SKY-FLICKER) — Unreal's VolumetricCloudRendering.cpp, which builds the
@@ -2795,7 +2798,6 @@ namespace Desert::Graphic::System
         if ( !pending )
             return;
         m_FrameResult = *pending;
-        ++m_FrameIndex;
     }
 
     void VolumetricCloudRenderer::AddInputUploads( RDG::Builder& graph, FrameTextures& textures )

@@ -549,7 +549,7 @@ namespace Desert::Graphic::System
              .CameraFootprint   = glm::vec4( view.CameraPosition, pixelFootprint ),
              .Lod   = glm::vec4( quality.ResolutionLodBias, static_cast<float>( kVsmClipmapLevelCount ),
                                  static_cast<float>( kVsmClipmapFirstLevel ),
-                                 static_cast<float>( static_cast<uint32_t>( view.FrameIndex & 0xFFFFu ) ) ),
+                                 static_cast<float>( static_cast<uint32_t>( view.NoiseIndex & 0xFFFFu ) ) ),
              .ToSun = glm::vec4( toSun, sun != nullptr ? glm::radians( std::max( sun->SourceAngleDegrees, 0.0f ) )
                                                        : 0.0f ),
              .Smrt  = glm::vec4( static_cast<float>( quality.SmrtRayCount ),

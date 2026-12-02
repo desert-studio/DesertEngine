@@ -1,6 +1,7 @@
 #include "IncludeLists.hpp"
 
 #include <Water/Private/WaterLayout.hpp>
+#include <Water/Public/WaterFlowField.hpp>
 #include <Water/Public/WaterLayout.hpp>
 
 #include <array>
@@ -9,7 +10,7 @@ namespace Desert::ShaderProtocolGen
 {
     namespace
     {
-        constexpr std::array<const ShaderIncludeDecl*, 9> kWaterIncludes = {
+        constexpr std::array<const ShaderIncludeDecl*, 10> kWaterIncludes = {
              &Graphic::System::kWaterInteractionUpdateShaderInclude,
              &Water::kWaterShoreSampleShaderInclude,
              &Graphic::System::kWaterMeshTilesShaderInclude,
@@ -19,6 +20,7 @@ namespace Desert::ShaderProtocolGen
              &Graphic::System::kWaterFoamUpdateShaderInclude,
              &Graphic::System::kWaterShoreUploadShaderInclude,
              &Graphic::System::kWaterFFTShaderInclude,
+             &Water::kWaterFlowFieldShaderInclude,
         };
     } // namespace
 

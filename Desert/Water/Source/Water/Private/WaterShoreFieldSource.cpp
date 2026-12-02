@@ -1,6 +1,7 @@
 #include <Water/Public/WaterShoreFieldSource.hpp>
 
 #include <Water/Public/WaterBodyComponent.hpp>
+#include <Water/Public/WaterRiver.hpp>
 #include <Water/Public/WaterWaveSources.hpp>
 
 #include <Common/Core/JobSystem.hpp>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <limits>
 
 namespace Desert::ECS
 {
@@ -52,8 +54,9 @@ namespace Desert::ECS
             return sources != nullptr ? sources->get() : nullptr;
         }
 
-        // Every visible body's footprint; a body the record refuses is no water and lowers no shore. A river's is
-        // its ribbon's box; it has a floor but no still shore.
+        // Every visible body's footprint; a body the record refuses is no water and lowers no shore. A river
+        // brings its channel (the spline in world cm, its width and depth); its box is the ribbon's swept bounds
+        // and the bank it raises beside them, and its level is its lowest point.
         void GatherLevels( entt::registry& registry, std::vector<Water::WaterBodyLevel>& out )
         {
             out.clear();
@@ -65,27 +68,31 @@ namespace Desert::ECS
                 const WaterBodyData& data   = registry.get<WaterBodyComponent>( entity ).Data;
                 const glm::vec3      at     = registry.get<TransformComponent>( entity ).GetTranslation();
                 const glm::vec2      centre = glm::vec2( at.x, at.z );
-                glm::vec2            lo     = centre - 0.5f * data.OceanExtents;
-                glm::vec2            hi     = centre + 0.5f * data.OceanExtents;
-                float                level  = at.y;
-                const bool           river  = data.Type == Water::WaterBodyType::River;
-                if ( river )
+                if ( data.Type != Water::WaterBodyType::River )
                 {
-                    const auto points = RiverPointsOf( data );
-                    if ( points.empty() )
-                        continue;
-                    lo = hi = centre + glm::vec2( points[0].x, points[0].z );
-                    for ( const glm::vec3& p : points )
-                    {
-                        lo    = glm::min( lo, centre + glm::vec2( p.x, p.z ) );
-                        hi    = glm::max( hi, centre + glm::vec2( p.x, p.z ) );
-                        level = std::min( level, at.y + p.y );
-                    }
-                    // The banks, and the little a bend swings out of its points' box.
-                    lo -= 2.0f * data.RiverWidth;
-                    hi += 2.0f * data.RiverWidth;
+                    out.push_back( { .FootprintMinMax = glm::vec4( centre - 0.5f * data.OceanExtents,
+                                                                   centre + 0.5f * data.OceanExtents ),
+                                     .StillLevelCm    = at.y,
+                                     .HasShore        = true } );
+                    continue;
                 }
-                out.push_back( { glm::vec4( lo, hi ), level, !river } );
+                const auto                  points    = RiverPointsOf( data );
+                const Water::RiverFootprint footprint = Water::ComputeRiverFootprint( points, data.RiverWidth );
+                if ( footprint.Min.x > footprint.Max.x || footprint.Min.y > footprint.Max.y )
+                    continue; // fewer than two points or no width: no river is drawn, it has no channel
+                Water::WaterBodyLevel level{ .StillLevelCm = std::numeric_limits<float>::max(),
+                                             .HasShore     = false,
+                                             .RiverWidth   = data.RiverWidth,
+                                             .RiverDepth   = data.RiverDepth };
+                level.RiverPoints.reserve( points.size() );
+                for ( const glm::vec3& p : points )
+                {
+                    level.RiverPoints.push_back( at + p );
+                    level.StillLevelCm = std::min( level.StillLevelCm, at.y + p.y );
+                }
+                const float bank      = Water::kRiverBankRiseCm / Water::kRiverBankSlope;
+                level.FootprintMinMax = glm::vec4( centre + footprint.Min - bank, centre + footprint.Max + bank );
+                out.push_back( std::move( level ) );
             }
         }
     } // namespace
@@ -179,6 +186,13 @@ namespace Desert::ECS
                 key.MixFloat( body.FootprintMinMax[i] );
             key.MixFloat( body.StillLevelCm );
             key.Mix( body.HasShore ? 1u : 0u );
+            // A river's channel: an edit of any point, its width or its depth is a new bed.
+            key.Mix( body.RiverPoints.size() );
+            for ( const glm::vec3& p : body.RiverPoints )
+                for ( int i = 0; i < 3; ++i )
+                    key.MixFloat( p[i] );
+            key.MixFloat( body.RiverWidth );
+            key.MixFloat( body.RiverDepth );
         }
         const WaterWaveSources* const sources = SourcesOf( registry );
         key.Mix( sources != nullptr ? sources->RefusedKey() : 0u );

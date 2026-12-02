@@ -147,16 +147,6 @@ namespace Desert::Graphic::System
         // (SceneRenderer::AddFrameTranslucency). No target framebuffer when the system failed to initialize.
         SystemRasterPass CompositePass();
 
-        // Camera cut — see IRenderSystem::OnTemporalHistoryReset. The frame index is the jitter/noise seed, so
-        // it restarts with the history rather than carrying the count of whatever frames came before the cut.
-        // The history itself is the view's: the cut reaches it as ViewFrame::HistoryValid() == false, and a
-        // scene replace the same way (the scene's generation is part of the camera identity), so neither hook
-        // has anything of it to drop here.
-        void OnTemporalHistoryReset() override
-        {
-            m_FrameIndex = 0;
-        }
-
         /**
          * @brief This frame's cloud layer, from ECS::VolumetricCloudECSSystem.
          *
@@ -712,7 +702,7 @@ namespace Desert::Graphic::System
         // m_ShadowMap is this frame's front, null when the frame has no map. The plan is decided at declaration
         // and committed by SettleShadowMapNodes only when the graph accepted its node.
         // GPU-FARFIELD-4: the march counters' readback slots, one per frame in flight, indexed by a frame count
-        // that a camera cut does not reset (m_FrameIndex does, and a slot read early is a fence not passed).
+        // that a camera cut does not reset (a slot read early is a fence not passed).
         std::vector<RDG::ExternalBuffer>        m_MarchCounterSlots;
         uint64_t                                m_MarchCounterFrame = 0;
         CloudMarchCounters                      m_MarchCounters;
@@ -1023,10 +1013,6 @@ namespace Desert::Graphic::System
         // layer down that this whole change is about.
         bool m_NoiseWaiting = false;
 
-        // Advances once per executed frame. It decides both the march's dither pattern and which of the
-        // four sub-pixels this frame traces. Wrapping is harmless: only its low bits reach the hash and the
-        // sub-pixel walk, and both have a period that divides 2^32.
-        uint32_t m_FrameIndex = 0;
 
         // This frame's reconstruction refs once SettleFrameNodes accepted the nodes; invalid otherwise, and the
         // composite then draws nothing rather than a pair nobody wrote.

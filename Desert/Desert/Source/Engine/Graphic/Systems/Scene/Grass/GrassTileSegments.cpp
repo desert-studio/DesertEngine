@@ -1,0 +1,686 @@
+// GrassRenderer's tile cache (GRASS-TILE-*, GRASS-VRAM-BUDGET-1): the tile pool's segments, the tile table and
+// words, the tile feedback and UpdateTiles' walk.
+#include <Engine/Generated/ShaderPushConstants.gen.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassRenderer.hpp>
+
+#include <Common/Core/JobSystem.hpp>
+#include <Common/Core/Profiler.hpp>
+#include <Engine/Core/Device.hpp>
+#include <Engine/Core/EngineContext.hpp>
+#include <Engine/Core/FrameManager.hpp>
+#include <Engine/Core/Frustum.hpp>
+#include <Engine/Geometry/Mesh.hpp>
+#include <Engine/Geometry/MeshBounds.hpp>
+#include <Engine/Geometry/StaticMesh.hpp>
+#include <Engine/Graphic/DrawCounters.hpp>
+#include <Engine/Graphic/FrameGraphRefs.hpp>
+#include <Engine/Graphic/Materials/DataDrivenMaterial.hpp>
+#include <Engine/Graphic/Materials/MaterialInstance.hpp>
+#include <Engine/Graphic/MeshDrawArguments.hpp>
+#include <Engine/Graphic/Renderer.hpp>
+#include <Engine/Graphic/RDG/RDGPassBindings.hpp>
+#include <Engine/Graphic/SceneRenderer.hpp>
+#include <Engine/Graphic/ShaderProtocols/Camera.hpp>
+#include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
+#include <Engine/Graphic/TextureStreamingDemand.hpp>
+#include <Engine/Graphic/VisibilityCulling.hpp>
+#include <Engine/Graphic/View/ViewFrame.hpp>
+#include <Engine/Runtime/ResourceRegistry.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <tuple>
+#include <unordered_set>
+#include <Engine/Runtime/Services/Shader/ShaderService.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassRendererDetail.hpp>
+
+namespace Desert::Graphic::System
+{
+    using namespace GrassDetail;
+
+    uint64_t GrassRenderer::TilePoolBytes( const VarietyGpu* const except ) const
+    {
+        uint64_t segments = m_TileSegmentCount;
+        if ( except != nullptr )
+            segments -= static_cast<uint64_t>( except->TileSegments.size() );
+        return segments * kGrassTileSegmentBytes;
+    }
+
+    uint64_t GrassRenderer::TilePoolCap()
+    {
+        if ( m_FrameTilePoolCap )
+            return *m_FrameTilePoolCap;
+        const std::shared_ptr<Engine::Device> device = EngineContext::GetInstance().GetDevice();
+        if ( !device )
+            return 0u;
+        const Engine::DeviceMemoryReport report = device->QueryMemory();
+        uint64_t                         local  = 0u;
+        for ( const Engine::DeviceMemoryHeap& heap : report.Heaps )
+        {
+            if ( !heap.DeviceLocal )
+                continue;
+            if ( report.BudgetKnown )
+                local += heap.Budget;
+            else
+                local += heap.Size;
+        }
+        m_FrameTilePoolCap = static_cast<uint64_t>( static_cast<double>( local ) * kGrassTilePoolBudgetShare );
+        return *m_FrameTilePoolCap;
+    }
+
+    bool GrassRenderer::TakeTileSegment( uint32_t& index )
+    {
+        ReclaimTileSegments();
+        if ( m_FreeTileSegments.empty() )
+        {
+            m_TileSegments.emplace_back();
+            m_FreeTileSegments.push_back( static_cast<uint32_t>( m_TileSegments.size() - 1u ) );
+        }
+        const uint32_t taken   = m_FreeTileSegments.back();
+        TileSegment&   segment = m_TileSegments[taken];
+        if ( !segment.Buffer )
+        {
+            segment.Buffer = ShaderResources::StorageBuffer::CreateDeviceLocal(
+                 "GrassTilePool", static_cast<uint32_t>( kGrassTileSegmentBytes ), 14 );
+            if ( !segment.Buffer )
+            {
+                LOG_ERROR( "[Grass] a tile pool segment was not made; its pool is made anew next frame" );
+                return false;
+            }
+            const Common::ResultStr<uint64_t> address = segment.Buffer->GetDeviceAddress();
+            if ( !address )
+            {
+                LOG_ERROR( "[Grass] a tile pool segment has no device address; its pool is made anew next "
+                           "frame: {}",
+                           address.GetError() );
+                segment.Buffer.reset();
+                return false;
+            }
+            segment.Address = address.GetValue();
+        }
+        m_FreeTileSegments.pop_back();
+        segment.Held = true;
+        ++m_TileSegmentCount;
+        index = taken;
+        return true;
+    }
+
+    void GrassRenderer::ReleaseTileSegments( VarietyGpu& gpu )
+    {
+        const uint64_t frame = ::Desert::Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        for ( const uint32_t index : gpu.TileSegments )
+        {
+            m_TileSegments[index].Held = false;
+            m_TileSegments[index].Ref  = {};
+            m_RetiredTileSegments.Park( index, frame );
+        }
+        m_TileSegmentCount -= static_cast<uint64_t>( gpu.TileSegments.size() );
+        gpu.TileSegments.clear();
+    }
+
+    void GrassRenderer::ReclaimTileSegments()
+    {
+        const ::Desert::Engine::FrameManager& frames = ::Desert::Engine::FrameManager::GetInstance();
+        m_DueTileSegments.clear();
+        m_RetiredTileSegments.TakeDue( frames.GetAbsoluteFrameCount(), frames.GetMaxFramesInFlight(),
+                                       m_DueTileSegments );
+        m_FreeTileSegments.insert( m_FreeTileSegments.end(), m_DueTileSegments.begin(), m_DueTileSegments.end() );
+    }
+
+    void GrassRenderer::TrimTileSegments()
+    {
+        ReclaimTileSegments();
+        // As a pool's own segments were before CPU-GRASS-POOL-2: a released buffer is deleted once no frame in
+        // flight holds it. The index stays free and takes a new buffer when a pool grows.
+        for ( const uint32_t index : m_FreeTileSegments )
+        {
+            TileSegment& segment = m_TileSegments[index];
+            segment.Buffer.reset();
+            segment.Address = 0u;
+            segment.Import  = RDG::ExternalBuffer{};
+        }
+    }
+
+    bool GrassRenderer::ImportTileSegments( RDG::Builder& graph )
+    {
+        for ( TileSegment& segment : m_TileSegments )
+        {
+            segment.Ref = {};
+            if ( !segment.Held )
+                continue;
+            if ( const Common::BoolResultStr imported = Renderer::ImportBuffer( segment.Buffer, segment.Import );
+                 !imported )
+            {
+                LOG_ERROR( "[Grass] a tile pool segment is not in the frame graph; no tile pass or cull runs this "
+                           "frame: {}",
+                           imported.GetError() );
+                return false;
+            }
+            segment.Ref = graph.RegisterExternal( segment.Import, "GrassTilePool" );
+        }
+        return true;
+    }
+
+    void GrassRenderer::DeclareTileSegments( RDG::PassBuilder& pass, const RDG::Access access ) const
+    {
+        for ( const TileSegment& segment : m_TileSegments )
+        {
+            if ( !segment.Held )
+                continue;
+            if ( access == RDG::Access::StorageWrite )
+                pass.Write( segment.Ref, access );
+            else
+                pass.Read( segment.Ref, access );
+        }
+    }
+
+    bool GrassRenderer::EnsureTileFeedback( VarietyGpu& gpu )
+    {
+        if ( gpu.FeedbackSlot == kNoFeedbackSlot )
+            gpu.FeedbackSlot = m_TileFeedbackSlots++;
+        if ( m_TileFeedback && gpu.FeedbackSlot < m_TileFeedbackRoom )
+            return true;
+        // Twice the slots handed out, so a scene's varieties arriving one by one remake it a few times at most.
+        constexpr uint32_t kLeastSlots = 64u;
+        const uint32_t     room        = std::max( kLeastSlots, m_TileFeedbackSlots * 2u );
+        m_TileFeedbackRoom             = 0u;
+        m_TileFeedback                 = ShaderResources::StorageBuffer::CreateReadback( "GrassTileFeedback",
+                                                                                         room * kGrassTileFeedbackWords * 4u, 13 );
+        if ( !m_TileFeedback )
+        {
+            LOG_ERROR( "[Grass] the tile feedback ({} varieties) was not made; no tile is built this frame",
+                       room );
+            return false;
+        }
+        m_TileFeedbackRoom = room;
+        // The frames in flight's reports were in the old buffer: a build that ran out of pages there would go
+        // unseen, its tile holding none, so every pool is made anew (its tiles built again).
+        for ( auto& [key, other] : m_Varieties )
+        {
+            other.TilePoolMade    = false;
+            other.TileWalkSettled = false;
+        }
+        return true;
+    }
+
+    void GrassRenderer::CommitTileWords( RDG::Builder& graph )
+    {
+        if ( m_FrameTileFree.empty() && m_FrameTileBuild.empty() )
+            return; // no tile pass reads or writes the words this frame
+        const Common::BoolResultStr committed = m_TileWordsPool.Commit( graph );
+        if ( committed && m_TileWordsPool.Epoch() == m_TileWordsEpoch )
+            return; // every held range kept its words (a grown pool's were copied over)
+        // The words held were not carried: only a pool Init writes this frame (in m_FrameTileFree, PoolFresh)
+        // has words; every other variety's pool is made anew next frame, and no tile pass of it runs on this one.
+        const auto initialising = [this]( const VarietyGpu& gpu ) noexcept
+        {
+            if ( !gpu.PoolFresh )
+                return false;
+            return std::find( m_FrameTileFree.begin(), m_FrameTileFree.end(), &gpu ) != m_FrameTileFree.end();
+        };
+        if ( !committed )
+        {
+            LOG_ERROR( "[Grass] the tile pool words are not in the frame graph; no tile pass runs this frame: {}",
+                       committed.GetError() );
+            for ( auto& [key, gpu] : m_Varieties )
+                gpu.TilePoolMade = false;
+            m_FrameTileFree.clear();
+            m_FrameTileBuild.clear();
+            return;
+        }
+        m_TileWordsEpoch = m_TileWordsPool.Epoch();
+        for ( auto& [key, gpu] : m_Varieties )
+            if ( !initialising( gpu ) )
+                gpu.TilePoolMade = false;
+        std::erase_if( m_FrameTileFree, [&]( const VarietyGpu* gpu ) { return !initialising( *gpu ); } );
+        std::erase_if( m_FrameTileBuild, [&]( const VarietyGpu* gpu ) { return !initialising( *gpu ); } );
+    }
+
+    void GrassRenderer::CommitTileTable( RDG::Builder& graph )
+    {
+        m_TileTableRef    = {};
+        m_TileFeedbackRef = {};
+        if ( m_FrameTileFree.empty() && m_FrameTileBuild.empty() )
+            return;
+        const auto            entries = static_cast<uint32_t>( m_TileTableImage.size() );
+        Common::BoolResultStr done    = BOOLSUCCESS;
+        if ( !m_TileFeedback )
+            done = Common::MakeError( "the tile feedback was not made" );
+        if ( done && ( !m_TileTable || m_TileTableRoom < entries ) )
+        {
+            // Half again over this frame's entries, so the table is rarely remade (per frame in flight, written
+            // whole every tile frame: nothing in it is kept).
+            const uint32_t room = std::max( entries + entries / 2u, 64u );
+            m_TileTable         = ShaderResources::StorageBuffer::Create(
+                 "GrassTileTable", room * static_cast<uint32_t>( sizeof( glm::uvec4 ) ), 12 );
+            m_TileTableRoom = 0u;
+            if ( !m_TileTable )
+                done = Common::MakeFormattedError( "the tile table ({} entries) was not made", room );
+            else
+                m_TileTableRoom = room;
+        }
+        if ( done )
+            done = m_TileTable->SetData( m_TileTableImage.data(),
+                                         entries * static_cast<uint32_t>( sizeof( glm::uvec4 ) ) );
+        if ( done )
+            done = Renderer::ImportBuffer( m_TileTable, m_TileTableImport );
+        if ( done )
+            done = Renderer::ImportBuffer( m_TileFeedback, m_TileFeedbackImport );
+        if ( !done )
+        {
+            // No tile pass this frame; a new pool next frame builds the varieties' tiles again.
+            LOG_ERROR( "[Grass] the tile table is not in the frame graph; no tile is built this frame: {}",
+                       done.GetError() );
+            for ( VarietyGpu* gpu : m_FrameTileFree )
+                gpu->TilePoolMade = false;
+            for ( VarietyGpu* gpu : m_FrameTileBuild )
+                gpu->TilePoolMade = false;
+            m_FrameTileFree.clear();
+            m_FrameTileBuild.clear();
+            return;
+        }
+        m_TileTableRef    = graph.RegisterExternal( m_TileTableImport, "GrassTileTable" );
+        m_TileFeedbackRef = graph.RegisterExternal( m_TileFeedbackImport, "GrassTileFeedback" );
+        // A fresh pool's Init pass runs this frame (every fresh pool frees: m_FrameTileFree).
+        for ( VarietyGpu* gpu : m_FrameTileFree )
+            if ( gpu->PoolFresh )
+                gpu->TilePoolMade = true;
+    }
+
+    bool GrassRenderer::UpdateTiles( VarietyGpu& gpu, std::vector<uint32_t> placement, std::vector<uint32_t> thin,
+                                     const glm::vec2 eye, const float cell, const float radius, const float stray )
+    {
+        const float side = static_cast<float>( kGrassTileCells ) * cell;
+        // The tiles any of whose instances can lie within the radius (and the band of one tile past it a tile is
+        // kept in) fit a square of `span` tiles around the eye's: the pool's slots.
+        const int32_t  reach = static_cast<int32_t>( std::ceil( ( radius + stray ) / side ) ) + 1;
+        const auto     span  = static_cast<uint32_t>( 2 * reach + 1 );
+        const uint32_t slots = span * span;
+        // The nearest an instance of tile (x, z) can lie to the eye on the ground (its 3D distance is at least
+        // that).
+        const auto nearestOf = [&]( const int32_t x, const int32_t z )
+        {
+            const glm::vec2 lo = glm::vec2( static_cast<float>( x ), static_cast<float>( z ) ) * side - stray;
+            const glm::vec2 hi = lo + ( side + 2.0f * stray );
+            return glm::length( glm::max( glm::max( lo - eye, eye - hi ), glm::vec2( 0.0f ) ) );
+        };
+        // The nearest a tile @p nearest from the eye is built for: less a tile and an eighth of the distance, so
+        // walking rebuilds a tile every eighth of the way towards it, not every frame.
+        const auto builtFor = [side]( const float nearest )
+        { return std::max( 0.0f, nearest - side - 0.125f * nearest ); };
+        const auto atX = static_cast<int32_t>( std::floor( eye.x / side ) );
+        const auto atZ = static_cast<int32_t>( std::floor( eye.y / side ) );
+
+        // THE POOL'S FEEDBACK (UE: a component's instance buffer holds what its builder produced): TileFeedback,
+        // FramesInFlight frames old, says a build of this pool generation ran out of pages - its tile holds none.
+        // A copy is cleared once read, so a frame that builds nothing leaves no stale word.
+        // CPU-GRASS-POOL-2: the variety's words of the shared feedback (EnsureTileFeedback handed them out).
+        bool ranOut = false;
+        if ( m_TileFeedback && gpu.FeedbackSlot < m_TileFeedbackRoom )
+        {
+            constexpr uint32_t                            feedbackBytes = kGrassTileFeedbackWords * 4u;
+            const uint32_t                                at            = gpu.FeedbackSlot * feedbackBytes;
+            std::array<uint32_t, kGrassTileFeedbackWords> read{};
+            if ( const auto got = m_TileFeedback->ReadBack( read.data(), feedbackBytes, at ); !got.IsSuccess() )
+            {
+                LOG_ERROR( "[Grass] the tile pool's feedback was not read back: {}", got.GetError() );
+            }
+            else if ( read != std::array<uint32_t, kGrassTileFeedbackWords>{} )
+            {
+                ranOut = read[0] == gpu.PoolGeneration && read[1] != 0u;
+                const std::array<uint32_t, kGrassTileFeedbackWords> cleared{};
+                if ( const auto wrote = m_TileFeedback->SetData( cleared.data(), feedbackBytes, at );
+                     !wrote.IsSuccess() )
+                {
+                    LOG_ERROR( "[Grass] the tile pool's feedback was not cleared: {}", wrote.GetError() );
+                }
+            }
+        }
+        // THE POOL'S SIZE (GRASS-TILE-2): the most the resident tiles hold. A tile built for the nearest b keeps
+        // the cells whose fade draw beats the field's share there (GrassFieldShare.glslh GrassFieldShareAt: (S /
+        // b)^2 past StartCullDistance S, UE's fade to nothing at EndCullDistance, the screen-width floor): a
+        // binomial count over its cells, bounded by its mean and three deviations at full layer weight; the pool
+        // holds it in whole segments (THE POOL'S GROWTH below). TURN-CPU-SETUP-1: the bound and the walk below
+        // read only the walk's inputs (VarietyGpu::TileWalkKey); the same inputs give the same bound, and - after
+        // a walk that changed no tile - the same table.
+        const std::array<uint32_t, 8> walkKey{ std::bit_cast<uint32_t>( eye.x ),
+                                               std::bit_cast<uint32_t>( eye.y ),
+                                               std::bit_cast<uint32_t>( cell ),
+                                               std::bit_cast<uint32_t>( radius ),
+                                               std::bit_cast<uint32_t>( stray ),
+                                               thin[0],
+                                               thin[1],
+                                               thin[2] };
+        const bool                    sameWalk = gpu.TileBoundKnown && gpu.TileWalkKey == walkKey;
+        if ( !sameWalk )
+        {
+            const float startCull  = std::bit_cast<float>( thin[0] );
+            const float endCull    = std::bit_cast<float>( thin[1] );
+            const float floorReach = std::bit_cast<float>( thin[2] );
+            const auto  thinShare  = []( const float distance, const float from )
+            { return from > 0.0f ? std::min( 1.0f, from * from / std::max( distance * distance, 1.0f ) ) : 1.0f; };
+            constexpr auto cells = static_cast<float>( kGrassTileCells * kGrassTileCells );
+            uint32_t       bound = 0u;
+            for ( int32_t z = atZ - reach; z <= atZ + reach; ++z )
+                for ( int32_t x = atX - reach; x <= atX + reach; ++x )
+                {
+                    const float nearest = nearestOf( x, z );
+                    if ( nearest > radius + side )
+                        continue;
+                    const float built = builtFor( nearest );
+                    const float faded = std::clamp( ( built - startCull ) / std::max( endCull - startCull, 1.0f ), 0.0f, 1.0f );
+                    const float share =
+                         std::min( thinShare( built, startCull ) * ( 1.0f - faded ), thinShare( built, floorReach ) );
+                    const float mean = cells * share;
+                    const float most = std::min( cells, mean + 3.0f * std::sqrt( mean ) );
+                    bound += static_cast<uint32_t>( std::ceil( most / static_cast<float>( kGrassTilePageRecords ) ) );
+                }
+            gpu.TileBound      = bound;
+            gpu.TileWalkKey    = walkKey;
+            gpu.TileBoundKnown = true;
+        }
+        // THE POOL'S GROWTH (GRASS-VRAM-BUDGET-1; UE: a pooled buffer grows by pages inside its pool's budget -
+        // r.Streaming.PoolSize against VK_EXT_memory_budget - and never holds two full copies): the pool holds the
+        // bound in whole segments of kGrassTileSegmentPages pages, each its own buffer, and grows by appending
+        // segments - nothing is copied, no tile is built again, nothing is released (the old doubling made a new
+        // pool and owed the old one's deletion for FramesInFlight frames). A build that ran out of pages (the bound
+        // is three deviations) grows it by a segment and resets it on the same buffers: every tile is built again,
+        // as the tiles that found no page hold none. It never passes its room (every slot's tile at its most
+        // pages) nor the grass pools' share of the device-local budget (TilePoolCap): a pool held there keeps its
+        // pages, and a build that finds none stays unbuilt (logged once). A new placement, grid or more slots make
+        // the pool anew.
+        const bool     fresh = !gpu.TilePoolMade || gpu.PlacementKey != placement || gpu.TileSide != side ||
+                          slots > gpu.TileSlots;
+        const uint32_t poolSlots = fresh ? slots : gpu.TileSlots;
+        const uint32_t room      = SegmentPages( poolSlots * kGrassTileMostPages );
+        const uint32_t held  = fresh ? 0u : gpu.TilePages;
+        uint32_t       pages = std::max( held, gpu.TileBound );
+        if ( ranOut )
+            pages = std::max( pages, held + kGrassTileSegmentPages );
+        pages = std::min( SegmentPages( pages ), room );
+        if ( pages > held )
+        {
+            const uint64_t others = TilePoolBytes( &gpu );
+            const uint64_t cap    = TilePoolCap();
+            const uint64_t fits   = cap > others ? ( cap - others ) / kGrassTilePageBytes : 0u;
+            const auto     most   = static_cast<uint32_t>(
+                 std::min<uint64_t>( fits / kGrassTileSegmentPages * kGrassTileSegmentPages, pages ) );
+            if ( most < pages )
+            {
+                if ( !gpu.TilePoolCapped )
+                {
+                    LOG_INFO( "[Grass] a variety's tile pool is held at {} of the {} pages it wants: the grass pools "
+                              "hold {:.0f} MB of their {:.0f} MB share of the device-local budget; builds that find "
+                              "no page stay unbuilt",
+                              std::max( held, most ), pages, static_cast<double>( others ) / ( 1024.0 * 1024.0 ),
+                              static_cast<double>( cap ) / ( 1024.0 * 1024.0 ) );
+                }
+                gpu.TilePoolCapped = true;
+                // A new pool holds one segment at least: it is what its nearest tiles build in.
+                const uint32_t least = fresh ? kGrassTileSegmentPages : 0u;
+                pages                = std::max( { held, most, least } );
+            }
+            else
+            {
+                gpu.TilePoolCapped = false;
+            }
+        }
+        const bool reset = !fresh && ranOut && pages > held;
+        gpu.PoolFresh    = fresh || reset;
+        if ( gpu.PoolFresh )
+        {
+            gpu.TileWalkSettled = false; // every tile is built again: no table is kept
+            for ( VarietyGpu::ResidentTile& tile : gpu.TileRing )
+                tile.Held = false;
+            gpu.FreeSlots.clear();
+            gpu.TilePoolMade   = false; // this frame's Init pass writes the words first (AddFrame, TilePoolMade)
+            gpu.PoolGeneration = gpu.PoolGeneration + 1u == 0u ? 1u : gpu.PoolGeneration + 1u;
+        }
+        if ( fresh )
+        {
+            gpu.TileSlots    = slots;
+            gpu.TileRoom     = room;
+            gpu.TileSide     = side;
+            gpu.TilePages    = 0u;
+            gpu.PlacementKey = std::move( placement );
+            // CPU-GRASS-POOL-2: the ring holds the residents of a square of span tiles about the eye (the reach
+            // and the band a resident is kept in, see VarietyGpu::TileRing), plus a tile each side for the
+            // rounding of floor( eye / side ).
+            gpu.TileRingSide = span + 2u;
+            gpu.TileRing.assign( static_cast<std::size_t>( gpu.TileRingSide ) * gpu.TileRingSide,
+                                 VarietyGpu::ResidentTile{} );
+            // GRASS-TILE-3 / GRASS-VIEW-LAW-1: the segments and the pool's words live in video memory,
+            // device-local storage buffers the GPU alone writes (StorageBuffer::CreateDeviceLocal): kept across
+            // graphs and frames, read by address where a pass covers many varieties. The old words are released
+            // once no frame in flight holds them; the segments go back to the shared ones (CPU-GRASS-POOL-2), the
+            // words are a new range of the shared words pool (CPU-GRASS-POOL-3; this frame's Init writes them).
+            ReleaseTileSegments( gpu );
+            m_SegmentTablesPool.Release( gpu.TilePool );
+            m_TileWordsPool.Release( gpu.TileWords );
+            m_ChunksPool.Release( gpu.Chunks );
+            gpu.ChunkInit.clear();
+            const uint64_t wordBytes =
+                 ( 1u + static_cast<uint64_t>( room ) + static_cast<uint64_t>( slots ) * kGrassTileHeaderWords ) * 4u;
+            if ( wordBytes > UINT32_MAX )
+            {
+                LOG_ERROR( "[Grass] a variety's tile pool words ({} bytes) exceed a storage buffer's 4 GB; no tile is "
+                           "built",
+                           wordBytes );
+                return false;
+            }
+            // CPU-GRASS-POOL-7: the segment table is a range of the shared tables pool, written whole by
+            // CommitVarietyPools (TilePoolEpoch 0: not yet).
+            const uint64_t tableBytes =
+                 std::max<uint64_t>( room / kGrassTileSegmentPages, 1u ) * sizeof( uint64_t );
+            gpu.TilePoolEpoch         = 0u;
+            if ( !m_SegmentTablesPool.Allocate( gpu.TilePool, tableBytes ) )
+                LOG_ERROR( "[Grass] the segment tables pool would pass a storage buffer's 4 GB; the variety's "
+                           "table ({} bytes) was not handed out",
+                           tableBytes );
+            if ( !m_TileWordsPool.Allocate( gpu.TileWords, wordBytes ) )
+                LOG_ERROR( "[Grass] the tile pool words pool would pass a storage buffer's 4 GB; the variety's "
+                           "words ({} bytes) were not handed out",
+                           wordBytes );
+            // GRASS-VIEW-LAW-1, THE CHUNKS (Common/GrassVarietyRows.glslh, the chunk contract): the build's
+            // chunks, one per tile slot and cluster - a fresh buffer's are empty, Free empties a freed slot's, Init
+            // a reset pool's. The rows the view law writes are the lists' (REGRESS-CACHE-1: sized by the
+            // capacities, made with the id lists).
+            const uint64_t chunkCount = static_cast<uint64_t>( slots ) * kGrassTileClusters;
+            // FPS-GRASS-CULL-GPU2: the tiles' nodes follow the chunks' room, one per slot (the upload's zeros:
+            // empty).
+            const uint64_t chunkWords =
+                 kChunkHeaderWords + chunkCount * kChunkWords + static_cast<uint64_t>( slots ) * kTileNodeWords;
+            if ( chunkWords * 4u > UINT32_MAX )
+            {
+                LOG_ERROR( "[Grass] a variety's chunks ({}) exceed a storage buffer's 4 GB; no tile is built",
+                           chunkCount );
+                return false;
+            }
+            // CPU-GRASS-POOL-7: a range of the shared chunks pool; its words (ChunkInit) are uploaded by
+            // CommitVarietyPools before any pass of the frame reads them.
+            std::vector<uint32_t>& chunks = gpu.ChunkInit;
+            chunks.assign( static_cast<size_t>( chunkWords ), 0u );
+            gpu.ChunkRoom   = static_cast<uint32_t>( chunkCount );
+            chunks[0]       = gpu.ChunkRoom;
+            chunks[2]       = gpu.ChunkRoom;
+            gpu.ChunksEpoch = 0u;
+            if ( !m_ChunksPool.Allocate( gpu.Chunks, chunks.size() * 4u ) )
+            {
+                LOG_ERROR( "[Grass] the chunks pool would pass a storage buffer's 4 GB; the variety's chunks ({}) "
+                           "were not handed out",
+                           chunkCount );
+                chunks.clear();
+            }
+        }
+        if ( gpu.TilePool.Bytes == 0u || gpu.TileWords.Bytes == 0u || gpu.Chunks.Bytes == 0u )
+        {
+            LOG_ERROR( "[Grass] a variety's tile pool, pool words or chunks were not made; its pool is made anew "
+                       "next frame" );
+            gpu.TilePoolMade    = false;
+            gpu.TileWalkSettled = false;
+            return false;
+        }
+        // The segments the pool grows by, appended; each one's address goes into the table past the earlier ones,
+        // which no frame in flight reads (its pages lie in the segments it had). A growth that is not a reset adds
+        // its pages to the stack in this frame's Free pass (TileGrowFrom).
+        gpu.TileGrowFrom = held;
+        for ( std::size_t s = gpu.TileSegments.size(); s < pages / kGrassTileSegmentPages; ++s )
+        {
+            uint32_t index = 0u;
+            if ( !TakeTileSegment( index ) )
+            {
+                gpu.TilePoolMade    = false;
+                gpu.TileWalkSettled = false;
+                return false;
+            }
+            // Held by the pool from here: a failed table write leaves it to the pool's next ReleaseTileSegments.
+            gpu.TileSegments.push_back( index );
+            gpu.TilePoolEpoch = 0u; // the table is written anew (CommitVarietyPools)
+        }
+        gpu.TilePages = static_cast<uint32_t>( gpu.TileSegments.size() ) * kGrassTileSegmentPages;
+        if ( gpu.PoolFresh )
+        {
+            // Every page is free from the Init pass; nothing is grown on top of it.
+            gpu.TileGrowFrom = gpu.TilePages;
+            for ( uint32_t s = gpu.TileSlots; s > 0u; --s )
+                gpu.FreeSlots.push_back( s - 1u );
+        }
+        // Another lens or Foliage quality thins by other distances: every tile keeps drawing until rebuilt.
+        if ( gpu.ThinKey != thin )
+        {
+            for ( VarietyGpu::ResidentTile& tile : gpu.TileRing )
+                tile.Stale = tile.Stale || tile.Held;
+            gpu.ThinKey = std::move( thin );
+        }
+        // TURN-CPU-SETUP-1: the same inputs as the last walk, which freed and built nothing in this pool - so the
+        // resident tiles, their slots and their BuiltNear are what that walk read: it frees none, builds none
+        // (every tile it wants still waits for a slot) and culls the same tiles in the same order. Its table
+        // stands as written (the header, no frees, no builds, TileCulls tiles nearest first); nothing is uploaded
+        // for it (AddFrame writes the table only on a frame that frees or builds).
+        if ( sameWalk && !gpu.PoolFresh && gpu.TileWalkSettled )
+        {
+            gpu.TileFrees  = 0u;
+            gpu.TileBuilds = 0u;
+            m_Settling     = m_Settling || gpu.TilePending;
+            return true;
+        }
+
+        // The table: the header, the slots freed (the tiles past the radius by more than a tile - the band keeps
+        // the eye's sway from freeing and rebuilding one - and the tiles rebuilt), the builds, the tiles culled.
+        // CPU-GRASS-POOL-2: the ring's cells are walked in place (a dense array, no hashing); a tile is found by
+        // its cell, which holds its coordinates.
+        gpu.TileEntries.assign( 1u, glm::uvec4( gpu.PoolGeneration, 0u, 0u, 0u ) );
+        for ( VarietyGpu::ResidentTile& tile : gpu.TileRing )
+        {
+            if ( !tile.Held || nearestOf( tile.X, tile.Z ) <= radius + side )
+                continue;
+            gpu.TileEntries.push_back( glm::uvec4( tile.Slot, 0u, 0u, 0u ) );
+            gpu.FreeSlots.push_back( tile.Slot );
+            tile.Held = false;
+        }
+        const auto residentAt = [&gpu]( const int32_t x, const int32_t z ) -> VarietyGpu::ResidentTile*
+        {
+            VarietyGpu::ResidentTile& tile = gpu.TileRing[RingCell( x, z, gpu.TileRingSide )];
+            if ( tile.Held && tile.X == x && tile.Z == z )
+                return &tile;
+            return nullptr;
+        };
+
+        // THE BUILDS (UE grass.MaxCreatePerFrame, nearest first): a tile within the radius that is missing, stale,
+        // nearer than it was built for (its far draws were not kept), or past twice what it was built for (it
+        // holds several times the instances it needs). A tile is built for builtFor( its nearest ).
+        std::vector<TileWant>& wanted = m_TileWants;
+        wanted.clear();
+        for ( int32_t z = atZ - reach; z <= atZ + reach; ++z )
+            for ( int32_t x = atX - reach; x <= atX + reach; ++x )
+            {
+                const float nearest = nearestOf( x, z );
+                if ( nearest > radius )
+                    continue;
+                const VarietyGpu::ResidentTile* found = residentAt( x, z );
+                if ( found == nullptr || found->Stale || nearest < found->BuiltNear ||
+                     nearest > 2.0f * ( found->BuiltNear + side ) )
+                    wanted.push_back( { nearest, x, z } );
+            }
+        std::sort( wanted.begin(), wanted.end(),
+                   []( const TileWant& a, const TileWant& b ) { return a.Nearest < b.Nearest; } );
+        // Tiles that draw short of what the view keeps (missing, stale, approached) until built:
+        // InstancesSettling.
+        bool                     pending = false;
+        std::vector<glm::uvec4>& builds  = m_TileBuildScratch;
+        builds.clear();
+        for ( const TileWant& want : wanted )
+        {
+            VarietyGpu::ResidentTile* found = residentAt( want.X, want.Z );
+            const bool drawsShort           = found == nullptr || found->Stale || want.Nearest < found->BuiltNear;
+            if ( builds.size() == kGrassTileBuildsPerFrame || ( found == nullptr && gpu.FreeSlots.empty() ) )
+            {
+                pending = pending || drawsShort;
+                continue;
+            }
+            if ( found == nullptr )
+            {
+                // The cell is empty: the residents left in the ring lie within its span of the eye (TileRing).
+                found = &gpu.TileRing[RingCell( want.X, want.Z, gpu.TileRingSide )];
+                if ( found->Held )
+                {
+                    // Never expected (span covers the kept band); should a resident still sit here, its slot is
+                    // freed rather than leaked with the tile it held.
+                    gpu.TileEntries.push_back( glm::uvec4( found->Slot, 0u, 0u, 0u ) );
+                    gpu.FreeSlots.push_back( found->Slot );
+                }
+                found->X    = want.X;
+                found->Z    = want.Z;
+                found->Slot = gpu.FreeSlots.back();
+                found->Held = true;
+                gpu.FreeSlots.pop_back();
+            }
+            else
+                gpu.TileEntries.push_back( glm::uvec4( found->Slot, 0u, 0u, 0u ) );
+            found->BuiltNear = builtFor( want.Nearest );
+            found->Stale     = false;
+            builds.push_back( glm::uvec4( found->Slot, static_cast<uint32_t>( want.X ),
+                                          static_cast<uint32_t>( want.Z ),
+                                          std::bit_cast<uint32_t>( found->BuiltNear ) ) );
+        }
+        gpu.TileFrees  = static_cast<uint32_t>( gpu.TileEntries.size() - 1u );
+        gpu.TileBuilds = static_cast<uint32_t>( builds.size() );
+        gpu.TileEntries.insert( gpu.TileEntries.end(), builds.begin(), builds.end() );
+        // The tiles culled, nearest first (GRASS-TILE-2): the cull's groups run in about that order, so the full
+        // list - and the camera's, which keeps its order - holds the field front to back, and the depth prepass
+        // and the GBuffer reject the far blades behind the near ones early. GRASS-TILE-4: not the band past the
+        // radius the residents keep - none of a tile there lies within it (an instance's distance from the eye is
+        // at least nearestOf), and the cull runs a group per cluster of every tile it is given.
+        std::vector<std::pair<float, uint32_t>>& culled = m_TileCullScratch;
+        culled.clear();
+        for ( const VarietyGpu::ResidentTile& tile : gpu.TileRing )
+        {
+            if ( !tile.Held )
+                continue;
+            const float nearest = nearestOf( tile.X, tile.Z );
+            if ( nearest <= radius )
+                culled.emplace_back( nearest, tile.Slot );
+        }
+        std::sort( culled.begin(), culled.end() );
+        for ( const auto& [nearest, slot] : culled )
+            gpu.TileEntries.push_back( glm::uvec4( slot, 0u, 0u, 0u ) );
+        gpu.TileCulls = static_cast<uint32_t>( culled.size() );
+        if ( gpu.PoolFresh || gpu.TileFrees != 0u || gpu.TileBuilds != 0u )
+            ++gpu.TileVersion;
+        // The next frame keeps this table while the walk's inputs stay (TileWalkSettled): only a walk that changed
+        // no tile walks to itself again.
+        gpu.TileWalkSettled = !gpu.PoolFresh && gpu.TileFrees == 0u && gpu.TileBuilds == 0u;
+        gpu.TilePending     = pending;
+        m_Settling          = m_Settling || pending;
+        return true;
+    }
+} // namespace Desert::Graphic::System

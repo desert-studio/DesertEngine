@@ -225,7 +225,8 @@ namespace Desert::Graphic::System
         glm::vec3       CameraPosition{ 0.0f };
         uint32_t        Width      = 0;
         uint32_t        Height     = 0;
-        uint64_t        FrameIndex = 0;
+        uint64_t        FrameIndex = 0; // the frame count: the readback ring's slot
+        uint64_t        NoiseIndex = 0; // the noise seed (SceneResources::ViewNoiseFrame; frozen by the measure mode)
     };
 
     struct VirtualShadowMapSun

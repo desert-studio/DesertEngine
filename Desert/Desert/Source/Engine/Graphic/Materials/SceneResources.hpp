@@ -114,10 +114,15 @@ namespace Desert::Graphic::SceneResources
     // SSAOUniforms::Inputs::NoiseFrame). A term may vary per frame only where an integrator converges it: the
     // view's temporal method (TAA, TAAU, a vendor upscaler) accumulates history, so the frame index cycles there;
     // a view without one (None: FXAA / SMAA / MSAA / no AA) gets 0, and its still frame is deterministic. Each
-    // reader applies its own sequence length (8 for the march, 6 x 4 for GTAO).
+    // reader applies its own sequence length (8 for the march, 6 x 4 for GTAO). The value is the view's NoiseIndex
+    // (decided once by SceneViewState::BeginFrame, frozen by the measure, FrameDeterminism.hpp), never FrameIndex:
+    // FrameIndex is bookkeeping (history stamps, rings, ages) and keeps counting while the noise stands still.
+    // A system that converges its own term in its own history (clouds, SSR, SSGI, subsurface, MegaLights, the fog
+    // volumes, the landscape feedback walk) reads ViewFrame::NoiseIndex itself, ungated: its integrator is not the
+    // view's temporal method, and a 0 under method None would stall its walk.
     [[nodiscard]] inline uint64_t ViewNoiseFrame( const ViewFrame& frame )
     {
-        return frame.Method != TemporalMethod::None ? frame.FrameIndex : 0u;
+        return frame.Method != TemporalMethod::None ? frame.NoiseIndex : 0u;
     }
 
     // THE CONTACT SHADOWS OF A VIEW (UE: the light's ContactShadowLength, marched by ShadowRayCast): the

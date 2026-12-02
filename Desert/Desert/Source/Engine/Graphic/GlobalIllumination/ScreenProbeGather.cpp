@@ -873,9 +873,10 @@ namespace Desert::Graphic::GlobalIllumination
         params.Temporal = glm::vec4( inputs.TemporalMaxFrames, inputs.TemporalMaxFastUpdate, 0.0f, 0.0f );
         params.Jitter             = glm::vec4( inputs.JitterNdc, inputs.PrevJitterNdc );
         params.Grid               = glm::uvec4( layout.Grid, layout.UniformProbes, layout.AdaptiveProbes );
-        const glm::uvec2 jitter   = ScreenProbeJitter( ++m_FrameIndex, layout.Downsample );
+        const glm::uvec2 jitter   = ScreenProbeJitter( inputs.NoiseIndex, layout.Downsample );
+        ++m_ReadbackFrame; // the census and miss readback rings' clock, never a seed
         // z: no flag (ScreenProbeGather.hpp, ScreenProbeParamsPayload::Atlas.z).
-        params.Atlas = glm::uvec4( layout.AtlasProbesRow, m_FrameIndex, 0u, jitter.x | ( jitter.y << 16u ) );
+        params.Atlas = glm::uvec4( layout.AtlasProbesRow, inputs.NoiseIndex, 0u, jitter.x | ( jitter.y << 16u ) );
 
         const RDG::BufferRef paramsBuffer =
              graph.CreateBuffer( RDG::BufferDesc{ sizeof( params ) }, "ScreenProbes.Params" );
@@ -1607,7 +1608,7 @@ namespace Desert::Graphic::GlobalIllumination
                     return refuseLeg( finished );
         }
 #if DESERT_DEV_INSTRUMENTS
-        m_MissCounts.AddFrame( graph, m_FrameIndex, missReasons );
+        m_MissCounts.AddFrame( graph, m_ReadbackFrame, missReasons );
 #endif
 
         // THE UNCOVERED PIXELS, ON THE GRAPHICS QUEUE (FPS-SP-COMPOSITE-WAIT; ScreenProbeIntegrate.shader
@@ -1896,7 +1897,7 @@ namespace Desert::Graphic::GlobalIllumination
         integrate( fullProgram, "ScreenProbes: Integrate", kIntegrateFullArgsOffset );
 #if DESERT_DEV_INSTRUMENTS
         // FPS-SP-INTEGRATE: the placement's and the integrate's census, after the last pass that writes its words.
-        m_Census.AddFrame( graph, m_FrameIndex,
+        m_Census.AddFrame( graph, m_ReadbackFrame,
                            ScreenProbeCensusCounts::Frame{ .UniformProbes  = layout.UniformProbes,
                                                            .AdaptiveBudget = layout.AdaptiveProbes,
                                                            .Tiles = integrateTiles.x * integrateTiles.y },

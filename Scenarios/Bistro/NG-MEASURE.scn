@@ -1,0 +1,55 @@
+# NG-MEASURE: the measure itself - still pose A twice, a 5 s flight, a hard cut back; two runs of unchanged code must agree within 1/3 of every threshold
+Проект ../BistroFoliageProj/Desert.deproj --scene Content/Scenes/B16_Bistro_Street.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering High"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing High"
+Дано run Quality "Quality: Foliage High"
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано run Quality "Quality: Resolution.Percent 100"
+Дано run Quality "Quality: Translucency.Refraction ScreenSpace"
+Дано run Quality "Quality: Reflections.Method HardwareTraced"
+Дано run Quality "Quality: GlobalIllumination.Method HardwareTraced"
+Дано set 6039035132485441499 PostProcessVolumeData.Settings.AutoExposure false
+Дано --subject viewport set Camera.Spin 0
+Дано --subject viewport set Camera.Glide 0
+Дано --subject viewport set Camera.Position -370,300,-861
+Дано --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+# from here every frame is a function of the scene and the step count: frozen noise, world and camera step only in `frames N`
+Мерило
+Когда frames 512
+Тогда-вид still_0 Lit, поза A устоялась: стена слева (wallL) освещена ровно, без пятен
+Когда frames 1
+Тогда-вид still_1 следующий кадр той же позы неотличим от still_0 глазом и числом: ни шума, ни ползания теней
+# the flight: 2.69 cm per counted frame along pose A's heading, 4 x 30 frames = 5 s at the fixed step
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 30
+Тогда-вид fly_1 облёт идёт плавно, без пропущенных шагов; два прогона дают один и тот же кадр
+Когда frames 30
+Тогда-вид fly_2 облёт, 2.5 с
+Когда frames 30
+Тогда-вид fly_3 облёт, 3.75 с
+Когда frames 30
+Когда profile-dump
+Тогда-вид fly_4 конец облёта (5 с) - тот же кадр в обоих прогонах
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position -370,300,-861
+Когда --subject viewport set Camera.Direction 0.8806,0.07,0.4738
+Когда frames 1
+Тогда-вид cut_1 первый кадр после склейки в позу A: история сброшена, без шлейфа позы облёта
+Когда frames 7
+Когда profile-dump
+Тогда-вид cut_8 восьмой кадр после склейки - тот же в обоих прогонах
+Порог still_1 hdr-flicker:still_0 <= 0.1
+Порог still_1 hdr-flicker:still_0#0.011,0.152,0.129,0.913 <= 0.1
+Порог fly_4 profile:gpu-system:Shadows > 0
+Порог cut_8 profile:gpu-system:GlobalIllumination > 0

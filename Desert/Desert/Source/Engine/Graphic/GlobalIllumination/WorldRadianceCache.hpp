@@ -107,6 +107,10 @@ namespace Desert::Graphic::GlobalIllumination
         std::vector<glm::vec3> MarkPoints;
         glm::vec3              CameraPosition{ 0.0f };
         glm::uvec2             Extent{ 0u };
+        // The view's noise frame (SceneResources::ViewNoiseFrame, FrameDeterminism.hpp): the seed of the probes'
+        // stochastic terms (RadianceCachePush::NoiseIndex - the texel jitter, the emissive candidates). The
+        // cache's own FrameIndex stays its clock (LastUsed stamps, ages, the parity words), never a seed.
+        uint32_t NoiseIndex = 0;
         // The lighting history key of the frame (lights and sky; the same values GIFrame carries): a significant
         // change from the key the probes were last fully traced under makes this frame a full update
         // (AddUpdatePasses).
@@ -266,7 +270,7 @@ namespace Desert::Graphic::GlobalIllumination
         };
 
         // std430 RadianceCachePush (WorldRadianceCache.cpp, Common/RadianceCacheState.glslh), carried as bytes.
-        static constexpr size_t kPushBytes = 84;
+        static constexpr size_t kPushBytes = 88;
         // One update's graph resources and dispatch shapes, from AddUpdatePasses to its AddFilterPass.
         struct UpdateDeclaration
         {

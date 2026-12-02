@@ -272,7 +272,7 @@ namespace Desert::Graphic::System
                                       readable && diffuseHistory.Readable ? 1u : 0u ),
                  .Params = glm::vec4( kMegaLightsMaxShadingWeight, kMegaLightsMaxHiddenShadingWeight,
                                       kMegaLightsNormalBias, kMegaLightsHiddenLightShare ),
-                 .Frame  = glm::uvec4( static_cast<uint32_t>( frame.FrameIndex ), width, height, factor ),
+                 .Frame  = glm::uvec4( static_cast<uint32_t>( frame.NoiseIndex ), width, height, factor ),
                  .ContactShadowView     = in.ContactShadowView,
                  .EmissiveCounts        = in.Emissive.StaticParams(),
                  .EmissiveDynamicCounts = in.Emissive.DynamicParams() };

@@ -674,11 +674,8 @@ namespace Desert::Graphic::API::Vulkan
              .basePipelineHandle  = VK_NULL_HANDLE,
              .basePipelineIndex   = -1 };
 
-        // The device-wide, disk-persisted cache: the driver reuses binaries across runs. VkPipelineCache is
-        // internally synchronized (the spec requires no external lock for vkCreate*Pipelines), so workers
-        // share the one cache — no per-thread caches to merge.
-        VkPipelineCache pipelineCache =
-             SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() )->GetPipelineCache();
+        // The device is taken here, on the calling thread: a worker compile never asks EngineContext for it.
+        VulkanLogicalDevice& owner = *SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() );
         // The record moves to the compile: from here on only the compile writes it, and publishes it.
         std::shared_ptr<BuiltPipeline> next = std::move( m_Building );
         // EVERY COMPILE IS COUNTED AND NAMED, on this thread and on a worker alike: the splash names the
@@ -687,23 +684,51 @@ namespace Desert::Graphic::API::Vulkan
         const uint64_t ticket = PipelineBuilds::Get().OnStarted( m_Role, m_Specification.DebugName );
         if ( where == CompileOn::CallingThread )
         {
-            Compile( device, pipelineCache, std::move( next ) );
+            Compile( owner, device, std::move( next ) );
             PipelineBuilds::Get().OnFinished( ticket );
             return;
         }
         m_State.store( BuildState::Compiling, std::memory_order_release );
         ::Desert::Graphic::PipelineReadinessCounter().fetch_add( 1u, std::memory_order_acq_rel );
-        m_Compile = Common::JobSystem::Get().Async(
-             [this, device, pipelineCache, ticket, next = std::move( next )]() mutable noexcept
+        // A DRIVER SLOT FIRST, THEN A WORKER (PSO-DRIVER-OOM): one compile per worker took the driver's compiler
+        // to the 16 GB cap on a cold cache. The tracker admits k_DriverCompilesInFlight at a time and starts the
+        // next waiting one from the OnFinished that frees a slot; m_Compile is kept by the compile itself,
+        // whenever it is admitted, so Unbuild still waits for exactly this compile.
+        struct WorkerCompile
+        {
+            VulkanPipeline*                Self;
+            VulkanLogicalDevice*           Owner;
+            VkDevice                       Device;
+            uint64_t                       Ticket;
+            std::shared_ptr<BuiltPipeline> Next;
+            std::promise<void>             Done;
+        };
+        auto work = std::make_shared<WorkerCompile>(
+             WorkerCompile{ this, &owner, device, ticket, std::move( next ), std::promise<void>() } );
+        m_Compile = work->Done.get_future();
+        PipelineBuilds::Get().Admit(
+             ticket,
+             [work]
              {
-                 Compile( device, pipelineCache, std::move( next ) );
-                 PipelineBuilds::Get().OnFinished( ticket );
+                 const auto run = [work]() noexcept
+                 {
+                     work->Self->Compile( *work->Owner, work->Device, std::move( work->Next ) );
+                     PipelineBuilds::Get().OnFinished( work->Ticket );
+                     // Last: from here on the pipeline may be destroyed (Unbuild waits for this promise).
+                     work->Done.set_value();
+                 };
+                 // The pool shutting down refuses the job: it runs here, so the promise is kept (as Async does).
+                 if ( !Common::JobSystem::Get().Submit( run ) )
+                     run();
              } );
     }
 
-    void VulkanPipeline::Compile( VkDevice device, VkPipelineCache pipelineCache,
-                                  std::shared_ptr<BuiltPipeline> next )
+    void VulkanPipeline::Compile( VulkanLogicalDevice& owner, VkDevice device, std::shared_ptr<BuiltPipeline> next )
     {
+        // The device-wide, disk-persisted cache: the driver reuses binaries across runs. VkPipelineCache is
+        // internally synchronized (the spec requires no external lock for vkCreate*Pipelines), so workers
+        // share the one cache — no per-thread caches to merge.
+        const VkPipelineCache pipelineCache = owner.GetPipelineCache();
         VkPipeline built = VK_NULL_HANDLE;
         VkResult   result{};
         {
@@ -734,6 +759,12 @@ namespace Desert::Graphic::API::Vulkan
         m_State.store( BuildState::Built, std::memory_order_release );
         ::Desert::Graphic::PipelineReadinessCounter().fetch_add( 1u, std::memory_order_acq_rel );
         LOG_INFO( "Created {} VulkanPipeline", m_Specification.DebugName );
+        // THE CACHE GOES TO DISK AS PIPELINES LAND, NOT ONLY FROM THE FRAME (PSO-DRIVER-OOM): a frame waiting
+        // for a batch of compiles (DeferredLighting's submit-then-wait) reaches no frame-end write for minutes,
+        // and a run the driver kills meanwhile lost every pipeline it had compiled. The device's schedule decides
+        // whether a write is due; the write itself runs on another worker.
+        if ( const auto persisted = owner.PersistPipelineCache(); !persisted )
+            LOG_WARN( "[PipelineCache] not written: {}", persisted.GetError() );
     }
 
     std::pair<uint32_t, VkPushConstantRange> VulkanPipeline::SetUpPushConstantRange() const
