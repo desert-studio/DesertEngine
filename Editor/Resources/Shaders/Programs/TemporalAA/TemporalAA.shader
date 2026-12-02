@@ -473,15 +473,19 @@ Shader "TemporalAA"
                     cycleAccum = vec4(filtered * cycleWeight, cycleWeight);
                 else if (CycleHistoryValid > 0.5)
                 {
-                    const vec4 prevAccum = texelFetch(PreviousCycleAccumTexture, historyTexel, 0);
-                    if (prevAccum.a > 0.0)
+                    // A frame weighs at most max(1, upscale^2) (temporalWeight's u2 <= upscale^2, HdrWeight <= 1),
+                    // so more than CycleLength frames of it is no longer one cycle: a phase that stands frozen
+                    // between 0 and CycleLength - 1 (FrameDeterminism::FrozenNoiseIndex) breaks the accumulator
+                    // there instead of summing without bound.
+                    const float cycleCapacity = CycleLength * max(1.0, upscale * upscale);
+                    const vec4  prevAccum     = texelFetch(PreviousCycleAccumTexture, historyTexel, 0);
+                    if (prevAccum.a > 0.0 && prevAccum.a + cycleWeight <= cycleCapacity)
                         cycleAccum = vec4(prevAccum.rgb * HistoryPreExposureCorrection + filtered * cycleWeight,
                                           prevAccum.a + cycleWeight);
                 }
             }
             // 7d. The last phase closes an unbroken cycle: its mean becomes the history and the output, marked
-            // CLOSED. The accumulator is consumed (the next frame is phase 0 and opens a new one), so a phase that
-            // stands frozen never sums without bound.
+            // CLOSED. The accumulator is consumed: the next frame is phase 0 and opens a new one.
             if (CyclePhase > CycleLength - 1.5 && cycleAccum.a > 0.0)
             {
                 result       = cycleAccum.rgb / cycleAccum.a;
