@@ -307,7 +307,7 @@ namespace Desert::Graphic::System
         // The rows' room too: a range handed out anew may land on the freed one's offset, and every new range
         // changes the room. CPU-GRASS-POOL-1: and its offset in the pool; a remade pool, which moves every range
         // after this key is taken, is a new generation by the pool's Epoch (WriteVarietyTable).
-        gpu.LawKey.push_back( gpu.LawCapacity );
+        gpu.LawKey.push_back( gpu.RowBudget );
         gpu.LawKey.push_back( static_cast<uint32_t>( gpu.Instances.Offset ) );
         gpu.LawKey.push_back( static_cast<uint32_t>( gpu.Instances.Offset >> 32u ) );
         for ( const uint64_t identity : { gpu.Builds, gpu.Args.Offset } ) // the Epoch: CommitListPools

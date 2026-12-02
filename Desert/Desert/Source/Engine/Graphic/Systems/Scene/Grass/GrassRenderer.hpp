@@ -303,13 +303,13 @@ namespace Desert::Graphic::System
             return m_BladeRayTracing;
         }
 
-        // THE CONTROL GATE'S QUESTION (PendingWork::GrassInstances, GRASS-SETTLE p14): the last AddFrame drew a
-        // variety whose instance buffer may hold fewer instances than its generator keeps - its first count has
-        // not come back yet (capacity zero), or a read-back count overflowed the capacity the frame was drawn with
-        // (a camera cut: the buffers are sized by the PREVIOUS view's count, and GrassGenerate drops everything
-        // past them, a straight-edged block of cells losing its meshes). Clears once every drawn variety has had
-        // the swapchain's frames in flight worth of read-backs within its capacity since the last overflow. UE's
-        // automated screenshot waits for the grass builds the same way (the async grass tasks must finish).
+        // THE CONTROL GATE'S QUESTION (PendingWork::GrassInstances, GRASS-SETTLE p14; GRASS-STABLE): the last
+        // AddFrame drew a variety with a tile still to build that a coming frame CAN build - a slot of its pool is
+        // free for it and the builds per frame (kGrassTileBuildsPerFrame) reach it. A tile with no slot, or whose
+        // records pass the view's fixed row budget (GrassCull drops it, the far edge), never waits: it is dropped
+        // and counted, so the gate clears within ceil(tiles to build / kGrassTileBuildsPerFrame) frames of a cut
+        // and never on a read-back. UE's automated screenshot waits for the grass builds the same way (the async
+        // grass tasks must finish).
         [[nodiscard]] bool InstancesSettling() const noexcept
         {
             return m_Settling;
@@ -517,20 +517,18 @@ namespace Desert::Graphic::System
             // GpuInstancedRenderData::PrepassBuckets); Buckets: every bucket is prepassed.
             uint32_t              PrepassBuckets = 1;
             std::vector<uint32_t> BucketCapacities; // what Args' bucket table was written with
-            // GPU-count feedback (GrassCull FinalizeFull): per frame in flight, each bucket's unclamped count and
-            // a written mark, read back FramesInFlight frames later; LowFrames counts, per bucket, the frames in a
-            // row its capacity has been at least two steps above what the counts ask for (the shrink's
-            // hysteresis). CPU-GRASS-POOL-7: Feedback is a range of m_FeedbackPool (one readback buffer for every
-            // variety), and FeedbackMark the written mark GrassCull's FinalizeFull stamps into it (the variety
-            // table's FeedbackMark): unique to this range's hand-out, so a copy the range's previous holder wrote,
-            // or one a remade pool never had written, is told apart from this variety's own counts.
+            // GRASS-STABLE, THE GPU'S STATS (GrassCull FinalizeFull): per frame in flight, each bucket's count,
+            // the drawn counts and the records dropped past RowBudget, read back FramesInFlight frames later for
+            // the profiler and the log - nothing is sized or gated by them. CPU-GRASS-POOL-7: Feedback is a range
+            // of m_FeedbackPool (one readback buffer for every variety), and StatsMark the mark GrassCull's
+            // FinalizeFull stamps into it (the variety table's StatsMark): unique to this range's hand-out, so a
+            // copy the range's previous holder wrote, or one a remade pool never had written, is told apart from
+            // this variety's own counts.
             PoolRange                                       Feedback;
-            uint32_t                                        FeedbackMark = 0;
-            std::vector<uint32_t>                           LowFrames;
-            // Read-backs still to come, after the last one that overflowed a bucket, before this variety's draw is
-            // known to hold every instance kept (InstancesSettling); Truncated: that overflow has been logged.
-            uint32_t                                        SettleReads = 0;
-            bool                                            Truncated   = false;
+            uint32_t                                        StatsMark = 0;
+            // GRASS-STABLE: the tiles the last walk (UpdateTiles) dropped for want of a free slot - counted, never
+            // waited for (InstancesSettling).
+            uint32_t TilesDropped = 0;
             // GRASS-VIS-7: the drawn counts this frame's Feedback copy held (GrassCull FinalizeFull, FramesInFlight frames
             // ago): the full list's, the camera's phase 1's, phase 2's appended; none before its first write.
             std::optional<glm::uvec3>                       Drawn;
@@ -566,11 +564,13 @@ namespace Desert::Graphic::System
             // GRASS-CULL-COST-3, THE LAW'S SLOTS (Common/GrassVarietyRows.glslh THE ROWS; UE GPU Scene: an
             // instance's data is written once when it changes, the views only cull it): Instances holds the row
             // the view law made of each record before its chunk's cut, written once per law generation by
-            // GrassCull's LawChunk and read by id by every frame's culls and draws (FPS-ARCH-GRASSROWS);
-            // LawCapacity slots, sized by what the law handed out (LawLowFrames: the frames in a row at half of
-            // it). A remade instances pool is a new law generation (CommitListPools).
-            uint32_t                                        LawCapacity  = 0;
-            uint32_t                                        LawLowFrames = 0;
+            // GrassCull's LawChunk and read by id by every frame's culls and draws (FPS-ARCH-GRASSROWS).
+            // GRASS-STABLE (UE Nanite MaxVisibleClusters): RowBudget rows, the variety's FIXED share of the view's
+            // row budget (VarietyPlan::RowBudget), handed out again only when the Foliage tier or the plan's set
+            // of varieties changes; a record's row is its tile's TileRowBase plus its rank in the tile, and a tile
+            // past it is not drawn (the far edge). A remade instances pool is a new law generation
+            // (CommitListPools).
+            uint32_t RowBudget = 0;
             // What the view law reads this frame (LawKey: the params with the field eye, the pool's identity, Args,
             // Instances and its room, the field's revision) and what the chunks were last lawed from (LawedKey);
             // LawGeneration counts its changes - a chunk whose law word carries another generation is lawed anew. A
@@ -761,9 +761,13 @@ namespace Desert::Graphic::System
         // True when @p keys (the frame's planned keys) already holds @p variety's key - a content fault, said once
         // per key; the repeat is dropped. Otherwise the key is added to @p keys.
         [[nodiscard]] static bool RepeatedKey( std::unordered_set<uint64_t>& keys, const GrassVarietyDraw& variety );
-        // The counts the GPU wrote into @p plan's entry's feedback range FramesInFlight frames ago, into the plan
+        // The stats the GPU wrote into @p plan's entry's feedback range FramesInFlight frames ago, into the plan
         // (PrepareVariety reads them there) - a StorageBuffer read, so never on the plan task.
         void ReadVarietyFeedback( VarietyPlan& plan ) const;
+        // GRASS-STABLE: every plan's RowBudget, its share of the view's row budget (ViewRowBudget x its
+        // VarietyRowWeight over the plans'), and m_RowBudgetChanged when the shares moved. Render thread,
+        // PrepareFrame, before any PrepareVariety.
+        void AssignRowBudgets( std::vector<VarietyPlan>& plans );
         // The GPU objects PrepareVariety decided on: a (re)build's blade shape buffer and its data, a mesh
         // variety's section visibility tables. False: the variety is not drawn this frame.
         [[nodiscard]] bool CommitVarietyObjects( const VarietyPlan& plan );
@@ -892,7 +896,24 @@ namespace Desert::Graphic::System
         // back (TakeTileSegment / ReleaseTileSegments only), so TilePoolBytes is O(1), not a walk
         // of m_Varieties per variety (O(V^2) a frame). m_Varieties is never erased, so no variety leaves the sum.
         uint64_t                         m_TileSegmentCount = 0u;
-        bool                             m_Settling = false; // InstancesSettling, decided by the last AddFrame
+        bool m_Settling = false; // InstancesSettling, decided by the last AddFrame's tiles
+        // GRASS-STABLE, THE VIEW'S ROW BUDGET: what the plan's varieties were last given (ViewRowBudget, then per
+        // variety its key and RowBudget; m_RowBudgetScratch this frame's, swapped in on a change) and whether this
+        // frame changed it - the one frame the instances pool may grow (CommitListPools says any other).
+        std::vector<uint64_t> m_RowBudgetKey;
+        std::vector<uint64_t> m_RowBudgetScratch;
+        bool                  m_RowBudgetChanged = false;
+        // GRASS-STABLE, THE DROP STAT: the records the read-back stats dropped past RowBudget and the tiles the
+        // walks dropped for want of a slot, summed over a frame's varieties; the log says them once a frame when
+        // they change (PrepareFrame), never sizes anything by them.
+        struct DropStat
+        {
+            uint64_t           Records                             = 0u;
+            uint64_t           Tiles                               = 0u;
+            [[nodiscard]] bool operator==( const DropStat& ) const = default;
+        };
+        DropStat                         m_FrameDropped;
+        DropStat                         m_LoggedDropped;
         bool                             m_FrameTested = false; // the last AddFrame tested camera lists by an HZB
         RDG::TextureRef                  m_FrameNeutral{}; // the last AddFrame's GrassOcclusion::Neutral
         bool m_FrameTable = false; // the last AddFrame wrote its variety table and added its passes
@@ -1008,12 +1029,12 @@ namespace Desert::Graphic::System
         // frame; one readback buffer for every primitive's counts): the varieties' params (one GrassParamsGpu
         // record each, 16-byte aligned so the ranges are an array of records), the build's chunks, the tile
         // pools' segment tables (VarietyGpu::Params / Chunks / TilePool) and the GPU counts read back
-        // (VarietyGpu::Feedback). The marks handed to the feedback ranges (never 0: an unwritten copy).
+        // (VarietyGpu::Feedback). The stats marks handed to the feedback ranges (never 0: an unwritten copy).
         BufferPool m_ParamsPool{ "GrassParams", 1u, 16u };
         BufferPool m_ChunksPool{ "GrassChunks", 8u };
         BufferPool m_SegmentTablesPool{ "GrassTileSegments", 14u, 16u };
         BufferPool m_FeedbackPool{ "GrassFeedback", 1u, 16u, PoolMemory::Readback };
-        uint32_t   m_FeedbackMarks = 0;
+        uint32_t   m_StatsMarks = 0;
         // Once a frame, after every variety's ApplyVariety (so every Allocate of these pools ran): commits the
         // four pools above and queues this frame's params, a fresh pool's chunks and a changed segment table into
         // their ranges. Chunks a remade chunks pool lost are written empty and their tile pools made anew next

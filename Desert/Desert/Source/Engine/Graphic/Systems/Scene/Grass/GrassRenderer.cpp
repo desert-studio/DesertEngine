@@ -239,12 +239,7 @@ namespace Desert::Graphic::System
         // value, an orthographic lens or no render extent (PixelsPerUnit 0).
         const GrassFieldLens fieldLens      = UnpackGrassFieldLens( frame.GrassLens );
         const float          farLodDistance = boundsRadius * fieldLens.FarLodScale;
-        // The nearest clump point lies within the 3x3 clump cells around the blade: at most 2 * sqrt(2) cells off;
-        // scatter carries the blade up to 2 * Scatter grid cells before that.
-        const double moved  = variety.Blade
-                                   ? 2.0 * 1.41421356 * variety.Blade->ClumpSize * variety.Blade->ClumpPull +
-                                         2.0 * variety.Blade->Scatter * cell
-                                   : 0.0;
+        const double moved = ScatterReach( variety, cell );
         // FPS-GRASS-PLAN: the entry is the render thread's (PrepareFrame / CommitFrame insert it): a task never
         // inserts into m_Varieties.
         VarietyGpu& gpu = *plan.Gpu;
@@ -305,50 +300,34 @@ namespace Desert::Graphic::System
                                          .PixelSpread = perspective ? 2.0f * tanHalfY / rows : 0.0f };
             }
         }
-        // What the GPU counted for each bucket FramesInFlight frames ago (GrassCull FinalizeFull), when this
-        // frame's copy has been written since the feedback buffer was made for this bucket count. At most
-        // kLawBuckets + kFeedbackTailWords words (buckets <= kLawBuckets above): the plan's array, no heap.
-        // FPS-GRASS-PLAN: read by ReadVarietyFeedback on the render thread before this ran (the entry's Buckets
-        // then are its Buckets now: only this function changes them).
+        // GRASS-STABLE, THE GPU'S STATS (GrassCull FinalizeFull), FramesInFlight frames old: the drawn counts the
+        // profiler shows and the records dropped past RowBudget the log says (PrepareFrame) - nothing below is sized
+        // or gated by them (UE Nanite: the visible-cluster stats are read back, the buffers never follow them).
+        // Only a copy carrying this variety's StatsMark is its own (a range handed out anew, or a remade pool,
+        // holds none of its writes yet). FPS-GRASS-PLAN: read by ReadVarietyFeedback on the render thread before
+        // this ran.
         const std::array<uint32_t, 2u * kLawBuckets + kFeedbackTailWords>& counted = plan.Counted;
-        bool                                                          fedBack = false;
-        gpu.Drawn                                                             = std::nullopt;
-        gpu.DrawnCascades                                                     = {};
-        gpu.DrawnCameraTriangles                                              = 0u;
-        // CPU-GRASS-POOL-7: the variety's range of the shared readback pool, its own counts only where they carry
-        // its mark (a range handed out anew, or a remade pool, holds none of its writes yet).
-        if ( plan.CountedRead && plan.CountedBuckets == buckets )
+        gpu.Drawn                                                                 = std::nullopt;
+        gpu.DrawnCascades                                                         = {};
+        gpu.DrawnCameraTriangles                                                  = 0u;
+        if ( plan.CountedRead && plan.CountedBuckets == buckets && counted[buckets] == gpu.StatsMark )
         {
-            fedBack = counted[buckets] == gpu.FeedbackMark;
-            if ( fedBack )
-            {
-                gpu.Drawn = glm::uvec3( counted[buckets + 1u], counted[buckets + 2u], counted[buckets + 3u] );
-                for ( uint32_t v = 0; v < kGrassCascadeLists; ++v )
-                    gpu.DrawnCascades[v] = counted[buckets + 4u + v];
-                for ( uint32_t b = 0; b < buckets; ++b )
-                    gpu.DrawnCameraTriangles += static_cast<uint64_t>( counted[buckets + kFeedbackCameraWord + b] ) *
-                                                BucketTriangles( submeshes, b, variety.Blade.has_value() );
-            }
+            gpu.Drawn = glm::uvec3( counted[buckets + 1u], counted[buckets + 2u], counted[buckets + 3u] );
+            for ( uint32_t v = 0; v < kGrassCascadeLists; ++v )
+                gpu.DrawnCascades[v] = counted[buckets + 4u + v];
+            for ( uint32_t b = 0; b < buckets; ++b )
+                gpu.DrawnCameraTriangles += static_cast<uint64_t>( counted[buckets + kFeedbackCameraWord + b] ) *
+                                            BucketTriangles( submeshes, b, variety.Blade.has_value() );
+            m_FrameDropped.Records += counted[buckets + kFeedbackDroppedWord];
         }
-        if ( gpu.LowFrames.size() != buckets )
-            gpu.LowFrames.assign( buckets, 0u );
 
-        // Per bucket the capacity holds what the generator ACTUALLY keeps, not what it could (UE grass: a
-        // component's instance buffer is sized by the instances its builder produced, never by density x area).
-        // Every cell whose jittered instance can lie within the bucket's ring of the cull radius - and, through
-        // a perspective lens, within what that lens can see of the ring - only BOUNDS it (`bound`, every cell
-        // kept): the layer's weight, the density range, slopes and the lens share drop most of those cells, and
-        // sizing for the bound held 932 MB of instances on FIELD_Barn (FIELD-MEM) for a fraction drawn. The
-        // GPU's own uncapped count of last frames (GrassCull FinalizeFull) says what was kept: the capacity follows it,
-        // growing at once to the count plus a quarter, shrinking only after kShrinkFrames frames in a row two
-        // steps (half) above it. Until the first count comes back (FramesInFlight frames after the variety
-        // appears) the capacity is zero: those frames only count, and the field appears once it is measured.
-        constexpr uint32_t                    kShrinkFrames = 60;
+        // GRASS-STABLE, THE LISTS' BUCKETS (UE Nanite MaxVisibleClusters, LandscapeGrass MaxInstancesPerComponent:
+        // a fixed capacity, decided before the GPU runs, never by a read-back): a bucket holds at most every record
+        // the GPU can keep in it - every cell whose jittered instance can lie within the bucket's ring of the cull
+        // radius (`bound`, RingCapacity) and never more than the variety's RowBudget, past which GrassCull draws no
+        // tile. Rounded up to the steps (CapacityStep), so a zooming lens remakes the lists only on its steps.
         std::array<uint32_t, kLawBuckets> capacities{}; // [0, buckets) used
-        uint32_t                              capacity = 0;
-        // The first bucket whose read-back count exceeds the capacity it was drawn with (GrassGenerate dropped the
-        // rest): the frames since drew a truncated field (InstancesSettling).
-        std::optional<uint32_t> overflowed;
+        uint32_t                          capacity = 0;
         for ( uint32_t b = 0; b < buckets; ++b )
         {
             // A blade's level is a ring of distance; a mesh level's screen size reaches anywhere in the disc (a
@@ -370,103 +349,31 @@ namespace Desert::Graphic::System
             }
             const double outer = !ring || b + 1u == levels ? static_cast<double>( radius )
                                                            : std::min<double>( radius, ( b + 1.0 ) * lodDistance );
-            uint32_t       needed = inner >= radius ? 0u : RingCapacity( inner, outer, cell, moved );
-            const uint32_t bound  = needed;
-            const uint32_t target = fedBack ? std::min( bound, counted[b] + counted[b] / 4u + 64u ) : 0u;
-            const uint32_t step = CapacityStep( target );
-            const uint32_t held = gpu.BucketCapacities.size() == buckets ? gpu.BucketCapacities[b] : 0u;
-            if ( fedBack && counted[b] > held && !overflowed )
-                overflowed = b;
-            if ( step >= held || held > CapacityStep( bound ) )
-            {
-                capacities[b]    = step;
-                gpu.LowFrames[b] = 0u;
-            }
-            else if ( 2u * step <= held && ++gpu.LowFrames[b] >= kShrinkFrames )
-            {
-                capacities[b]    = step;
-                gpu.LowFrames[b] = 0u;
-            }
-            else
-            {
-                capacities[b] = held;
-                if ( 2u * step > held )
-                    gpu.LowFrames[b] = 0u;
-            }
+            const uint32_t bound = inner >= radius ? 0u : RingCapacity( inner, outer, cell, moved );
+            capacities[b]        = std::min( plan.RowBudget, CapacityStep( bound ) );
             capacity += capacities[b];
         }
 
-        // GRASS-CULL-COST-3, THE LAW'S SLOTS (UE GPU Scene: sized by the instances the law keeps, never by the pool's
-        // candidates): one per record before its chunk's cut that LawChunk lawed this law generation - what the GPU
-        // handed out (Feedback, uncapped) plus a quarter, grown at once, shrunk only after kShrinkFrames frames in a
-        // row at half. A new Instances is a new law generation (LawKey: its address), so every chunk is lawed into it;
-        // the frames the old one was short drew a truncated field (InstancesSettling, below).
-        const uint32_t lawUsed     = fedBack ? counted[buckets + kFeedbackLawWord] : 0u;
-        const bool     lawOverflow = fedBack && lawUsed > gpu.LawCapacity;
+        // FPS-ARCH-GRASSROWS (UE GPU Scene: an instance's data persists, the views' lists hold ids): THE ROWS are
+        // the law's - one mat4 per row, written by LawChunk, the culled lists only name them. A row's index is its
+        // offset in 64-byte rows (InstancesBase): the pool's 256-byte alignment keeps every range on a whole row.
+        // GRASS-STABLE: RowBudget rows, the variety's fixed share of the view's budget (PrepareFrame), handed out
+        // again only when that share changes - the Foliage tier or the plan's set of varieties (a new Instances is
+        // a new law generation, LawKey: its address and room).
+        if ( gpu.Instances.Bytes == 0u || gpu.RowBudget != plan.RowBudget )
         {
-            const uint32_t lawStep = CapacityStep( lawUsed + lawUsed / 4u + 64u );
-            uint32_t       lawNext = gpu.LawCapacity;
-            if ( lawStep > gpu.LawCapacity )
+            const uint64_t rowBytes = uint64_t{ std::max( plan.RowBudget, 1u ) } * sizeof( glm::mat4 );
+            gpu.RowBudget           = 0u;
+            if ( !m_InstancesPool.Allocate( gpu.Instances, rowBytes ) )
             {
-                lawNext          = lawStep;
-                gpu.LawLowFrames = 0u;
+                LOG_ERROR( "[Grass] variety {:016x}: its {} rows of the view's row budget ({} bytes; the pool of "
+                           "every variety's at most a storage buffer's 4 GB) were not handed out; asked anew next "
+                           "frame",
+                           variety.Key, plan.RowBudget, rowBytes );
+                return nullptr;
             }
-            else if ( 2u * lawStep <= gpu.LawCapacity && ++gpu.LawLowFrames >= kShrinkFrames )
-            {
-                lawNext          = lawStep;
-                gpu.LawLowFrames = 0u;
-            }
-            else if ( 2u * lawStep > gpu.LawCapacity )
-                gpu.LawLowFrames = 0u;
-            // FPS-ARCH-GRASSROWS (UE GPU Scene: an instance's data persists, the views' lists hold ids): THE ROWS
-            // are the law's - one mat4 per slot, written by LawChunk once per law generation; the culled lists
-            // only name them. A row's index is its offset in 64-byte rows (InstancesBase): the pool's 256-byte
-            // alignment keeps every range on a whole row.
-            if ( gpu.Instances.Bytes == 0u || lawNext != gpu.LawCapacity )
-            {
-                const uint64_t lawBytes = static_cast<uint64_t>( lawNext ) * sizeof( glm::mat4 );
-                gpu.LawCapacity         = 0u;
-                if ( !m_InstancesPool.Allocate( gpu.Instances, lawBytes ) )
-                {
-                    LOG_ERROR(
-                         "[Grass] variety {:016x}: the view law's rows ({} bytes; the pool of every "
-                         "variety's at most a storage buffer's 4 GB) were not handed out; asked anew next frame",
-                         variety.Key, lawBytes );
-                    return nullptr;
-                }
-                gpu.LawCapacity = lawNext;
-            }
+            gpu.RowBudget = plan.RowBudget;
         }
-
-        // Settling (InstancesSettling): nothing counted yet (capacity zero, the field is not drawn), or an
-        // overflow read now - the frames still in flight were drawn with the old capacity too, so the variety
-        // settles only after that many read-backs within capacity.
-        const uint32_t settleReads = EngineContext::GetInstance().GetMaxFramesInFlight();
-        if ( !fedBack )
-            gpu.SettleReads = settleReads;
-        else if ( overflowed )
-        {
-            if ( !gpu.Truncated )
-                LOG_INFO( "[Grass] variety {:016x} (layer {}) truncated {}->{} in bucket {} of {}: the field drew "
-                          "without the rest until the capacity grows",
-                          variety.Key, variety.Layer, counted[*overflowed],
-                          gpu.BucketCapacities.size() == buckets ? gpu.BucketCapacities[*overflowed] : 0u,
-                          *overflowed, buckets );
-            gpu.Truncated   = true;
-            gpu.SettleReads = settleReads;
-        }
-        else if ( lawOverflow )
-        {
-            if ( !gpu.Truncated )
-                LOG_INFO( "[Grass] variety {:016x} (layer {}) truncated: the view law handed out {} slots, past "
-                          "the rows' room; the field drew without the rest until it grows",
-                          variety.Key, variety.Layer, lawUsed );
-            gpu.Truncated   = true;
-            gpu.SettleReads = settleReads;
-        }
-        else if ( gpu.SettleReads > 0u && --gpu.SettleReads == 0u )
-            gpu.Truncated = false;
-        m_Settling = m_Settling || gpu.SettleReads > 0u;
 
         if ( gpu.Mesh != &mesh || gpu.Capacity != capacity || gpu.Buckets != buckets ||
              !std::ranges::equal( gpu.BucketCapacities, std::span( capacities.data(), buckets ) ) ||
@@ -549,7 +456,7 @@ namespace Desert::Graphic::System
                 bool           handed  = m_IdsPool.Allocate( gpu.CameraIds, idBytes );
                 // The full list (GrassCull.shader CullInstance): the records the views keep, in Args' buckets.
                 handed = handed && m_IdsPool.Allocate( gpu.FullIds, idBytes );
-                // The lists hold ids of the law's rows (FPS-ARCH-GRASSROWS; Instances, sized by LawCapacity).
+                // The lists hold ids of the law's rows (FPS-ARCH-GRASSROWS; Instances, RowBudget rows).
                 std::vector<uint32_t>& cameraArgs = gpu.CameraArgsWords;
                 cameraArgs.assign( args.begin(), args.end() );
                 cameraArgs.resize( args.size() + static_cast<size_t>( buckets ) * kPhaseWords, 0u );
@@ -649,8 +556,8 @@ namespace Desert::Graphic::System
                            variety.Key, feedbackBytes );
                 return refuse();
             }
-            m_FeedbackMarks  = m_FeedbackMarks + 1u == 0u ? 1u : m_FeedbackMarks + 1u;
-            gpu.FeedbackMark = m_FeedbackMarks;
+            m_StatsMarks  = m_StatsMarks + 1u == 0u ? 1u : m_StatsMarks + 1u;
+            gpu.StatsMark = m_StatsMarks;
             // FPS-GRASS-PLAN: a new shape buffer (a blade's) or none, made by CommitVarietyObjects.
             gpu.ShapeRemade = true;
         }
@@ -1116,8 +1023,20 @@ namespace Desert::Graphic::System
         m_FrameTileBuild.clear();
         m_FrameTilePoolCap.reset();
         m_TileTableImage.clear();
-        m_Settling       = false;
-        m_FrameTested    = testsHzb;
+        // GRASS-STABLE, THE DROP STAT: the last frame's records dropped past the row budgets (read-back stats) and
+        // tiles dropped for want of a slot, said once a frame when they change - a stat, never a size or a gate.
+        if ( m_FrameDropped != m_LoggedDropped )
+        {
+            if ( m_FrameDropped.Records != 0u || m_FrameDropped.Tiles != 0u )
+                LOG_INFO( "[Grass] the view dropped {} records past its row budget ({} rows at this Foliage tier) "
+                          "and {} tiles with no free slot: the field's far edge is not drawn",
+                          m_FrameDropped.Records, ViewRowBudget( m_Quality ), m_FrameDropped.Tiles );
+            m_LoggedDropped = m_FrameDropped;
+        }
+        m_FrameDropped     = {};
+        m_RowBudgetChanged = false;
+        m_Settling         = false;
+        m_FrameTested      = testsHzb;
         m_FrameNeutral   = occlusion.Neutral;
         m_FrameTable     = false;
         m_VisibilityRows = 0;
@@ -1160,13 +1079,44 @@ namespace Desert::Graphic::System
                 ReadVarietyFeedback( plan );
             }
         }
+        AssignRowBudgets( framePlan.Varieties );
+    }
+
+    void GrassRenderer::AssignRowBudgets( std::vector<VarietyPlan>& plans )
+    {
+        // GRASS-STABLE, THE VIEW'S ROW BUDGET (UE r.Nanite.MaxVisibleClusters: one fixed capacity per view; the
+        // design's rejected alternative, sizing by the GPU's count, lagged FramesInFlight frames and cut the field
+        // in flight): ViewRowBudget(the Foliage tier) shared by the plan's varieties in proportion to what each one's
+        // disc can hold (VarietyRowWeight) - decided here, on the render thread, before any PrepareVariety, from the
+        // tier and the set of varieties alone. A variety's Instances is handed out again only when its share moves.
+        const uint32_t viewRows = ViewRowBudget( m_Quality );
+        uint64_t       weights  = 0u;
+        for ( VarietyPlan& plan : plans )
+        {
+            plan.RowBudget = VarietyRowWeight( *plan.Variety, m_Quality );
+            weights += plan.RowBudget;
+        }
+        std::vector<uint64_t>& key = m_RowBudgetScratch;
+        key.assign( 1u, viewRows );
+        for ( VarietyPlan& plan : plans )
+        {
+            plan.RowBudget =
+                 weights == 0u ? 0u : static_cast<uint32_t>( uint64_t{ viewRows } * plan.RowBudget / weights );
+            key.push_back( plan.Variety->Key );
+            key.push_back( plan.RowBudget );
+        }
+        if ( key != m_RowBudgetKey )
+        {
+            std::swap( m_RowBudgetKey, key );
+            m_RowBudgetChanged = true;
+        }
     }
 
     void GrassRenderer::PlanFrame() noexcept
     {
         // FPS-GRASS-PLAN, on the caller's setup task (SceneRenderer "Grass: Plan frame"). It writes the grass's
-        // own state only - the planned entries, the list pools' CPU ranges, the visibility rows, the feedback
-        // marks, m_Settling - and reads the view, the queue, the field words and the mesh renderer's fitted
+        // own state only - the planned entries, the list pools' CPU ranges, the visibility rows, the stats
+        // marks, the drop stat, m_Settling - and reads the view, the queue, the field words and the mesh renderer's fitted
         // cascades (const; UpdateCascades ran before PrepareFrame). No GPU object, no service, no graph: those are
         // CommitFrame's. The same steps, in the same variety order, whichever thread runs them.
         if ( !m_Plan || !m_Plan->Ready )
