@@ -209,9 +209,10 @@
 Когда --subject viewport set Camera.Glide 0
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
-# Pins, run scn-1202-130122 (TSR before the UE port, this burst meter): glide flickerblock TAA 16.28, TSR 19.18; flickerexcess against the reference on poses 1-11 TSR -14.86, TAA -17.54 (the path-traced glide changes more between poses than either resolve; under 0 = calmer than it). The wind pair has no measured number, so it is shot and not gated.
+# Pins. Before the port (scn-1202-130122): glide flickerblock TAA 16.28, TSR 19.18; flickerexcess against a hold-64 reference on poses 1-11 TSR -14.86, TAA -17.54 (the path-traced glide changes more between poses than either resolve; under 0 = calmer than it). The port's shaders on the old binary, without the hole-fill write-back (scn-1202-140239): glide TAA 16.28, TSR 16.57 - the floor below is still red by 0.28 there; wind TAA 1.020, TSR 1.021 (before the port 1.019 and 1.021, scn-1202-140001). The wind gate is TAA's wind number + 10 %.
 Порог refglide_15 mean > 2
 Порог tsr100glide_11 flickerexcess:tsr100glide_1,refglide <= -14.86
 Порог tsr100glide_15 flickerblock:tsr100glide_0 <= 16.28
 Порог taa100glide_11 flickerexcess:taa100glide_1,refglide < 0
 Порог taa100glide_15 flickerblock:taa100glide_0 < 17.9
+Порог tsrwind_15 flickerblock:tsrwind_0 < 1.12
