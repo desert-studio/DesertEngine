@@ -473,6 +473,7 @@ namespace Desert::Graphic
         bool            m_FrameOpen               = false; // a BeginFrame succeeded and its EndFrame has not run
         bool            m_PendingFaultReset       = false;
         uint32_t        m_JitterIndex             = 0;
+        uint64_t        m_NoiseIndex              = 0; // the next frame's ViewFrame::NoiseIndex unless reset or frozen
         TemporalHistory m_History;
         Geometry::TemporalLODState m_TemporalLOD; // the view's dithered LOD transition (BeginFrame)
         std::shared_ptr<ITemporalUpscalerHistory> m_UpscalerHistory;

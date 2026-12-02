@@ -207,8 +207,9 @@ namespace Desert::Graphic
     struct ViewFrame
     {
         uint64_t FrameIndex = 0; // this view's frame count (SceneViewState), not the engine's
-        // THE NOISE FRAME (NG-MEASURE): what every stochastic term cycles on. Equals FrameIndex, or
-        // FrameDeterminism::FrozenNoiseIndex while the sequences are frozen. Decided once in SceneViewState::BeginFrame.
+        // THE NOISE FRAME (NG-MEASURE): what every stochastic term cycles on. Counts the frames since the last
+        // history reset (0 on the reset's frame, as JitterIndex), or stands at FrameDeterminism::FrozenNoiseIndex
+        // while the sequences are frozen. Decided once in SceneViewState::BeginFrame.
         uint64_t NoiseIndex = 0;
 
         // Pose and lens of this frame. View / Projection are the camera's, unmodified.

@@ -24,9 +24,13 @@ Shader "TemporalAA"
         //      envelope (Common/TemporalAntiFlicker.glslh, a second history beside the colour); off screen or no
         //      valid history: the filtered current alone;
         //   5. blend: UE r.TemporalAA.CurrentFrameWeight 4 %, raised toward 20 % with the output-pixel motion
-        //      (1/40 px), at least the anti-flicker minimum, and toward UE's responsive 1/4 by the responsive-AA
-        //      mask (translucency that writes no velocity of its own: glass, particles); in a tonemapped weight
-        //      space so a bright sample cannot dominate the average (UE HdrWeight).
+        //      (1/40 px) and toward UE's responsive 1/4 by the responsive-AA mask (translucency that writes no
+        //      velocity of its own: glass, particles); in a tonemapped weight space so a bright sample cannot
+        //      dominate the average (UE HdrWeight);
+        //   6. convergence at rest (THE STILL HISTORY below): a pixel that has stood still with its history kept
+        //      for N frames takes 1 / (N + 1) of the current frame once that is below the 4 %, N up to
+        //      kMaxStillFrames, so the jitter stops showing in a frame at rest (UE TSRUpdateHistory.usf
+        //      :1110-1168: the current contribution over the history's accumulated validity).
         // Writes the same value to HistoryOutTexture (next frame's history) and ResolvedColorTexture (the post chain's input; the
         // overlays draw into that one, never into the history).
         //
@@ -85,6 +89,23 @@ Shader "TemporalAA"
         const float kMovingPixels        = 40.0;
         const float kResponsiveWeight    = 0.25;  // UE: "Responsive forces 1/4 of new frame."
         const float kClipGamma           = 1.25;
+        // THE STILL HISTORY. The jittered current frame differs from the history every frame (another sub-pixel
+        // sample of every texture and edge), so a fixed 4 % share of it never lets a frame at rest stand: measured
+        // on a meadow at rest, 95 % of the output pixels changed every frame (GRASS-STILL-KO: 1.0 / 255 mean with
+        // every stochastic pass off, 0.001 with the jitter off). The history therefore counts the frames it has
+        // converged over (the history's alpha, with the dynamic flag as its sign) and, past 1 / kCurrentWeight
+        // frames, the current frame's share is 1 / (N + 1): the running mean of the frames, as UE's TSR weighs
+        // the current contribution against the history's validity. The mean is of the frames themselves, not of
+        // their tonemapped weights: what an accumulated reference computes, and 2-3 / 255 brighter on the
+        // meadow than the weighted 4 % the frame holds while it moves. The count multiplies
+        // by the stillness of the pixel (AntiFlickerStillness: a moving pixel is back at the 4 % of UE's TAA), by
+        // what the responsive mask leaves and by the share of the history the rejection box kept (UE
+        // MeasureRejection: the clamped energy over max(|input - history|, box size)), so light that changes
+        // beyond the neighbourhood's range restarts it. The cap bounds how long a change INSIDE that range takes
+        // to arrive on a still pixel: kMaxStillFrames frames. The frame's change at rest is the jitter's
+        // amplitude over N: on the same meadow 200 frames after a cut, 0.13 / 255 with a cap of 127 and 0.11
+        // with this one (GRASS-FLICKER still_15).
+        const float kMaxStillFrames = 255.0;
 
         // UE ComputeSampleWeigth / ComputePixelWeigth: 1 - 1.9 x^2 + 0.905 x^4 of x^2 = saturate(u2 * d.d), d in
         // render pixels, u2 = (upscale * filter scale)^2. Never negative (0.005 at x^2 = 1).
@@ -235,7 +256,8 @@ Shader "TemporalAA"
             // history's alpha says whether a MOVING object covered that pixel when it was resolved. A pixel whose
             // plus of K is all static now, but whose history was dynamic, is the trail a moving object leaves behind
             // (the wall it uncovers keeps the object's colour wherever the neighbourhood clamp lets it through):
-            // drop that history. The flag is written for K (UE Dynamic4).
+            // drop that history. The flag is written for K (UE Dynamic4) as the SIGN of the history's alpha: negative
+            // = dynamic; the magnitude is the still-frame count + 1 (THE STILL HISTORY), never 0.
         #if TAA_QUALITY >= 2
             const bool dynamicK   = IsDynamicPixel(renderPixel);
             const bool dynamicAny = dynamicK || IsDynamicPixel(renderPixel + ivec2(0, -1)) ||
@@ -245,11 +267,11 @@ Shader "TemporalAA"
             // is above 0 wherever ANY of four texels was dynamic, which dropped the history of every static pixel
             // bordering a swaying leaf or blade every frame -- that edge then showed the jittered, aliased current
             // frame alone and blinked (FOLIAGE-WIND-POP: half the frame-to-frame flicker of a windy field).
-            if (!ignoreHistory && !dynamicAny && texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a > 0.5)
+            if (!ignoreHistory && !dynamicAny && texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a < 0.0)
                 ignoreHistory = true;
-            const float historyFlag = dynamicK ? 1.0 : 0.0;
+            const float historySign = dynamicK ? -1.0 : 1.0;
         #else
-            const float historyFlag = 0.0;
+            const float historySign = 1.0;
         #endif
 
             const float adaptedLum = texelFetch(ExposureTexture, ivec2(0), 0).r;
@@ -363,13 +385,13 @@ Shader "TemporalAA"
                 boxHi.x = mix(boxHi.x, envelope.y, stillness);
             }
 
-            vec3 result = filtered;
+            vec3  result      = filtered;
+            float stillFrames = 0.0; // frames the kept history has converged over at rest; 0 without history
             if (!ignoreHistory)
             {
                 vec3 history = SampleHistory(historyUv, upsample) * HistoryPreExposureCorrection;
                 if (any(isnan(history)) || any(isinf(history)))
                     history = filtered;
-                const float lumaHistory = Luma(history);
 
                 // 4c. Neighbourhood rejection in YCoCg.
                 const vec3 historyYCoCg = RGBToYCoCg(history);
@@ -384,8 +406,6 @@ Shader "TemporalAA"
                 // 5. The current frame's share.
                 float blend = temporalWeight * kCurrentWeight;
                 blend       = mix(blend, kMovingCurrentWeight, clamp(velocityPixels / kMovingPixels, 0.0, 1.0));
-                // UE: "Make sure to have at least some small contribution" (from the pre-clip history luma).
-                blend = max(blend, clamp(0.01 * lumaHistory / max(abs(Luma(filtered) - lumaHistory), 1e-6), 0.0, 1.0));
                 const float responsive = texelFetch(ResponsiveAaTexture, renderPixel, 0).r;
                 blend                  = mix(blend, kResponsiveWeight, clamp(responsive, 0.0, 1.0));
 
@@ -393,9 +413,20 @@ Shader "TemporalAA"
                 const float wCurrent = blend * HdrWeight(filtered, exposure);
                 const float wHistory = (1.0 - blend) * HdrWeight(history, exposure);
                 result = (filtered * wCurrent + history * wHistory) / max(wCurrent + wHistory, 1e-6);
+
+                // 6. Convergence at rest (THE STILL HISTORY). The count: last frame's (read at the one texel the
+                // reprojection lands in, a count does not blend) times the share of the history the box kept, the
+                // pixel's stillness and what the responsive mask leaves.
+                const float clampedEnergy = abs(RGBToYCoCg(history).x - historyYCoCg.x);
+                const float clampDelta    = max(abs(RGBToYCoCg(filtered).x - historyYCoCg.x), boxHi.x - boxLo.x);
+                const float kept          = 1.0 - clamp(clampedEnergy / max(clampDelta, 1e-6), 0.0, 1.0);
+                const float prevFrames    = abs(texelFetch(PreviousResolvedColorTexture, historyTexel, 0).a);
+                stillFrames = min(prevFrames * kept * stillness * (1.0 - clamp(responsive, 0.0, 1.0)), kMaxStillFrames);
+                if (stillFrames + 1.0 > 1.0 / kCurrentWeight)
+                    result = mix(history, filtered, temporalWeight / (stillFrames + 1.0));
             }
 
-            imageStore(HistoryOutTexture, pixel, vec4(result, historyFlag));
+            imageStore(HistoryOutTexture, pixel, vec4(result, historySign * (stillFrames + 1.0)));
             imageStore(ResolvedColorTexture, pixel, vec4(result, 1.0));
             imageStore(FlickerEnvelopeOutTexture, pixel,
                        vec4(AntiFlickerEnvelopeToKeep(envelope, frameBox, stillness), 0.0, 0.0));
