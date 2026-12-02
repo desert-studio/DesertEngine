@@ -224,11 +224,6 @@ namespace Desert::WorldGen
                                                            const Common::Content::AssetGuid& guid,
                                                            WorldStats&                       stats );
 
-    // The GUID a REGENERATION of `outputFile` must keep: parsed from that file's own header when it
-    // already exists and the header is well-formed. Absent otherwise (no file yet, or one this build
-    // cannot read as a text asset) - the caller mints a fresh AssetGuid in that case, the same rule every
-    // other text asset follows (Assets::StampTextHeader). Never derives a GUID from the spec's name: two
-    // never-before-written files of one spec must not collide on one identity.
     // ---------------------------------------------------------------------------------------------------
     // THE STRESS WORLD (WP-STRESS-FLY): the landscape world at 64 km, a city of partitioned prefab instances on
     // ground levelled under it, the field's foliage in its rect, and the two scenario fixtures - the flyer
@@ -257,5 +252,10 @@ namespace Desert::WorldGen
     // persists none). The grid, corpus, landscape and stress worlds all state it here.
     void StateWorldPartition( Core::SceneSerialized& scene, int64_t cellCm, int64_t loadingRangeCm );
 
+    // The GUID a REGENERATION of `outputFile` must keep: parsed from that file's own header when it
+    // already exists and the header is well-formed. Absent otherwise (no file yet, or one this build
+    // cannot read as a text asset) - the caller mints a fresh AssetGuid in that case, the same rule every
+    // other text asset follows (Assets::StampTextHeader). Never derives a GUID from the spec's name: two
+    // never-before-written files of one spec must not collide on one identity.
     std::optional<Common::Content::AssetGuid> ExistingWorldGuid( const std::filesystem::path& outputFile );
 } // namespace Desert::WorldGen

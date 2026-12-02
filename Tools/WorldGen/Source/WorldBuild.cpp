@@ -8,6 +8,7 @@
 
 #include <Engine/Core/Serialize/WorldPartitionConversion.hpp>
 #include <LandscapeCore/Public/LandscapeEditLayers.hpp>
+#include <LandscapeCore/Public/LandscapeFrame.hpp>
 #include <Landscape/Public/LandscapeGenerator.hpp>
 
 #include <cstdlib>
@@ -388,7 +389,8 @@ namespace Desert::WorldGen
     {
         constexpr uint64_t kLandscapeSalt = 0x4C41'4E44'5343'4150ull; // "LANDSCAP": foliage seeds
         constexpr uint64_t kCitySalt      = 0x4349'5459'424C'4F4Bull; // "CITYBLOK": each block's quarter turn
-        constexpr int64_t  kMidSample     = 32768;                    // a height sample's "y = landscape origin"
+        // A height sample's "y = landscape origin": the landscape's own mid value, widened for the arithmetic.
+        constexpr int64_t kMidSample = World::Landscape::kLandscapeMidSample;
 
         Common::Json::Value Int( int64_t v )
         {
