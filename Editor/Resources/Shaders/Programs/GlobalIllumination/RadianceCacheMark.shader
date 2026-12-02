@@ -313,7 +313,10 @@ Shader "RadianceCacheMark"
             barrier();
             for ( uint level = 0u; level < RC_MARK_LEVELS; ++level )
                 s_Key[level][gl_LocalInvocationIndex] = RC_MARK_NONE;
-            const uvec2 pixel = gl_GlobalInvocationID.xy * 2u + uvec2( FrameIndex & 1u, ( FrameIndex >> 1 ) & 1u );
+            // The 2x2 pixel subset of this frame runs on the view's noise frame (periodic over the temporal cycle,
+            // 0 at a history reset), not on FrameIndex (the cache's clock): the probes a frame marks repeat with
+            // the jitter, and a replay from one pose marks them in the same order.
+            const uvec2 pixel = gl_GlobalInvocationID.xy * 2u + uvec2( NoiseIndex & 1u, ( NoiseIndex >> 1 ) & 1u );
             const bool  inside = pixel.x < Width && pixel.y < Height;
             const vec3  normal = inside ? texelFetch( GBufferBTexture, ivec2( pixel ), 0 ).rgb : vec3( 0.0 );
             if ( dot( normal, normal ) > 0.001 ) // geometry (the G-buffer is cleared to zero)
