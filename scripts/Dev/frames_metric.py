@@ -21,10 +21,10 @@ the printed number itself. METRIC is one of:
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
   sparkle:<stem>[_<first>]    one-frame flashes of a burst, <stem>_<first> (default 0) to FRAME: per frame, the
-                              pixels brighter than BOTH neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
+                              pixels brighter than BOTH motion-compensated neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
                               steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
-                              (GRASS-CLIP fly 644, pan 0: GRASS-STABLE D8); clip_check.py's sparkle median, same size and step
+                              (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -265,12 +265,47 @@ SPARKLE_SIZE = (448, 168)  # the size the sparkle count is taken at (clip_check.
 SPARKLE_STEP = 0.15        # brighter than both neighbours by more than this (luminance 0-1)
 
 
-def sparkle_counts(frames):
-    """Per inner frame of a burst (a sequence of HxW luminance arrays 0-1): the pixels brighter than both neighbours
-    by more than SPARKLE_STEP (the `sparkle:` gate)."""
+SPARKLE_BLOCK = 16          # motion compensation: one integer shift per block of this many pixels
+SPARKLE_REACH = 10          # ...searched up to this many pixels each way (a fly's lower rows move 2-9 px/frame)
+
+
+def sparkle_compensated(cur, other):
+    """`other` moved onto `cur`: per SPARKLE_BLOCK block the integer shift within SPARKLE_REACH with the least
+    absolute difference (block matching, as a codec's motion search). A blade that only moved is then where it was,
+    so what stays brighter than both compensated neighbours flashed, it did not travel (GRASS-SPARKLE try 2: a rigid
+    shift of one still frame by 4 px/frame counts 677-765 uncompensated, a real fly 340 -> 5 compensated)."""
     import numpy as np
-    L = np.stack(frames)
-    return ((L[1:-1] - np.maximum(L[:-2], L[2:])) > SPARKLE_STEP).sum((1, 2))
+    h, w = cur.shape
+    bs, r = SPARKLE_BLOCK, SPARKLE_REACH
+    hb, wb = h // bs, w // bs
+    padded = np.pad(other, r, mode="edge")
+    best = np.full((hb, wb), np.inf, dtype=np.float32)
+    out = other.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            moved = padded[r + dy:r + dy + h, r + dx:r + dx + w]
+            sad = np.abs(moved - cur)[:hb * bs, :wb * bs].reshape(hb, bs, wb, bs).sum((1, 3))
+            better = sad < best
+            if not better.any():
+                continue
+            best = np.where(better, sad, best)
+            mask = np.repeat(np.repeat(better, bs, 0), bs, 1)
+            region = out[:hb * bs, :wb * bs]
+            region[mask] = moved[:hb * bs, :wb * bs][mask]
+    return out
+
+
+def sparkle_counts(frames):
+    """Per inner frame of a burst (a sequence of HxW luminance arrays 0-1): the pixels brighter than both
+    motion-compensated neighbours by more than SPARKLE_STEP (the `sparkle:` gate)."""
+    import numpy as np
+    counts = []
+    for i in range(1, len(frames) - 1):
+        cur = frames[i]
+        prev = sparkle_compensated(cur, frames[i - 1])
+        nxt = sparkle_compensated(cur, frames[i + 1])
+        counts.append(int(((cur - np.maximum(prev, nxt)) > SPARKLE_STEP).sum()))
+    return np.array(counts)
 
 
 def sparkle_metric(run, frame, arg):
