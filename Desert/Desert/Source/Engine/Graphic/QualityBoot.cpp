@@ -82,6 +82,22 @@ namespace Desert::Graphic::QualityBoot
                            "measures again",
                            MachineSettings::File().string() );
         }
+
+        // After QualityState::Initialize, on every start: subscribe the one global push the sampler path reads,
+        // and set the recommended upscaler for this device at the display's refresh rate (RecommendUpscaler). Its
+        // reason is logged on every start; ApplyRecommended applies it with the benchmark's levels only (an
+        // interactive first run, or the editor's "Apply recommended"), never over a selection machine.json holds.
+        void SubscribeAndRecommendUpscaler( const Engine::GpuCapabilities& capabilities )
+        {
+            Common::Scalability::QualityState::Subscribe( &PushSamplerState, nullptr );
+            const auto     window    = EngineContext::GetInstance().GetWindow();
+            const void*    native    = window ? window->GetNativeWindow() : nullptr;
+            const uint32_t refreshHz = GlfwDisplayRefreshHz( native );
+            Common::Scalability::UpscalerRecommendation upscaler =
+                 Common::Scalability::RecommendUpscaler( capabilities.Catalog, refreshHz );
+            LOG_INFO( "[Scalability] recommended upscaler: {}", upscaler.Reason );
+            Common::Scalability::QualityState::SetUpscalerRecommendation( std::move( upscaler ) );
+        }
     } // namespace
 
     Common::BoolResultStr Start( const std::filesystem::path& machineJson, Persistence persistence )
@@ -118,16 +134,30 @@ namespace Desert::Graphic::QualityBoot
         if ( const auto window = EngineContext::GetInstance().GetWindow() )
             window->SetDisplay( machine.Display );
 
-        const auto&                                  capabilities = EngineContext::GetInstance().GetCapabilities();
+        const auto& capabilities = EngineContext::GetInstance().GetCapabilities();
+        if ( persistence == Persistence::ThisProcess )
+        {
+            // UE automation / -benchmark runs start on a fixed scalability set, never on a measured
+            // recommendation: a benchmark timed while other work loads the GPU picks a different preset on each
+            // run, so the same scenario would render different levels. Every group starts on High (the
+            // no-recommendation start, HighSelection); a scenario that needs another level sets it explicitly.
+            // Its saved selection and recommendation are not read, and machine.json stays byte-for-byte as it was
+            // (KeepInSession): nothing is measured, written or migrated.
+            MachineSettings::KeepInSession( "unattended run" );
+            LOG_INFO( "[Scalability] unattended run: every group starts on High, no benchmark" );
+            Common::Scalability::QualitySelection high = MachineSettings::HighSelection();
+            Common::Scalability::QualityState::Initialize( table.ExtractValue(), capabilities.Catalog,
+                                                           std::move( high ), &SaveSelection );
+            Common::Scalability::QualityState::KeepInSession( "unattended run" );
+            SubscribeAndRecommendUpscaler( capabilities );
+            PushSamplerState( Common::Scalability::QualityState::Resolved(), nullptr );
+            return Common::MakeSuccess( true );
+        }
+
         const Common::Scalability::BenchmarkCacheKey device =
              Engine::MakeBenchmarkCacheKey( capabilities, table.GetValue().Version );
         // Only where StartFrom reads the recommendation (no saved selection, or a group the file does not choose:
-        // machine.json keeps only the groups chosen away from the preset). An unattended run measures too, so it
-        // runs on this device's preset like an interactive one, but keeps the answer in this process: its
-        // machine.json stays byte-for-byte as it was (KeepInSession first, so the measure's Save writes nothing).
-        const bool thisProcess = persistence == Persistence::ThisProcess;
-        if ( thisProcess )
-            MachineSettings::KeepInSession( "unattended run" );
+        // machine.json keeps only the groups chosen away from the preset).
         const bool startsFromRecommendation =
              !machine.Quality.has_value() || MachineSettings::UnreadLevels().any();
         if ( startsFromRecommendation && !Common::Scalability::CacheValid( machine.Recommended, device ) )
@@ -149,24 +179,10 @@ namespace Desert::Graphic::QualityBoot
              start.FromRecommended ? MachineSettings::HighSelection() : start.Selection;
         Common::Scalability::QualityState::Initialize( table.ExtractValue(), capabilities.Catalog,
                                                        std::move( initial ), &SaveSelection );
-        if ( thisProcess )
-            Common::Scalability::QualityState::KeepInSession( "unattended run" );
-        Common::Scalability::QualityState::Subscribe( &PushSamplerState, nullptr );
-        // The recommended upscaler for this device at the display's refresh rate (RecommendUpscaler): its reason
-        // is logged on every start; ApplyRecommended applies it with the benchmark's levels only (the first run
-        // below, or the editor's "Apply recommended"), never over a selection machine.json holds.
-        {
-            const auto     window    = EngineContext::GetInstance().GetWindow();
-            const void*    native    = window ? window->GetNativeWindow() : nullptr;
-            const uint32_t refreshHz = GlfwDisplayRefreshHz( native );
-            Common::Scalability::UpscalerRecommendation upscaler =
-                 Common::Scalability::RecommendUpscaler( capabilities.Catalog, refreshHz );
-            LOG_INFO( "[Scalability] recommended upscaler: {}", upscaler.Reason );
-            Common::Scalability::QualityState::SetUpscalerRecommendation( std::move( upscaler ) );
-        }
+        SubscribeAndRecommendUpscaler( capabilities );
         // Quality.Levels was read from the former positional list or missed a group of this build: the file is
         // rewritten by group name, with the level each group actually starts on (no legacy form kept on disk).
-        if ( MachineSettings::LevelsMigrated() && !start.FromRecommended && !thisProcess )
+        if ( MachineSettings::LevelsMigrated() && !start.FromRecommended )
             if ( const auto saved = SaveSelection( start.Selection ); !saved )
                 LOG_ERROR( "[Scalability] the migrated quality levels were not written back: {}",
                            saved.GetError() );
