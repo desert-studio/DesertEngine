@@ -1058,8 +1058,10 @@ namespace Desert::Graphic::System
         uint32_t                         m_NextIndex = 0;
         GrassBladeRayTracing             m_BladeRayTracing;
         // GRASS-VIS: the raster-stream rows handed out this frame (AddFrame resets it; PrepareVariety hands each
-        // blade variety its capacity's worth). A visibility word holds the row in its upper 32 - kVisTriangleBits
-        // bits (VirtualGeometryLayout.hpp): past kGrassVisibilityMaxRows the ids would alias (VisibilityRowsOverflow).
+        // blade variety its RowBudget, a mesh section RowBudget x its rows per instance; GRASS-VISROWS: never the
+        // buckets' capacities summed). A visibility word holds the row in its upper 32 - kVisTriangleBits
+        // bits (VirtualGeometryLayout.hpp): past kGrassVisibilityMaxRows the ids would alias
+        // (VisibilityRowsOverflow).
         static constexpr uint64_t kGrassVisibilityMaxRows = uint64_t{ 1 }
                                                             << ( 32u - VirtualGeometry::kVisTriangleBits );
         uint64_t                  m_VisibilityRows = 0;

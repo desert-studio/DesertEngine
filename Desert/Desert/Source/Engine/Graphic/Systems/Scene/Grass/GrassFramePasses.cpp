@@ -229,7 +229,9 @@ namespace Desert::Graphic::System
         m_BladeSetupRef     = RDG::BufferRef{};
         m_BladeSetupAddress = 0u;
         // Past kGrassVisibilityMaxRows the view refuses its grass visibility path (VisibilityRowsOverflow): no
-        // record past it is ever read, so the records stop there.
+        // record past it is ever read, so the records stop there. GRASS-VISROWS: a record lies at its variety's
+        // first row + its law row, so the rows are the varieties' RowBudget ranges (PrepareVariety) - at most
+        // ViewRowBudget for the blades - never their buckets' capacities summed.
         // FPS-GRASS-MESH-SETUP-5 (UE GPUScene: a consumer binds the frame's buffer through the graph and indexes
         // it by offset): the buffer grows to this frame's rows. The mesh resolve no longer reads the records at a
         // device address held in a host-written per-(view x frame) table copy - a growth moved that address
@@ -300,7 +302,8 @@ namespace Desert::Graphic::System
                 const GrassMeshVisibilityGpu& mesh = gpu.MeshVisibilityRows[setupSection];
                 if ( !tabled || mesh.Visibility.y == 0u || mesh.Visibility.z == 0u || mesh.Visibility.w == 0u )
                     continue;
-                // Visibility: the setup section's first row, its rows per instance, levels, the list's slots.
+                // Visibility: the setup section's first row, its rows per instance, levels, its law rows
+                // (RowBudget; GRASS-VISROWS: a record lies at x + its law row).
                 row.Shape.Visibility =
                      glm::uvec4( mesh.Visibility.x, mesh.Visibility.y, mesh.Visibility.z, mesh.Slots.x );
                 row.Shape.BucketFirst = mesh.BucketFirst;

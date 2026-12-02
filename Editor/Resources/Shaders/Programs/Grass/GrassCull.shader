@@ -68,9 +68,10 @@
 // of Tsushima": the compute that appends a visible blade writes its render data in the same thread): the thread that
 // appends an instance to the camera's list - mode 1's CullInstance, phase 2's PostOcclusion, mode 7 for a held list
 // - writes that slot's GrassBladeSetupData (Mesh/Surface/GrassBlade.glslh) at the raster-stream row
-// Visibility.x + slot of the view's setup records (CullSetupRecords) from the transform it already holds, the
-// row's shape and view wind (CullSetupRows) and the view's camera block and deformation field. No pass of its own,
-// no prefix of drawn counts, no search of a blade's record: the slot IS the position the append returned. A blade
+// Visibility.x + its law row of the view's setup records (CullSetupRecords; GRASS-VISROWS: a variety's rows are its
+// one RowBudget range, never its buckets' capacities summed) from the transform it already holds, the row's shape
+// and view wind (CullSetupRows) and the view's camera block and deformation field. No pass of its own, no prefix
+// of drawn counts, no search of a blade's record: the law row IS the index the raster reads from its id. A blade
 // variety's record is its curve now and one wind step before, its strip width, card and level; a mesh variety's
 // (FPS-GRASS-MESH-SETUP) its wind sway now and before and its LOD level.
 Shader "GrassCull"
@@ -287,18 +288,21 @@ Shader "GrassCull"
         // FPS-GRASS-SETUP-FUSE (was GrassBladeSetup.shader SetUpMeshInstance; FPS-GRASS-MESH-SETUP, UE 5 Nanite's
         // instance scene data, computed once per instance and only fetched by the material pass): mesh row @p r's
         // camera slot @p slot, the law row @p row (@p origin its root): ONE record a variety (FPS-GRASS-BLADE-SETUP:
-        // every section reads the same one - GrassRenderer.cpp MeshSetupSection), at row Visibility.x + slot of the
-        // variety's setup section (that section owns slots x Visibility.y >= slots rows from Visibility.x, so no
-        // blade's record shares one). GrassMeshSetupData's layout (Mesh/Surface/GrassMeshVisibility.glslh) in
-        // GrassBladeSetupData's words: Root = the sway now (Common/FoliageWind.glslh FoliageWindInstanceSway at the
-        // raster's wind, gust and local wind), Tip = the sway one wind step before (WindB.z, the previous gust and
-        // local wind, at the previous row WindB.w further), Before = 0, Frame.x = the LOD level the slot was drawn
-        // with (GrassMeshVisibilityLevel's rule over the section's bucket firsts).
+        // every section reads the same one - GrassRenderer.cpp MeshSetupSection), at row Visibility.x + row of the
+        // variety's setup section. GRASS-VISROWS (UE Nanite: one MaxVisibleClusters range shared by all): the
+        // record and the raster's rows are keyed by the LAW ROW, never the list slot - the law keeps at most
+        // RowBudget rows (Visibility.w) however the buckets' capacities sum, and the setup section owns
+        // RowBudget x Visibility.y >= RowBudget rows from Visibility.x, so no blade's record shares one.
+        // GrassMeshSetupData's layout (Mesh/Surface/GrassMeshVisibility.glslh) in GrassBladeSetupData's words:
+        // Root = the sway now (Common/FoliageWind.glslh FoliageWindInstanceSway at the raster's wind, gust and local
+        // wind), Tip = the sway one wind step before (WindB.z, the previous gust and local wind, at the previous row
+        // WindB.w further), Before = 0, Frame.x = the LOD level the slot was drawn with (GrassMeshVisibilityLevel's
+        // rule over the section's bucket firsts), Frame.y = the slot + 1, Frame.z = the law row + 1.
         void SetUpMeshSlot( uint r, uint slot, uint row, vec3 origin )
         {
             const uvec4 visibility = CullSetup[r].Shape.Visibility;
-            const uint  record     = visibility.x + slot;
-            if ( visibility.y == 0u || slot >= visibility.w || record >= uint( CullSetupRecord.length() ) )
+            const uint  record     = visibility.x + row;
+            if ( visibility.y == 0u || row >= visibility.w || record >= uint( CullSetupRecord.length() ) )
                 return;
             const vec4 windA   = CullSetup[r].WindA;
             const vec4 windB   = CullSetup[r].WindB;
@@ -320,18 +324,20 @@ Shader "GrassCull"
             setup.Tip    = FoliageWindInstanceSway( prevOrigin, windA, vec4( windB.x, windB.z, 0.0, 0.0 ),
                                                     cameraUB.PrevWindGust, LocalWindXZ( prevOrigin, true ) );
             setup.Before = vec4( 0.0 );
-            // GRASS-MESH-RESOLVE-LOST: Frame.y names the slot the record was written for (slot + 1, never 0), so the
-            // resolve refuses a row holding anything else (a blade's record, another variety's, never written).
-            setup.Frame             = uvec4( level, slot + 1u, 0u, 0u );
+            // GRASS-MESH-RESOLVE-LOST: Frame.z names the law row the record was written for and Frame.y the slot
+            // (each + 1, never 0), so the resolve refuses a row holding anything else (a blade's record, another
+            // variety's, never written) and finds the slot - its level and its id this frame - from the record.
+            setup.Frame             = uvec4( level, slot + 1u, row + 1u, 0u );
             CullSetupRecord[record] = setup;
         }
 
         // FPS-GRASS-SETUP-FUSE: row @p r's camera list took law row @p row (@p instance, the transform the appending
         // thread already holds) at slot @p slot - its setup record, the raster's blade (Vertex_GrassBlade.glslh):
         // the field under the root, the local wind at it now and one step before, the curve at the draw row's wind
-        // and at its previous step (WindB.z), its strip width, card and level, at raster-stream row Visibility.x +
-        // slot (the row the visibility word names). A mesh row: SetUpMeshSlot. A row nothing reads this frame
-        // (kCullSetupNone): none.
+        // and at its previous step (WindB.z), its strip width, card and level (from the slot's bucket), at
+        // raster-stream row Visibility.x + row (GRASS-VISROWS: the law row, < RowBudget = Visibility.w - the row
+        // the visibility word names). A mesh row: SetUpMeshSlot. A row nothing reads this frame (kCullSetupNone):
+        // none.
         void SetUpSlot( uint r, uint slot, uint row, mat4 instance )
         {
             const uint kind = CullSetup[r].Kind.x;
@@ -343,8 +349,8 @@ Shader "GrassCull"
             if ( kind != kCullSetupBlade )
                 return;
             const GrassBladeShapeData shape  = CullSetup[r].Shape;
-            const uint                record = shape.Visibility.x + slot;
-            if ( slot >= shape.Visibility.w || record >= uint( CullSetupRecord.length() ) )
+            const uint                record = shape.Visibility.x + row;
+            if ( row >= shape.Visibility.w || record >= uint( CullSetupRecord.length() ) )
                 return;
             const vec3 root    = vec3( instance[3] );
             const vec4 windA   = CullSetup[r].WindA;

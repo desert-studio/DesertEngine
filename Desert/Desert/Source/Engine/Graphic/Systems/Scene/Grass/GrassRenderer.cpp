@@ -573,19 +573,27 @@ namespace Desert::Graphic::System
                          GrassBladeHullLine( &gpu.ShapeData.Hull[k * kGrassBladeHullBands / 2u] );
                 gpu.ShapeData.HullTexels = glm::vec4( b.HullTexels, 1.0f, 0.0f );
             }
-            // The variety's rows of this frame's raster stream (GRASS-VIS): instance i is row VisibilityRow + i
-            // of the view's visibility buffer, the bucket table tells the resolve which strip level drew it.
-            // Past kGrassVisibilityMaxRows the view refuses the path this frame (VisibilityRowsOverflow), so a
-            // row cut to 32 bits here is never resolved.
+            // The variety's rows of this frame's raster stream (GRASS-VIS): law row i is row VisibilityRow + i of
+            // the view's visibility buffer, its setup record tells the resolve which strip level drew it.
+            // GRASS-VISROWS (UE Nanite: one MaxVisibleClusters range shared by all; the TLAS's TraceRows): ONE
+            // range of RowBudget rows shared by the variety's buckets, keyed by the law row - the law keeps at
+            // most RowBudget rows, while the buckets' capacities (each up to RowBudget) summed reached 15 x it and
+            // the view's rows past the 2^(32 - kVisTriangleBits) a visibility word addresses. The view's shares
+            // sum to at most ViewRowBudget (AssignRowBudgets), so its blade rows do too. Past
+            // kGrassVisibilityMaxRows the view refuses the path this frame (VisibilityRowsOverflow), so a row cut
+            // to 32 bits here is never resolved.
             gpu.VisibilityRow = static_cast<uint32_t>( m_VisibilityRows );
             m_VisibilitySectionFirstRows.push_back( gpu.VisibilityRow );
-            m_VisibilityRows += std::max( capacity, 1u );
+            m_VisibilityRows += gpu.RowBudget;
             gpu.ShapeData.Blade.Visibility =
                  glm::uvec4( gpu.VisibilityRow, b.Segments, std::min( buckets, kGrassBladeVisibilityMaxBuckets ),
-                             std::max( capacity, 1u ) ); // w = the rows it owns (its resolve's bound)
-            // CPU-GRASS-POOL-5: the raster's instance index is a slot of the shared ids pool; less x, the variety's.
+                             gpu.RowBudget ); // w = the rows it owns (its resolve's bound)
+            // CPU-GRASS-POOL-5: the raster's instance index is a slot of the shared ids pool; less x, the
+            // variety's. GRASS-VISROWS: z = the variety's first row of InstanceTransforms - an id less z is its
+            // law row.
             gpu.ShapeData.Blade.Lists =
-                 glm::uvec4( static_cast<uint32_t>( gpu.CameraIds.Offset / kGrassIdBytes ), 0u, 0u, 0u );
+                 glm::uvec4( static_cast<uint32_t>( gpu.CameraIds.Offset / kGrassIdBytes ), 0u,
+                             static_cast<uint32_t>( gpu.Instances.Offset / sizeof( glm::mat4 ) ), 0u );
             for ( uint32_t bucket = 0, first = 0; bucket < std::min( buckets, kGrassBladeVisibilityMaxBuckets );
                   first += capacities[bucket], ++bucket )
                 gpu.ShapeData.Blade.BucketFirst[bucket / 4u][bucket % 4u] = first;
@@ -593,8 +601,9 @@ namespace Desert::Graphic::System
         }
 
         // GRASS-VIS-MESH-1: a mesh variety's sections each take their rows of this frame's raster stream
-        // (GrassMeshVisibilityGpu, Mesh/Surface/GrassMeshVisibility.glslh; UE 5 Nanite's visible clusters): slot i
-        // owns RowsPerInstance rows, a level's submesh one row per 128 of its triangles. A section whose table
+        // (GrassMeshVisibilityGpu, Mesh/Surface/GrassMeshVisibility.glslh; UE 5 Nanite's visible clusters): law
+        // row i (GRASS-VISROWS: of the variety's one RowBudget range, as the blade's) owns RowsPerInstance rows, a
+        // level's submesh one row per 128 of its triangles. A section whose table
         // cannot be stated (rows past kGrassVisibilityMaxRows, more submeshes or ranges than the table holds, a
         // mesh without device addresses) has none and stays in the masked prepass and the EQUAL G-buffer
         // (MeshRenderer admits only a tabled section), said once.
@@ -660,7 +669,7 @@ namespace Desert::Graphic::System
                             distinct = false;
                     }
                 }
-                const uint64_t need = uint64_t{ capacity } * perInstance;
+                const uint64_t need = uint64_t{ gpu.RowBudget } * perInstance;
                 if ( !addressed || !fits || !distinct || perInstance == 0u ||
                      m_VisibilityRows + need > kGrassVisibilityMaxRows )
                 {
@@ -680,7 +689,9 @@ namespace Desert::Graphic::System
                 rows.Visibility =
                      glm::uvec4( static_cast<uint32_t>( m_VisibilityRows ), perInstance, buckets, submeshCount );
                 const auto cameraFirst = static_cast<uint32_t>( gpu.CameraIds.Offset / kGrassIdBytes );
-                rows.Slots             = glm::uvec4( capacity, cameraFirst, 0u, 0u );
+                rows.Slots             = glm::uvec4( gpu.RowBudget, cameraFirst, 0u, 0u );
+                rows.Instances =
+                     glm::uvec4( static_cast<uint32_t>( gpu.Instances.Offset / sizeof( glm::mat4 ) ), 0u, 0u, 0u );
                 for ( uint32_t bucket = 0, first = 0; bucket < buckets; first += capacities[bucket], ++bucket )
                     rows.BucketFirst[bucket / 4u][bucket % 4u] = first;
                 const uint64_t vertexAt = vertexAddress + geometry.VertexByteOffset;
@@ -758,14 +769,14 @@ namespace Desert::Graphic::System
                 return false;
             }
             // FPS-GRASS-RESOLVE-2: whether the view's blade setup records exist this frame (CommitBladeSetup),
-            // which the visibility raster and "Grass: Visibility Resolve" read at Visibility.x + instance.
+            // which the visibility raster and "Grass: Visibility Resolve" read at Visibility.x + law row.
             // FPS-GRASS-BLADE-SETUP-BIND (UE GPUScene: a consumer binds the frame's buffer through the graph and
-            // indexes it by offset): Lists.y = 1 records this frame, 0 none; Lists.z = 0. The records are read
+            // indexes it by offset): Lists.y = 1 records this frame, 0 none (Lists.z: PrepareVariety). The
+            // records are read
             // through the bound GrassBladeSetupRecords block (GpuInstancedRenderData::SetupRecords, the reads
             // declared on the graph), bounded by its length - never at a device address this per-frame shape copy
             // held, which a growth of the records moved under every copy written before it.
             gpu.ShapeData.Blade.Lists.y = m_BladeSetupAddress != 0u && m_BladeSetup != nullptr ? 1u : 0u;
-            gpu.ShapeData.Blade.Lists.z = 0u;
             if ( const auto wrote = gpu.Shape->SetData( &gpu.ShapeData, sizeof( gpu.ShapeData ) );
                  !wrote.IsSuccess() )
             {
@@ -776,13 +787,13 @@ namespace Desert::Graphic::System
         }
         gpu.MeshVisibility.resize( gpu.MeshVisibilityTabled.size() );
         // FPS-GRASS-BLADE-SETUP: every section reads its instances' setup records at the setup section's rows
-        // (MeshSetupSection), slot s at that address + s records; 0: no records this frame.
+        // (MeshSetupSection), law row i at that row + i (GRASS-VISROWS); 0: no records this frame.
         // FPS-GRASS-MESH-SETUP-3: the resolve reads records [Visibility.x, Visibility.x + Slots.x) of the setup
         // section; they are handed out only when that whole span lies inside this frame's setup buffer
         // (CommitBladeSetup's m_BladeSetupCapacity rows), else none (no mesh pixel resolved, said once).
         // FPS-GRASS-MESH-SETUP-5: handed out as a ROW OFFSET into the bound setup buffer (Slots.z; Slots.w = 1:
         // records this frame), never a device address - the resolve binds this frame's buffer through the graph
-        // (GpuInstancedRenderData::SetupRecords) and bounds Slots.z + slot by its length.
+        // (GpuInstancedRenderData::SetupRecords) and bounds Slots.z + law row by its length.
         const size_t setupSection = MeshSetupSection( gpu.MeshVisibilityTabled );
         uint32_t     setupOffset  = 0u;
         bool         setupHeld    = false;
