@@ -1,0 +1,77 @@
+# WATER-Z0: the water surface is whole - not one height outlier on any body (GOALS 1, stage Ж0).
+# Bodies and cameras of WATER-SUPREME.scn: the ocean, the river round the barrel, the falls, the rapids, the pool
+# while it flows and the puddle it leaves. Clocks stopped on every frame (Simulate + advance, or Realtime Off +
+# frames 64); a profile-dump precedes every frame, so a per-frame number of the dump is a gate of that frame.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/Water_Ocean.desce --gpu-profile
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано --subject viewport set Camera.Position 0,400,-2500
+Дано --subject viewport set Camera.Direction 0,-0.2,1
+Когда frames 64
+Когда profile-dump
+Тогда-вид 1_ocean берег океана; вода у камеры на уровне моря; ни одного столба у берега (как свежий 1_ocean 174901, а не 1_ocean_after_pool KO2)
+Когда run Scene "Open Scene Water_Falls.desce"
+Дано run View "View mode: Lit"
+Дано run View "Realtime: Off"
+Дано --subject viewport set Camera.Position 1400,250,-700
+Дано --subject viewport set Camera.Direction -0.75,-0.1,0.65
+Когда frames 64
+Когда profile-dump
+Тогда-вид 3_falls полотно водопада и озеро у подножия; камера над водой, вертикальных полос над озером нет (как 104015)
+Когда run Scene "Open Scene Water_River_Buoyancy.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 300,600,-1200
+Дано --subject viewport set Camera.Direction 0,-0.4,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+Когда profile-dump
+Тогда-вид 2_river река обтекает бочку, гладь видна сверху (как KO5)
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Supreme_Rapids.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,500,-1300
+Дано --subject viewport set Camera.Direction 0,-0.35,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+Когда profile-dump
+Тогда-вид 8_rapids русло с водой, белая вода за камнями, ни одного шипа выше берегов (как KO3)
+Когда run Action "Stop"
+Когда run Scene "Open Scene Water_Supreme_Pool.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Position 0,500,-1300
+Дано --subject viewport set Camera.Direction 0,-0.4,1
+Когда run Action "Simulate"
+Когда advance 2.0
+Когда advance 2.0
+Когда profile-dump
+Тогда-вид 9_pool_flow река течёт через ложбину, гладь цела (как KO2 9_pool_fresh)
+# The source stops: the river's inflow speed is written to 0 on the Pool's river (entity 4300000000000000400).
+Когда set 4300000000000000400 WaterBodyData.RiverFlowSpeed 0
+Когда advance 2.0
+Когда advance 2.0
+Когда advance 2.0
+Когда advance 2.0
+Когда advance 2.0
+Когда profile-dump
+Тогда-вид 9_puddle через 10 с после остановки истока в ложбине лужа с ровной гладью, остальное русло сухое
+Когда run Action "Stop"
+# Against the accepted run scn-1201-104015 (the same cameras before WATER-RIVER-CHANNEL): healthy 141607 / 142415
+# read 5.22 / 5.34 on the falls, the spiked 152548 17.30. The ocean has no ref gate: its sea-edge surge (WATER-SUPREME
+# D2) is new since 104015 and reads 25.4 whole (WATER-Z0 runs 174901 / 175019); its gate is the spike ratio.
+Порог 3_falls ref:S:/DesertEngine-scratch/WATER-SUPREME/frames/scn-1201-104015 <= 9.0
+# GOALS 1: the worst height outlier of the solved flow over 2 x its amplitude (Water/Public/WaterFlowSurfaceMeasure.hpp),
+# read from the profile-dump before each frame; <= 1 is whole. A dump with no flow to measure refuses the gate.
+Порог 1_ocean profile:water-spike-ratio <= 1.0
+Порог 2_river profile:water-spike-ratio <= 1.0
+Порог 8_rapids profile:water-spike-ratio <= 1.0
+Порог 9_pool_flow profile:water-spike-ratio <= 1.0
+Порог 9_puddle profile:water-spike-ratio <= 1.0
+# Vertical stripes, mean |dL/dx| / mean |dL/dy| (frames_metric.py stripes): whole water reads 0.33-0.40 (rapids KO3
+# 0.332, pool KO2 0.387, river KO5 0.372, ocean 0.395 / 0.394, falls 104015 0.327), a spiked flow 1.09-4.04; the
+# noise of a whole frame 0.001, of a broken one up to 0.47. The owner's 0.3 / 0.1 were read off frames without water
+# (scn-1201-141607 river mean 5.98, pool 5.81) and no whole water reaches them (WATER-Z0 D5).
+Порог 2_river stripes <= 0.6
+Порог 8_rapids stripes <= 0.6
+Порог 9_pool_flow stripes <= 0.6

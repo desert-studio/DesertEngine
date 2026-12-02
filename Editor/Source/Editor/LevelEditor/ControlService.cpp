@@ -64,6 +64,7 @@
 #include <PhysicsCore/PhysicsWorld.hpp>
 #include <Engine/Graphic/Neural/FusedMlpCompute.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
+#include <Engine/Graphic/View/FrameDeterminism.hpp>
 #include <Common/Settings/MachineSettings.hpp>
 #include <Engine/Graphic/ViewBudgetGate.hpp>
 #include <ImGui/imgui.h>
@@ -437,6 +438,8 @@ namespace Desert::Editor
         if ( m_FrameBuildBegun )
             ++m_FrameIndex;
         m_FrameBuildBegun = true;
+        m_FrameCounted    = false;
+        m_FrameAdvances   = false;
         if ( !m_ControlSocket.IsListening() )
             return;
 
@@ -454,40 +457,109 @@ namespace Desert::Editor
                       std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count() );
         }
 
-        // Camera.Spin / Camera.Glide: the turn and the walk advance once per frame, before any request of this
-        // frame is read, so a `profile-dump` taken while they run measures a camera that moved every frame.
-        if ( m_CameraSpinDegreesPerFrame != 0.0f || m_CameraGlideCmPerFrame != 0.0f ||
-             m_CameraTiltDegreesPerFrame != 0.0f )
-        {
+        ServiceRequest();
+        // ONE RULE FOR THE PREVIEW CLOCK AND THE CAMERA DRIVE (UE Movie Render Queue evaluates its camera per
+        // rendered frame): both move only on a counted frame - inside `frames N`, read after this frame's request
+        // - so `frames N` is exactly N steps of the camera and of the world's clock (DrivenPreviewCounting)
+        // whatever the runner's poll cost between steps. An idle frame between two requests moves neither: a
+        // camera that stepped on them gave two plays of one pan different frames (GRASS-T0 D1). Inside a frame
+        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up.
+        m_FrameCounted  = m_FramesUntil.has_value();
+        m_FrameAdvances = m_FrameCounted;
+        if ( m_Burst && m_FrameCounted )
+            if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
+                m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
+        if ( m_FrameAdvances )
             if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
-            {
-                const float     angle   = glm::radians( m_CameraSpinDegreesPerFrame );
-                const float     c       = std::cos( angle );
-                const float     s       = std::sin( angle );
-                const glm::vec3 forward = camera->GetDirection();
-                glm::vec3       turned( c * forward.x + s * forward.z, forward.y, -s * forward.x + c * forward.z );
-                const glm::vec2 turnedHeading( turned.x, turned.z );
-                if ( m_CameraTiltDegreesPerFrame != 0.0f && glm::length( turnedHeading ) > 1e-4f )
-                {
-                    // Pitch is measured from the ground plane, so the heading is kept and only the elevation moves.
-                    const float     limit = glm::radians( kViewportCameraMaxPitch );
-                    const float     pitch = std::asin( glm::clamp( glm::normalize( turned ).y, -1.0f, 1.0f ) );
-                    const float     next  = glm::clamp( pitch + glm::radians( m_CameraTiltDegreesPerFrame ), -limit,
-                                                        limit );
-                    const glm::vec2 flat  = glm::normalize( turnedHeading ) * std::cos( next );
-                    turned                = glm::vec3( flat.x, std::sin( next ), flat.y );
-                }
-                glm::vec3       position = camera->GetPosition();
-                const glm::vec2 heading( forward.x, forward.z );
-                if ( glm::length( heading ) > 1e-4f )
-                {
-                    const glm::vec2 step = glm::normalize( heading ) * m_CameraGlideCmPerFrame;
-                    position += glm::vec3( step.x, 0.0f, step.y );
-                }
-                PlaceEditorCamera( *camera, position, turned );
-            }
-        }
+                m_CameraDrive.Step( *camera );
+        if ( !m_Measure )
+            return;
+        // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
+        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for.
+        const bool settling = !m_FrameCounted && !m_FrameQuiescence.Settled();
+        if ( settling && !m_MeasureSettling )
+            LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
+                      "held until it is.",
+                      m_FrameQuiescence.Describe() );
+        if ( settling )
+            ++m_MeasureSettlingFrames;
+        else if ( m_MeasureSettling )
+            LOG_INFO( "[Control] measure: settled after {} uncounted frame(s) rendered (a history two runs may not "
+                      "share).",
+                      m_MeasureSettlingFrames );
+        if ( !settling )
+            m_MeasureSettlingFrames = 0;
+        m_MeasureSettling = settling;
+    }
 
+    std::optional<uint32_t> ControlService::BurstFrameOf( const uint64_t serial ) const
+    {
+        if ( !m_Burst || serial < m_Burst->FirstSerial )
+            return std::nullopt;
+        const uint64_t frame = serial - m_Burst->FirstSerial;
+        if ( frame >= m_Burst->Burst.TotalFrames() )
+            return std::nullopt;
+        return static_cast<uint32_t>( frame );
+    }
+
+    bool ControlService::BurstWritesFrame( const uint64_t serial ) const
+    {
+        const std::optional<uint32_t> frame = BurstFrameOf( serial );
+        return frame && m_Burst->Burst.WritesOn( *frame );
+    }
+
+    void ControlService::WriteBurstImage( const BuiltFrame& built )
+    {
+        if ( !BurstWritesFrame( built.Serial ) || !m_Burst->Error.empty() )
+            return;
+        // The pose's last frame, its own copy, written after its own fence (WriteFrameCopyPng) - the frames after
+        // it keep rendering meanwhile, as `shot.viewport` does.
+        const uint32_t    frame = *BurstFrameOf( built.Serial );
+        const uint32_t    pose  = static_cast<uint32_t>( m_Burst->Burst.PoseOfFrame( frame ) );
+        const std::string path  = m_Burst->Burst.ImagePath( pose );
+        if ( m_Capture.WriteViewportPng( path, built.ViewportCopy.get() ) )
+            ++m_Burst->Written;
+        else
+            m_Burst->Error = std::format(
+                 "image {} of the series ('{}') could not be written; the log has the reason.", pose, path );
+    }
+
+    Control::Response ControlService::FinishBurst( const Control::Response& reply )
+    {
+        const RunningBurst burst = std::move( *m_Burst );
+        m_Burst.reset();
+        if ( !reply.Ok() )
+            return reply;
+        if ( !burst.Error.empty() )
+            return Control::Response::Failure( reply.Id(), burst.Error );
+        if ( burst.Written != burst.Burst.Poses )
+            return Control::Response::Failure(
+                 reply.Id(),
+                 std::format( "the series '{}' ended with {} of its {} images written; the log has the "
+                              "frames that had no copy.",
+                              burst.Burst.Series, burst.Written, burst.Burst.Poses ) );
+        rfl::Generic::Object payload;
+        payload["series"] = rfl::Generic( burst.Burst.Series );
+        payload["images"] = rfl::Generic( static_cast<int64_t>( burst.Written ) );
+        return Control::Response::Success( reply.Id(), std::move( payload ) );
+    }
+
+    void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
+    {
+        // A PLACED POSE IS A TELEPORT, so it is a camera cut for every view this camera feeds (UE
+        // FEditorViewportClient::SetIsCameraCut -> FSceneView::bCameraCut, as a bookmark jump makes it): the
+        // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
+        // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
+        // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
+        if ( const auto& scene = m_Workspace.ActiveScene() )
+            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                if ( scene->GetViewCamera( view ).get() == &camera )
+                    if ( auto* renderer = scene->GetViewRenderer( view ) )
+                        renderer->ResetTemporalHistory();
+    }
+
+    void ControlService::ServiceRequest()
+    {
         // A held nn-check reply goes out the frame its graph completed in; until then nothing else is read.
         if ( ServiceNnCheck() )
             return;
@@ -608,7 +680,8 @@ namespace Desert::Editor
              response.Ok() &&
              ( request.Operation == Control::Op::Run || request.Operation == Control::Op::Set ||
                request.Operation == Control::Op::Drag || request.Operation == Control::Op::Advance ||
-               request.Operation == Control::Op::Frames || request.Operation == Control::Op::Input ||
+               request.Operation == Control::Op::Measure || request.Operation == Control::Op::Frames ||
+               request.Operation == Control::Op::Input ||
                Control::IsShot( request.Operation ) );
 
         if ( !waitsForAFrame )
@@ -619,10 +692,7 @@ namespace Desert::Editor
             return;
         }
 
-        m_ControlInFlight       = request;
-        m_ControlPendingReply   = std::move( response );
-        m_ControlInFlightClient = m_ControlSocket.ClientGeneration();
-        m_ControlGate.ArmAfterExecution( m_FrameIndex, Control::FrameGate::Clock::now() );
+        HoldForEffect( request, std::move( response ) );
     }
 
     /**
@@ -654,6 +724,7 @@ namespace Desert::Editor
         m_ControlInFlight.reset();
         m_ControlPendingReply.reset();
         m_ControlInFlightClient = 0;
+        m_Burst.reset();
         return true;
     }
 
@@ -668,7 +739,22 @@ namespace Desert::Editor
     {
         if ( !m_ControlSocket.IsListening() || m_Play.InPlayMode() )
             return std::nullopt;
-        return m_FramesUntil.has_value();
+        // The frame's own verdict, taken in ServiceChannel before SampleFrameQuiescence may end the wait: the last
+        // counted frame steps the clock too, so `frames N` is N steps; the camera drive steps on the same frames.
+        return m_FrameAdvances;
+    }
+
+    bool ControlService::MeasureHoldsFrame() const
+    {
+        return m_Measure && !m_FrameCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
+    }
+
+    bool ControlService::WantsLinearCapture() const
+    {
+        if ( !m_ControlSocket.IsListening() )
+            return false;
+        return m_Measure || ( m_ControlInFlight && m_ControlInFlight->Operation == Control::Op::ShotViewport &&
+                              m_ControlInFlight->Hdr );
     }
 
     std::optional<double> ControlService::PlaySimulatedSeconds() const
@@ -936,6 +1022,11 @@ namespace Desert::Editor
         if ( AbandonControlRequestIfItsAskerIsGone() )
             return std::nullopt;
 
+        // A frame burst writes each pose's image on the frame that ends the pose, before this frame is judged: the
+        // last image is on disk when the frame that ends the wait answers it.
+        if ( m_Burst )
+            WriteBurstImage( built );
+
         // WHICH OF THE TWO WAITS this frame is being judged for, sampled BEFORE the verdict: a discharge
         // clears the subject, so asking afterwards would always answer "nothing".
         const Control::GateSubject holding = m_ControlGate.Holding();
@@ -1013,7 +1104,8 @@ namespace Desert::Editor
                     return std::nullopt;
                 }
             }
-            const bool written = !window && m_Capture.WriteViewportPng( m_ControlInFlight->Path );
+            const bool written = !window && m_Capture.WriteViewportPng( m_ControlInFlight->Path, built.ViewportCopy.get() ) &&
+                                 ( !m_ControlInFlight->Hdr || WriteViewportPfmBeside( m_ControlInFlight->Path ) );
 
             if ( written )
             {
@@ -1037,63 +1129,13 @@ namespace Desert::Editor
             }
         }
 
+        // A frame burst answers with its images, or with the first one that could not be written.
+        if ( m_Burst )
+            reply = FinishBurst( reply );
+
         m_ControlSocket.SendResponseLine( Control::FormatResponse( reply ) );
         m_ControlInFlight.reset();
         m_ControlPendingReply.reset();
-        return std::nullopt;
-    }
-
-    // nn-check (NN-RUNTIME step 4): the fused MLP's training step as render-graph passes against its CPU
-    // reference, on the seeded nn-check problem. machine.json ForcedNeuralKernelPath set = that one path (refused,
-    // naming what the device lacks, when it cannot run); absent = every path, a path the device cannot run
-    // reported with why and not run. Every run is recorded into THIS frame's graph; the reply waits until that
-    // frame has completed on the GPU (ServiceNnCheck), then is a success only when every path that ran is within
-    // its tolerance.
-    std::optional<Control::Response> ControlService::SubmitNnCheck( const int64_t id )
-    {
-        namespace Neural = Engine::Neural;
-        using Engine::NeuralKernelPath;
-        const Engine::NeuralComputeCaps&      caps = EngineContext::GetInstance().GetCapabilities().Neural;
-        const std::optional<NeuralKernelPath> forced =
-             Common::Settings::MachineSettings::Get().ForcedNeuralKernelPath;
-
-        // A forced path the device cannot run is not a failed request: it is reported refused, with the
-        // resolver's reason, like any other path (the loop below asks the same resolver).
-        std::vector<NeuralKernelPath> paths;
-        if ( forced )
-            paths.push_back( *forced );
-        else
-            paths = { NeuralKernelPath::Fp32, NeuralKernelPath::Fp16, NeuralKernelPath::CoopMatFp16 };
-
-        if ( !m_NnCompute )
-            m_NnCompute = std::make_unique<Neural::FusedMlpCompute>( caps );
-
-        PendingNnCheck pending;
-        pending.Id     = id;
-        pending.Forced = forced ? Engine::NeuralKernelPathName( *forced ) : "auto";
-        for ( const NeuralKernelPath path : paths )
-        {
-            const char* name = Engine::NeuralKernelPathName( path );
-            if ( const auto runnable = Neural::ResolveNeuralKernelPath( caps, path ); !runnable )
-            {
-                LOG_INFO( "[nn_check] path={} not run: {}", name, runnable.GetError() );
-                pending.Refused.push_back( { name, runnable.GetError(), true } );
-                continue;
-            }
-            // A refused kernel (ShaderService::AcquireVariant's compile/reflect reason, a pipeline refusal) is
-            // this path's verdict, not the whole check's: the other paths still run and report.
-            auto submitted = Neural::FusedMlpCheckRun::Submit( *m_NnCompute, caps, path );
-            if ( !submitted )
-            {
-                LOG_ERROR( "[nn_check] path={} refused: {}", name, submitted.GetError() );
-                pending.Refused.push_back( { name, submitted.GetError(), false } );
-                continue;
-            }
-            pending.Runs.push_back( submitted.ExtractValue() );
-        }
-        // Held even with no run: ServiceNnCheck completes it on its next call, and the report names every
-        // path's refusal instead of a bare "ran nothing".
-        m_NnCheck = std::move( pending );
         return std::nullopt;
     }
 
@@ -1128,146 +1170,6 @@ namespace Desert::Editor
              Control::FormatResponse( Control::Response::Success( m_ShotWrite->Id, std::move( payload ) ) ) );
         m_ShotWrite.reset();
         return true;
-    }
-
-    bool ControlService::ServiceNnCheck()
-    {
-        if ( !m_NnCheck )
-            return false;
-        // The channel is held (nothing else is read) until the frame that recorded the runs has completed.
-        for ( const auto& run : m_NnCheck->Runs )
-            if ( !run->IsComplete() )
-                return true;
-        m_ControlSocket.SendResponseLine( Control::FormatResponse( CompleteNnCheck() ) );
-        m_NnCheck.reset();
-        return true;
-    }
-
-    Control::Response ControlService::CompleteNnCheck()
-    {
-        namespace Neural                                    = Engine::Neural;
-        const int64_t                                    id = m_NnCheck->Id;
-        Common::Json::Value::Array                       runs;
-        std::vector<std::pair<std::string, std::string>> verdicts;
-        std::string                                      summary;
-        const auto                                       appendSummary = [&summary]( const std::string& line )
-        {
-            if ( !summary.empty() )
-                summary += "; ";
-            summary += line;
-        };
-        const auto refuse = [&]( const std::string& name, const std::string& reason )
-        {
-            Common::Json::Object run;
-            run["path"]    = Control::StateDetail::Str( name );
-            run["refused"] = Control::StateDetail::Str( reason );
-            runs.push_back( Common::Json::Value( run ) );
-            verdicts.emplace_back( name, std::format( "refused: {}", reason ) );
-            const std::string line = std::format( "path={} REFUSED: {}", name, reason );
-            LOG_INFO( "[nn_check6] {}", line );
-            appendSummary( line );
-        };
-        bool deviceRefused = false; // a path the device claims and the kernel/pipeline/readback refused
-        for ( const auto& refusal : m_NnCheck->Refused )
-        {
-            refuse( refusal.Path, refusal.Reason );
-            deviceRefused = deviceRefused || !refusal.DeviceLacksIt;
-        }
-
-        bool pass = true;
-        bool ran  = false;
-        for ( const auto& pendingRun : m_NnCheck->Runs )
-        {
-            const char* name    = Engine::NeuralKernelPathName( pendingRun->GetPath() );
-            const auto  checked = pendingRun->Complete();
-            if ( !checked )
-            {
-                refuse( name, checked.GetError() );
-                deviceRefused = true;
-                continue;
-            }
-            ran                                    = true;
-            const Neural::FusedMlpPathCheck& check = checked.GetValue();
-            pass                                   = pass && check.Pass;
-
-            const auto errorJson = []( const Neural::FusedMlpError& error )
-            {
-                Common::Json::Object object;
-                object["maxAbs"] = Control::StateDetail::Num( error.MaxAbs );
-                object["maxRef"] = Control::StateDetail::Num( error.MaxRef );
-                object["rel"]    = Control::StateDetail::Num( error.Rel );
-                if ( error.Worst.Valid )
-                {
-                    Common::Json::Object worst;
-                    worst["matrix"]    = Control::StateDetail::Num( error.Worst.Matrix );
-                    worst["j"]         = Control::StateDetail::Num( error.Worst.Row );
-                    worst["k"]         = Control::StateDetail::Num( error.Worst.Column );
-                    worst["gpu"]       = Control::StateDetail::Num( error.Worst.Gpu );
-                    worst["ref"]       = Control::StateDetail::Num( error.Worst.Reference );
-                    worst["magnitude"] = Control::StateDetail::Num( error.Worst.Magnitude );
-                    object["worst"]    = Common::Json::Value( worst );
-                }
-                return Common::Json::Value( object );
-            };
-            Common::Json::Object run;
-            run["path"]              = Control::StateDetail::Str( name );
-            run["tile"]              = Control::StateDetail::Str( check.Tile );
-            run["output"]            = errorJson( check.Output );
-            run["weightGrad"]        = errorJson( check.WeightGrad );
-            run["maskFlips"]         = Control::StateDetail::Num( static_cast<double>( check.MaskFlips ) );
-            run["tolerance"]         = Control::StateDetail::Num( check.Tolerance );
-            run["gradientTolerance"] = Control::StateDetail::Num( check.GradientTolerance );
-            run["pass"]              = Common::Json::Value( check.Pass );
-            runs.push_back( Common::Json::Value( run ) );
-
-            const char*                           tileLabel = check.Tile.empty() ? "" : " tile=";
-            const char*                           verdict   = check.Pass ? "PASS" : "FAIL";
-            const Neural::FusedMlpError::Element& worst     = check.WeightGrad.Worst;
-            const std::string                     worstText =
-                 std::format( "worst dW[{}][{}][{}] gpu={:.6e} ref={:.6e} magnitude={:.6e}", worst.Matrix,
-                              worst.Row, worst.Column, worst.Gpu, worst.Reference, worst.Magnitude );
-            const std::string line = std::format(
-                 "path={}{}{} output abs={:.3e} rel={:.3e} | weightGrad abs={:.3e} rel={:.3e} {} | maskFlips={} | "
-                 "tolerance={:.0e} gradientTolerance={:.2e} {}",
-                 name, tileLabel, check.Tile, check.Output.MaxAbs, check.Output.Rel, check.WeightGrad.MaxAbs,
-                 check.WeightGrad.Rel, worstText, check.MaskFlips, check.Tolerance, check.GradientTolerance,
-                 verdict );
-            LOG_INFO( "[nn_check6] {}", line );
-            appendSummary( line );
-            verdicts.emplace_back(
-                 name, check.Pass ? std::string( "pass" )
-                                  : std::format( "fail: output rel={:.3e} weightGrad rel={:.3e} ({}) "
-                                                 "maskFlips={} tolerance={:.0e} gradientTolerance={:.2e}",
-                                                 check.Output.Rel, check.WeightGrad.Rel, worstText,
-                                                 check.MaskFlips, check.Tolerance, check.GradientTolerance ) );
-        }
-        m_NnLastCheck = std::move( verdicts );
-        // A path the DEVICE LACKS is reported, not failed: a device without coopmat_fp16 still passes on the paths
-        // it can, and a forced path it lacks is the expected answer to that request (reply ok, the path listed
-        // "refused" with the resolver's reason, DesertCtl exit 0). A refusal on a path the device CLAIMS (the
-        // kernel did not compile/reflect, the pipeline or the readback failed) is a defect and fails the check,
-        // as does an unforced check where nothing ran or a path out of tolerance - the text lists every path.
-        if ( deviceRefused )
-            return Control::Response::Failure(
-                 id, std::format( "nn-check refused a path the device claims: {}", summary ) );
-        const bool expectedRefusal = !ran && m_NnCheck->Forced != "auto";
-        if ( !ran && !expectedRefusal )
-            return Control::Response::Failure( id, std::format( "nn-check ran no path: {}", summary ) );
-        if ( !pass )
-            return Control::Response::Failure( id, std::format( "nn-check out of tolerance: {}", summary ) );
-
-        const Neural::FusedMlpShape& shape = Neural::kFusedMlpCheckShape;
-        Common::Json::Object         payload;
-        payload["forced"] = Control::StateDetail::Str( m_NnCheck->Forced );
-        payload["shape"] =
-             Control::StateDetail::Str( std::format( "{} -> {} x {} -> {}", shape.InputDims, shape.HiddenLayers,
-                                                     Neural::kFusedMlpWidth, shape.OutputDims ) );
-        payload["batch"] = Control::StateDetail::Num( Neural::kFusedMlpCheckBatch );
-        payload["runs"]  = Common::Json::Value( runs );
-        payload["pass"]  = Common::Json::Value( pass && ran );
-        if ( expectedRefusal )
-            payload["refused"] = Control::StateDetail::Str( summary );
-        return Control::Response::Success( id, std::move( payload ) );
     }
 
     Control::Response ControlService::ExecuteControlRequest( const Control::Request& request )
@@ -1392,12 +1294,11 @@ namespace Desert::Editor
                          request.Id,
                          Control::PropertiesToJson(
                               Control::kSubjects[static_cast<std::size_t>( Control::Subject::Viewport )].Name,
-                              DescribeViewportCamera( viewCamera->GetPosition(), forward, viewCamera->GetFOV(),
-                                                      debugView.ValidateGpuCulling,
-                                                      debugView.ForceVirtualGeometryCutRefusal,
-                                                      debugView.ForceVirtualGeometryPostCutRefusal,
-                                                      m_CameraSpinDegreesPerFrame, m_CameraGlideCmPerFrame,
-                                                      m_CameraTiltDegreesPerFrame ) ) );
+                              DescribeViewportCamera(
+                                   viewCamera->GetPosition(), forward, viewCamera->GetFOV(),
+                                   debugView.ValidateGpuCulling, debugView.ForceVirtualGeometryCutRefusal,
+                                   debugView.ForceVirtualGeometryPostCutRefusal, m_CameraDrive.SpinDegreesPerFrame,
+                                   m_CameraDrive.GlideCmPerFrame, m_CameraDrive.TiltDegreesPerFrame ) ) );
                 }
 
                 if ( request.Whose == Control::Subject::Tool )
@@ -1757,19 +1658,34 @@ namespace Desert::Editor
             {
                 // The scenario's frame wait (UE FWaitForFrames): the frame being built now is the first of the
                 // asked count; nothing is sent to the editor, unlike the zero-length `drag` it replaces.
-                m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Value[0] );
+                if ( !request.Burst )
+                    m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Value[0] );
+                else
+                {
+                    // A FRAME BURST (Common::FrameBurst, UE Movie Render Queue): the editor camera's views are cut
+                    // as a placed pose cuts them, then every frame of the burst is counted - none renders between
+                    // two of them - so two plays of one burst give the same images.
+                    ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera();
+                    if ( camera == nullptr )
+                        return Control::Response::Failure( request.Id, NoEditorCameraReason() );
+                    CutViewsOf( *camera );
+                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex };
+                    m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
+                }
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump
                 // after it averages these frames (a whole 360-frame turn), not the last 0.5 s bucket.
                 ::Common::Profiling::Profiler::Get().BeginCapture();
                 return Control::Response::Success( request.Id );
             }
 
+            case Control::Op::Measure:
+                return SetMeasure( request );
             case Control::Op::ProfileDump:
             {
                 // UE ProfileGPU from a live session: the one writer of the per-pass table, the same call a
                 // headless --shot ends with (ShotDirector::EndFrame), so both runs log identical rows. The table
                 // goes to editor.log; the reply only says it was written.
-                ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer() );
+                ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
                 return Control::Response::Success( request.Id );
             }
 
@@ -2112,21 +2028,21 @@ namespace Desert::Editor
         {
             if ( camera == nullptr )
                 return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-            m_CameraGlideCmPerFrame = request.Value[0];
+            m_CameraDrive.GlideCmPerFrame = request.Value[0];
             return Control::Response::Success( request.Id );
         }
         if ( which.GetValue() == ViewportCameraWrite::Spin )
         {
             if ( camera == nullptr )
                 return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-            m_CameraSpinDegreesPerFrame = request.Value[0];
+            m_CameraDrive.SpinDegreesPerFrame = request.Value[0];
             return Control::Response::Success( request.Id );
         }
         if ( which.GetValue() == ViewportCameraWrite::Tilt )
         {
             if ( camera == nullptr )
                 return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-            m_CameraTiltDegreesPerFrame = request.Value[0];
+            m_CameraDrive.TiltDegreesPerFrame = request.Value[0];
             return Control::Response::Success( request.Id );
         }
 
@@ -2162,16 +2078,7 @@ namespace Desert::Editor
                                         : camera->GetDirection();
 
         PlaceEditorCamera( *camera, position, forward );
-        // A PLACED POSE IS A TELEPORT, so it is a camera cut for every view this camera feeds (UE
-        // FEditorViewportClient::SetIsCameraCut -> FSceneView::bCameraCut, as a bookmark jump makes it): the
-        // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
-        // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
-        // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->ResetTemporalHistory();
+        CutViewsOf( *camera );
 
         // INPUT IS NOT DISABLED, and the difference from the capture path is deliberate. `--shot` turns it
         // off because nothing may nudge the camera between the placement and the readback, and there is no
@@ -2180,426 +2087,6 @@ namespace Desert::Editor
         // never asked for and could not undo. The ordering guarantee already covers the capture case: the
         // reply is released only after a frame rendered from this pose.
         return Control::Response::Success( request.Id );
-    }
-
-    Control::EditorSnapshot ControlService::TakeEditorSnapshot() const
-    {
-        Control::EditorSnapshot snapshot;
-
-        snapshot.SceneName = m_Workspace.ActiveScene() ? m_Workspace.ActiveScene()->GetSceneName() : std::string();
-        snapshot.SceneHasUnsavedChanges = m_SceneFiles.HasUnsavedChanges();
-        snapshot.InPlayMode             = m_Play.InPlayMode();
-        snapshot.SceneRenderDirty =
-             m_Workspace.ActiveScene() ? m_Workspace.ActiveScene()->GetRenderStateDirtyCount() : 0;
-
-        for ( const Common::UUID& uuid : Core::SelectionManager::GetSelection() )
-        {
-            Control::EntitySnapshot entity;
-            entity.Uuid = uuid.ToString();
-            if ( m_Workspace.ActiveScene() )
-            {
-                for ( const auto& candidate : m_Workspace.ActiveScene()->GetAllEntities() )
-                {
-                    if ( !candidate.HasComponent<ECS::UUIDComponent>() )
-                        continue;
-                    if ( candidate.GetComponent<ECS::UUIDComponent>().UUID != uuid )
-                        continue;
-                    if ( candidate.HasComponent<ECS::TagComponent>() )
-                        entity.Tag = candidate.GetComponent<ECS::TagComponent>().Tag;
-                    break;
-                }
-            }
-            snapshot.Selection.push_back( std::move( entity ) );
-        }
-
-        // MOST RECENTLY USED ORDER, which is the order the well lists and Ctrl+Tab walks. Reporting the
-        // storage order instead would be a second sequence for the same documents, and a client reading
-        // it would predict a different answer from Ctrl+Tab than the editor gives.
-        for ( const SubjectId& subject : m_Documents.Well().MostRecentOrder() )
-        {
-            const ISubjectDocument* document = m_Documents.Documents().Find( subject );
-            if ( document == nullptr )
-                continue;
-
-            Control::DocumentSnapshot entry;
-            entry.Name              = DocumentDisplayName( document->GetName() );
-            entry.Type              = m_Documents.SubjectEditors().TypeName( subject );
-            entry.Subject           = subject.ToString();
-            entry.HoldsView         = document->HoldsView();
-            entry.ClaimsView        = document->ClaimsView();
-            entry.ViewForecastBytes = document->ViewForecastBytes();
-            entry.Focused           = ( subject == m_Documents.FocusedDocument() );
-
-            // The three states, asked of the document itself. Written out as words here rather than
-            // exported as enums, because the wire is read by clients that have none of our headers.
-            entry.EditModel =
-                 ( document->GetEditModel() == ISubjectDocument::EditModel::Staged ) ? "staged" : "write-through";
-            entry.HasUnappliedEdits = document->HasUnappliedEdits();
-            switch ( document->GetDiskState() )
-            {
-                case ISubjectDocument::DiskState::Clean:
-                    entry.DiskState = "clean";
-                    break;
-                case ISubjectDocument::DiskState::Dirty:
-                    entry.DiskState = "dirty";
-                    break;
-                case ISubjectDocument::DiskState::Untracked:
-                    // NOT "clean". A document that took no snapshot has no evidence about its file, and a
-                    // client that read the two as one would report an unsaved edit as saved.
-                    entry.DiskState = "untracked";
-                    break;
-            }
-
-            snapshot.Documents.push_back( std::move( entry ) );
-        }
-
-        snapshot.DocumentWellOpen = m_Documents.Well().IsWindowOpen();
-        for ( const ClosedDocument& closed : m_Documents.Well().RecentlyClosed() )
-        {
-            Control::ClosedDocumentSnapshot entry;
-            entry.Name    = closed.DisplayName;
-            entry.Type    = m_Documents.SubjectEditors().TypeName( closed.Subject );
-            entry.Subject = closed.Subject.ToString();
-            snapshot.RecentlyClosed.push_back( std::move( entry ) );
-        }
-
-        // TOOLS ONLY, and by construction: m_Panels is a PanelRegistry, which cannot hold a document.
-        // A client reading this list is reading exactly what the View menu lists.
-        for ( const auto& panel : m_Panels )
-        {
-            Control::PanelSnapshot entry;
-            entry.Name = panel->GetName();
-            if ( const auto hash = entry.Name.find( "##" ); hash != std::string::npos )
-                entry.Name.erase( hash );
-            entry.Visible    = panel->GetVisibility();
-            entry.Pinned     = panel->Pinned();
-            entry.Contextual = panel->IsContextual();
-            entry.Relevant   = panel->IsRelevant();
-            snapshot.Panels.push_back( std::move( entry ) );
-        }
-
-        {
-            // The same reading and holdings a refusal is decided on (Graphic::ReadViewBudget), so the state a
-            // client reads and the verdict the editor gives cannot disagree.
-            const auto holdings = Graphic::SceneRenderer::LiveHoldings();
-            snapshot.ViewsLive  = static_cast<uint32_t>( holdings.size() );
-            for ( const Engine::ViewBudget::HeldView& view : holdings )
-                snapshot.ViewBytes += view.Bytes;
-            snapshot.PendingViewBytes                 = PendingViewBytes( m_Documents.Documents().Documents() );
-            const Engine::ViewBudget::Reading reading = Graphic::ReadViewBudget();
-            snapshot.BudgetBytes                      = reading.CeilingBytes;
-            snapshot.UsageBytes                       = reading.UsageBytes;
-            snapshot.IsmInstancesDrawn                = m_Workspace.PrimaryRenderer() != nullptr
-                                                             ? m_Workspace.PrimaryRenderer()->GetIsmInstancesDrawn()
-                                                             : 0u;
-            const Graphic::GeometryPoolStats pool = Graphic::GeometryPool::Get().GetStats();
-            snapshot.GeometryPoolBinds            = pool.Binds;
-            snapshot.GeometryPoolMeshBinds        = pool.MeshBinds;
-            if ( const auto* primary = m_Workspace.PrimaryRenderer(); primary != nullptr )
-            {
-                const Graphic::System::ForwardPrepassStats prepass = primary->GetForwardPrepassStats();
-                {
-                    using namespace Common::Scalability;
-                    const Graphic::RenderMethods& methods = primary->GetRenderMethods();
-                    snapshot.ShadowsRequested =
-                         kShadowMethodNames[static_cast<std::size_t>( methods.Shadows.Requested )];
-                    snapshot.ShadowsEffective =
-                         kShadowMethodNames[static_cast<std::size_t>( methods.Shadows.Effective )];
-                    snapshot.ShadowsVisibility =
-                         methods.Shadows.Effective == ShadowMethod::Stochastic
-                              ? kStochasticVisibilityNames[static_cast<std::size_t>( methods.Visibility )]
-                              : std::string_view{};
-                    snapshot.ShadowsSmrtSamplesLocal = primary->GetVirtualShadowQuality().SmrtSamplesPerRayLocal;
-                    for ( const Graphic::StochasticLightMethod& light : primary->GetStochasticLightMethods() )
-                        snapshot.ShadowsLights.push_back(
-                             { .Source    = light.SourceId,
-                               .Requested = std::string(
-                                    kLightShadowMethodNames[static_cast<std::size_t>( light.Requested )] ),
-                               .Effective = std::string(
-                                    kStochasticVisibilityNames[static_cast<std::size_t>( light.Effective )] ) } );
-                }
-                snapshot.ForwardPrepass = { .Draws            = prepass.Draws,
-                                            .Cells            = prepass.Cells,
-                                            .GpuSections      = prepass.GpuSections,
-                                            .DepthWriteInBase = prepass.DepthWriteInBase };
-                const Graphic::ExposureReadout exposure       = primary->GetExposureReadout();
-                snapshot.Exposure                             = { .Auto          = exposure.Auto,
-                                                                  .AdaptedEV100  = exposure.AdaptedEV100,
-                                                                  .MeasuredEV100 = exposure.MeasuredEV100,
-                                                                  .Exposure      = exposure.Exposure,
-                                                                  .LowPercent    = exposure.LowPercent,
-                                                                  .HighPercent   = exposure.HighPercent };
-                const Graphic::System::VsmPageStats& vsmPages = primary->GetVirtualShadowPageStats();
-                snapshot.VsmPagesDrawn                        = vsmPages.Drawn;
-                snapshot.VsmPagesStaticRedrawn                = vsmPages.StaticRedrawn;
-                snapshot.VsmPagesMovableRedrawn               = vsmPages.MovableRedrawn;
-                snapshot.VsmPagesOverflow                     = vsmPages.Overflow;
-                for ( const Graphic::System::VsmLocalLightStats& light : primary->GetVirtualShadowLocalStats() )
-                    snapshot.VsmLocalLights.push_back( { .Source    = light.SourceId,
-                                                         .Views     = light.Views,
-                                                         .Requested = light.Requested,
-                                                         .Rendered  = light.Rendered,
-                                                         .Cached    = light.Cached,
-                                                         .Coarse    = light.Coarse,
-                                                         .Receivers = light.Receivers } );
-            }
-            // GpuDriven::MeshPass order (DrawCounters.hpp kCountedMeshPasses), named by MeshPassStateName.
-            static_assert( Graphic::kCountedMeshPasses == Graphic::GpuDriven::kMeshPassCount );
-            const Graphic::GpuDriven::DrawCommandCache* const cache =
-                 m_Workspace.PrimaryRenderer() != nullptr ? m_Workspace.PrimaryRenderer()->GetDrawCommandCache()
-                                                          : nullptr;
-            snapshot.MeshPasses.clear();
-            for ( uint32_t pass = 0; pass < Graphic::kCountedMeshPasses; ++pass )
-            {
-                const Graphic::MeshPassDrawCounters counted = Graphic::DrawCounter::LastFrameMeshPass( pass );
-                Control::MeshPassDrawSnapshot       item{ .Name          = Graphic::GpuDriven::MeshPassStateName(
-                                                               static_cast<Graphic::GpuDriven::MeshPass>( pass ) ),
-                                                          .CpuDraws      = counted.CpuDraws,
-                                                          .IndirectCalls = counted.IndirectCalls,
-                                                          .BinsIssued    = counted.BinsIssued };
-                if ( cache != nullptr )
-                {
-                    const Graphic::GpuDriven::PassDrawTable& table =
-                         cache->Pass( static_cast<Graphic::GpuDriven::MeshPass>( pass ) );
-                    item.CachedBins  = static_cast<uint32_t>( table.Bins.size() );
-                    item.CachedSlots = static_cast<uint32_t>( table.DrawSlots.size() );
-                    for ( uint32_t reason = 0; reason < Graphic::GpuDriven::kBinFallbackCount; ++reason )
-                        if ( table.Fallbacks[reason] > 0u )
-                            item.CpuFallbacks.emplace_back(
-                                 Graphic::GpuDriven::BinFallbackName(
-                                      static_cast<Graphic::GpuDriven::BinFallback>( reason ) ),
-                                 table.Fallbacks[reason] );
-                }
-                snapshot.MeshPasses.push_back( std::move( item ) );
-            }
-            snapshot.DrawBinViews.clear();
-            if ( m_Workspace.PrimaryRenderer() != nullptr )
-                for ( const Graphic::GpuDriven::CullPhaseViewCount& view :
-                      m_Workspace.PrimaryRenderer()->GetDrawBinPhaseCounts() )
-                    snapshot.DrawBinViews.push_back(
-                         Control::DrawBinViewSnapshot{ .Name        = view.Name,
-                                                       .Phase1      = view.Phase1,
-                                                       .Phase2      = view.Phase2,
-                                                       .Occluded    = view.Occluded,
-                                                       .Phase2Total = view.Phase2Total } );
-            snapshot.VirtualGeometry = {};
-            if ( m_Workspace.PrimaryRenderer() != nullptr )
-            {
-                const Graphic::SceneRenderer::VirtualGeometryCounts vg =
-                     m_Workspace.PrimaryRenderer()->GetVirtualGeometryCounts();
-                snapshot.VirtualGeometry =
-                     Control::VirtualGeometrySnapshot{ .Instances            = vg.Instances,
-                                                       .ClustersVisible      = vg.ClustersVisible,
-                                                       .ClustersDrawn        = vg.ClustersDrawn,
-                                                       .ShadowClustersDrawn  = vg.ShadowClustersDrawn,
-                                                       .VsmClustersDrawn     = vg.VsmClustersDrawn,
-                                                       .VsmRefusedGroups     = vg.VsmRefusedGroups,
-                                                       .VsmFallbackSubmeshes = vg.VsmFallbackSubmeshes,
-                                                       .Overflow             = vg.Overflow,
-                                                       .OccludedClusters     = vg.OccludedClusters,
-                                                       .BinnedVgInstances    = vg.BinnedVgInstances,
-                                                       .HwClusters           = vg.HwClusters,
-                                                       .SwClusters           = vg.SwClusters };
-            }
-            // The scene-owned GI pools: one per live scene that brought each up, never one per view.
-            for ( const ::Desert::Core::Scene* scene : ::Desert::Core::Scene::LiveScenes() )
-            {
-                ++snapshot.Scenes;
-                // A scene made without renderer state (no SceneRenderState maker ran for it) owns no GI pool;
-                // it is named, not dereferenced, as EditorStartup::ReflectionCapturesFilling checks the same.
-                if ( scene->GetRenderState() == nullptr )
-                {
-                    LOG_ERROR( "[Control] scene '{}' has no renderer state - its GI pools are not counted",
-                               scene->GetSceneName() );
-                    continue;
-                }
-                Graphic::SceneRenderState& renderState = Graphic::RenderStateOf( *scene );
-                const Graphic::DistanceField::DistanceFieldSceneData& fields = renderState.GetDistanceFields();
-                if ( fields.GetBrickAtlas() != nullptr )
-                    ++snapshot.DistanceFieldPools;
-                // One R8 voxel is one byte: the atlas's bricks times a brick's voxels are its bytes.
-                snapshot.DistanceFieldAtlasBytes += static_cast<uint64_t>( fields.GetStats().CapacityBricks ) *
-                                                    ::Desert::Assets::kDistanceFieldBrickVoxels;
-                if ( renderState.GetSurfaceCache().IsConfigured() )
-                    ++snapshot.SurfaceCaches;
-            }
-        }
-
-        // The effects of every live scene, from the world's one debug answer (VFXWorld::GetDebugStats - what the
-        // Particle Debugger and the viewport overview draw); no readback of its own.
-        for ( const ::Desert::Core::Scene* scene : ::Desert::Core::Scene::LiveScenes() )
-        {
-            const VFX::VFXDebugStats stats = ::Desert::VFX::VFXWorld::Of( *scene ).GetDebugStats();
-            if ( stats.Systems.empty() )
-                continue;
-            Control::VFXSceneSnapshot& out = snapshot.Vfx.emplace_back();
-            out.Scene                      = scene->GetSceneName();
-            out.Active                     = m_Workspace.ActiveScene().get() == scene;
-            out.TickSerial                 = stats.TickSerial;
-            out.Step                       = stats.Step;
-            out.Frozen                     = stats.Frozen;
-            out.GpuCounts                  = stats.GpuCounts;
-            for ( const VFX::VFXSystemDebugStats& system : stats.Systems )
-            {
-                Control::VFXSystemSnapshot& row = out.Systems.emplace_back();
-                row.EntityUuid                  = system.EntityUuid;
-                const auto  entity              = static_cast<entt::entity>( system.EntityId );
-                const auto& registry            = scene->GetRegistry();
-                if ( registry.valid( entity ) )
-                    if ( const ECS::TagComponent* tag = registry.try_get<ECS::TagComponent>( entity ) )
-                        row.Entity = tag->Tag;
-                for ( const VFX::VFXEmitterDebugStats& e : system.Emitters )
-                    row.Emitters.push_back( Control::VFXEmitterSnapshot{ .Emitter   = e.Emitter,
-                                                                         .Name      = e.Name,
-                                                                         .Runs      = e.Runs,
-                                                                         .Capacity  = e.Capacity,
-                                                                         .Steps     = e.Steps,
-                                                                         .Spawned   = e.Spawned,
-                                                                         .NextId    = e.NextId,
-                                                                         .GpuRead   = e.GpuRead,
-                                                                         .Alive     = e.Alive,
-                                                                         .Free      = e.Free,
-                                                                         .FramesOld = e.FramesOld,
-                                                                         .Events    = e.Events } );
-            }
-        }
-
-        {
-            // The NN layer's device facts and kernel path (Engine::GpuCapabilities::Neural), as chosen at
-            // start-up.
-            const Engine::GpuCapabilities& capabilities = EngineContext::GetInstance().GetCapabilities();
-            const Engine::NeuralComputeCaps&  neural       = capabilities.Neural;
-            Control::DeviceSnapshot&          device       = snapshot.Device;
-            device.Name                                    = capabilities.Name;
-            device.NnPath                                  = Engine::NeuralKernelPathName( neural.Path );
-            device.NnTile                                  = neural.Path == Engine::NeuralKernelPath::CoopMatFp16
-                                                                  ? Engine::FormatCooperativeMatrixShape( neural.Tile )
-                                                                  : std::string{};
-            device.NnReason                                = neural.Reason;
-            device.NnLastCheck                             = m_NnLastCheck;
-            device.NnShaderFloat16                         = neural.ShaderFloat16;
-            device.NnShaderInt8                            = neural.ShaderInt8;
-            device.NnStorageBuffer16BitAccess              = neural.StorageBuffer16BitAccess;
-            device.NnStorageBuffer8BitAccess               = neural.StorageBuffer8BitAccess;
-            device.NnSubgroupSizeControl                   = neural.SubgroupSizeControl;
-            device.NnCooperativeMatrix                     = neural.CooperativeMatrix;
-            device.NnCooperativeMatrixCompute              = neural.CooperativeMatrixInCompute;
-            device.NnMemoryModel                           = neural.MemoryModel;
-            device.NnComputeRequiredSubgroupSize           = neural.ComputeSubgroupSizeRequirable;
-            device.NnSubgroupSize                          = neural.SubgroupSize;
-            device.NnMinSubgroupSize                       = neural.MinSubgroupSize;
-            device.NnMaxSubgroupSize                       = neural.MaxSubgroupSize;
-            device.NnMaxPushConstantsSize                  = neural.MaxPushConstantsSize;
-            device.NnMaxComputeSharedMemorySize            = neural.MaxComputeSharedMemorySize;
-            for ( const Engine::CooperativeMatrixShape& shape : neural.CooperativeMatrixShapes )
-                device.NnCooperativeMatrixShapes.push_back( Engine::FormatCooperativeMatrixShape( shape ) );
-
-            const Graphic::Denoise::OidnStatus oidn = Graphic::Denoise::OidnDenoiser::Status();
-            device.OidnCreated                      = oidn.Created;
-            device.OidnDevice                       = oidn.Device;
-            device.OidnReason                       = oidn.Reason;
-            device.OidnError                        = oidn.Error;
-            device.OidnRuns                         = oidn.Runs;
-            device.OidnLastPaths                    = oidn.LastPaths;
-            device.OidnLastWidth                    = oidn.LastWidth;
-            device.OidnLastHeight                   = oidn.LastHeight;
-            device.OidnLastMilliseconds             = oidn.LastMilliseconds;
-
-            // Ray tracing: the catalog's modes (what every RT consumer branches on), why rt is off, and what the
-            // main viewport resolved to - its SceneRenderer's RenderMethods, the rows its overlay and the log
-            // print.
-            const Common::Scalability::CapabilityCatalog& catalog = capabilities.Catalog;
-            const bool rtOffered = std::any_of( catalog.RayTracingModes.begin(), catalog.RayTracingModes.end(),
-                                                []( Common::Scalability::RayTracingMode m )
-                                                { return m != Common::Scalability::RayTracingMode::None; } );
-            device.BufferDeviceAddress = capabilities.SupportsBufferDeviceAddress;
-            device.Rt = rtOffered ? "on" : ( capabilities.RayTracingHidden ? "hidden" : "off" );
-            for ( const Common::Scalability::RayTracingMode mode : catalog.RayTracingModes )
-                device.RtModes.emplace_back(
-                     Common::Scalability::kRayTracingModeNames[static_cast<std::size_t>( mode )] );
-            device.PathTracingRefusal = std::string( Graphic::PathTracingRefusal( catalog ) );
-            if ( const Graphic::SceneRenderer* renderer = m_Workspace.PrimaryRenderer() )
-            {
-                const Graphic::RenderMethods& methods = renderer->GetRenderMethods();
-                device.MethodRows                     = Graphic::FormatRenderMethods( methods );
-                device.PathTracingActive              = Graphic::PathTraced( methods );
-                const auto name                       = []( const auto& names, const auto method )
-                { return std::string( names[static_cast<std::size_t>( method )] ); };
-                device.GIMethod =
-                     name( Common::Scalability::kGIMethodNames, methods.GlobalIllumination.Effective );
-                device.ReflectionsMethod =
-                     name( Common::Scalability::kReflectionMethodNames, methods.Reflections.Effective );
-                device.ShadowsMethod = name( Common::Scalability::kShadowMethodNames, methods.Shadows.Effective );
-                const Graphic::SceneRenderer::EmissiveLightCounters emissive = renderer->GetEmissiveLightCounters();
-                device.EmissiveGatherFullRebuilds = emissive.GatherFullRebuilds;
-                device.EmissiveGatherMoves        = emissive.GatherMoves;
-                device.EmissiveListFullRebuilds   = emissive.ListFullRebuilds;
-                device.EmissiveListMoves          = emissive.ListMoves;
-                device.EmissiveGpuFullRebuilds    = emissive.GpuFullRebuilds;
-                device.EmissiveGpuMoves           = emissive.GpuMoves;
-                device.EmissiveGpuMovesRetried    = emissive.GpuMovesRetried;
-                device.TlasFullBuilds             = emissive.TlasFullBuilds;
-                device.TlasUpdates                = emissive.TlasUpdates;
-                device.TlasMovedRows              = emissive.TlasMovedRows;
-            }
-        }
-
-        // The main view's neural radiance cache (System::PathTracer's read-back), absent = inactive.
-        if ( const Graphic::SceneRenderer* renderer = m_Workspace.PrimaryRenderer() )
-        {
-            const auto status = renderer->GetRadianceCacheStatus();
-            const auto name   = []( const Common::Scalability::PathTracingRadianceCacheMethod method ) {
-                return std::string(
-                     Common::Scalability::kPathTracingRadianceCacheNames[static_cast<size_t>( method )] );
-            };
-            snapshot.Nrc.Requested = name( status.Requested );
-            snapshot.Nrc.Status    = name( status.Effective );
-            snapshot.Nrc.Reason    = status.Reason;
-            snapshot.Nrc.RetryOn   = status.RetryOn;
-            snapshot.Nrc.Rebuilds  = status.Rebuilds;
-            for ( const auto& stamp : status.ProgramGenerations )
-                snapshot.Nrc.ProgramGenerations.emplace_back( stamp.Program, stamp.Generation );
-            if ( const Engine::Neural::NrcStats* stats = renderer->GetRadianceCacheStats() )
-            {
-                Control::NrcSnapshot& nrc = snapshot.Nrc;
-                nrc.Active                = stats->Active;
-                nrc.KernelPath            = stats->KernelPath;
-                nrc.TrainingSteps         = stats->TrainingSteps;
-                nrc.TrainingSamples       = stats->TrainingSamples;
-                nrc.TrainingPaths         = stats->TrainingPaths;
-                nrc.SelfQueries           = stats->SelfQueries;
-                nrc.RenderQueries         = stats->RenderQueries;
-                nrc.QueryCapacity         = stats->QueryCapacity;
-                nrc.QueryMemoryBytes      = stats->QueryMemoryBytes;
-                nrc.TrainLoss             = stats->TrainLoss;
-                nrc.FirstTrainLoss        = stats->FirstTrainLoss;
-                nrc.LossHistory           = stats->LossHistory;
-                nrc.Error                 = stats->Error;
-            }
-        }
-
-        snapshot.LogInfoCount    = LogsPanel::InfoCount();
-        snapshot.LogWarningCount = LogsPanel::WarningCount();
-        snapshot.LogErrorCount   = LogsPanel::ErrorCount();
-        snapshot.LogTail         = LogsPanel::Tail( 40 );
-
-        // 07 §14.2's mode, so a window capture of the overlay can be read with a number beside it.
-        {
-            const auto& authoring     = Core::ActiveAuthoringContext();
-            snapshot.Authoring.Mode   = Core::AuthoringModeName( authoring.Mode() );
-            snapshot.Authoring.Holder = authoring.Holder().Describe();
-            snapshot.Authoring.Entity =
-                 authoring.Entity().IsNull() ? std::string() : authoring.Entity().ToString();
-            snapshot.Authoring.SelectedBone = authoring.SelectedBoneIndex();
-            snapshot.Authoring.SelectedControl =
-                 authoring.SelectedControl() ? static_cast<int>( *authoring.SelectedControl() ) : -1;
-            snapshot.Authoring.ShowBoneNames    = authoring.ShowBoneNames();
-            snapshot.Authoring.PreviewsBindPose = authoring.PreviewsBindPose();
-        }
-
-        snapshot.UIKeyboard = Core::UIKeyboardHolderName( Core::UIPreview::Get().Keyboard );
-        snapshot.Quiescence = m_FrameQuiescence;
-        return snapshot;
     }
 
     bool ControlService::WindowShotPending() const
@@ -2694,5 +2181,68 @@ namespace Desert::Editor
         }
         m_ControlGate.Disarm();
         m_ControlSocket.Close();
+    }
+    // `shot.viewport --hdr`: the PNG's linear twin, <path without .png>.pfm, in absolute radiance. False with the
+    // reason logged; the shot then fails like an unwritten PNG.
+    bool ControlService::WriteViewportPfmBeside( const std::string& pngPath )
+    {
+        const std::string pfmPath = std::filesystem::path( pngPath ).replace_extension( ".pfm" ).string();
+        if ( const auto written = m_Capture.WriteViewportPfm( pfmPath ); !written.IsSuccess() )
+        {
+            LOG_ERROR( "[Shot] {} not written: {}", pfmPath, written.GetError() );
+            return false;
+        }
+        return true;
+    }
+
+    // THE MEASURE (NG-MEASURE): one frame is a function of the scene and the step count alone. On: every view of the
+    // open scene freezes its per-frame sequences (SceneRenderer::SetFrameDeterminism) and drops its world caches
+    // and history (ReleaseWorldResources), GPU timing is on, and from here the world, the camera and the history
+    // move only inside `frames N`; a frame between steps is not built (MeasureHoldsFrame). Off restores the
+    // sequences and the GPU timing the editor had. A view opened while the measure is on is not frozen.
+    Control::Response ControlService::SetMeasure( const Control::Request& request )
+    {
+        using ::Common::Profiling::Profiler;
+        Profiler& profiler = Profiler::Get();
+        if ( request.MeasureOn && !profiler.GetGpuSink() )
+            return Control::Response::Failure(
+                 request.Id, "the measure times the GPU per system, and this device reports no GPU timestamps." );
+        const auto& scene = m_Workspace.ActiveScene();
+        if ( !scene )
+            return Control::Response::Failure( request.Id, "no open scene to measure." );
+        // Every `measure on` freezes and resets every view of the scene active NOW (a scene opened since the last
+        // one is covered too); `off` acts only on a measure that is on.
+        if ( request.MeasureOn || m_Measure )
+        {
+            if ( request.MeasureOn && !m_Measure )
+                m_MeasureGpuBefore = { profiler.GpuEnabled(), profiler.GpuPassScopes() };
+            const bool gpu    = request.MeasureOn || m_MeasureGpuBefore.first;
+            const bool scopes = request.MeasureOn || m_MeasureGpuBefore.second;
+            ::Desert::Engine::RenderTask::Get().AfterJoin(
+                 [gpu, scopes]
+                 {
+                     Profiler& timing       = Profiler::Get();
+                     timing.GpuEnabled()    = gpu;
+                     timing.GpuPassScopes() = scopes;
+                 } );
+            const Graphic::FrameDeterminism determinism =
+                 request.MeasureOn ? Graphic::FrameDeterminism{ true, 0 } : Graphic::FrameDeterminism{};
+            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+            {
+                Graphic::SceneRenderer* renderer = scene->GetViewRenderer( view );
+                if ( renderer == nullptr )
+                    continue;
+                renderer->SetFrameDeterminism( determinism );
+                if ( request.MeasureOn )
+                    renderer->ReleaseWorldResources();
+            }
+            m_Measure               = request.MeasureOn;
+            m_MeasureSettling = false;
+            m_MeasureSettlingFrames = 0;
+            LOG_INFO( "[Control] measure {} ({} view(s))", m_Measure ? "on" : "off", scene->GetViewCount() );
+        }
+        rfl::Generic::Object payload;
+        payload["measure"] = rfl::Generic( std::string( m_Measure ? "on" : "off" ) );
+        return Control::Response::Success( request.Id, std::move( payload ) );
     }
 } // namespace Desert::Editor

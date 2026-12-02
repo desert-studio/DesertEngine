@@ -9,9 +9,32 @@ the printed number itself. METRIC is one of:
   refmax:<path>               max |delta| against the same reference
   flicker:<frame>             mean |delta| between FRAME.png and <frame>.png of the same run (two shots of a still view)
   flickermax:<frame>          max |delta| between the two
+  stripes                     mean |dL/dx| / mean |dL/dy| of FRAME.png, L the mean of R, G, B: under 1 the frame
+                              varies more down than across; vertical stripes (columns of spikes) lift it over 1
+                              (whole water 0.33-0.40, a spiked flow 1.09-4.04, WATER-Z0 D5)
+  flickerblock:<first>        mean of flicker over the consecutive pairs of a block, <first> to FRAME (<name>_<i> to
+                              <name>_<j>, i < j: the j - i pairs <name>_<k> against <name>_<k-1>); one pair's flicker
+                              is not a measure of a resolve, a block of them is
+  flickerblockmin:<first>     the smallest flicker over the same pairs: a duplicate shot anywhere in the block (a
+                              capture of a frame an earlier shot already saw) reads near 0 and lowers flickerblock
+  flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
+                              indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
+                              path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
+  hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
+                              percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
+  hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
+  hdr-flickerblock:<first>    the worst such percentage between consecutive PFMs of the run, from <first>.pfm to
+                              FRAME.pfm in the order they were shot (the files' write times)
+                              every hdr- metric takes a region suffix `#x0,y0,x1,y1` (fractions of the width and
+                              height from the top-left), e.g. hdr-flicker:still_0#0.011,0.152,0.129,0.913
+  profile:gpu-system:<System> GPU ms of a system (RDG::GpuStat name: Shadows, GlobalIllumination, ...) in that dump's
+                              «GPU per system» table; a system with no row is an error, not a zero
   profile:frame-ms            wall ms of a frame in the `profile-dump` taken before FRAME was shot
   profile:gpu-frame-ms        GPU ms of a frame in that dump
   profile:device-local-mb     device-local memory in that dump, MB
+  profile:water-spike-ratio   the water surface's worst height outlier over 2 x its amplitude in that dump (GOALS 1,
+                              Water/Public/WaterFlowSurfaceMeasure.hpp); <= 1 is whole. A dump that says
+                              `Water surface: none (...)` has nothing to measure: refused with its reason, never 0
   profile:<column>:<scope>    a cell of that dump's per-pass table: <column> is the header name with dashes for spaces
                               (cpu-ms, gpu-ms, gpu-self, cpu-self, cpu-wait, cpu-max, cpu-p99, x = calls), <scope> the
                               row name as editor.log prints it; the first row of that name; a scope that did not run
@@ -26,12 +49,19 @@ import re
 import sys
 
 DUMP_BEGIN = "[Profiler] ---- per-pass breakdown"
+GPU_SYSTEM_TABLE = "GPU per system"  # the header of the per-system table that follows «GPU per pass» in a dump
+GPU_SYSTEM_ROW = re.compile(r"^\s*([A-Za-z]+)\s+([0-9.]+)\s*$")
 DUMP_TABLES_END = "[Profiler] ---- "  # the next section (GPU per pass) or `---- end ----` closes the first table
 MARK = "[Profiler] "
 FRAME_LEVEL = {
     "frame-ms": re.compile(r"Frame \(wall\) ([0-9.]+) ms"),
     "gpu-frame-ms": re.compile(r"GPU frame ([0-9.]+) ms"),
     "device-local-mb": re.compile(r"device-local ([0-9.]+) MB"),
+    "water-spike-ratio": re.compile(r"Water surface: spike ratio ([0-9.]+)"),
+}
+# A frame-level line that says the value has nothing to measure, and why: the metric refuses with it.
+FRAME_LEVEL_NONE = {
+    "water-spike-ratio": re.compile(r"Water surface: none \(.*\)"),
 }
 
 
@@ -51,6 +81,13 @@ def image_metric(run, frame, kind, arg, root):
     img = png(os.path.join(run, frame + ".png"))
     if kind == "mean":
         return float(img.mean())
+    if kind == "stripes":
+        lum = img.mean(axis=2)
+        across = float(abs(lum[:, 1:] - lum[:, :-1]).mean())
+        down = float(abs(lum[1:, :] - lum[:-1, :]).mean())
+        if down == 0.0:
+            raise Refused(f"{frame}.png does not vary down its rows (a flat capture): stripes is undefined")
+        return across / down
     if kind == "max":
         return float(img.max())
     if not arg:
@@ -67,6 +104,88 @@ def image_metric(run, frame, kind, arg, root):
     if d is None:
         raise Refused(f"{path} has another size than {frame}.png")
     return float(d[1] if kind.endswith("max") else d[0])
+
+
+def hdr_metric(run, frame, kind, arg, root):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load_pfm, hdr_delta, parse_region
+
+    arg, _, region_text = arg.partition("#")
+    if not arg:
+        raise Refused(f"metric «{kind}» needs an argument: {kind}:<{'path' if kind == 'hdr-ref' else 'frame'}>")
+    try:
+        region = parse_region(region_text) if region_text else None
+    except ValueError as e:
+        raise Refused(str(e))
+
+    def pfm(path):
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist (a linear frame is shot by `Тогда-вид` under `Мерило`)")
+        try:
+            return load_pfm(path)
+        except ValueError as e:
+            raise Refused(str(e))
+
+    def percent(a_path, b_path):
+        try:
+            d = hdr_delta(pfm(a_path), pfm(b_path), region)
+        except ValueError as e:
+            raise Refused(f"{b_path}: {e}")
+        if d is None:
+            raise Refused(f"{a_path} and {b_path} differ in size")
+        return d
+
+    mine = os.path.join(run, frame + ".pfm")
+    if kind == "hdr-ref":
+        path = arg if os.path.isabs(arg) else os.path.join(root, arg)
+        if os.path.isdir(path):
+            path = os.path.join(path, frame + ".pfm")
+        return percent(mine, path)
+    if arg == frame:
+        raise Refused(f"{kind} of {frame} against itself is always 0")
+    if kind == "hdr-flicker":
+        return percent(mine, os.path.join(run, arg + ".pfm"))
+    shot = sorted((n for n in os.listdir(run) if n.lower().endswith(".pfm")),
+                  key=lambda n: os.path.getmtime(os.path.join(run, n)))
+    names = [n[:-4] for n in shot]
+    if arg not in names or frame not in names:
+        raise Refused(f"hdr-flickerblock needs {arg}.pfm and {frame}.pfm in {run}")
+    first, last = names.index(arg), names.index(frame)
+    if first >= last:
+        raise Refused(f"{arg}.pfm was not shot before {frame}.pfm")
+    block = names[first:last + 1]
+    return max(percent(os.path.join(run, a + ".pfm"), os.path.join(run, b + ".pfm")) for a, b in zip(block, block[1:]))
+
+
+def gpu_systems(log_path, k=None):
+    """{system: GPU ms} of the K-th profile dump's «GPU per system» table in log_path (k None = the last dump)."""
+    tables, rows, inside = [], None, False
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if DUMP_BEGIN in line:
+                tables.append({})
+                rows, inside = tables[-1], False
+                continue
+            if rows is None or MARK not in line:
+                continue
+            text = line.split(MARK, 1)[1].rstrip()
+            if GPU_SYSTEM_TABLE in text:
+                inside = True
+                continue
+            if inside:
+                m = GPU_SYSTEM_ROW.match(text)
+                if m:
+                    rows[m.group(1)] = float(m.group(2))
+                elif rows:
+                    inside = False
+    if not tables:
+        raise Refused(f"{log_path} holds no profile dump")
+    if k is not None and not 1 <= k <= len(tables):
+        raise Refused(f"{log_path} holds {len(tables)} profile dump(s), dump {k} was asked")
+    table = tables[-1 if k is None else k - 1]
+    if not table:
+        raise Refused(f"dump {len(tables) if k is None else k} has no «{GPU_SYSTEM_TABLE}» table")
+    return table
 
 
 def dump_lines(run, k):
@@ -97,15 +216,28 @@ def dump_lines(run, k):
 def profile_metric(run, arg, k):
     lines = dump_lines(run, k)
     column, _, scope = arg.partition(":")
+    if column == "gpu-system":
+        if k < 1:
+            raise Refused("no `profile-dump` step before this frame (a profile metric reads the dump taken before it)")
+        path = os.path.join(run, "editor.log")
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist")
+        table = gpu_systems(path, k)
+        if scope not in table:
+            raise Refused(f"system «{scope}» has no row in dump {k} ({', '.join(table)})")
+        return table[scope]
     if not scope:
         rx = FRAME_LEVEL.get(column)
         if rx is None:
             raise Refused(f"profile:{column} is not a frame-level value ({', '.join(FRAME_LEVEL)}); a table cell is "
                           "profile:<column>:<scope>")
+        none = FRAME_LEVEL_NONE.get(column)
         for line in lines:
             m = rx.search(line)
             if m:
                 return float(m.group(1))
+            if none is not None and none.search(line):
+                raise Refused(f"dump {k}: {none.search(line).group(0)}")
         raise Refused(f"dump {k} has no «{column}» line")
     header = next((i for i, l in enumerate(lines) if l.split()[:1] == ["scope"]), None)
     if header is None:
@@ -124,15 +256,51 @@ def profile_metric(run, arg, k):
     raise Refused(f"scope «{want}» is not in dump {k}: it did not execute, or the name differs from editor.log's")
 
 
+def block_metric(run, frame, first, root, kind):
+    def split(name):
+        stem, _, index = name.rpartition("_")
+        if not stem or not index.isdigit():
+            raise Refused(f"«{name}» is not a block frame <name>_<index>")
+        return stem, int(index)
+
+    stem, last = split(frame)
+    first_stem, start = split(first)
+    if first_stem != stem or start >= last:
+        raise Refused(f"{kind} needs <first> before {frame} in the same block, got «{first}»")
+    pairs = [image_metric(run, f"{stem}_{i}", "flicker", f"{stem}_{i - 1}", root) for i in range(start + 1, last + 1)]
+    return min(pairs) if kind == "flickerblockmin" else sum(pairs) / len(pairs)
+
+
+def excess_metric(run, frame, arg, root):
+    first, _, ref = arg.partition(",")
+    if not first or not ref or "," in ref:
+        raise Refused("metric «flickerexcess» needs flickerexcess:<first>,<ref stem>")
+    stem, _, last = frame.rpartition("_")
+    _, _, start = first.rpartition("_")
+    if ref == stem:
+        raise Refused(f"flickerexcess of block {stem} against itself is always 0")
+    mine = block_metric(run, frame, first, root, "flickerblock")
+    return mine - block_metric(run, f"{ref}_{last}", f"{ref}_{start}", root, "flickerblock")
+
+
 def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
     if kind == "profile":
         return profile_metric(run, arg, k)
-    if kind in ("mean", "max", "ref", "refmax", "flicker", "flickermax"):
-        if kind in ("mean", "max") and arg:
+    if kind in ("flickerblock", "flickerblockmin"):
+        if not arg:
+            raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
+        return block_metric(run, frame, arg, root, kind)
+    if kind == "flickerexcess":
+        return excess_metric(run, frame, arg, root)
+    if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
+        if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, profile:)")
+    if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
+        return hdr_metric(run, frame, kind, arg, root)
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
+                  "flickerexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
 
 
 def main(argv):

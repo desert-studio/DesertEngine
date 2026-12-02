@@ -9,6 +9,7 @@
 #include <Engine/Graphic/RDG/RDGBindingDecl.hpp>
 #include <Engine/Graphic/RDG/RDGCompileResult.hpp>
 #include <Engine/Graphic/RDG/RDGDeclarationKey.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/RDG/RDGRecordPrerequisite.hpp>
 #include <Engine/Graphic/RDG/RDGResources.hpp>
 
@@ -602,6 +603,9 @@ namespace Desert::Graphic::RDG
 
             Common::Memory::ArenaString   Name;
             PassFlags                     Flags = PassFlags::None;
+            // GPU PER SYSTEM (UE RDG_GPU_STAT_SCOPE): the stat the pass was added under (CurrentGpuStat at
+            // BeginPass), re-established around its recording by Execute so the backend bills its GPU scope to it.
+            GpuStat                       Stat = GpuStat::Unattributed;
             Common::Memory::ArenaVector<ResourceUse>      Uses;
             Common::Memory::ArenaVector<AttachmentRecord> Attachments;
             // PassBuilder::RenderArea; zero when the render area is the attachments' size.

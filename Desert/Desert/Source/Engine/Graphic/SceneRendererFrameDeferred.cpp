@@ -6,6 +6,7 @@
 #include <Engine/Graphic/ReflectionCaptures/ReflectionCaptureRenderer.hpp>
 #include <Engine/Graphic/Systems/Scene/Skybox/SkyboxRenderer.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/Systems/Scene/Terrain/TerrainRenderer.hpp>
 
 #include <bit>
@@ -102,6 +103,7 @@ namespace Desert::Graphic
 
     RDG::TextureRef SceneRendererImpl::AddFrameNoSunCascades( RDG::Builder& graph )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         const RDG::TextureRef none =
              graph.CreateTexture( RDG::TextureDesc{ .Size   = { .Width = 1, .Height = 1 },
                                                     .Format = ViewTargetFormats::kShadowDepth,
@@ -182,6 +184,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameClearMainFramebuffer( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         const auto targets = TargetsOf( textures, m_TargetFramebuffer, "SceneColor", "ClearMainFramebuffer" );
         if ( !targets )
             return;
@@ -209,6 +212,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameDepthResolve( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         // Copy the G-buffer depth (static opaque geometry) into the scene target depth. The deferred composite
         // writes only colour, so without this depth-tested overlays (grid, colliders) never get occluded by
         // static meshes. The graph brings both into the transfer layouts; "Deferred: Composite" below takes the
@@ -258,6 +262,7 @@ namespace Desert::Graphic
     RDG::TextureRef SceneRendererImpl::AddFrameSceneDepthResolve( RDG::Builder& graph, FrameTextures& textures,
                                                                   const std::string_view name )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::BasePass );
         if ( !m_TargetFramebuffer || m_TargetFramebuffer->GetDepthAttachmentCount() == 0 )
             return {};
         const RDG::TextureRef sceneDepth = textures.Depth( m_TargetFramebuffer, "SceneColor" );
@@ -281,6 +286,7 @@ namespace Desert::Graphic
 
     void SceneRendererImpl::AddFrameGraphColorResolves( RDG::Builder& graph, FrameTextures& textures )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::AntiAliasing );
         const std::vector<GraphColor>* colors = textures.GraphColorsOf( m_TargetFramebuffer.get() );
         if ( colors == nullptr )
             return;
@@ -312,6 +318,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameSSAO( RDG::Builder& graph, FrameTextures& textures,
                                           const std::vector<RDG::TextureRef>& gbuffer, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         // SSAO first (reads the G-buffer depth + normal into the AO buffer); the lighting pass below multiplies
         // its ambient term by this. Skipped when disabled (the shader uses AO=1 then).
         //
@@ -385,6 +392,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameTileClassify( RDG::Builder& graph, FrameTextures& textures,
                                                   const std::vector<RDG::TextureRef>& gbuffer )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         // GPU-TILE-CLASSIFY (RenderPipeline.TileClassify; UE Substrate ClassificationTiles, classified on the
         // async pipe): the view's ONE tile list, before its first reader (SSAO), read by every screen pass that
         // writes only geometry texels (System::DeferredTileLists). The Lit view only (and the post view modes
@@ -430,6 +438,7 @@ namespace Desert::Graphic
     LightGridParamsPayload SceneRendererImpl::AddFrameLightGrid( RDG::Builder& graph, FrameTextures& textures,
                                                                  const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         auto* const deferred =
              m_Systems.DeferredLighting.get();
         if ( deferred == nullptr )
@@ -480,6 +489,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameReflectionCaptureUpdate( RDG::Builder& graph, FrameTextures& textures,
                                                              const bool tracedGI )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Reflections );
         if ( !m_FrameReflectionCaptures )
             return;
         ReflectionCaptureLighting lighting;
@@ -506,6 +516,7 @@ namespace Desert::Graphic
          RDG::Builder& graph, FrameTextures& textures, const std::vector<RDG::TextureRef>& gbuffer,
          const glm::vec4& lightDir, const glm::vec4& lightColor, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         if ( !RadianceCacheRuns() )
             return std::nullopt;
         // A frame whose GI could not be recorded (an input missing, a pass refused) says so once per distinct
@@ -602,6 +613,8 @@ namespace Desert::Graphic
         inputs.GBufferEmissive = gbuffer[3];
         inputs.GBufferShadingWord = gbuffer[2];
         inputs.EnvSpecular     = SceneViewInputsOf( refs ).EnvSpecular;
+        // The probes' trace seeds (RadianceCachePush::NoiseIndex): the view's noise frame, never the cache's clock.
+        inputs.NoiseIndex      = static_cast<uint32_t>( frame.NoiseIndex & 0xFFFFFFFFu ); // ungated: GI filters its own history
         inputs.Tracer          = MakeTracerFrame( graph, textures, m_GIPipeline );
         // The cards, the emissive list and the cards' Emissive layer (AddFrameSurfaceCache); none = refused, not stale.
         inputs.SurfaceCache         = m_SurfaceCacheFrame ? m_SurfaceCacheFrame->Hits : GlobalIllumination::SurfaceCacheFrame{};
@@ -675,83 +688,12 @@ namespace Desert::Graphic
         return TracedGIUpdate{ .Inputs = inputs, .Cache = cache.GetValue() };
     }
 
-    Common::BoolResultStr SceneRendererImpl::AddFrameRadianceCacheFinish( RDG::Builder&         graph,
-                                                                          FrameTextures&        textures,
-                                                                          const TracedGIUpdate& update )
-    {
-        // An update after its readers (FPS-ASYNC-WAIT) is filtered by AddFrameRadianceCacheDeferredUpdate; the
-        // radiosity below reads the cache as the last update left it, like every other reader of this frame.
-        if ( !update.UpdateAfterReaders )
-            if ( const auto filtered = m_RadianceCache->AddFilterPass( graph ); !filtered )
-                return filtered;
-        const GlobalIllumination::RadianceCacheUpdateInputs& inputs = update.Inputs;
-        const auto import = [&textures]( const std::shared_ptr<Image>& image, const std::string_view name )
-        { return textures.Import( image, name ); };
-        // The cards' radiosity (UE LumenRadiosity, this frame's tracer): the frame's relit pages - by the view
-        // that updated the cache this frame (a lent cache already updated this frame is read, not relit).
-        SurfaceCache::SurfaceCacheRenderer* const surfaceCache = ReadSurfaceCache();
-        if ( surfaceCache != nullptr && m_SurfaceCacheFrame && m_SurfaceCacheFrame->Updated )
-        {
-            const GlobalIllumination::RadianceCacheFrame& rc = update.Cache;
-            if ( const auto lit = surfaceCache->AddIndirectLightingPass(
-                      graph, import, m_SurfaceCacheFrame->Scene, m_SurfaceCacheFrame->Buffers,
-                      { .Params          = rc.Params,
-                        .Indirection     = rc.Indirection,
-                        .Probes          = rc.Probes,
-                        .Irradiance      = rc.Irradiance,
-                        .Depth           = rc.Depth,
-                        .Tracer          = inputs.Tracer,
-                        .Hits            = inputs.SurfaceCache,
-                        .GIFrame         = inputs.GIFrame,
-                        .PointLights     = inputs.PointLights,
-                        .SpotLights      = inputs.SpotLights,
-                        .LightFunctionAtlas = inputs.LightFunctionAtlas,
-                        .WorldGridParams = inputs.WorldGridParams,
-                        .WorldGridCells  = inputs.WorldGridCells,
-                        .EnvSpecular     = inputs.EnvSpecular,
-                        .GBufferDepth    = inputs.GBufferDepth,
-                        .GBufferA        = inputs.GBufferA,
-                        .GBufferEmissive = inputs.GBufferEmissive,
-                        .GBufferShadingWord = inputs.GBufferShadingWord,
-                        .Async           = m_SurfaceCacheAsyncRadiosity } );
-                 !lit )
-            {
-                if ( m_TracedGICardLightingRefusal.Claim( lit.GetError() ) )
-                    LOG_ERROR( "[SceneRenderer] Surface Cache: {}", lit.GetError() );
-            }
-            else
-                m_TracedGICardLightingRefusal.Clear();
-        }
-        return BOOLSUCCESS;
-    }
-
-    void SceneRendererImpl::AddFrameRadianceCacheDeferredUpdate( RDG::Builder& graph, FrameTextures& textures )
-    {
-        std::optional<TracedGIUpdate> update = std::move( m_FrameRadianceCacheUpdate );
-        m_FrameRadianceCacheUpdate.reset();
-        if ( !update || !update->UpdateAfterReaders || !m_RadianceCache )
-            return;
-        const auto import = [&textures]( const std::shared_ptr<Image>& image, const std::string_view name )
-        { return textures.Import( image, name ); };
-        // Mark .. Trace and the Filter of this frame, after every reader declared above read the last update:
-        // the async run forks after the last of them and joins at the graph end, beside the frame's tail.
-        const auto  cache = m_RadianceCache->AddUpdatePasses( graph, import, m_RadianceCacheInputs, update->Inputs,
-                                                              &*update->UpdateAfterReaders );
-        std::string refused;
-        if ( !cache )
-            refused = cache.GetError();
-        else if ( const Common::BoolResultStr filtered = m_RadianceCache->AddFilterPass( graph ); !filtered )
-            refused = filtered.GetError();
-        if ( !refused.empty() && m_TracedGIRefusal.Claim( std::format(
-                                      "RadianceCache: not updated after its readers: {}", refused ) ) )
-            LOG_ERROR( "[SceneRenderer] {}", m_TracedGIRefusal.Last() );
-    }
-
     void SceneRendererImpl::AddFrameTracedGIGather( RDG::Builder& graph, FrameTextures& textures,
                                                     const std::vector<RDG::TextureRef>&  gbuffer,
                                                     const std::optional<TracedGIUpdate>& update,
                                                     const FrameScreenTrace& screenTrace, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         if ( !update )
             return;
         const auto refuse = [this]( std::string message )
@@ -839,6 +781,8 @@ namespace Desert::Graphic
         gather.Velocity         = t.Velocity;
         gather.JitterNdc        = frame.JitterNdc;
         gather.PrevJitterNdc    = frame.PrevJitterNdc;
+        // The gather's and ReSTIR's seeds (tile jitter, Atlas.y, Frame.x): the view's noise frame.
+        gather.NoiseIndex       = static_cast<uint32_t>( frame.NoiseIndex & 0xFFFFFFFFu ); // ungated: GI filters its own history
         gather.ViewHistoryValid = frame.HistoryValid();
         // The gather denoises on every temporal method, Ray Reconstruction too: its noise is the screen probes'
         // - probe-sized, spatially correlated - which RR (made for per-pixel ray noise) keeps as dark blobs that
@@ -871,6 +815,7 @@ namespace Desert::Graphic
                                           const std::vector<RDG::TextureRef>& gbuffer,
                                           const FrameScreenTrace& screenTrace, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         if ( m_RenderMethods.GlobalIllumination.Effective != Common::Scalability::GIMethod::ScreenSpace )
             return;
         // Said once per distinct reason (the traced GI's refusal record: the two methods never run together).
@@ -934,6 +879,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameLightGridWorld( RDG::Builder& graph, FrameTextures& textures,
                                                     const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         auto* const deferred =
              m_Systems.DeferredLighting.get();
         ViewLightBuffers& lights = textures.Transients.Lights;
@@ -964,6 +910,7 @@ namespace Desert::Graphic
     // (FrameTextures::SetSceneViewInputsOff, factor exactly 1) only when the caustics draw this frame.
     void SceneRendererImpl::AddFrameWaterCaustics( RDG::Builder& graph, FrameTextures& textures, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Water );
         // A scene capture (ViewProfile::SceneCapture: a reflection capture's face view) keeps the 'off' pair: its
         // cube lives for many frames, and one instant of the moving pattern frozen into it would light the
         // captured floor with lines that no longer follow the waves. So does a view without the system (it
@@ -999,6 +946,7 @@ namespace Desert::Graphic
                                                const glm::vec4& lightColor, const ViewFrame& frame,
                                                const RDG::TextureRef subsurfaceDiffuse )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         // w: what SsrTexture holds (DeferredLighting.shader REFLECTION_INPUT_*): 0 nothing, 1 the screen trace, 2 the
         // traced reflection, which the composite fades into the traced GI's rough specular past
         // MaxRoughnessToTrace (UE MixSpecularAndRoughReflections).
@@ -1283,6 +1231,7 @@ namespace Desert::Graphic
                                                 const std::vector<RDG::TextureRef>& gbuffer,
                                                 const RDG::TextureRef subsurfaceDiffuse, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         if ( gbuffer.size() < 2 )
             return;
         auto* const subsurface = m_Systems.Subsurface.get();
@@ -1347,6 +1296,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameGlobalDistanceField( RDG::Builder& graph, FrameTextures& textures,
                                                          const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         const auto& it = m_Systems.Mesh;
         auto* const meshRenderer =
              it.get();
@@ -1779,6 +1729,7 @@ namespace Desert::Graphic
     void SceneRendererImpl::AddFrameDeformationField( RDG::Builder& graph, FrameTextures& textures,
                                                       const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
         m_DeformationFrame.reset();
         // DEFORM-GRASS: on every exit the mesh lists get this graph's field as its surfaces read it - the levels'
         // images, or System.Black and an all-zero block (no window: untouched) where the view has none - so a
@@ -1834,6 +1785,7 @@ namespace Desert::Graphic
                                                           System::CopyRenderer* copy, RDG::TextureRef into,
                                                           std::function<void()> recorded )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Translucency );
         if ( copy == nullptr || sceneColor.empty() )
             return {};
         // The snapshot lives within this graph (UE: a transient from the scene colour's desc): the scene
@@ -1887,6 +1839,7 @@ namespace Desert::Graphic
     RDG::TextureRef SceneRendererImpl::AddFrameHZB( RDG::Builder& graph, FrameTextures& textures,
                                                     const RDG::TextureRef depth )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Culling );
         if ( textures.Transients.ClosestHzb.IsValid() )
             return textures.Transients.ClosestHzb; // one hierarchy per graph: its first caller built it
         auto* hzb = m_Systems.HZB.get();
@@ -1907,6 +1860,7 @@ namespace Desert::Graphic
     SceneRendererImpl::FrameScreenTrace
     SceneRendererImpl::AddFrameScreenTrace( RDG::Builder& graph, FrameTextures& textures, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         auto* history =
              m_Systems.SceneColorHistory.get();
         if ( history == nullptr || !history->Prepare() )
@@ -1925,6 +1879,7 @@ namespace Desert::Graphic
                                                         const glm::vec4& lightDir, const glm::vec4& lightColor,
                                                         const glm::uvec2 extent )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
         const GlobalIllumination::GIFramePayload payload =
              MakeFrameGIPayload( frame, lightDir, lightColor, extent );
         const RDG::BufferRef record = graph.CreateBuffer( RDG::BufferDesc{ sizeof( payload ) }, "GI.Frame" );
@@ -2075,6 +2030,7 @@ namespace Desert::Graphic
     Common::ResultStr<RayTracing::EmissiveLightsFrame>
     SceneRendererImpl::AddFrameEmissiveLights( RDG::Builder& graph )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         using Result    = RayTracing::EmissiveLightsFrame;
         const bool tlas = m_RayTracingScene.GetFrame().Built;
         if ( const Common::BoolResultStr gathered = GatherFrameEmissiveScene(); !gathered )
@@ -2122,6 +2078,7 @@ namespace Desert::Graphic
     Common::ResultStr<RayTracing::EmissiveLightsFrame>
     SceneRendererImpl::AddFrameSceneEmissiveLights( RDG::Builder& graph )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
         using Result = RayTracing::EmissiveLightsFrame;
         if ( const Common::BoolResultStr gathered = GatherFrameEmissiveScene(); !gathered )
             return Common::MakeError<Result>( gathered.GetError() );
@@ -2157,6 +2114,7 @@ namespace Desert::Graphic
     Common::BoolResultStr SceneRendererImpl::AddFramePathTracing( RDG::Builder& graph, FrameTextures& textures,
                                                                   const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::PathTracing );
         auto* const pathTracer = m_Systems.PathTracer.get();
         if ( pathTracer == nullptr )
             return Common::MakeError( "the view has no path tracer (EnsurePathTracerResources)" );
@@ -2532,6 +2490,7 @@ namespace Desert::Graphic
                                                                 const ViewFrame&                    frame,
                                                                 const FrontLayerSurface*            frontLayer )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Reflections );
         if ( gbuffer.size() < 3 )
         {
             LOG_ERROR( "[SceneRenderer] Deferred: SSR needs the G-buffer albedo and normal, the graph has {}",
@@ -2581,7 +2540,7 @@ namespace Desert::Graphic
         // Build time, after Prepare: the exec runs after the frame was built and must not consult a stamp a later
         // frame may have written.
         const bool                         sceneHistoryReadable = screenTrace.SceneHistoryReadable;
-        const uint32_t                     seed                 = ssr.NextTraceSeed();
+        const uint32_t                     seed                 = System::SSRRenderer::TraceSeed( frame );
         System::SSRRenderer::TraceSettings settings;
         settings.RaysPerPixel = m_SSRRaysPerPixel;
         settings.Iterations   = m_SSRMaxSteps;
@@ -2778,6 +2737,7 @@ namespace Desert::Graphic
          const std::vector<RDG::TextureRef>& gbuffer, const FrameScreenTrace& screenTrace, const ViewFrame& frame,
          const bool reflect, const FrontLayerSurface* const prepared )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Reflections );
         if ( meshRenderer == nullptr || gbuffer.size() < 2 )
             return {};
         // UE RenderFrontLayerTranslucency: the pass and its resources exist only when a view draws into it (a
@@ -2830,6 +2790,7 @@ namespace Desert::Graphic
          RDG::Builder& graph, FrameTextures& textures, System::MeshRenderer* meshRenderer,
          const std::vector<RDG::TextureRef>& gbuffer, const FrontLayerWriters& writers )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Reflections );
         // The caller asked BuildFrontLayerWriters first (a translucent object or the water is visible).
         if ( meshRenderer == nullptr || gbuffer.size() < 2 || !writers.Any() )
             return std::nullopt;

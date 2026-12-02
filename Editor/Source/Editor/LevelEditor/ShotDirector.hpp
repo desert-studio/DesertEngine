@@ -85,7 +85,8 @@ namespace Desert::Editor
             int32_t  SequenceIndex   = -1; // N of frame_N.png when this frame is written, else -1 (counted here, once)
             bool     LastFrame       = false; // the capture's last frame: `--shot` / `--shot-hdr` are written from it
             FrameCopy Pixels;     // the final image, RGBA8: the sequence PNG and `--shot` (WantsPixels)
-            FrameCopy SceneColor; // view 0's HDR scene colour, raw RGBA16F: `--shot-hdr` (WantsSceneColor)
+            FrameCopy SceneColor; // view 0's linear capture, raw RGBA16F, pre-exposed: `--shot-hdr` (WantsSceneColor)
+            float     PreExposure = 1.0f; // SceneRenderer::GetLinearCapturePreExposure of SceneColor's frame
         };
 
         // THIS FRAME'S RENDER IS RECORDED (end of the layer's update, game thread): the frame is counted HERE, once,
@@ -96,7 +97,7 @@ namespace Desert::Editor
         void FrameRecorded( bool recordedFrame, bool startupLoading, bool contentSettling, uint64_t gameFrame );
         // Whether @p frame writes a picture, so its final image must be copied in its own submission.
         [[nodiscard]] static bool WantsPixels( const RecordedFrame& frame );
-        // Whether @p frame writes `--shot-hdr`, so view 0's scene colour must be copied in its own submission.
+        // Whether @p frame writes `--shot-hdr`, so view 0's linear capture must be copied in its own submission.
         [[nodiscard]] static bool WantsSceneColor( const RecordedFrame& frame );
         // THE FRAME'S RECORD, TAKEN WHEN THE FRAME ENDS (EditorLayer::CaptureFramePresented, OVERLAP-ON-3) and
         // carried by value to its presented notification: a frame presented on the render task is announced

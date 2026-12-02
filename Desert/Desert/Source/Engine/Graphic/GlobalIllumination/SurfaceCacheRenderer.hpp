@@ -260,7 +260,7 @@ namespace Desert::Graphic::SurfaceCache
         // (GlobalIllumination::UpdateLocalLightingHistory) relights every visible page its region - before and
         // after the change - reaches, this frame; a frame where no light changed relights only the budget's.
         [[nodiscard]] Common::ResultStr<SceneUpdate>
-        UpdateScene( std::span<const SceneGroup> groups, uint64_t engineFrame,
+        UpdateScene( std::span<const SceneGroup> groups, uint64_t engineFrame, uint32_t noiseIndex,
                      const GlobalIllumination::LightingHistoryKey&      lighting,
                      std::span<const GlobalIllumination::LocalLighting> localLighting );
         // The scene's tables (rows by placement, the row of an instance). Its frame update is UpdateScene's.
@@ -394,6 +394,9 @@ namespace Desert::Graphic::SurfaceCache
         struct FrameUpdate
         {
             uint64_t   Frame = 0;
+            // The updating view's noise frame (SceneResources::ViewNoiseFrame): the seed of the emissive
+            // lighting and radiosity traces; Frame stays the update's clock (once per engine frame).
+            uint32_t   NoiseIndex = 0;
             SceneFrame Scene;
         };
         ResourceOwnerInstance     m_LedgerInstance; // see the constructor

@@ -130,7 +130,6 @@ namespace Desert::Graphic::GlobalIllumination
         mutable std::array<ShaderBindingLayoutCache, ProgramCount> m_Layouts;
         Pipeline                                                   m_TracingProgramsFor{};
         bool                                                       m_TracingProgramsValid = false;
-        uint32_t                                                   m_FrameIndex           = 0;
         bool                                                       m_Logged               = false;
         bool                                                       m_LoggedNoHistory      = false;
     };

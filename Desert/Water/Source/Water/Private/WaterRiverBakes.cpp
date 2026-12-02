@@ -103,9 +103,9 @@ namespace Desert::ECS
                 const Water::RiverFall& fall = river.Flow->Falls[k];
                 what +=
                      std::format( "; fall {} lip ({:.0f}, {:.0f}, {:.0f}) foot ({:.0f}, {:.0f}, {:.0f}) landing "
-                                  "speed {:.0f} cm/s plunge radius {:.0f} cm",
+                                  "speed {:.0f} cm/s plunge half width {:.0f} cm",
                                   k, fall.Lip.x, fall.Lip.y, fall.Lip.z, fall.Foot.x, fall.Foot.y, fall.Foot.z,
-                                  fall.Plunge.LandingSpeed, fall.Plunge.Radius );
+                                  fall.Plunge.LandingSpeed, fall.Plunge.HalfWidth );
             }
             if ( river.Flow->Mouth )
                 what += std::format( "; mouth into {} at ({:.0f}, {:.0f}) radius {:.0f} cm",

@@ -22,11 +22,13 @@
 #include "Editor/Core/Control/ControlProtocol.hpp"
 #include "Editor/Core/Control/ControlSocket.hpp"
 #include "Editor/Core/Control/ControlState.hpp"
+#include "Editor/LevelEditor/ViewportCameraDrive.hpp"
 #include "Editor/LevelEditor/ViewportCapture.hpp"
 #include "Editor/Core/Selection/SelectionTransformProperties.hpp"
 
 
 
+#include <Common/Core/FrameBurst.hpp>
 #include <Engine/Graphic/Neural/FusedMlpCompute.hpp>
 
 #include <chrono>
@@ -36,6 +38,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace Desert::Core
+{
+    class EditorCamera;
+}
 
 namespace Desert::Editor
 {
@@ -74,14 +81,24 @@ namespace Desert::Editor
         // its own step.
         [[nodiscard]] std::optional<float> DrivenFrameSeconds() const;
 
-        // THE PREVIEW CLOCK OF AN EDITED WORLD THE CHANNEL DRIVES, the same rule outside Play: while this editor
-        // listens and no Play runs, preview time (UpdateAnimationInEditor, particles, wind) moves ONLY inside a
-        // `frames N` wait, one fixed step of ShotOptions::PlayStepSeconds per counted frame, and holds on every
-        // other frame. On the wall clock every step of a scenario cost the runner's poll (a second) of preview
-        // time, so `10 frames render` after a parameter change showed a blend space 2-3 s on, past its 1.5 s
-        // axis smoothing (ANIM-BS2D-RUNTIME fix 4). True on a counted frame, false on any other; empty when not
+        // THE PREVIEW CLOCK AND THE CAMERA DRIVE OF AN EDITED WORLD THE CHANNEL DRIVES, ONE RULE FOR BOTH, the same
+        // rule outside Play: while this editor listens and no Play runs, preview time (UpdateAnimationInEditor,
+        // particles, wind) and the camera drive (Camera.Spin / Glide / Tilt, ViewportCameraDrive) move ONLY inside
+        // a `frames N` wait, one fixed step of ShotOptions::PlayStepSeconds and one drive step per counted frame,
+        // and hold on every other frame; inside a frame burst (Common::FrameBurst) once per pose, never in its
+        // warm-up. On the wall clock every step of a scenario cost the runner's poll (a second) of preview time,
+        // so `10 frames render` after a parameter change showed a blend space 2-3 s on, past its 1.5 s axis
+        // smoothing (ANIM-BS2D-RUNTIME fix 4); a camera that stepped on idle frames gave two plays of one pan
+        // different frames (GRASS-T0 D1). True on an advancing frame, false on any other; empty when not
         // listening or in Play (the caller keeps the preferences' Realtime and the measured step).
         [[nodiscard]] std::optional<bool> DrivenPreviewCounting() const;
+
+        // UNDER THE MEASURE (`measure on`), a frame outside `frames N` of a settled editor is not built: the layer
+        // skips TickWorlds and the viewport keeps the last counted frame. False outside the measure and in Play.
+        [[nodiscard]] bool MeasureHoldsFrame() const;
+        // View 0 must make its linear capture (SceneRenderer::RequestLinearCapture) this frame: under the measure,
+        // or while a `shot.viewport` with `hdr` is in flight.
+        [[nodiscard]] bool WantsLinearCapture() const;
 
         // Drained at the TOP of OnUpdate: accept, read one request, execute it. Everything it can run is
         // a palette entry.
@@ -117,14 +134,27 @@ namespace Desert::Editor
         // quiescence sampled while it was built, taken by value when the frame ends (EditorLayer::
         // CaptureFramePresented). A frame presented on the render task is announced after the NEXT update has
         // served the channel and sampled its own census, so neither is read at the announcement.
+        // ViewportCopy: THIS frame's final image, copied in its own submission while a `shot.viewport` waits for
+        // its effect (UE FScreenshotRequest: the picture is the judged frame's, never the live image the next
+        // frame is already drawing into). Recorded by the layer (EditorLayer::CaptureFramePresented); null when
+        // no viewport shot was held at the frame's end.
         struct BuiltFrame
         {
-            uint64_t                  Serial = 0;
-            Control::EditorQuiescence Quiescence;
+            uint64_t                                       Serial = 0;
+            Control::EditorQuiescence                      Quiescence;
+            std::shared_ptr<const ShotDirector::FrameCopy> ViewportCopy;
         };
         [[nodiscard]] BuiltFrame CaptureBuiltFrame() const
         {
-            return BuiltFrame{ m_FrameIndex, m_FrameQuiescence };
+            return BuiltFrame{ m_FrameIndex, m_FrameQuiescence, nullptr };
+        }
+        // A `shot.viewport` waits for its effect, or the frame ending now ends a pose of a frame burst: the frame
+        // copies its final image for it.
+        [[nodiscard]] bool ViewportShotPending() const
+        {
+            return ( m_ControlInFlight && m_ControlInFlight->Operation == Control::Op::ShotViewport &&
+                     m_ControlGate.Holding() == Control::GateSubject::Effect ) ||
+                   BurstWritesFrame( m_FrameIndex );
         }
         // The frame is out: judge it, take a `shot.*`, release the reply. Returns the exit status of a `quit`
         // whose reply has gone out — the layer closes the application with it.
@@ -169,6 +199,24 @@ namespace Desert::Editor
         // one is held (the channel reads nothing else meanwhile, like ServiceNnCheck).
         bool                            ServiceShotWrite();
         [[nodiscard]] Control::Response CompleteNnCheck();
+        // ServiceChannel's half that reads and runs this frame's request.
+        void ServiceRequest();
+        // A placed pose or a frame burst is a camera cut of every view @p camera feeds (see the definition).
+        void CutViewsOf( const ::Desert::Core::EditorCamera& camera );
+        // THE FRAME BURST'S HALVES. The burst frame (counted from 0 after the cut) the frame with @p serial is;
+        // empty outside the running burst.
+        [[nodiscard]] std::optional<uint32_t> BurstFrameOf( uint64_t serial ) const;
+        // The frame with @p serial ends a pose of the running burst: its image is written.
+        [[nodiscard]] bool BurstWritesFrame( uint64_t serial ) const;
+        // OnFramePresented: writes the pose's image when @p built ends one (its own ViewportCopy).
+        void WriteBurstImage( const BuiltFrame& built );
+        // The burst's reply, from the gate's @p reply: its images, or the first that could not be written. Ends
+        // the burst.
+        [[nodiscard]] Control::Response FinishBurst( const Control::Response& reply );
+        // `measure on|off` (see the definition).
+        [[nodiscard]] Control::Response SetMeasure( const Control::Request& request );
+        // `shot.viewport --hdr`: writes the linear PFM beside the PNG; false with the reason logged.
+        bool WriteViewportPfmBeside( const std::string& pngPath );
         // The palette's dictionary, built from the CommandRegistry the palette reads (one list, two readers).
         [[nodiscard]] std::vector<PaletteCommand> BuildDictionary() const;
         // The `set` for the channel's second subject — the editor's own view. See
@@ -206,13 +254,8 @@ namespace Desert::Editor
         // are one thing: a reply parked without its request could not say what it was answering, and a
         // request parked without its reply would have to be re-run to produce one.
         std::optional<Control::Request>  m_ControlInFlight;
-        // Camera.Spin: degrees per frame the editor camera turns about world up, applied in ServiceChannel.
-        float m_CameraSpinDegreesPerFrame = 0.0f;
-        // Camera.Glide: centimetres per frame the editor camera walks along its heading on the ground plane.
-        float m_CameraGlideCmPerFrame = 0.0f;
-        // Camera.Tilt: degrees per frame the editor camera pitches about its right axis (> 0 up), clamped at
-        // +-kViewportCameraMaxPitch.
-        float m_CameraTiltDegreesPerFrame = 0.0f;
+        // Camera.Spin / Glide / Tilt, stepped in ServiceChannel on an advancing frame (DrivenPreviewCounting).
+        ViewportCameraDrive m_CameraDrive;
         std::optional<Control::Response> m_ControlPendingReply;
 
         struct PendingNnCheck
@@ -246,6 +289,14 @@ namespace Desert::Editor
             ViewportCapture::WindowPngWrite Write;
         };
         std::optional<PendingShotWrite> m_ShotWrite;
+        // @p request has run on this frame: its @p reply (a shot: its capture) waits for a frame that shows it.
+        void HoldForEffect( const Control::Request& request, Control::Response reply )
+        {
+            m_ControlInFlight       = request;
+            m_ControlPendingReply   = std::move( reply );
+            m_ControlInFlightClient = m_ControlSocket.ClientGeneration();
+            m_ControlGate.ArmAfterExecution( m_FrameIndex, Control::FrameGate::Clock::now() );
+        }
         // The last present's time: a frame over kLongFrameMs since it is named in editor.log ([Control] long
         // frame).
         std::optional<std::chrono::steady_clock::time_point> m_LastPresent;
@@ -284,6 +335,31 @@ namespace Desert::Editor
         // A `frames`'s mark on m_FrameIndex: the id of the frame after the last one it waits for. The reply is
         // held (PendingWork::FrameCount) while the frame being built is before the last one.
         std::optional<uint64_t> m_FramesUntil;
+
+        // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first frame
+        // (the frame its request ran on, after the cut), the images written and the first write that failed.
+        struct RunningBurst
+        {
+            Common::FrameBurst Burst;
+            uint64_t           FirstSerial = 0;
+            uint32_t           Written     = 0;
+            std::string        Error;
+        };
+        std::optional<RunningBurst> m_Burst;
+
+        // Decided in ServiceChannel after this frame's request. m_FrameCounted: this frame is inside `frames N` (a
+        // burst's frames included). m_FrameAdvances: the preview clock and the camera drive step on it (a counted
+        // frame; inside a burst only a pose's first).
+        bool m_FrameCounted  = false;
+        bool m_FrameAdvances = false;
+
+        // `measure on` (SetMeasure).
+        // m_MeasureSettling: uncounted frames render because the editor is not settled (logged once per stretch).
+        // m_MeasureGpuBefore: GpuEnabled / GpuPassScopes as they were, restored by `measure off`.
+        bool                  m_Measure          = false;
+        bool                  m_MeasureSettling  = false;
+        uint32_t              m_MeasureSettlingFrames = 0; ///< uncounted frames rendered in this settling stretch
+        std::pair<bool, bool> m_MeasureGpuBefore = { false, false };
 
         // The playing scene's simulated seconds; empty outside Play or without a physics world.
         [[nodiscard]] std::optional<double> PlaySimulatedSeconds() const;

@@ -30,23 +30,29 @@ namespace Desert::Editor
         {
         }
 
-        // Read the resolved viewport back off the GPU NOW and write it to @p path as a PNG, creating the parent
-        // directory if it is missing. False on any failure, always with the reason logged. Only for a picture
-        // that names no frame (F9, the control channel's `shot.viewport`): a capture frame is WriteShotPng.
-        bool WriteViewportPng( const std::string& path );
+        // The control channel's `shot.viewport`: writes @p copy - the judged frame's final image, copied in that
+        // frame's own submission (ControlService::BuiltFrame::ViewportCopy) - to @p path as a PNG, creating the
+        // parent directory if it is missing. Refused, with the reason logged, when the frame holds no copy or the
+        // copy has not completed - never a live read of the image the next frame is drawing into.
+        bool WriteViewportPng( const std::string& path, const ShotDirector::FrameCopy* copy );
 
         // A FRAME OF THE CAPTURE: writes @p frame's own pixels (the copy recorded in its submission,
         // RecordedFrame::Pixels) to @p path. Refused, with the reason logged, when the frame has no copy or the
         // copy has not completed - never a live read in its place.
         bool WriteShotPng( const std::string& path, const ShotDirector::RecordedFrame& frame );
 
-        // `--shot-hdr`: view 0's HDR scene colour as the renderer held it IN @p frame (RecordedFrame::SceneColor,
+        // `--shot-hdr`: view 0's linear capture as the renderer made it IN @p frame (RecordedFrame::SceneColor,
         // copied in that frame's own submission beside its PNG; never a live read) - before eye adaptation,
-        // tonemap, the sRGB encode and the 8-bit quantisation, in pre-exposed units (scene radiance x the frame's
-        // PreExposure, which with auto exposure off is the manual exposure scale) - written to @p path as a
+        // tonemap, the sRGB encode and the 8-bit quantisation, in ABSOLUTE radiance (the frame's PreExposure,
+        // RecordedFrame::PreExposure, divided out) - written to @p path as a
         // PFM (32-bit float RGB, little endian). What a measurement of radiance compares: a PNG's tonemap
         // shoulder and clamp bias the mean of a noisy frame low. False on any failure, with the reason logged.
         bool WriteSceneColorPfm( const std::string& path, const ShotDirector::RecordedFrame& frame );
+
+        // `shot.viewport --hdr` and the measure: view 0's last linear capture (SceneRenderer::GetLinearCaptureImage,
+        // asked before its frame by EditorLayer), read back NOW and written to @p path as a PFM in absolute radiance
+        // (GetLinearCapturePreExposure divided out). Refused, by name, when no frame made one.
+        [[nodiscard]] Common::BoolResultStr WriteViewportPfm( const std::string& path );
 
         // Writes `<project>/.thumbnail.png` — 512x288, centre-cropped to 16:9, the launcher tile's picture.
         // Called after a scene save and on a clean exit; the callers treat a failure as non-fatal.
@@ -95,7 +101,7 @@ namespace Desert::Editor
         void LogHdrRenditionPeak();
 
     private:
-        // The one readback: a capture cannot differ from a dump in flip, format or the device-idle wait.
+        // The live readback (device-idle wait): only for a picture of no frame (the project thumbnail).
         [[nodiscard]] Common::BoolResultStr ReadViewportRGBA8( std::vector<uint8_t>& outPixels, uint32_t& outWidth,
                                                                uint32_t& outHeight );
 

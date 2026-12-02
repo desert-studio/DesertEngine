@@ -75,6 +75,10 @@ namespace
         // (WATER_INTERACTION_TEXTURE_BINDING) and the drawn bodies' ice rows (WATER_ICE_ROWS_BINDING).
         DESERT_SHADER_PARAMETER( Texture, WaterInteractionTexture );
         DESERT_SHADER_PARAMETER( StorageBuffer, WaterIceRowsBuffer ); // its array: WaterIceRows[]
+        // Water/WaterFlowField.glslh through Mesh/Surface/WaterRiver.glslh (both cells): the flow solve's atlas
+        // (WATER_FLOW_TEXTURE_BINDING, fetched by texel) and its window (WATER_FLOW_WINDOW_BINDING).
+        DESERT_SHADER_PARAMETER( Texture, WaterFlowTexture );
+        DESERT_SHADER_PARAMETER( StorageBuffer, WaterFlowWindowBuffer );
     };
     static_assert( WaterShaderParameters::FrontLayerReflectionTexture.Name ==
                    ::Desert::Graphic::kPassFrontLayerReflectionTextureName );
@@ -566,6 +570,8 @@ namespace Desert::Graphic::System
         m_FrameBodyLooks.clear();
         m_FrameBodyCaustics.clear();
         m_Underwater = UnderwaterFrame{};
+        m_FlowFrame.reset();
+        m_FlowSink.reset();
         if ( m_Queue.empty() )
             m_ZoneTrees.clear(); // no water this frame: the retained trees (and their body sets) go
         if ( camera == nullptr || m_Queue.empty() )
@@ -584,6 +590,13 @@ namespace Desert::Graphic::System
         for ( const WaterZoneDraw& zone : m_Queue )
             if ( shore == nullptr )
                 shore = zone.Shore;
+        // The world's flow (WATER-SUPREME): the zone that carries it (the first), stepped once in AddFoamPass.
+        for ( const WaterZoneDraw& zone : m_Queue )
+            if ( m_FlowFrame == nullptr && zone.Flow != nullptr )
+            {
+                m_FlowFrame = zone.Flow;
+                m_FlowSink  = zone.FlowSink;
+            }
         for ( const WaterZoneDraw& zone : m_Queue )
             for ( size_t b = 0; b < zone.Bodies->Materials.size() && static_cast<uint64_t>( material ) == 0; ++b )
                 material = zone.Bodies->Materials[b];
@@ -808,7 +821,7 @@ namespace Desert::Graphic::System
         for ( size_t index = 0; index < table->Lanes.size() && fft && fftSet < 0; ++index )
             if ( waves.Sets[index].Header.y > 0.5f )
                 fftSet = static_cast<int32_t>( index );
-        PrepareFoam( stamp, observer, fftSet, shore, rivers, waves.FoamOrigin, waves.FoamShape );
+        PrepareFoam( stamp, observer, fftSet, shore, waves.FoamOrigin, waves.FoamShape );
         // The view's "Water Foam Mask" buffer view (a viewport state, never a material's): the surface draws the mask.
         waves.FoamShape.z =
              m_SceneRenderer->GetDebugView().DeferredDebug == DeferredDebugMode::WaterFoamMask ? 1.0f : 0.0f;
@@ -1187,7 +1200,8 @@ namespace Desert::Graphic::System
                                                 static_cast<float>( kFallQuadsPerSide ) );
                         row.Body   = body.Body;
                         row.Body.y = 2.0f;
-                        row.Medium = glm::vec4( body.Medium.x, body.Medium.y, a.Speed, c.Speed );
+                        // x: the run (Mesh/Surface/WaterFallSheet.glslh walks back to the column above the lip).
+                        row.Medium      = glm::vec4( a.Run, body.Medium.y, a.Speed, c.Speed );
                         const size_t at = m_Upload.size();
                         m_Upload.resize( at + sizeof( WaterTileRow ) );
                         std::memcpy( m_Upload.data() + at, &row, sizeof( WaterTileRow ) );
@@ -1330,10 +1344,14 @@ namespace Desert::Graphic::System
     void WaterRenderer::BindInteraction( RDG::BindingBlockBuilder& block ) const
     {
         // Both callers run only for a graph whose water frame is recorded (water.IsValid()), and AddFoamPass set
-        // these in that graph before AddFramePasses returned.
+        // these in that graph before AddFramePasses returned. The flow's atlas is invalid only when a flow pass
+        // shader failed to build (BuildWavePipeline said which): the graph refuses these cells with that reason.
         block.Texture( WaterShaderParameters::WaterInteractionTexture, m_FrameInteraction,
                        RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
-             .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead );
+             .Storage( WaterShaderParameters::WaterIceRowsBuffer, m_FrameIceRowsBuffer, RDG::Access::StorageRead )
+             .Texture( WaterShaderParameters::WaterFlowTexture, m_FrameFlowAtlas, RDG::Access::SampledGraphics,
+                       RDG::SubresourceRange::All() )
+             .Storage( WaterShaderParameters::WaterFlowWindowBuffer, m_FrameFlowWindow, RDG::Access::StorageRead );
     }
 
     Common::BoolResultStr WaterRenderer::RenderManual( const RDG::PassContext& context )

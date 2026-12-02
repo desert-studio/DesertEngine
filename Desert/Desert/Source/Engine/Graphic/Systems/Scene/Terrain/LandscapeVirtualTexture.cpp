@@ -463,7 +463,7 @@ namespace Desert::Graphic::System
         header[0] = std::bit_cast<uint32_t>( m_Origin.x );
         header[1] = std::bit_cast<uint32_t>( m_Origin.y );
         header[2] = std::bit_cast<uint32_t>( m_Extent );
-        header[3] = static_cast<uint32_t>( frame.FrameIndex & 15u );
+        header[3] = static_cast<uint32_t>( frame.NoiseIndex & 15u ); // the feedback phase walks the noise frame
         header[4] = m_Mips;
         header[5] = m_Mip0Pages;
         header[6] = m_PoolPages;

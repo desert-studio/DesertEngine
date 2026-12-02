@@ -17,6 +17,7 @@
 #include <Water/Public/WaterShoreField.hpp>
 #include <Water/Public/WaterFoamClipmap.hpp>
 #include <Water/Public/WaterLayout.hpp>
+#include <Water/Public/WaterFlowField.hpp>
 #include <Engine/Assets/Common.hpp>
 #include <Engine/Assets/FrameRetireQueue.hpp>
 
@@ -32,9 +33,17 @@
 #include <unordered_set>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
+
+namespace Desert::Water
+{
+    struct WaterFlowFrame;
+    struct WaterFlowReadback;
+    class WaterFlowReadbackSink;
+} // namespace Desert::Water
 
 namespace Desert::Graphic::RDG
 {
@@ -365,6 +374,8 @@ namespace Desert::Graphic::System
             TooManyWaves,
             FFTPipelinesMissing,
             FFTReadbackUnreadable,
+            FlowReadbackUnreadable,
+            FlowSourcesOverCap,
             UnderwaterMediumMissing,
             UnderwaterPipelineMissing,
             FoamMissing,
@@ -435,15 +446,12 @@ namespace Desert::Graphic::System
         {
             std::array<glm::ivec2, Water::kFoamLevels> Origin{};
             std::vector<WaterFoamBody>                 Bodies; // WaterLayout.hpp
-            // Every plunge of the frame's rivers whose boil reaches the outer window (no cap).
-            std::vector<WaterFoamPlunge> Plunges;
         };
         // Places the windows around @p eye, reads every body's foam values and writes the waves block's foam lanes.
-        // @p fftSet: the wave set the FFT ocean draws (its wind drifts the foam), -1 none. @p rivers: the frame's
-        // river bakes, whose falls' plunges boil in the foam.
+        // @p fftSet: the wave set the FFT ocean draws (its wind drifts the foam), -1 none. A fall's boil is the
+        // flow's turbulence (WaterFlowTexture, WATER-SUPREME), not a row of its own.
         void PrepareFoam( const MaterialStamp& stamp, const glm::vec3& eye, int32_t fftSet,
-                          const std::shared_ptr<const Water::WaterShoreField>&           shore,
-                          std::span<const std::shared_ptr<const Water::RiverFlowField>> rivers,
+                          const std::shared_ptr<const Water::WaterShoreField>& shore,
                           std::array<glm::vec4, 3>& origin, glm::vec4& shape );
         // What the passes read of a body's material (its look is the surface shader's own).
         struct BodyMaterialValues
@@ -497,6 +505,63 @@ namespace Desert::Graphic::System
         // them first thing, so a graph whose water frame is recorded (RecordedFrame) always has them.
         RDG::TextureRef                          m_FrameInteraction;
         RDG::BufferRef                           m_FrameIceRowsBuffer;
+        // THE FLOW SOLVE (WATER-SUPREME D2, Water/WaterFlowContract.glslh): the particle shallow-water step of the
+        // world's WaterFlowFrame (WaterZoneDraw::Flow, the first zone of the frame), recorded once a frame first
+        // inside AddFoamPass (Inject, Splat, Resolve, Advect, Readback). The particles and their alive counter
+        // persist and are zeroed when the desc or the epoch changes; the grid is the graph's (rebuilt every step);
+        // the atlas is extracted, so a second view of the same frame binds it without stepping again.
+        // The five pipelines, built once (a failure is logged once and leaves the flow off).
+        [[nodiscard]] bool EnsureFlowPipelines();
+        // Compares the desc and the flow life (WaterFlowFrame::Epoch) with the ones the buffers were made for; a
+        // change of either drops them (zeroed on the next step). False when the desc is unusable (logged on the
+        // desc's change only).
+        [[nodiscard]] bool EnsureFlow( const Water::WaterFlowDesc& desc, std::uint64_t epoch );
+        // Records the step (or registers this frame's atlas); sets m_FrameFlowAtlas / m_FrameFlowWindow first. An
+        // invalid tiles buffer (no waves block this frame) or no flow frame binds the zero window and a zero atlas.
+        // @p river is the rivers' bake, the rest state Resolve adds to every column; @p black fills the off pass's
+        // layout where @p shore or @p river is missing.
+        void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore, RDG::TextureRef river,
+                            RDG::TextureRef black );
+        // Reads the slot this frame reuses and publishes it to its sink (before the slot is extracted into); a slot
+        // of another epoch than this frame's flow is dropped unread.
+        void PublishFlowReadback( uint32_t slot );
+        std::shared_ptr<const Water::WaterFlowFrame>  m_FlowFrame; // PrepareFrame: the first zone's, or null
+        std::shared_ptr<Water::WaterFlowReadbackSink> m_FlowSink;
+        std::optional<Water::WaterFlowDesc>           m_FlowDesc; // what the buffers below were made for
+        std::uint64_t                                 m_FlowEpoch = 0; // the flow life they belong to (0: none yet)
+        RDG::ExternalBuffer                           m_FlowParticles;
+        RDG::ExternalBuffer                           m_FlowAlive;
+        RDG::ExternalTexture                          m_FlowAtlas;
+        bool                                          m_FlowFresh     = false; // the buffers need their zeroing
+        bool                                          m_FlowDescValid = false; // m_FlowDesc passed EnsureFlow's checks
+        // The flow time (Window.Step.x) of the last recorded step: a paused scene does not step, and a second view
+        // of the same frame registers m_FlowAtlas instead of stepping again.
+        std::optional<float>                          m_FlowSteppedTime;
+        struct FlowPass
+        {
+            std::shared_ptr<ComputePipeline> Pipeline;
+            ShaderBindingLayoutCache         Layout;
+        };
+        // WaterFlowInject, WaterFlowSplat, WaterFlowResolve, WaterFlowAdvect, WaterFlowReadback.
+        std::array<FlowPass, 5> m_FlowPasses;
+        bool                    m_FlowTried = false;
+        // The readback's texels per side (its window rows scaled to match, Water::SampleFlow reads either).
+        static constexpr uint32_t kFlowReadbackSide = 256;
+        struct FlowReadbackSlot
+        {
+            RDG::ExternalBuffer                           Buffer;
+            std::shared_ptr<Water::WaterFlowReadbackSink> Sink; // null: nothing extracted into this slot
+            Water::WaterFlowWindowData                    Window; // the readback's (rows scaled to its side)
+            uint32_t                                      Side  = 0;
+            uint64_t                                      Frame = 0; // absolute frame of the extract (not read in it)
+            std::uint64_t                                 Epoch = 0; // the flow life of the frame extracted into it
+        };
+        std::vector<FlowReadbackSlot> m_FlowReadback;
+        // Published readbacks, reused once no reader holds one (a steady frame allocates nothing).
+        std::array<std::shared_ptr<Water::WaterFlowReadback>, 3> m_FlowReadbackPool;
+        // This graph's atlas (a zero array while the flow is off) and window block, as m_FrameInteraction.
+        RDG::TextureRef m_FrameFlowAtlas;
+        RDG::BufferRef  m_FrameFlowWindow;
         // The materials read since the stamp moved.
         MaterialStamp                                    m_BodyMaterialStamp;
         std::unordered_map<uint64_t, BodyMaterialValues> m_BodyMaterials;

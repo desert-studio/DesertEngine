@@ -2,7 +2,7 @@
 #define DESERT_WATER_FALL_SHEET_GLSLH
 
 // A RIVER'S FALL (Water::RiverFall): a sheet that thins as it speeds up, tears into strands and whitens with them.
-// Included after Mesh/Surface/WaterRiver.glslh (the tile's Medium.zw speeds) and SurfaceTypes.glslh (the material's
+// Included after Mesh/Surface/WaterRiver.glslh (the tile's Medium: x the run, zw the speeds; WaterFlowSample) and SurfaceTypes.glslh (the material's
 // SingleLayerWaterOutput, whose FallStrands the material samples down the sheet).
 struct WaterFallSheet
 {
@@ -22,19 +22,39 @@ WaterFallSheet WaterFallSheetNone()
     return f;
 }
 
+// The column on the river above the lip whose water reaches this point of the sheet: the row's A (Tile.xyz) back
+// along the lip's direction by A's run (Medium.x: Water::RiverFallSample::Run, the lip's direction (Across.z,
+// -Across.x) with Across = Zone.xy), then `acrossCm` along the sheet's width. C++: WaterRenderer's fall rows.
+vec2 WaterFallSourceColumn( WaterTileRow row, float acrossCm )
+{
+    const vec2 across     = row.Zone.xy;
+    const vec2 downstream = vec2( across.y, -across.x );
+    return row.Tile.xz - downstream * row.Medium.x + across * acrossCm;
+}
+
 // The sheet at a fragment of a fall's row; `w` = the material's look (SingleLayerWaterOutput::FallStrands, FallShape:
 // the strand mask carried down the sheet, the tearing speeds, the lip's thickness, the frayed edge's width).
+// THE FEED (WATER-SUPREME): inside a flow window the sheet carries what the flow solve brings to the lip at this
+// strand's column - a rock on the ledge leaves its column dry and the jet splits there; the water's depth and speed
+// at the lip give the sheet its thickness (continuity: depth * lip speed / speed here), its turbulence whitens it.
+// Outside every window (Simulated 0, the contract's "the caller keeps the body's baked flow") the sheet is whole and
+// the material's lip thickness (FallShape.z) stands for the depth.
 WaterFallSheet WaterFallSheetAt( vec2 uv0, vec4 vertexColor, float time, SingleLayerWaterOutput w )
 {
     const WaterTileRow row   = WaterFragmentTile( vertexColor );
     const float        along = clamp( ( uv0.y * 100.0 - row.Lod.w ) / max( row.Zone.z, 1.0 ), 0.0, 1.0 );
     const float        speed = mix( row.Medium.z, row.Medium.w, along );
-    const float        torn  = smoothstep( w.FallShape.x, w.FallShape.y, speed );
     const float        h     = w.FallStrands.x;
+    const WaterFlow    lip   = WaterFlowSample( WaterFallSourceColumn( row, uv0.x * 100.0 ) );
+    const bool         fed   = lip.Simulated > 0.5;
+    const float        feed  = fed ? WaterFlowWet( lip ) : 1.0;
+    // A thin feed tears like a fast one: the strands part where little water reaches the lip.
+    const float        torn  = max( smoothstep( w.FallShape.x, w.FallShape.y, speed ), 1.0 - feed );
 
     WaterFallSheet f;
     // Continuity: the flow at the lip, thinned by the speed it gains; the ropes take it from the gaps.
-    f.ThicknessCm = w.FallShape.z * max( row.Medium.z, 1.0 ) / max( speed, 1.0 ) * ( 0.4 + 1.2 * h );
+    f.ThicknessCm = fed ? lip.DepthCm * max( length( lip.VelocityCmS ), 1.0 ) / max( speed, 1.0 ) * ( 0.4 + 1.2 * h )
+                        : w.FallShape.z * max( row.Medium.z, 1.0 ) / max( speed, 1.0 ) * ( 0.4 + 1.2 * h );
     f.Normal      = normalize( vec3( -w.FallStrands.y * 20.0 * ( 0.3 + 0.7 * torn ), 0.0, 1.0 ) );
     const float cut = mix( -0.3, 0.45, torn );
     f.Opacity     = smoothstep( cut, cut + 0.2, h );
@@ -43,7 +63,9 @@ WaterFallSheet WaterFallSheetAt( vec2 uv0, vec4 vertexColor, float time, SingleL
     const float width  = max( row.Tile.w, 1.0 );
     const float across = abs( uv0.x * 100.0 ) / width;
     f.Opacity *= smoothstep( 0.0, 1.0, ( 0.5 - across ) * width / max( w.FallShape.w, 1e-3 ) + ( h - 0.5 ) );
-    f.Foam        = torn * ( 0.35 + 0.65 * smoothstep( 0.35, 0.7, h ) );
+    // The split: no water left the lip at a dry column (WATER_FLOW_WET_CM), so nothing falls below it.
+    f.Opacity *= smoothstep( 0.3, 0.7, feed );
+    f.Foam        = max( torn * ( 0.35 + 0.65 * smoothstep( 0.35, 0.7, h ) ), fed ? lip.Turbulence * feed : 0.0 );
     return f;
 }
 

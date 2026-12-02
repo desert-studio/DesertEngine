@@ -18,7 +18,8 @@ tmp="land/$(date +%Y%m%d-%H%M%S)"
 git switch -q -c "$tmp" "$base" || exit 2
 for b in "$@"; do
     git rev-parse -q --verify "origin/$b" >/dev/null || { echo "land_dev: no origin/$b"; exit 2; }
-    if ! git merge -q --no-ff --no-edit -m "merge: $b into dev" "origin/$b" >/dev/null 2>&1; then
+    if ! git merge -q --no-ff --no-edit -m "merge: $b into dev" "origin/$b" >/dev/null 2>&1         && ! { [ -z "$(git diff --name-only --diff-filter=U | grep -v '^\.claude/')" ]                && git checkout -q "$base" -- .claude && git add -A .claude && git commit -q --no-edit; }; then
+        # A conflict only inside .claude is no conflict: .claude is taken from dev below anyway.
         echo "land_dev: CONFLICTS merging $b (in progress on $tmp in $TREE):"
         git diff --name-only --diff-filter=U | head -15 | sed 's/^/  /'
         exit 1

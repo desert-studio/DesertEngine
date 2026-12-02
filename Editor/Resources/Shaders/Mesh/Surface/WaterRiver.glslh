@@ -4,6 +4,16 @@
 // The frame's rivers as the water draws them and as the foam reads them: level, flow, banks, falls.
 // Its own header, so a pass that reads only the tile rows binds no river texture.
 #include <Mesh/Surface/WaterMeshTiles.glslh>
+// THE FLOW (WATER-SUPREME): the particle solve of the shallow water near the view owns the level, the velocity and
+// the wet extent of the water inside its windows - a river's baked rest state plus the disturbance the particles
+// carry (WATER-Z0-STABLE: a calm river reads exactly its bake there); the baked river field alone answers outside.
+#include <Water/WaterFlowContract.glslh>
+#include <Water/WaterFlowField.glslh>
+
+// A flow column at least this deep (cm) is fully wet (Water::kFlowWetCm, its C++ twin); the drawn water ends where
+// the wet share drops below WATER_RIVER_BANK_CLIP, the same line the CPU queries answer by (Water::FlowColumnIsWater).
+#define WATER_FLOW_WET_CM 2.0
+// The drawn bank clip WATER_RIVER_BANK_CLIP: Water/WaterRiverBake.glslh.
 
 // The sheet's flow streaks: its texture is stretched this much along the fall (falling water draws long streaks).
 #define WATER_FALL_STREAK 0.25
@@ -11,46 +21,32 @@
 // tile draws, within this of its level, the sheet gives way (WaterFallUnderRiver), so the two never double up.
 #define WATER_FALL_SEAM_CM 20.0
 
-// THE RIVER (UE WaterInfo's river height and velocity): (flow x, flow z cm/s, bank mask, still surface Y cm), one
-// river's texels ARE its bake's grid (Water::RiverFlowField), so the height here and Water::SampleRiverSurfaceY's are
-// one source. RGBA32F, fetched by texel. The stored bank mask is 1 + the index of the river of the frame whose texel
-// it is; WaterRiverTexel gives it back as the mask, WaterRiverOwner as the river.
-layout( set = 1, binding = 9 ) uniform texture2D WaterRiverTexture;
+// THE RIVERS' BAKE (WaterRiverTexture, set 1 binding 9; WaterRiverTexel, WaterRiverBakedFlow, WaterRiverBakedLevel):
+// the analytic rest state, the answer outside every flow window and the rest the solve's disturbance rides on inside.
+#include <Water/WaterRiverBake.glslh>
 
-// The river region's texel at (x, z) of that region; zero (no flow, outside every bank) off it.
-vec4 WaterRiverStored( ivec2 texel )
+// The wet share of a flow column: 0 dry, 1 from WATER_FLOW_WET_CM.
+float WaterFlowWet( WaterFlow flow )
 {
-    const ivec2 size = ivec2( WaterFlowFrame.zw + 0.5 );
-    if ( any( lessThan( texel, ivec2( 0 ) ) ) || any( greaterThanEqual( texel, size ) ) )
-        return vec4( 0.0 );
-    return texelFetch( WaterRiverTexture, texel, 0 );
-}
-vec4 WaterRiverTexel( ivec2 texel )
-{
-    const vec4 t = WaterRiverStored( texel );
-    return vec4( t.rg, min( t.b, 1.0 ), t.a );
+    return clamp( flow.DepthCm / WATER_FLOW_WET_CM, 0.0, 1.0 );
 }
 
-// The river region's texel space at a world (X, Z): texel centres on integers (Water::SampleRiverSurfaceY's p).
-vec2 WaterRiverTexelSpace( vec2 worldXZ )
-{
-    return ( worldXZ - WaterRiverFrame.xy ) * WaterRiverFrame.zw - 0.5;
-}
-
-// THE RIVER FLOW (UE: the river velocity the WaterInfo texture carries): xy = the surface velocity on the (X, Z)
-// plane (cm/s), z = the bank mask (1 inside a river's ribbon). Bilinear. Zero off the region or with no river.
+// THE SURFACE FLOW: xy = the water's velocity on the (X, Z) plane (cm/s), z = where water stands (1 wet, 0 dry).
+// Inside a flow window the solver's (WaterFlowSample: it goes around rocks, piles up before them, spills over the
+// banks and leaves a pool where it stops); outside every window the river's bake (WaterRiverBakedFlow).
 vec3 WaterFlowAt( vec2 worldXZ )
 {
-    if ( WaterFlowFrame.x < 0.5 )
-        return vec3( 0.0 );
-    const vec2  p  = WaterRiverTexelSpace( worldXZ );
-    const ivec2 i0 = ivec2( floor( p ) );
-    const vec2  f  = p - floor( p );
-    const vec3  a  = WaterRiverTexel( i0 ).rgb;
-    const vec3  b  = WaterRiverTexel( i0 + ivec2( 1, 0 ) ).rgb;
-    const vec3  c  = WaterRiverTexel( i0 + ivec2( 0, 1 ) ).rgb;
-    const vec3  d  = WaterRiverTexel( i0 + ivec2( 1, 1 ) ).rgb;
-    return mix( mix( a, b, f.x ), mix( c, d, f.x ), f.y );
+    const WaterFlow flow = WaterFlowSample( worldXZ );
+    if ( flow.Simulated > 0.5 )
+        return vec3( flow.VelocityCmS, WaterFlowWet( flow ) );
+    return WaterRiverBakedFlow( worldXZ );
+}
+
+// THE RIVER'S DRAWN WATER: where a river's tile draws (and the ocean under its cut leaf does not) - the flow's wet
+// extent inside a window, the bank mask outside. One predicate for both sides of the partition.
+bool WaterRiverDraws( vec2 worldXZ )
+{
+    return WaterFlowAt( worldXZ ).z >= WATER_RIVER_BANK_CLIP;
 }
 
 // THE RIVER'S STILL LEVEL (UE: the river spline's height baked into WaterInfo, read by the water mesh and by the
@@ -61,27 +57,14 @@ vec3 WaterFlowAt( vec2 worldXZ )
 bool WaterRiverLevel( vec2 worldXZ, out float level )
 {
     level = 0.0;
-    if ( WaterFlowFrame.x < 0.5 )
-        return false;
-    const vec2  p      = WaterRiverTexelSpace( worldXZ );
-    const ivec2 i0     = ivec2( floor( p ) );
-    const vec2  f      = p - floor( p );
-    float       sum    = 0.0;
-    float       weight = 0.0;
-    for ( int dz = 0; dz < 2; ++dz )
-        for ( int dx = 0; dx < 2; ++dx )
-        {
-            const vec4 t = WaterRiverTexel( i0 + ivec2( dx, dz ) );
-            if ( t.b <= 0.5 )
-                continue;
-            const float w = ( dx == 1 ? f.x : 1.0 - f.x ) * ( dz == 1 ? f.y : 1.0 - f.y );
-            sum += w * t.a;
-            weight += w;
-        }
-    if ( !( weight > 0.0 ) )
-        return false;
-    level = sum / weight;
-    return true;
+    const WaterFlow flow = WaterFlowSample( worldXZ );
+    if ( flow.Simulated > 0.5 )
+    {
+        // Inside a window the level is the solver's: bed + depth, the pile-up before a rock and the trough behind it.
+        level = flow.SurfaceY;
+        return WaterFlowWet( flow ) >= WATER_RIVER_BANK_CLIP;
+    }
+    return WaterRiverBakedLevel( worldXZ, level );
 }
 float WaterRiverSurfaceY( vec2 worldXZ, float fallbackY )
 {
@@ -104,6 +87,14 @@ vec3 WaterRiverSurfaceNormal( vec2 worldXZ )
     return normalize( vec3( -WaterRiverSlope( worldXZ, vec2( e.x, 0.0 ) ), 1.0, -WaterRiverSlope( worldXZ, vec2( 0.0, e.y ) ) ) );
 }
 
+// Inside a flow window a dry column's level is its bed (WaterFlow.SurfaceY = bed + 0): the vertex at the edge of the
+// water meets the ground, and the fragment past it is clipped (WaterBankClipped).
+float WaterRiverVertexY( vec2 worldXZ, float fallbackY )
+{
+    const WaterFlow flow = WaterFlowSample( worldXZ );
+    return flow.Simulated > 0.5 ? flow.SurfaceY : WaterRiverSurfaceY( worldXZ, fallbackY );
+}
+
 // THE BANK BAND (UE's river material: the shore foam and the opacity fade along the spline's edges): 1 at the bank
 // line, 0 from WATER_BANK_BAND_CM inside it - the bank mask's worst of the point and its four neighbours that far
 // out, so the band is the band's width whatever the 50 cm texel's bilinear edge. 0 on a tile that is not a river.
@@ -124,18 +115,17 @@ float WaterRiverBankBand( vec2 worldXZ, float riverTile )
 // to the fragment in VertexColor.b (Vertex_WaterMesh.glslh). The clip is THE one the CPU queries answer by
 // (Water::RiverInsideBank: the same bilinear mask, Water::SampleRiverFlowBilinear, against Water::kRiverBankClip),
 // so a body is never told it floats where no water is drawn. The bank band's outer edge (WaterRiverBankBand = 1)
-// sits on this line: the foam runs along the cut.
-#define WATER_RIVER_BANK_CLIP 0.5
+// sits on this line: the foam runs along the cut. WATER_RIVER_BANK_CLIP is defined at the top (its readers precede it).
 bool WaterOutsideBank( vec2 worldXZ, float riverTile )
 {
-    return riverTile > 0.5 && !WaterTileIsFall( riverTile ) && WaterFlowAt( worldXZ ).z < WATER_RIVER_BANK_CLIP;
+    return riverTile > 0.5 && !WaterTileIsFall( riverTile ) && !WaterRiverDraws( worldXZ );
 }
 
 // The river (its index in the frame's rivers) whose water stands at a world (X, Z) inside the banks: the one with the
 // nearest texel of the four; -1 off every bank.
 int WaterRiverOwner( vec2 worldXZ )
 {
-    if ( WaterFlowFrame.x < 0.5 || WaterFlowAt( worldXZ ).z < WATER_RIVER_BANK_CLIP )
+    if ( WaterFlowFrame.x < 0.5 || WaterRiverBakedFlow( worldXZ ).z < WATER_RIVER_BANK_CLIP )
         return -1;
     const vec2  p     = WaterRiverTexelSpace( worldXZ );
     const ivec2 i0    = ivec2( floor( p ) );
@@ -172,7 +162,7 @@ vec2 WaterFlowCoord( vec2 worldXZ, vec2 uv0, vec4 vertexColor )
 bool WaterBankClipped( vec2 worldXZ, float riverTile )
 {
     if ( riverTile < -0.5 )
-        return WaterFlowAt( worldXZ ).z >= WATER_RIVER_BANK_CLIP;
+        return WaterRiverDraws( worldXZ );
     return WaterOutsideBank( worldXZ, riverTile );
 }
 
@@ -181,26 +171,8 @@ bool WaterBankClipped( vec2 worldXZ, float riverTile )
 bool WaterFallUnderRiver( vec3 world )
 {
     float level;
-    return WaterFlowAt( world.xz ).z >= WATER_RIVER_BANK_CLIP && WaterRiverLevel( world.xz, level ) &&
+    return WaterRiverDraws( world.xz ) && WaterRiverLevel( world.xz, level ) &&
            abs( world.y - level ) < WATER_FALL_SEAM_CM;
-}
-
-// THE PLUNGE'S OUTFLOW (Water::PlungeVelocityAt's twin, cm/s): the surface current away from a fall's landing line
-// (the segment foot +- across * half width; downstream on the line itself), fading as (1 - d / radius)^2 with the
-// distance d from the foot. footRadius = (foot, radius), acrossHalf = (across.xz, half width, outflow speed),
-// landing = (downstream, landing speed, 0): WaterFoamUpdate.shader WaterFoamPlunge.
-vec2 WaterPlungeAt( vec4 footRadius, vec4 acrossHalf, vec4 landing, vec2 xz )
-{
-    const vec2  foot = footRadius.xz;
-    const float d    = distance( xz, foot );
-    if ( !( footRadius.w > 0.0 ) || d >= footRadius.w )
-        return vec2( 0.0 );
-    const float along = clamp( dot( xz - foot, acrossHalf.xy ), -acrossHalf.z, acrossHalf.z );
-    const vec2  away  = xz - ( foot + along * acrossHalf.xy );
-    const float l     = length( away );
-    const vec2  dir   = l > 1e-3 ? away / l : landing.xy;
-    const float fade  = 1.0 - d / footRadius.w;
-    return dir * ( acrossHalf.w * fade * fade );
 }
 
 // THE TWO-PHASE FLOW (UE's water material FlowMap: two copies of a texture advected along the flow, half a period

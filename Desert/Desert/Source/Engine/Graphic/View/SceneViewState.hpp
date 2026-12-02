@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Engine/Graphic/View/FrameDeterminism.hpp>
 #include <Common/Core/ResultStr.hpp>
 #include <Common/Settings/Scalability.hpp>
 #include <Engine/Graphic/RDG/RDGFault.hpp>
@@ -67,6 +68,9 @@ namespace Desert::Graphic
     // quality.
     struct ViewInputs
     {
+        // The measure's switch for this frame (FrameDeterminism.hpp); BeginFrame decides NoiseIndex and the jitter from it.
+        FrameDeterminism Determinism;
+
         glm::mat4 View{ 1.0f };
         glm::mat4 Projection{ 1.0f }; // the camera's, unjittered (Core::MakePerspective / MakeOrthographic)
         glm::vec3 CameraPosition{ 0.0f };

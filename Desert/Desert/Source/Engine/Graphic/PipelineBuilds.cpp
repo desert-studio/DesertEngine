@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <utility>
 
 namespace Desert::Graphic::PipelineBuilds
 {
@@ -18,8 +19,31 @@ namespace Desert::Graphic::PipelineBuilds
         return ticket;
     }
 
+    void Tracker::Admit( const uint64_t ticket, std::function<void()> start )
+    {
+        {
+            const std::lock_guard lock( m_Mutex );
+            const auto            found = m_InFlight.find( ticket );
+            // Only OnFinished of a known ticket gives a slot back, so an unknown one never takes one.
+            assert( found != m_InFlight.end() && "PipelineBuilds: a ticket admitted before OnStarted" );
+            if ( found != m_InFlight.end() )
+            {
+                if ( m_InDriver == k_DriverCompilesInFlight )
+                {
+                    m_WaitingForDriver[Index( found->second.Role )].emplace_back( ticket, std::move( start ) );
+                    return;
+                }
+                ++m_InDriver;
+                found->second.HoldsDriverSlot = true;
+            }
+        }
+        // Outside the lock: the hand-off may run the compile on this thread when the pool refuses it.
+        start();
+    }
+
     void Tracker::OnFinished( const uint64_t ticket )
     {
+        std::function<void()> next;
         {
             const std::lock_guard lock( m_Mutex );
             const auto            found = m_InFlight.find( ticket );
@@ -30,9 +54,52 @@ namespace Desert::Graphic::PipelineBuilds
             const size_t role = Index( found->second.Role );
             --m_Pending[role];
             ++m_Finished[role];
+            if ( found->second.HoldsDriverSlot )
+            {
+                // The freed slot goes straight to a waiting compile, so m_InDriver stays as it is: the oldest
+                // Engine one first (the reveal and DeferredLighting's WaitBuilt block on those), then the oldest
+                // Material one, which a draw only waits for with the default surface.
+                auto& engine  = m_WaitingForDriver[Index( PipelineRole::Engine )];
+                auto& queue   = engine.empty() ? m_WaitingForDriver[Index( PipelineRole::Material )] : engine;
+                if ( queue.empty() )
+                    --m_InDriver;
+                else
+                {
+                    auto [waiting, start] = std::move( queue.front() );
+                    queue.pop_front();
+                    const auto admitted = m_InFlight.find( waiting );
+                    if ( admitted != m_InFlight.end() )
+                    {
+                        admitted->second.HoldsDriverSlot = true;
+                        admitted->second.Begin           = std::chrono::steady_clock::now();
+                    }
+                    next = std::move( start );
+                }
+            }
             m_InFlight.erase( found );
         }
         m_Idle.notify_all();
+        if ( !next )
+            return;
+        // A TRAMPOLINE, NOT A RECURSION: a hand-off the shutting-down pool refuses compiles on this thread and
+        // ends in OnFinished again, which would start the next waiting compile one stack frame deeper each time.
+        // The nested OnFinished queues its start here and the outermost one runs them in a loop.
+        thread_local bool                              t_Starting = false;
+        thread_local std::deque<std::function<void()>> t_Deferred;
+        if ( t_Starting )
+        {
+            t_Deferred.push_back( std::move( next ) );
+            return;
+        }
+        t_Starting = true;
+        next();
+        while ( !t_Deferred.empty() )
+        {
+            std::function<void()> deferred = std::move( t_Deferred.front() );
+            t_Deferred.pop_front();
+            deferred();
+        }
+        t_Starting = false;
     }
 
     size_t Tracker::Pending( const PipelineRole role ) const

@@ -5,6 +5,7 @@
 #include <Engine/Graphic/Systems/Scene/PostProcessing/LocalExposureRenderer.hpp>
 #include <Engine/Graphic/Systems/Scene/PostProcessing/CombineLUTsRenderer.hpp>
 #include <Engine/Core/RenderTask.hpp>
+#include <Engine/Graphic/SceneRendererBetweenRecordings.hpp>
 #include <Engine/Graphic/Systems/RayTracing/EmissiveLightsRenderer.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
 #include <Common/Core/JobSystem.hpp>
@@ -25,6 +26,7 @@
 #include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Assets/SyncLoadLedger.hpp>
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/LocalShadows.hpp>
 #include <Engine/Graphic/Renderer.hpp>
 #include <Engine/Graphic/PixelPack.hpp>
@@ -679,33 +681,6 @@ namespace Desert::Graphic
         for ( IRenderSystem* const system : m_RenderSystemOrder )
             system->OnSceneReplaced();
     }
-
-    namespace
-    {
-        // THE INTERFACE'S WRITE TO WHAT THE RENDER TASK READS (UE: ENQUEUE_RENDER_COMMAND). On the render task
-        // itself, or with nothing in flight, @p apply runs now; otherwise it waits for the fence
-        // (RenderTask::AfterViews), which runs it after the views in flight and before the next BeginScene of any
-        // view. Tested here rather than left to the fence so the common case (a setter called between frames)
-        // builds no std::function. The renderer outlives a deferred write: its destructor joins first.
-        // THE VIEWS ARE ITS WHOLE FENCE (CPU-GT-OVERLAP): every setter routed here writes this renderer's own
-        // view state (m_Quality, m_DebugView, the outline system's settings, the LOD preview, the watched
-        // primitive, the temporal-history reset), which only this renderer's view jobs (EnqueueView) read. The
-        // frame jobs still in flight at JoinViews (the interface draw, the census, submit/present, frame begin,
-        // the surface-cache frame) record no SceneRenderer, so the write no longer races them. The editor pushes
-        // three of these per view every frame (SceneWorkspace, before the tick): as AfterJoin they turned every
-        // frame's first BeginScene into a full Join behind frame N-1's interface, submit and present.
-        template <typename Apply>
-        void BetweenRecordings( Apply&& apply )
-        {
-            auto& task = ::Desert::Engine::RenderTask::Get();
-            if ( ::Desert::Engine::RenderTask::OnRenderThread() || !task.InFlight() )
-            {
-                apply();
-                return;
-            }
-            task.AfterViews( std::forward<Apply>( apply ) );
-        }
-    } // namespace
 
     void SceneRendererImpl::CheckWriteBetweenRecordings( const std::string_view site ) const
     {
@@ -2016,6 +1991,7 @@ namespace Desert::Graphic
         inputs.TextureMipBias                    = TextureMipBiasOf( m_Quality );
         inputs.TimeSeconds                       = m_SceneTimeSeconds;
         inputs.Parallax                          = m_ParallaxQuality;
+        inputs.Determinism                       = m_FrameDeterminism; // BeginFrame decides NoiseIndex from it
         // Index 0 is the scene's one directional light (see the atmosphere sun above); its Direction is the way the
         // light travels, the relief's self-shadow traces the other way.
         inputs.SunDirection = m_DirectionLights.DirectionLights.empty()
@@ -2201,7 +2177,10 @@ namespace Desert::Graphic
         // The reflection captures, before any lit node reads them (SceneViewInputs).
         DESERT_PROFILE_PHASE( setupPhases, "Setup: Reflection captures" );
         if ( m_FrameReflectionCaptures )
+        {
+            const RDG::GpuStatScope gpuStat( RDG::GpuStat::Reflections );
             m_FrameReflectionCaptures->AddPasses( graph, textures, ReadsReflectionCaptures() );
+        }
         // The landscape's dice pool (its displaced sub-vertices, evaluated once), before any node that draws the
         // terrain declares its blocks: the cascades, the forward base pass, the G-buffer fill, the virtual
         // shadows.
@@ -2212,6 +2191,7 @@ namespace Desert::Graphic
             m_Systems.Water->FinishPrepare();
         DESERT_PROFILE_PHASE( setupPhases, "Setup: Landscape dice pool" );
         {
+            const RDG::GpuStatScope gpuStat( RDG::GpuStat::Landscape );
             auto* terrain = m_Systems.Terrain.get();
             if ( const Common::BoolResultStr pooled = terrain->AddDicePoolPass( graph, textures ); !pooled )
                 LOG_ERROR( "[SceneRenderer] {}: {}", m_ViewResources.GetName(), pooled.GetError() );
@@ -2302,6 +2282,7 @@ namespace Desert::Graphic
                          *hzbSize, static_cast<uint32_t>( std::bit_width( std::max( hzbSize->x, hzbSize->y ) ) ) );
                 }
             }
+            const RDG::GpuStatScope gpuStat( RDG::GpuStat::Landscape );
             auto* terrain = m_Systems.Terrain.get();
             if ( const Common::BoolResultStr culled =
                       terrain->AddDiceCullPass( graph, textures, frame, occlusion );
@@ -2309,8 +2290,12 @@ namespace Desert::Graphic
                 LOG_ERROR( "[SceneRenderer] {}: {}", m_ViewResources.GetName(), culled.GetError() );
         }
         if ( growsGrass )
-            m_Systems.Grass->CommitFrame( graph, *m_Systems.Mesh.get() );
         {
+            const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
+            m_Systems.Grass->CommitFrame( graph, *m_Systems.Mesh.get() );
+        }
+        {
+            const RDG::GpuStatScope gpuStat( RDG::GpuStat::Landscape );
             // LANDSCAPE-RVT: the landscape's runtime virtual texture pages, before the G-buffer and forward passes
             // read them (the terrain's G-buffer; on either path the meshes that blend into the ground, RVT-MESH-BLEND).
             auto* terrain = m_Systems.Terrain.get();
@@ -2393,7 +2378,6 @@ namespace Desert::Graphic
         DESERT_PROFILE_PHASE( phases, "SceneRenderer: Grass, TLAS, shadow plan" );
         AddFrameClearMainFramebuffer( graph, textures );
 
-
         // The view's TLAS, before any pass that traces rays is declared (RayTracingSceneRenderer.hpp). A frame
         // whose TLAS could not be declared still draws; its ray readers see GetFrame().Built == false.
         {
@@ -2452,8 +2436,11 @@ namespace Desert::Graphic
                                    .Weights        = draw.Weights,
                                    .Material       = materials[i] } );
             }
-            const Common::BoolResultStr landscape =
-                 m_LandscapeRayTracing.AddPasses( graph, textures, required, tiles );
+            const Common::BoolResultStr landscape = [&]
+            {
+                const RDG::GpuStatScope gpuStat( RDG::GpuStat::Landscape );
+                return m_LandscapeRayTracing.AddPasses( graph, textures, required, tiles );
+            }();
             if ( !landscape )
             {
                 LOG_ERROR( "[SceneRenderer] {}: the view's landscape could not enter the TLAS; rays miss it this "
@@ -2718,6 +2705,7 @@ namespace Desert::Graphic
                     spot.LightFunctionAtlasTexture = atlasSlot;
             lightFunctionAtlas =
                  textures.Import( m_LightFunctions.GetAtlas(), "LightFunctionAtlas", RDG::Access::SampledGraphics );
+            const RDG::GpuStatScope gpuStat( RDG::GpuStat::Lighting );
             m_LightFunctions.AddPasses( graph, lightFunctionAtlas );
         }
         const LightGridParamsPayload lightGrid = AddFrameLightGrid( graph, textures, frame );
@@ -3402,6 +3390,7 @@ namespace Desert::Graphic
             AddFrameDeformationFieldView( graph, textures, frame,
                                           postInput.empty() ? RDG::TextureRef{} : postInput.front() );
 #endif // DESERT_DEV_INSTRUMENTS
+            AddFrameLinearCapture( graph, textures, postInput.empty() ? RDG::TextureRef{} : postInput.front(), frame );
 
 #if DESERT_DEV_INSTRUMENTS
             // The engine's debug lines (bounding boxes), the first overlay. The scene's gameplay debug drawing
@@ -3965,6 +3954,7 @@ namespace Desert::Graphic
                                                                       const std::vector<RDG::TextureRef>& gbuffer,
                                                                       const ViewFrame&                    frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         using Common::Scalability::StochasticVisibility;
         if ( !EnsureMegaLightsResources() )
             return {}; // said once by EnsureMegaLightsResources
@@ -4060,6 +4050,7 @@ namespace Desert::Graphic
                                                       const LightGridParamsPayload& lightGrid,
                                                       const RDG::TextureRef         hzbDepth )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         const FrameGraphRefs refs            = textures.GraphRefs();
         const auto           pointCount      = static_cast<uint32_t>( GetPointLights().PointLights.size() );
         const auto           spotCount       = static_cast<uint32_t>( GetSpotLights().SpotLights.size() );
@@ -4161,6 +4152,7 @@ namespace Desert::Graphic
                                                          const std::vector<RDG::TextureRef>& gbuffer,
                                                          const glm::vec3& directionToSun, const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         if ( !EnsureDistanceFieldShadowResources() )
             return;
         const auto* const meshRenderer = m_Systems.Mesh.get();
@@ -4233,6 +4225,7 @@ namespace Desert::Graphic
          const std::vector<RDG::TextureRef>& gbuffer, const glm::vec3& directionToSun, const ViewFrame& frame,
          const std::span<const RDG::TextureRef> receiverDepths )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         if ( !EnsureVirtualShadowResources() )
             return {};
         const bool                               deferred = gbuffer.size() > 1;
@@ -4245,7 +4238,8 @@ namespace Desert::Graphic
                                                        .CameraPosition = frame.CameraPosition,
                                                        .Width          = frame.Split.Render.Width,
                                                        .Height         = frame.Split.Render.Height,
-                                                       .FrameIndex     = frame.FrameIndex };
+                                                       .FrameIndex     = frame.FrameIndex,
+                                                       .NoiseIndex     = SceneResources::ViewNoiseFrame( frame ) };
         // The sun only when the scene has a directional light (a night scene's map holds its lamps alone), and only
         // from a G-buffer: the forward path's sun reads its cascades.
         // `composite`: the deferred composite reads this frame's masks; a forward view has no G-buffer, its depth
@@ -4418,6 +4412,7 @@ namespace Desert::Graphic
                                                                    const glm::vec3& directionToSun,
                                                                    const ViewFrame& frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         // The frame resolved to a ray-traced sun only with this frame's TLAS built (OnUpdate,
         // LowerShadowsForFrame).
         const RayTracing::RayTracingSceneFrame& scene  = m_RayTracingScene.GetFrame();
@@ -4433,7 +4428,8 @@ namespace Desert::Graphic
                                                         .Height = height };
         const System::RayTracedSunShadowParams  params = System::MakeRayTracedSunShadowParams(
              m_SunSourceAngleDegrees, directionToSun, m_RayTracedShadowSamples,
-             System::kRayTracedSunShadowMaxDistance, frame.FrameIndex );
+             System::kRayTracedSunShadowMaxDistance,
+             static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ) );
         const Common::ResultStr<System::RayTracedSunShadowOutputs> traced =
              m_RayTracedSunShadow.AddPass( graph, inputs, params );
         if ( !traced )
@@ -4467,6 +4463,7 @@ namespace Desert::Graphic
                                                                       const std::vector<RDG::TextureRef>& gbuffer,
                                                                       const ViewFrame&                    frame )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::Shadows );
         // As the sun: the frame resolved to HardwareTraced only with this frame's TLAS built and the renderers
         // initialised (LowerShadowsForFrame, EnsureRayTracedShadowResources).
         const RayTracing::RayTracingSceneFrame& scene  = m_RayTracingScene.GetFrame();
@@ -4491,8 +4488,10 @@ namespace Desert::Graphic
             if ( slot < count )
             {
                 const System::RayTracedLocalShadowLight& light = m_LocalShadowMaskLights[slot];
-                const Common::ResultStr<System::RayTracedSunShadowOutputs> traced = m_RayTracedLocalShadow.AddTracePass(
-                     graph, inputs, light, m_RayTracedShadowSamples, frame.FrameIndex );
+                const Common::ResultStr<System::RayTracedSunShadowOutputs> traced =
+                     m_RayTracedLocalShadow.AddTracePass(
+                          graph, inputs, light, m_RayTracedShadowSamples,
+                          static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ) );
                 if ( !traced )
                 {
                     LOG_ERROR( "[SceneRenderer] {}: {}; local light slot {} casts no shadow this frame",
@@ -5575,6 +5574,7 @@ namespace Desert::Graphic
     SceneRendererImpl::AddFrameTemporal( RDG::Builder& graph, FrameTextures& textures, const ViewFrame& frame,
                                          const RDG::TextureRef exposure, const RDG::TextureRef opaqueLuma )
     {
+        const RDG::GpuStatScope gpuStat( RDG::GpuStat::AntiAliasing );
         // The resolve of this frame: the temporal method's, the spatial upscale (below 100 % without one), and
         // above 100 % the fixed SSAA downsample after the temporal method, or alone without one
         // (TemporalUpscaler.hpp WHERE IT RUNS).
