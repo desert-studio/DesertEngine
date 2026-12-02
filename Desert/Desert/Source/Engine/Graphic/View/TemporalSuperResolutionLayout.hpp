@@ -45,7 +45,9 @@
     X( float, PreExposure, "PreExposure", 1.0f ) /* ViewFrame::PreExposure */                                        \
     X( float, HistoryPreExposureCorrection, "HistoryPreExposureCorrection", 1.0f ) /* PreExposure / PrevPreExposure */ \
     X( float, ResurrectionPreExposureCorrection, "ResurrectionPreExposureCorrection", 1.0f ) /* PreExposure / the resurrected frame's; 1 without resurrection */ \
-    X( float, PreExposurePad, "PreExposurePad", 0.0f )
+    X( float, InvFlickeringMaxParallaxVelocity, "InvFlickeringMaxParallaxVelocity", 0.0f ) /* UE InvFlickeringMaxParralaxVelocity: 1 / the parallax pixel speed that makes a pixel moving */ \
+    X( glm::mat4, PrevInvViewProjection, "PreviousInverseViewProjection", glm::mat4( 1.0f ) ) /* previous frame, unjittered: previous uv (+ device depth) -> world */ \
+    X( glm::mat4, RotationalClipToPrevClip, "RotationalClipToPrevClip", glm::mat4( 1.0f ) ) /* UE RotationalClipToPrevClip: this clip -> previous clip by the camera's rotation alone */
 
 namespace Desert::Graphic
 {

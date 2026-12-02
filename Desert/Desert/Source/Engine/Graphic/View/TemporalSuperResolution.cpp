@@ -89,6 +89,8 @@ namespace Desert::Graphic
         constexpr float kVelocityWeightClampingSampleCount = 4.0f;
         constexpr float kVelocityWeightClampingPixelSpeed  = 1.0f;
         constexpr float kFlickeringFramePeriod             = 2.0f;
+        // r.TSR.ShadingRejection.Flickering.MaxParallaxVelocity 10: pixels per frame at 1920 wide.
+        constexpr float kFlickeringMaxParallaxVelocity     = 10.0f;
 
         using Kind = RDG::ShaderResourceKind;
 
@@ -117,13 +119,16 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRPrevAtomicBuffer );
             DESERT_SHADER_PARAMETER( StorageTexture, ReprojectionJacobianTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, ReprojectionBoundaryTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, DepthErrorMovingTexture );
         };
 
         // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
         struct TSRDecimateHistoryShaderParameters
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
-            DESERT_SHADER_PARAMETER( Texture, DilatedVelocityTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, DilatedVelocityTexture );
+            DESERT_SHADER_PARAMETER( Texture, DepthErrorMovingTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, ReprojectionJacobianTexture );
             DESERT_SHADER_PARAMETER( Texture, ClosestDepthTexture );
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRPrevAtomicBuffer );
             DESERT_SHADER_PARAMETER( Texture, PreviousGuideTexture );
@@ -157,6 +162,7 @@ namespace Desert::Graphic
         struct TSRRejectShadingShaderParameters
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
+            DESERT_SHADER_PARAMETER( Texture, DepthErrorMovingTexture );
             DESERT_SHADER_PARAMETER( Texture, SceneColorTexture );
             DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( Texture, ReprojectedGuideTexture );
@@ -253,7 +259,8 @@ namespace Desert::Graphic
                                             { "ClosestDepthTexture", Kind::StorageTexture },
                                             { "TSRPrevAtomicBuffer", Kind::StorageBuffer },
                                             { "ReprojectionJacobianTexture", Kind::StorageTexture },
-                                            { "ReprojectionBoundaryTexture", Kind::StorageTexture } } );
+                                            { "ReprojectionBoundaryTexture", Kind::StorageTexture },
+                                            { "DepthErrorMovingTexture", Kind::StorageTexture } } );
         return layout;
     }
 
@@ -312,7 +319,9 @@ namespace Desert::Graphic
         const auto slots = []( const bool withCoverage )
         {
             std::vector<RDG::ShaderSlot> list{ { "TSRParamsBuffer", Kind::StorageBuffer },
-                                             { "DilatedVelocityTexture", Kind::Texture },
+                                             { "DilatedVelocityTexture", Kind::StorageTexture },
+                                             { "DepthErrorMovingTexture", Kind::Texture },
+                                             { "ReprojectionJacobianTexture", Kind::StorageTexture },
                                              { "ClosestDepthTexture", Kind::Texture },
                                              { "TSRPrevAtomicBuffer", Kind::StorageBuffer },
                                              { "PreviousGuideTexture", Kind::Texture },
@@ -341,6 +350,7 @@ namespace Desert::Graphic
         const auto slots = []( const bool withThinGeometry )
         {
             std::vector<RDG::ShaderSlot> list{ { "TSRParamsBuffer", Kind::StorageBuffer },
+                                             { "DepthErrorMovingTexture", Kind::Texture },
                                              { "SceneColorTexture", Kind::Texture },
                                              { "ExposureTexture", Kind::Texture },
                                              { "ReprojectedGuideTexture", Kind::Texture },
@@ -536,6 +546,10 @@ namespace Desert::Graphic
         params.InvViewProjection  = frame.InvViewProjection;
         params.PrevViewProjection = frame.PrevViewProjection;
         params.PrevInvProjection  = glm::inverse( frame.PrevProjection );
+        params.PrevInvViewProjection = frame.PrevInvViewProjection;
+        // UE :2140-2148: this clip to the previous clip through the two views' rotations alone (no translation).
+        params.RotationalClipToPrevClip = frame.PrevProjection * glm::mat4( glm::mat3( frame.PrevView ) ) *
+                                          glm::mat4( glm::mat3( frame.InvView ) ) * frame.InvProjection;
         params.RenderSize         = glm::vec2( static_cast<float>( frame.Split.Render.Width ),
                                                static_cast<float>( frame.Split.Render.Height ) );
         params.HistorySize =
@@ -564,6 +578,11 @@ namespace Desert::Graphic
                   : 1.0f;
         params.FlickeringFramePeriod     = kFlickeringFramePeriod;
         params.EnableFlickeringHeuristic = quality.ShadingRejectionFlickering ? 1.0f : 0.0f;
+        // UE :2528-2529 (the frame-rate cap's factor is 1: no cap is modelled).
+        params.InvFlickeringMaxParallaxVelocity =
+             frame.Split.Render.Width > 0
+                  ? 1920.0f / ( kFlickeringMaxParallaxVelocity * static_cast<float>( frame.Split.Render.Width ) )
+                  : 0.0f;
         params.ReprojectionField         = quality.ReprojectionField ? 1.0f : 0.0f;
         params.InvProjection             = frame.InvProjection;
         params.Projection                = frame.Projection;
@@ -756,6 +775,7 @@ namespace Desert::Graphic
         const RDG::TextureRef antiAliasing     = texture( render, kUintFormat, "TSR.AntiAliasing" );
         const RDG::TextureRef reprojJacobian   = texture( render, kUintFormat, "TSR.ReprojectionJacobian" );
         const RDG::TextureRef reprojBoundary   = texture( render, kUintFormat, "TSR.ReprojectionBoundary" );
+        const RDG::TextureRef depthErrorMoving = texture( render, kUintFormat, "TSR.DepthErrorMoving" );
         const RDG::TextureRef resurrectedGuide = texture( render, kColorFormat, "TSR.ResurrectedGuide" );
         // The project's r.TSR.ThinGeometryDetection: the coverage history pair, the reprojected coverage and the
         // thin-geometry weight (UE R8Output[ThinGeometryTextureIndex]); invalid refs without it (no pass names them).
@@ -853,6 +873,8 @@ namespace Desert::Graphic
                       .Storage( TSRDilateVelocityShaderParameters::ReprojectionJacobianTexture, reprojJacobian,
                                 RDG::Access::StorageWrite, 0 )
                       .Storage( TSRDilateVelocityShaderParameters::ReprojectionBoundaryTexture, reprojBoundary,
+                                RDG::Access::StorageWrite, 0 )
+                      .Storage( TSRDilateVelocityShaderParameters::DepthErrorMovingTexture, depthErrorMoving,
                                 RDG::Access::StorageWrite, 0 );
              },
              dispatch( kDilateVelocity, "", render ) );
@@ -867,8 +889,12 @@ namespace Desert::Graphic
                  bindings
                       .Storage( TSRDecimateHistoryShaderParameters::TSRParamsBuffer, buffer,
                                 RDG::Access::StorageRead )
-                      .Texture( TSRDecimateHistoryShaderParameters::DilatedVelocityTexture, dilatedVelocity,
+                      .Storage( TSRDecimateHistoryShaderParameters::DilatedVelocityTexture, dilatedVelocity,
+                                RDG::Access::StorageWrite, 0 )
+                      .Texture( TSRDecimateHistoryShaderParameters::DepthErrorMovingTexture, depthErrorMoving,
                                 sampled, all )
+                      .Storage( TSRDecimateHistoryShaderParameters::ReprojectionJacobianTexture, reprojJacobian,
+                                RDG::Access::StorageWrite, 0 )
                       .Texture( TSRDecimateHistoryShaderParameters::ClosestDepthTexture, closestDepth, sampled,
                                 all )
                       .Storage( TSRDecimateHistoryShaderParameters::TSRPrevAtomicBuffer, prevAtomic,
@@ -937,6 +963,8 @@ namespace Desert::Graphic
                  bindings
                       .Storage( TSRRejectShadingShaderParameters::TSRParamsBuffer, buffer,
                                 RDG::Access::StorageRead )
+                      .Texture( TSRRejectShadingShaderParameters::DepthErrorMovingTexture, depthErrorMoving,
+                                sampled, all )
                       .Texture( TSRRejectShadingShaderParameters::SceneColorTexture, inputs.SceneColor, sampled,
                                 all )
                       .Texture( TSRRejectShadingShaderParameters::ExposureTexture, inputs.Exposure, sampled, all )

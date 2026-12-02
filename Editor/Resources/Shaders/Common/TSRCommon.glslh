@@ -145,6 +145,98 @@ vec2 TsrPixelToNdcVelocity(vec2 pixelVelocity)
     return pixelVelocity * vec2(2.0, -2.0) / RenderSize;
 }
 
+// UE TSRDepthVelocityAnalysis.ush EncodeDeviceZError :51 / DecodeDeviceZError :62 (MAX_DEVICE_Z_ERROR :20): the
+// parallax depth error of a pixel's 3x3 (TSR.DilateVelocity), relative to kMaxDeviceZError pixel errors at the
+// previous closest depth, in 8 bits. 0 where the relative error is not a positive number (a point at infinity has
+// no finite pixel error).
+const float kMaxDeviceZError = 64.0;
+uint EncodeDeviceZError(float prevClosestDeviceZ, float parallaxDepthError)
+{
+    const float pixelDeviceZError = kMaxDeviceZError * TsrPixelDeviceZError(prevClosestDeviceZ);
+    const float relativeZError    = parallaxDepthError / pixelDeviceZError;
+    if (!(relativeZError > 0.0))
+        return 0u;
+    return uint(ceil(min(relativeZError, 1.0) * 255.0));
+}
+float DecodeDeviceZError(float prevClosestDeviceZ, uint encodedDeviceZError)
+{
+    if (encodedDeviceZError == 0u)
+        return 0.0;
+    return TsrPixelDeviceZError(prevClosestDeviceZ) * float(encodedDeviceZError) * (kMaxDeviceZError / 255.0);
+}
+
+// TSR.DepthErrorMoving (R32UI, written by TSR.DilateVelocity): UE's R8Output slices 1 and 2 (TSRDilateVelocity.usf
+// :390, :399) in one texel. Bits 0-7: the encoded device-Z error (TSR.DecimateHistory reads it); bits 8-15: the
+// IsMovingMask * 255 (TSR.RejectShading reads it).
+uint EncodeDepthErrorMoving(uint encodedDeviceZError, float isMovingMask)
+{
+    return (encodedDeviceZError & 0xFFu) | (uint(round(clamp(isMovingMask, 0.0, 1.0) * 255.0)) << 8u);
+}
+uint DecodeEncodedDeviceZError(uint encoded)
+{
+    return encoded & 0xFFu;
+}
+float DecodeIsMovingMask(uint encoded)
+{
+    return float((encoded >> 8u) & 0xFFu) * (1.0 / 255.0);
+}
+
+// UE TSRClosestOccluder.ush :12-96: THE HOLE-FILLING VELOCITY, the pixel velocity of the closest occluder packed
+// under its previous depth in the scattered uint (ScatterClosestOccluder :143: f32tof16(depth) << 18 | velocity; a
+// device depth in [0, 1] takes 14 bits as a half float, and positive halves order as their bits, so one atomicMax
+// keeps the nearest occluder and its velocity together). 5 bits of angle, 13 bits of length at 1/32 of a pixel.
+const uint  kVelocityHoleFillingBits            = 18u;
+const uint  kVelocityHoleFillingLengthBits      = 13u;
+const uint  kVelocityHoleFillingAngleBits       = kVelocityHoleFillingBits - kVelocityHoleFillingLengthBits;
+const float kVelocityHoleFillingLengthPrecision = 32.0;
+const float kTsrPi                              = 3.14159265358979;
+
+void PolarCoordinateHoleFillingVelocity(vec2 pixelVelocity, out float pixelVelocityAngle, out float pixelVelocityLength)
+{
+    pixelVelocityLength = length(pixelVelocity);
+    pixelVelocityAngle  = pixelVelocityLength > 0.0 ? atan(pixelVelocity.y, pixelVelocity.x) : 0.0;
+}
+vec2 CartesianHoleFillingVelocity(float pixelVelocityAngle, float pixelVelocityLength)
+{
+    return vec2(cos(pixelVelocityAngle), sin(pixelVelocityAngle)) * pixelVelocityLength;
+}
+uint EncodeHoleFillingVelocity(vec2 pixelVelocity)
+{
+    const uint angleBitDepth  = 1u << kVelocityHoleFillingAngleBits;
+    const uint lengthBitDepth = 1u << kVelocityHoleFillingLengthBits;
+    float      pixelVelocityAngle;
+    float      pixelVelocityLength;
+    PolarCoordinateHoleFillingVelocity(pixelVelocity, pixelVelocityAngle, pixelVelocityLength);
+    const float encodedAngle  = pixelVelocityAngle * (0.5 * float(angleBitDepth) / kTsrPi) + 0.5 * float(angleBitDepth);
+    const float encodedLength = pixelVelocityLength * kVelocityHoleFillingLengthPrecision;
+    const uint  iEncodedAngle  = uint(round(encodedAngle)) & (angleBitDepth - 1u);
+    const uint  iEncodedLength = min(uint(ceil(encodedLength)), lengthBitDepth - 1u);
+    return iEncodedAngle * lengthBitDepth + iEncodedLength;
+}
+void DecodeHoleFillingVelocity(uint encodedHoleFillingVelocity, out float pixelAngle, out float pixelLength)
+{
+    const uint angleBitDepth  = 1u << kVelocityHoleFillingAngleBits;
+    const uint lengthBitDepth = 1u << kVelocityHoleFillingLengthBits;
+    const uint iEncodedLength = encodedHoleFillingVelocity % lengthBitDepth;
+    const uint iEncodedAngle  = (encodedHoleFillingVelocity >> kVelocityHoleFillingLengthBits) % angleBitDepth;
+    pixelLength = float(iEncodedLength) / kVelocityHoleFillingLengthPrecision;
+    pixelAngle  = float(iEncodedAngle) * (kTsrPi * 2.0 / float(angleBitDepth)) - kTsrPi;
+}
+float GetMaxEncodableHoleFillingPixelLength()
+{
+    return (float(1u << kVelocityHoleFillingLengthBits) - 1.5) / kVelocityHoleFillingLengthPrecision;
+}
+// The scattered uint of a previous closest device depth in [0, 1] and its pixel velocity, and the depth back.
+uint PackPrevClosestOccluder(float prevClosestDeviceZ, vec2 pixelVelocity)
+{
+    return ((packHalf2x16(vec2(prevClosestDeviceZ, 0.0)) & 0xFFFFu) << kVelocityHoleFillingBits) |
+           EncodeHoleFillingVelocity(pixelVelocity);
+}
+float UnpackPrevClosestDeviceZ(uint packed)
+{
+    return unpackHalf2x16(packed >> kVelocityHoleFillingBits).x;
+}
+
 // ---- The reprojection field (UE TSRReprojectionField.ush) ----------------------------------------------------
 // The jacobian is d(pixel velocity) / d(pixel): row 0 along +x, row 1 along +y (UE tsr_half2x2 with mul(v, J)).
 
