@@ -123,7 +123,7 @@ namespace Desert::Editor::LwcProbe
     Common::ResultStr<Report> Measure( Core::Scene& scene, const Graphic::SceneRenderer& renderer,
                                        const uint64_t entityId )
     {
-        // Every input is checked before the rest window steps the world, so a refused probe changes nothing.
+        // Every input is checked first; the probe only reads (scene, view frame, physics world).
         const auto found = scene.FindEntityByID( Common::UUID( entityId ) );
         if ( !found.has_value() )
             return Common::MakeError<Report>(
@@ -160,8 +160,8 @@ namespace Desert::Editor::LwcProbe
         if ( rigidBody == nullptr || rigidBody->RuntimeBody == Physics::kInvalidBody )
             return Common::MakeError<Report>( std::format(
                  "LWC probe: entity {} has no runtime physics body (a RigidBody created on Play)", entityId ) );
-        const auto*            physicsSystem = scene.FindSystem<ECS::PhysicsECSSystem>();
-        Physics::PhysicsWorld* world = physicsSystem != nullptr ? physicsSystem->GetPhysicsWorld() : nullptr;
+        const auto*                  physicsSystem = scene.FindSystem<ECS::PhysicsECSSystem>();
+        const Physics::PhysicsWorld* world = physicsSystem != nullptr ? physicsSystem->GetPhysicsWorld() : nullptr;
         if ( world == nullptr )
             return Common::MakeError<Report>( "LWC probe: the scene has no physics world (Play is not running)" );
 
@@ -175,27 +175,21 @@ namespace Desert::Editor::LwcProbe
         if ( !renderMm.IsSuccess() )
             return Common::MakeError<Report>( renderMm.GetError() );
 
-        // Physics: the rest window. The whole world takes kRestSteps fixed steps (one Step call per step, as the
-        // physics system banks a 60 Hz frame), so the body rests among the same neighbours it rests on in Play;
-        // its drift is how far those steps moved it, its error how far it then sits from the entity's transform.
-        const uint64_t  stepsStart = world->GetStepCount();
-        const glm::vec3 restStart  = world->GetPosition( rigidBody->RuntimeBody );
-        for ( uint32_t call = 0; call < 2u * kRestSteps && world->GetStepCount() - stepsStart < kRestSteps;
-              ++call )
-            world->Step( Physics::kFixedStepSeconds );
-        const uint64_t stepsTaken = world->GetStepCount() - stepsStart;
-        if ( stepsTaken < kRestSteps )
-            return Common::MakeError<Report>( std::format(
-                 "LWC probe: the physics world took {} of the {} rest steps", stepsTaken, kRestSteps ) );
-        const glm::vec3 restEnd = world->GetPosition( rigidBody->RuntimeBody );
+        // Physics, read only: the probe never steps the Play world (the session's advance does, with every
+        // system's callbacks). The error is the simulated body origin against the entity's transform; the drift is
+        // how far the body still moves per step as drawn (simulated against interpolated pose) - zero for a body
+        // that did not move in the last step. A body that never falls asleep far from the origin is reported as
+        // such (asleep 0), not refused: that is one of the things the probe exists to show.
+        const glm::vec3 simulated = world->GetPosition( rigidBody->RuntimeBody );
+        const glm::vec3 drawn     = world->GetInterpolatedPosition( rigidBody->RuntimeBody );
 
         Report report;
         report.Entity              = entityId;
         report.World               = glm::dvec3( input.WorldExact[3] );
         report.DistanceFromOriginM = glm::length( report.World ) / kCmPerM;
         report.RenderMm            = renderMm.GetValue();
-        report.PhysicsMm           = LengthMm( glm::dvec3( restEnd ) - report.World );
-        report.PhysicsDriftMm      = LengthMm( glm::dvec3( restEnd ) - glm::dvec3( restStart ) );
+        report.PhysicsMm           = LengthMm( glm::dvec3( simulated ) - report.World );
+        report.PhysicsDriftMm      = LengthMm( glm::dvec3( simulated ) - glm::dvec3( drawn ) );
         report.BodyAsleep          = !world->IsActive( rigidBody->RuntimeBody );
         return Common::MakeSuccess( report );
     }
