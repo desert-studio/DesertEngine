@@ -447,8 +447,10 @@ namespace Desert::Graphic::RayTracing
                         }
                     out.GpuInstanced.push_back( { .Primitive        = index,
                                                   .Refs             = data->Refs,
-                                                  .Rows             = data->BucketCapacities[b],
+                                                  .Rows             = data->TraceRows,
+                                                  .LevelRows        = data->BucketCapacities[b],
                                                   .Record           = static_cast<uint32_t>( b ),
+                                                  .RecordStride     = 1u,
                                                   .PressedPrimitive = pressed,
                                                   .BladeSize        = data->BladeSize,
                                                   .BladeBend        = data->BladeBend } );
@@ -482,10 +484,13 @@ namespace Desert::Graphic::RayTracing
                 if ( variants != nullptr && geometry == nullptr && TracesProcedurally( *data->Mesh ) )
                     primitive.ProceduralMesh = data->Mesh;
                 AppendSegmentRecords( *data->Mesh, sections, primitive, out );
-                out.GpuInstanced.push_back( { .Primitive = index,
-                                              .Refs      = data->Refs,
-                                              .Rows      = levels == 1u ? data->Capacity : data->BucketCapacities[level],
-                                              .Record    = level * submeshCount } );
+                out.GpuInstanced.push_back(
+                     { .Primitive    = index,
+                       .Refs         = data->Refs,
+                       .Rows         = data->TraceRows,
+                       .LevelRows    = levels == 1u ? data->Capacity : data->BucketCapacities[level],
+                       .Record       = level * submeshCount,
+                       .RecordStride = std::max( submeshCount, 1u ) } );
             }
         }
 
@@ -582,6 +587,7 @@ namespace Desert::Graphic::RayTracing
             key.Section( SourceOf( ~data.HiddenSubmeshes, MeshRenderer::ShadingOf( data ) ) );
             key.Value( data.CastShadows ? 1u : 0u );
             key.Value( data.Capacity );
+            key.Value( data.TraceRows );
             key.Value( data.BladeGeometry.size() );
             for ( const RayTracingGeometryResource* geometry : data.BladeGeometry )
                 key.Pointer( geometry );

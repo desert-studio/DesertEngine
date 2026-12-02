@@ -1357,6 +1357,9 @@ namespace Desert::Graphic::System
                        .CascadeArgBytes  = gpu->CascadeArgWords * 4u,
                        .CascadeRestShift = gpu->CascadeRestShift,
                        .Capacity         = gpu->Capacity,
+                       // GRASS-ROWS-TLAS: a law row is in one camera bucket at most and GrassCull keeps at most
+                       // RowBudget of them - the TLAS takes that, never the buckets' capacities summed.
+                       .TraceRows        = std::min( gpu->RowBudget, gpu->Capacity ),
                        .BucketCapacities = gpu->BucketCapacities,
                        .Levels           = variety.Blade ? 1u : gpu->Buckets,
                        .PrepassBuckets   = gpu->PrepassBuckets,

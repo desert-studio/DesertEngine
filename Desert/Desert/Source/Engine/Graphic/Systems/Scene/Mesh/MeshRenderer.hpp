@@ -801,11 +801,18 @@ namespace Desert::Graphic::System
             // draws the rest part, the movable layer the movers, each with no per-instance rule in its vertex
             // stage (GrassGenerate.shader splits, GrassCull.shader counts).
             uint32_t                                        CascadeRestShift = 0;
-            // The instances Instances holds room for (GpuInstances.hpp header word 1): the TLAS rows reserved for
-            // the producer (RayTracingGpuInstanceSource::Rows).
+            // The instances Instances holds room for (GpuInstances.hpp header word 1): the slots of every bucket's
+            // list together.
             uint32_t Capacity = 0;
-            // Per bucket (a strip level for GrassBlade), the instances its record holds room for: the TLAS rows
-            // reserved for that level (RayTracingGpuInstanceSource::Rows). Owned by the producer, this frame.
+            // GRASS-ROWS-TLAS (UE: the ray-tracing instances are what the GPU culled and kept, never the raster's
+            // list capacity): the most instances the producer's buckets hold TOGETHER this frame - each instance
+            // in one bucket only, so at most its row budget however its buckets split them. The TLAS rows
+            // reserved for the producer (RayTracingGpuInstanceSource::Rows): its buckets' drawn instances packed
+            // in bucket order, the rest inactive.
+            uint32_t TraceRows = 0;
+            // Per bucket (a strip level for GrassBlade), the instances its record holds room for: the most rows
+            // that level's instances take of TraceRows (RayTracingGpuInstanceSource::LevelRows). Owned by the
+            // producer, this frame.
             std::span<const uint32_t> BucketCapacities;
             // Instanced only: the mesh's LOD levels the producer sorts its instances into, one bucket and one
             // group of records (one per submesh, level L at record L x submesh count) per level, each drawn by a
