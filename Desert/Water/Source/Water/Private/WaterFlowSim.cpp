@@ -177,9 +177,6 @@ namespace Desert::Water
             m_World->Publish( nullptr ); // no view, no window to solve
             return;
         }
-        // The scene's time owes steps; the flow takes them of one fixed length, never of the frame's (a wall-clock
-        // delta in Edit), so the same frames give the same water.
-        m_Pending += seconds;
         MeasureDrift();
 
         const std::shared_ptr<WaterFlowFrame> frame = NextFrame();
@@ -193,9 +190,10 @@ namespace Desert::Water
         GatherSources( registry, *frame );
 
         // The step: the finest level's Courant limit over the fastest signal known here (the inflows' current and
-        // celerity, the obstacles' speed), whatever the frame's time. One step at most per frame, taken once the
-        // scene's time owes it; the debt past one step is dropped (a slow frame never makes a burst). No step: the
-        // flow time stays and the renderer holds the water (one step per flow time).
+        // celerity, the obstacles' speed), whatever the frame's time. Exactly one step per scene update whose
+        // time runs, none while it is paused (the flow time stays, the renderer holds the water): the number of
+        // steps is the number of frames, never a function of the frame's delta (a wall-clock one in Edit), so the
+        // same frames give the same water.
         float fastest = 1.0f;
         for ( const WaterFlowSource& source : frame->Sources )
         {
@@ -205,11 +203,8 @@ namespace Desert::Water
         for ( const WaterFlowObstacleRow& obstacle : frame->Obstacles )
             fastest = std::max( fastest, glm::length( glm::vec3( obstacle.Velocity ) ) );
         const float dt = kFlowCourant * m_Desc.TexelCm( 0u ) / fastest;
-        if ( m_Pending >= static_cast<double>( dt ) )
-        {
+        if ( seconds > 0.0 )
             m_Time += static_cast<double>( dt );
-            m_Pending = std::min( m_Pending - static_cast<double>( dt ), static_cast<double>( dt ) );
-        }
 
         frame->Window.Step = glm::vec4( static_cast<float>( m_Time ), dt, kWaveGravityCm, float( m_Desc.Size ) );
         // The rows the renderer dispatches: the cap's first (WaterFlowInject and WaterFlowAdvect read no further).
@@ -744,7 +739,6 @@ namespace Desert::Water
         m_SeedShore.reset();
         m_SeedWindow = glm::vec4( 0.0f );
         m_Time       = 0.0;
-        m_Pending    = 0.0;
         m_Measured.reset();
         m_LoggedVolumeM3.reset();
     }
@@ -761,8 +755,7 @@ namespace Desert::Water
         m_SeaEdge.clear();
         m_SeaShore.reset();
         m_SeaOceans.clear();
-        m_Time    = 0.0;
-        m_Pending = 0.0;
+        m_Time = 0.0;
         m_Measured.reset();
         m_LoggedVolumeM3.reset();
         m_World->Publish( nullptr );

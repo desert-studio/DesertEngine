@@ -160,8 +160,7 @@ namespace Desert::Water
         std::shared_ptr<WaterFlowWorld>                m_World;
         std::uint64_t                                  m_Epoch = NextEpoch(); // renewed by Reset and Clear
         WaterFlowDesc                                  m_Desc;
-        double                                         m_Time = 0.0;    // the flow time: the sum of the steps taken
-        double                                         m_Pending = 0.0; // scene time not yet stepped, < one step
+        double                                         m_Time = 0.0; // the flow time: the sum of the steps taken
         // The drift instrument: the level-0 water volume of the last readback logged (a change log, not per frame).
         std::shared_ptr<const WaterFlowReadback>       m_Measured;
         std::optional<double>                          m_LoggedVolumeM3;
