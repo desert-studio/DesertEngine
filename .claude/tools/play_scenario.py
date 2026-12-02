@@ -343,5 +343,13 @@ def main():
     sys.exit(1 if fail or broken else 0)
 
 
+def keep_awake():
+    """A run must not meet a sleeping PC: 12-01 two water runs hung 74 and 143 min across a system sleep."""
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+
+
 if __name__ == "__main__":
+    keep_awake()
     main()
