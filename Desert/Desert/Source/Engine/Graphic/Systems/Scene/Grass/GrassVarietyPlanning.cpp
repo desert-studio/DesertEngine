@@ -90,7 +90,7 @@ namespace Desert::Graphic::System
         const float             boundsRadius   = plan.BoundsRadius;
         const float             boundsHeight   = plan.BoundsHeight;
         const double            moved          = plan.Moved;
-        const uint32_t          capacity       = plan.Capacity;
+        const uint32_t          rowBudget      = plan.RowBudget;
         const uint32_t          buckets        = plan.Buckets;
         const uint32_t          records        = plan.Records;
         const uint64_t          fieldRevision  = plan.FieldRevision;
@@ -110,7 +110,7 @@ namespace Desert::Graphic::System
         params.ScaleX  = glm::vec4( p.ScaleX, static_cast<float>( p.Scaling ), std::bit_cast<float>( flags ) );
         params.ScaleY  = glm::vec4( p.ScaleY, boundsHeight, 0.0f );
         params.ScaleZ  = glm::vec4( p.ScaleZ, 0.0f, keepShare );
-        params.Info    = glm::uvec4( variety.Layer, capacity, static_cast<uint32_t>( submeshes.size() ),
+        params.Info    = glm::uvec4( variety.Layer, rowBudget, static_cast<uint32_t>( submeshes.size() ),
                                      static_cast<uint32_t>( variety.Key * 0x9E3779B97F4A7C15ull >> 32 ) );
         params.Buckets = glm::uvec4( buckets, static_cast<uint32_t>( GpuInstanceArgsOffset( records ) / 4u ), 0u, 0u );
         // A blade's cards' widths (the vertex stage's: Height x du / dv x the instance's width scale) and their
@@ -280,7 +280,6 @@ namespace Desert::Graphic::System
         gpu.FrameKey.assign( sizeof( GrassParamsGpu ) / sizeof( uint32_t ), 0u );
         std::memcpy( gpu.FrameKey.data(), &params, sizeof( GrassParamsGpu ) );
         gpu.FrameKey.push_back( gpu.TileVersion );
-        gpu.FrameKey.push_back( gpu.Capacity );
         // The pool's identity: a new pool is a new generation (UpdateTiles).
         gpu.FrameKey.push_back( gpu.PoolGeneration );
         // CPU-GRASS-POOL-5: the rows' and records' identity - the build and their ranges. CPU-GRASS-POOL-8: their

@@ -44,6 +44,9 @@ the printed number itself. METRIC is one of:
                               (cpu-ms, gpu-ms, gpu-self, cpu-self, cpu-wait, cpu-max, cpu-p99, x = calls), <scope> the
                               row name as editor.log prints it; the first row of that name; a scope that did not run
                               has no row, and that is an error, not a zero
+  peak-mb                     the editor process's peak memory, MB: N of the run's editor.log line
+                              `[run_capped] ... peak=N MB` (the last one); a log without it is an error, not a zero
+  log-count:<text>            the number of the run's editor.log lines holding <text> (0 when none does)
 A relative <path> is taken from --root (default: the current directory). --dump K names the K-th `profile-dump` of
 the run's editor.log (1 = the first); play_scenario passes the count of dumps taken before FRAME.
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
@@ -324,8 +327,34 @@ def excess_metric(run, frame, arg, root):
     return mine - block_metric(run, f"{ref}_{last}", f"{ref}_{start}", root, "flickerblock")
 
 
+def editor_log_lines(run):
+    """RUN_DIR/editor.log's lines; a run without one cannot be measured."""
+    path = os.path.join(run, "editor.log")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read().splitlines()
+
+
+def peak_metric(run):
+    """N of the last `[run_capped] ... peak=N MB` line of the run's editor.log."""
+    peaks = [m.group(1) for line in editor_log_lines(run)
+             for m in [re.search(r"\[run_capped\].*\bpeak=(\d+(?:\.\d+)?) MB", line)] if m]
+    if not peaks:
+        raise Refused("editor.log holds no `[run_capped] ... peak=N MB` line")
+    return float(peaks[-1])
+
+
 def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
+    if kind == "peak-mb":
+        if arg:
+            raise Refused("metric «peak-mb» takes no argument")
+        return peak_metric(run)
+    if kind == "log-count":
+        if not arg:
+            raise Refused("metric «log-count» needs an argument: log-count:<text>")
+        return float(sum(1 for line in editor_log_lines(run) if arg in line))
     if kind == "profile":
         return profile_metric(run, arg, k)
     if kind in ("flickerblock", "flickerblockmin"):
@@ -345,7 +374,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
+                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
 
 
 def main(argv):

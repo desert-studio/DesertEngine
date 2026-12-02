@@ -56,7 +56,8 @@ namespace Desert::Graphic::System
     // strip's plane and UV map are affine in (side, t), so every fragment the clip could keep is still drawn.
     // @p bands: one card x class's kGrassBladeHullBands / 2 vec4s of Hull.
     [[nodiscard]] glm::vec4 GrassBladeHullLine( const glm::vec4* bands );
-    // The strip levels BucketFirst holds (a blade's buckets are its strip's levels: Segments halved down to one).
+    // The strip levels a blade variety's visibility rows tell apart: its levels are its buckets (Segments halved
+    // down to one); a setup's level is the bucket its append took (GRASS-GPU-BASES: the GPU's firsts).
     inline constexpr uint32_t kGrassBladeVisibilityMaxBuckets = 8u;
 
     // ONE level of the blade strip in blade space: (level + 1) rows of two vertices, position (side -1/+1, height
