@@ -64,6 +64,7 @@
 #include <PhysicsCore/PhysicsWorld.hpp>
 #include <Engine/Graphic/Neural/FusedMlpCompute.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
+#include <Engine/Graphic/View/FrameDeterminism.hpp>
 #include <Common/Settings/MachineSettings.hpp>
 #include <Engine/Graphic/ViewBudgetGate.hpp>
 #include <ImGui/imgui.h>
@@ -437,6 +438,7 @@ namespace Desert::Editor
         if ( m_FrameBuildBegun )
             ++m_FrameIndex;
         m_FrameBuildBegun = true;
+        m_MeasureCounted  = false;
         if ( !m_ControlSocket.IsListening() )
             return;
 
@@ -454,8 +456,39 @@ namespace Desert::Editor
                       std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count() );
         }
 
-        // Camera.Spin / Camera.Glide: the turn and the walk advance once per frame, before any request of this
-        // frame is read, so a `profile-dump` taken while they run measures a camera that moved every frame.
+        // Camera.Spin / Camera.Glide: outside the measure the turn and the walk advance once per frame, before any
+        // request of this frame is read, so a `profile-dump` taken while they run measures a camera that moved
+        // every frame. UNDER THE MEASURE they advance only on a counted frame (inside `frames N`, read after this
+        // frame's request), so `frames N` is exactly N steps of the camera and of the world's clock
+        // (DrivenPreviewCounting) whatever the runner's poll cost between steps.
+        if ( !m_Measure )
+            AdvanceDrivenCamera();
+        ServiceRequest();
+        if ( !m_Measure )
+            return;
+        m_MeasureCounted = m_FramesUntil.has_value();
+        if ( m_MeasureCounted )
+            AdvanceDrivenCamera();
+        // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
+        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for.
+        const bool settling = !m_MeasureCounted && !m_FrameQuiescence.Settled();
+        if ( settling && !m_MeasureSettling )
+            LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
+                      "held until it is.",
+                      m_FrameQuiescence.Describe() );
+        if ( settling )
+            ++m_MeasureSettlingFrames;
+        else if ( m_MeasureSettling )
+            LOG_INFO( "[Control] measure: settled after {} uncounted frame(s) rendered (a history two runs may not "
+                      "share).",
+                      m_MeasureSettlingFrames );
+        if ( !settling )
+            m_MeasureSettlingFrames = 0;
+        m_MeasureSettling = settling;
+    }
+
+    void ControlService::AdvanceDrivenCamera()
+    {
         if ( m_CameraSpinDegreesPerFrame != 0.0f || m_CameraGlideCmPerFrame != 0.0f ||
              m_CameraTiltDegreesPerFrame != 0.0f )
         {
@@ -487,7 +520,10 @@ namespace Desert::Editor
                 PlaceEditorCamera( *camera, position, turned );
             }
         }
+    }
 
+    void ControlService::ServiceRequest()
+    {
         // A held nn-check reply goes out the frame its graph completed in; until then nothing else is read.
         if ( ServiceNnCheck() )
             return;
@@ -608,7 +644,8 @@ namespace Desert::Editor
              response.Ok() &&
              ( request.Operation == Control::Op::Run || request.Operation == Control::Op::Set ||
                request.Operation == Control::Op::Drag || request.Operation == Control::Op::Advance ||
-               request.Operation == Control::Op::Frames || request.Operation == Control::Op::Input ||
+               request.Operation == Control::Op::Measure || request.Operation == Control::Op::Frames ||
+               request.Operation == Control::Op::Input ||
                Control::IsShot( request.Operation ) );
 
         if ( !waitsForAFrame )
@@ -668,7 +705,24 @@ namespace Desert::Editor
     {
         if ( !m_ControlSocket.IsListening() || m_Play.InPlayMode() )
             return std::nullopt;
+        // Under the measure the frame's own verdict, taken in ServiceChannel before SampleFrameQuiescence may end
+        // the wait: the last counted frame steps the clock too, so `frames N` is N steps.
+        if ( m_Measure )
+            return m_MeasureCounted;
         return m_FramesUntil.has_value();
+    }
+
+    bool ControlService::MeasureHoldsFrame() const
+    {
+        return m_Measure && !m_MeasureCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
+    }
+
+    bool ControlService::WantsLinearCapture() const
+    {
+        if ( !m_ControlSocket.IsListening() )
+            return false;
+        return m_Measure || ( m_ControlInFlight && m_ControlInFlight->Operation == Control::Op::ShotViewport &&
+                              m_ControlInFlight->Hdr );
     }
 
     std::optional<double> ControlService::PlaySimulatedSeconds() const
@@ -1013,7 +1067,8 @@ namespace Desert::Editor
                     return std::nullopt;
                 }
             }
-            const bool written = !window && m_Capture.WriteViewportPng( m_ControlInFlight->Path );
+            const bool written = !window && m_Capture.WriteViewportPng( m_ControlInFlight->Path ) &&
+                                 ( !m_ControlInFlight->Hdr || WriteViewportPfmBeside( m_ControlInFlight->Path ) );
 
             if ( written )
             {
@@ -1040,60 +1095,6 @@ namespace Desert::Editor
         m_ControlSocket.SendResponseLine( Control::FormatResponse( reply ) );
         m_ControlInFlight.reset();
         m_ControlPendingReply.reset();
-        return std::nullopt;
-    }
-
-    // nn-check (NN-RUNTIME step 4): the fused MLP's training step as render-graph passes against its CPU
-    // reference, on the seeded nn-check problem. machine.json ForcedNeuralKernelPath set = that one path (refused,
-    // naming what the device lacks, when it cannot run); absent = every path, a path the device cannot run
-    // reported with why and not run. Every run is recorded into THIS frame's graph; the reply waits until that
-    // frame has completed on the GPU (ServiceNnCheck), then is a success only when every path that ran is within
-    // its tolerance.
-    std::optional<Control::Response> ControlService::SubmitNnCheck( const int64_t id )
-    {
-        namespace Neural = Engine::Neural;
-        using Engine::NeuralKernelPath;
-        const Engine::NeuralComputeCaps&      caps = EngineContext::GetInstance().GetCapabilities().Neural;
-        const std::optional<NeuralKernelPath> forced =
-             Common::Settings::MachineSettings::Get().ForcedNeuralKernelPath;
-
-        // A forced path the device cannot run is not a failed request: it is reported refused, with the
-        // resolver's reason, like any other path (the loop below asks the same resolver).
-        std::vector<NeuralKernelPath> paths;
-        if ( forced )
-            paths.push_back( *forced );
-        else
-            paths = { NeuralKernelPath::Fp32, NeuralKernelPath::Fp16, NeuralKernelPath::CoopMatFp16 };
-
-        if ( !m_NnCompute )
-            m_NnCompute = std::make_unique<Neural::FusedMlpCompute>( caps );
-
-        PendingNnCheck pending;
-        pending.Id     = id;
-        pending.Forced = forced ? Engine::NeuralKernelPathName( *forced ) : "auto";
-        for ( const NeuralKernelPath path : paths )
-        {
-            const char* name = Engine::NeuralKernelPathName( path );
-            if ( const auto runnable = Neural::ResolveNeuralKernelPath( caps, path ); !runnable )
-            {
-                LOG_INFO( "[nn_check] path={} not run: {}", name, runnable.GetError() );
-                pending.Refused.push_back( { name, runnable.GetError(), true } );
-                continue;
-            }
-            // A refused kernel (ShaderService::AcquireVariant's compile/reflect reason, a pipeline refusal) is
-            // this path's verdict, not the whole check's: the other paths still run and report.
-            auto submitted = Neural::FusedMlpCheckRun::Submit( *m_NnCompute, caps, path );
-            if ( !submitted )
-            {
-                LOG_ERROR( "[nn_check] path={} refused: {}", name, submitted.GetError() );
-                pending.Refused.push_back( { name, submitted.GetError(), false } );
-                continue;
-            }
-            pending.Runs.push_back( submitted.ExtractValue() );
-        }
-        // Held even with no run: ServiceNnCheck completes it on its next call, and the report names every
-        // path's refusal instead of a bare "ran nothing".
-        m_NnCheck = std::move( pending );
         return std::nullopt;
     }
 
@@ -1128,146 +1129,6 @@ namespace Desert::Editor
              Control::FormatResponse( Control::Response::Success( m_ShotWrite->Id, std::move( payload ) ) ) );
         m_ShotWrite.reset();
         return true;
-    }
-
-    bool ControlService::ServiceNnCheck()
-    {
-        if ( !m_NnCheck )
-            return false;
-        // The channel is held (nothing else is read) until the frame that recorded the runs has completed.
-        for ( const auto& run : m_NnCheck->Runs )
-            if ( !run->IsComplete() )
-                return true;
-        m_ControlSocket.SendResponseLine( Control::FormatResponse( CompleteNnCheck() ) );
-        m_NnCheck.reset();
-        return true;
-    }
-
-    Control::Response ControlService::CompleteNnCheck()
-    {
-        namespace Neural                                    = Engine::Neural;
-        const int64_t                                    id = m_NnCheck->Id;
-        Common::Json::Value::Array                       runs;
-        std::vector<std::pair<std::string, std::string>> verdicts;
-        std::string                                      summary;
-        const auto                                       appendSummary = [&summary]( const std::string& line )
-        {
-            if ( !summary.empty() )
-                summary += "; ";
-            summary += line;
-        };
-        const auto refuse = [&]( const std::string& name, const std::string& reason )
-        {
-            Common::Json::Object run;
-            run["path"]    = Control::StateDetail::Str( name );
-            run["refused"] = Control::StateDetail::Str( reason );
-            runs.push_back( Common::Json::Value( run ) );
-            verdicts.emplace_back( name, std::format( "refused: {}", reason ) );
-            const std::string line = std::format( "path={} REFUSED: {}", name, reason );
-            LOG_INFO( "[nn_check6] {}", line );
-            appendSummary( line );
-        };
-        bool deviceRefused = false; // a path the device claims and the kernel/pipeline/readback refused
-        for ( const auto& refusal : m_NnCheck->Refused )
-        {
-            refuse( refusal.Path, refusal.Reason );
-            deviceRefused = deviceRefused || !refusal.DeviceLacksIt;
-        }
-
-        bool pass = true;
-        bool ran  = false;
-        for ( const auto& pendingRun : m_NnCheck->Runs )
-        {
-            const char* name    = Engine::NeuralKernelPathName( pendingRun->GetPath() );
-            const auto  checked = pendingRun->Complete();
-            if ( !checked )
-            {
-                refuse( name, checked.GetError() );
-                deviceRefused = true;
-                continue;
-            }
-            ran                                    = true;
-            const Neural::FusedMlpPathCheck& check = checked.GetValue();
-            pass                                   = pass && check.Pass;
-
-            const auto errorJson = []( const Neural::FusedMlpError& error )
-            {
-                Common::Json::Object object;
-                object["maxAbs"] = Control::StateDetail::Num( error.MaxAbs );
-                object["maxRef"] = Control::StateDetail::Num( error.MaxRef );
-                object["rel"]    = Control::StateDetail::Num( error.Rel );
-                if ( error.Worst.Valid )
-                {
-                    Common::Json::Object worst;
-                    worst["matrix"]    = Control::StateDetail::Num( error.Worst.Matrix );
-                    worst["j"]         = Control::StateDetail::Num( error.Worst.Row );
-                    worst["k"]         = Control::StateDetail::Num( error.Worst.Column );
-                    worst["gpu"]       = Control::StateDetail::Num( error.Worst.Gpu );
-                    worst["ref"]       = Control::StateDetail::Num( error.Worst.Reference );
-                    worst["magnitude"] = Control::StateDetail::Num( error.Worst.Magnitude );
-                    object["worst"]    = Common::Json::Value( worst );
-                }
-                return Common::Json::Value( object );
-            };
-            Common::Json::Object run;
-            run["path"]              = Control::StateDetail::Str( name );
-            run["tile"]              = Control::StateDetail::Str( check.Tile );
-            run["output"]            = errorJson( check.Output );
-            run["weightGrad"]        = errorJson( check.WeightGrad );
-            run["maskFlips"]         = Control::StateDetail::Num( static_cast<double>( check.MaskFlips ) );
-            run["tolerance"]         = Control::StateDetail::Num( check.Tolerance );
-            run["gradientTolerance"] = Control::StateDetail::Num( check.GradientTolerance );
-            run["pass"]              = Common::Json::Value( check.Pass );
-            runs.push_back( Common::Json::Value( run ) );
-
-            const char*                           tileLabel = check.Tile.empty() ? "" : " tile=";
-            const char*                           verdict   = check.Pass ? "PASS" : "FAIL";
-            const Neural::FusedMlpError::Element& worst     = check.WeightGrad.Worst;
-            const std::string                     worstText =
-                 std::format( "worst dW[{}][{}][{}] gpu={:.6e} ref={:.6e} magnitude={:.6e}", worst.Matrix,
-                              worst.Row, worst.Column, worst.Gpu, worst.Reference, worst.Magnitude );
-            const std::string line = std::format(
-                 "path={}{}{} output abs={:.3e} rel={:.3e} | weightGrad abs={:.3e} rel={:.3e} {} | maskFlips={} | "
-                 "tolerance={:.0e} gradientTolerance={:.2e} {}",
-                 name, tileLabel, check.Tile, check.Output.MaxAbs, check.Output.Rel, check.WeightGrad.MaxAbs,
-                 check.WeightGrad.Rel, worstText, check.MaskFlips, check.Tolerance, check.GradientTolerance,
-                 verdict );
-            LOG_INFO( "[nn_check6] {}", line );
-            appendSummary( line );
-            verdicts.emplace_back(
-                 name, check.Pass ? std::string( "pass" )
-                                  : std::format( "fail: output rel={:.3e} weightGrad rel={:.3e} ({}) "
-                                                 "maskFlips={} tolerance={:.0e} gradientTolerance={:.2e}",
-                                                 check.Output.Rel, check.WeightGrad.Rel, worstText,
-                                                 check.MaskFlips, check.Tolerance, check.GradientTolerance ) );
-        }
-        m_NnLastCheck = std::move( verdicts );
-        // A path the DEVICE LACKS is reported, not failed: a device without coopmat_fp16 still passes on the paths
-        // it can, and a forced path it lacks is the expected answer to that request (reply ok, the path listed
-        // "refused" with the resolver's reason, DesertCtl exit 0). A refusal on a path the device CLAIMS (the
-        // kernel did not compile/reflect, the pipeline or the readback failed) is a defect and fails the check,
-        // as does an unforced check where nothing ran or a path out of tolerance - the text lists every path.
-        if ( deviceRefused )
-            return Control::Response::Failure(
-                 id, std::format( "nn-check refused a path the device claims: {}", summary ) );
-        const bool expectedRefusal = !ran && m_NnCheck->Forced != "auto";
-        if ( !ran && !expectedRefusal )
-            return Control::Response::Failure( id, std::format( "nn-check ran no path: {}", summary ) );
-        if ( !pass )
-            return Control::Response::Failure( id, std::format( "nn-check out of tolerance: {}", summary ) );
-
-        const Neural::FusedMlpShape& shape = Neural::kFusedMlpCheckShape;
-        Common::Json::Object         payload;
-        payload["forced"] = Control::StateDetail::Str( m_NnCheck->Forced );
-        payload["shape"] =
-             Control::StateDetail::Str( std::format( "{} -> {} x {} -> {}", shape.InputDims, shape.HiddenLayers,
-                                                     Neural::kFusedMlpWidth, shape.OutputDims ) );
-        payload["batch"] = Control::StateDetail::Num( Neural::kFusedMlpCheckBatch );
-        payload["runs"]  = Common::Json::Value( runs );
-        payload["pass"]  = Common::Json::Value( pass && ran );
-        if ( expectedRefusal )
-            payload["refused"] = Control::StateDetail::Str( summary );
-        return Control::Response::Success( id, std::move( payload ) );
     }
 
     Control::Response ControlService::ExecuteControlRequest( const Control::Request& request )
@@ -1764,6 +1625,8 @@ namespace Desert::Editor
                 return Control::Response::Success( request.Id );
             }
 
+            case Control::Op::Measure:
+                return SetMeasure( request );
             case Control::Op::ProfileDump:
             {
                 // UE ProfileGPU from a live session: the one writer of the per-pass table, the same call a
@@ -2694,5 +2557,68 @@ namespace Desert::Editor
         }
         m_ControlGate.Disarm();
         m_ControlSocket.Close();
+    }
+    // `shot.viewport --hdr`: the PNG's linear twin, <path without .png>.pfm, in absolute radiance. False with the
+    // reason logged; the shot then fails like an unwritten PNG.
+    bool ControlService::WriteViewportPfmBeside( const std::string& pngPath )
+    {
+        const std::string pfmPath = std::filesystem::path( pngPath ).replace_extension( ".pfm" ).string();
+        if ( const auto written = m_Capture.WriteViewportPfm( pfmPath ); !written.IsSuccess() )
+        {
+            LOG_ERROR( "[Shot] {} not written: {}", pfmPath, written.GetError() );
+            return false;
+        }
+        return true;
+    }
+
+    // THE MEASURE (NG-MEASURE): one frame is a function of the scene and the step count alone. On: every view of the
+    // open scene freezes its per-frame sequences (SceneRenderer::SetFrameDeterminism) and drops its world caches
+    // and history (ReleaseWorldResources), GPU timing is on, and from here the world, the camera and the history
+    // move only inside `frames N`; a frame between steps is not built (MeasureHoldsFrame). Off restores the
+    // sequences and the GPU timing the editor had. A view opened while the measure is on is not frozen.
+    Control::Response ControlService::SetMeasure( const Control::Request& request )
+    {
+        Profiler& profiler = Profiler::Get();
+        if ( request.MeasureOn && !profiler.GetGpuSink() )
+            return Control::Response::Failure(
+                 request.Id, "the measure times the GPU per system, and this device reports no GPU timestamps." );
+        const auto& scene = m_Workspace.ActiveScene();
+        if ( !scene )
+            return Control::Response::Failure( request.Id, "no open scene to measure." );
+        // Every `measure on` freezes and resets every view of the scene active NOW (a scene opened since the last
+        // one is covered too); `off` acts only on a measure that is on.
+        if ( request.MeasureOn || m_Measure )
+        {
+            if ( request.MeasureOn && !m_Measure )
+                m_MeasureGpuBefore = { profiler.GpuEnabled(), profiler.GpuPassScopes() };
+            const bool gpu    = request.MeasureOn || m_MeasureGpuBefore.first;
+            const bool scopes = request.MeasureOn || m_MeasureGpuBefore.second;
+            ::Desert::Engine::RenderTask::Get().AfterJoin(
+                 [gpu, scopes]
+                 {
+                     Profiler& timing       = Profiler::Get();
+                     timing.GpuEnabled()    = gpu;
+                     timing.GpuPassScopes() = scopes;
+                 } );
+            const Graphic::FrameDeterminism determinism =
+                 request.MeasureOn ? Graphic::FrameDeterminism{ true, 0 } : Graphic::FrameDeterminism{};
+            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+            {
+                Graphic::SceneRenderer* renderer = scene->GetViewRenderer( view );
+                if ( renderer == nullptr )
+                    continue;
+                renderer->SetFrameDeterminism( determinism );
+                if ( request.MeasureOn )
+                    renderer->ReleaseWorldResources();
+            }
+            m_Measure         = request.MeasureOn;
+            m_MeasureCounted  = false;
+            m_MeasureSettling = false;
+            m_MeasureSettlingFrames = 0;
+            LOG_INFO( "[Control] measure {} ({} view(s))", m_Measure ? "on" : "off", scene->GetViewCount() );
+        }
+        rfl::Generic::Object payload;
+        payload["measure"] = rfl::Generic( std::string( m_Measure ? "on" : "off" ) );
+        return Control::Response::Success( request.Id, std::move( payload ) );
     }
 } // namespace Desert::Editor

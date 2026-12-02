@@ -40,13 +40,18 @@ namespace Desert::Editor
         // copy has not completed - never a live read in its place.
         bool WriteShotPng( const std::string& path, const ShotDirector::RecordedFrame& frame );
 
-        // `--shot-hdr`: view 0's HDR scene colour as the renderer held it IN @p frame (RecordedFrame::SceneColor,
+        // `--shot-hdr`: view 0's linear capture as the renderer made it IN @p frame (RecordedFrame::SceneColor,
         // copied in that frame's own submission beside its PNG; never a live read) - before eye adaptation,
-        // tonemap, the sRGB encode and the 8-bit quantisation, in pre-exposed units (scene radiance x the frame's
-        // PreExposure, which with auto exposure off is the manual exposure scale) - written to @p path as a
+        // tonemap, the sRGB encode and the 8-bit quantisation, in ABSOLUTE radiance (the frame's PreExposure,
+        // RecordedFrame::PreExposure, divided out) - written to @p path as a
         // PFM (32-bit float RGB, little endian). What a measurement of radiance compares: a PNG's tonemap
         // shoulder and clamp bias the mean of a noisy frame low. False on any failure, with the reason logged.
         bool WriteSceneColorPfm( const std::string& path, const ShotDirector::RecordedFrame& frame );
+
+        // `shot.viewport --hdr` and the measure: view 0's last linear capture (SceneRenderer::GetLinearCaptureImage,
+        // asked before its frame by EditorLayer), read back NOW and written to @p path as a PFM in absolute radiance
+        // (GetLinearCapturePreExposure divided out). Refused, by name, when no frame made one.
+        [[nodiscard]] Common::BoolResultStr WriteViewportPfm( const std::string& path );
 
         // Writes `<project>/.thumbnail.png` — 512x288, centre-cropped to 16:9, the launcher tile's picture.
         // Called after a scene save and on a clean exit; the callers treat a failure as non-fatal.
