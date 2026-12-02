@@ -90,74 +90,128 @@
 Тогда-вид tsr100_15 TSR 100 %, shot 15
 Порог tsr100_15 flickerblock:tsr100_0 < 1.49
 Порог taa100_15 flickerblock:taa100_0 < 2
-# Moving camera (Camera.Glide, the same path for both): TSR must not flicker more than TAA on it (+10 %).
+# Moving camera and wind: every block below is ONE burst (`frames 16 --series <stem>`, Common/Core/FrameBurst.hpp) - the views are cut, the warm-up renders at the start pose, then 16 consecutive frames on a fixed step, so the blocks of a pair share the trajectory and the clock.
+# Glide (Camera.Glide 2.69, wind off). refglide (the last block: the longest step) is the reference of the glide: the same trajectory path-traced, 32 frames per pose. A moving camera's flickerblock is mostly true motion, so the gate is flickerexcess - the flicker TSR adds over the reference; flickerblock against TAA's number on this meter is only the floor. The taa100glide lines print TAA's numbers beside TSR's.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда --subject viewport set Camera.Glide 2.69
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда frames 200
-Тогда-вид taa100glide_0 TAA 100 %, gliding camera, shot 0
-Когда frames 1
-Тогда-вид taa100glide_1 TAA 100 %, gliding camera, shot 1
-Когда frames 1
-Тогда-вид taa100glide_2 TAA 100 %, gliding camera, shot 2
-Когда frames 1
-Тогда-вид taa100glide_3 TAA 100 %, gliding camera, shot 3
-Когда frames 1
-Тогда-вид taa100glide_4 TAA 100 %, gliding camera, shot 4
-Когда frames 1
-Тогда-вид taa100glide_5 TAA 100 %, gliding camera, shot 5
-Когда frames 1
-Тогда-вид taa100glide_6 TAA 100 %, gliding camera, shot 6
-Когда frames 1
-Тогда-вид taa100glide_7 TAA 100 %, gliding camera, shot 7
-Когда frames 1
-Тогда-вид taa100glide_8 TAA 100 %, gliding camera, shot 8
-Когда frames 1
-Тогда-вид taa100glide_9 TAA 100 %, gliding camera, shot 9
-Когда frames 1
-Тогда-вид taa100glide_10 TAA 100 %, gliding camera, shot 10
-Когда frames 1
-Тогда-вид taa100glide_11 TAA 100 %, gliding camera, shot 11
-Когда frames 1
-Тогда-вид taa100glide_12 TAA 100 %, gliding camera, shot 12
-Когда frames 1
-Тогда-вид taa100glide_13 TAA 100 %, gliding camera, shot 13
-Когда frames 1
-Тогда-вид taa100glide_14 TAA 100 %, gliding camera, shot 14
-Когда frames 1
-Тогда-вид taa100glide_15 TAA 100 %, gliding camera, shot 15
+Когда frames 16 --series taa100glide --warmup 200
+Тогда-вид taa100glide_0 TAA 100 %, gliding camera, pose 0
+Тогда-вид taa100glide_1 TAA 100 %, gliding camera, pose 1
+Тогда-вид taa100glide_2 TAA 100 %, gliding camera, pose 2
+Тогда-вид taa100glide_3 TAA 100 %, gliding camera, pose 3
+Тогда-вид taa100glide_4 TAA 100 %, gliding camera, pose 4
+Тогда-вид taa100glide_5 TAA 100 %, gliding camera, pose 5
+Тогда-вид taa100glide_6 TAA 100 %, gliding camera, pose 6
+Тогда-вид taa100glide_7 TAA 100 %, gliding camera, pose 7
+Тогда-вид taa100glide_8 TAA 100 %, gliding camera, pose 8
+Тогда-вид taa100glide_9 TAA 100 %, gliding camera, pose 9
+Тогда-вид taa100glide_10 TAA 100 %, gliding camera, pose 10
+Тогда-вид taa100glide_11 TAA 100 %, gliding camera, pose 11
+Тогда-вид taa100glide_12 TAA 100 %, gliding camera, pose 12
+Тогда-вид taa100glide_13 TAA 100 %, gliding camera, pose 13
+Тогда-вид taa100glide_14 TAA 100 %, gliding camera, pose 14
+Тогда-вид taa100glide_15 TAA 100 %, gliding camera, pose 15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
 Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда frames 200
-Тогда-вид tsr100glide_0 TSR 100 %, gliding camera, shot 0
-Когда frames 1
-Тогда-вид tsr100glide_1 TSR 100 %, gliding camera, shot 1
-Когда frames 1
-Тогда-вид tsr100glide_2 TSR 100 %, gliding camera, shot 2
-Когда frames 1
-Тогда-вид tsr100glide_3 TSR 100 %, gliding camera, shot 3
-Когда frames 1
-Тогда-вид tsr100glide_4 TSR 100 %, gliding camera, shot 4
-Когда frames 1
-Тогда-вид tsr100glide_5 TSR 100 %, gliding camera, shot 5
-Когда frames 1
-Тогда-вид tsr100glide_6 TSR 100 %, gliding camera, shot 6
-Когда frames 1
-Тогда-вид tsr100glide_7 TSR 100 %, gliding camera, shot 7
-Когда frames 1
-Тогда-вид tsr100glide_8 TSR 100 %, gliding camera, shot 8
-Когда frames 1
-Тогда-вид tsr100glide_9 TSR 100 %, gliding camera, shot 9
-Когда frames 1
-Тогда-вид tsr100glide_10 TSR 100 %, gliding camera, shot 10
-Когда frames 1
-Тогда-вид tsr100glide_11 TSR 100 %, gliding camera, shot 11
-Когда frames 1
-Тогда-вид tsr100glide_12 TSR 100 %, gliding camera, shot 12
-Когда frames 1
-Тогда-вид tsr100glide_13 TSR 100 %, gliding camera, shot 13
-Когда frames 1
-Тогда-вид tsr100glide_14 TSR 100 %, gliding camera, shot 14
-Когда frames 1
-Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, shot 15
-Порог tsr100glide_15 flickerblock:tsr100glide_0 <= 35.1
+Когда frames 16 --series tsr100glide --warmup 200
+Тогда-вид tsr100glide_0 TSR 100 %, gliding camera, pose 0
+Тогда-вид tsr100glide_1 TSR 100 %, gliding camera, pose 1
+Тогда-вид tsr100glide_2 TSR 100 %, gliding camera, pose 2
+Тогда-вид tsr100glide_3 TSR 100 %, gliding camera, pose 3
+Тогда-вид tsr100glide_4 TSR 100 %, gliding camera, pose 4
+Тогда-вид tsr100glide_5 TSR 100 %, gliding camera, pose 5
+Тогда-вид tsr100glide_6 TSR 100 %, gliding camera, pose 6
+Тогда-вид tsr100glide_7 TSR 100 %, gliding camera, pose 7
+Тогда-вид tsr100glide_8 TSR 100 %, gliding camera, pose 8
+Тогда-вид tsr100glide_9 TSR 100 %, gliding camera, pose 9
+Тогда-вид tsr100glide_10 TSR 100 %, gliding camera, pose 10
+Тогда-вид tsr100glide_11 TSR 100 %, gliding camera, pose 11
+Тогда-вид tsr100glide_12 TSR 100 %, gliding camera, pose 12
+Тогда-вид tsr100glide_13 TSR 100 %, gliding camera, pose 13
+Тогда-вид tsr100glide_14 TSR 100 %, gliding camera, pose 14
+Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, pose 15
+# Wind (the scene's wind source at its own speed, still camera): TSR must not flicker more than TAA under it (+10 %).
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series taawind --warmup 200
+Тогда-вид taawind_0 TAA 100 %, wind on, still camera, pose 0
+Тогда-вид taawind_1 TAA 100 %, wind on, still camera, pose 1
+Тогда-вид taawind_2 TAA 100 %, wind on, still camera, pose 2
+Тогда-вид taawind_3 TAA 100 %, wind on, still camera, pose 3
+Тогда-вид taawind_4 TAA 100 %, wind on, still camera, pose 4
+Тогда-вид taawind_5 TAA 100 %, wind on, still camera, pose 5
+Тогда-вид taawind_6 TAA 100 %, wind on, still camera, pose 6
+Тогда-вид taawind_7 TAA 100 %, wind on, still camera, pose 7
+Тогда-вид taawind_8 TAA 100 %, wind on, still camera, pose 8
+Тогда-вид taawind_9 TAA 100 %, wind on, still camera, pose 9
+Тогда-вид taawind_10 TAA 100 %, wind on, still camera, pose 10
+Тогда-вид taawind_11 TAA 100 %, wind on, still camera, pose 11
+Тогда-вид taawind_12 TAA 100 %, wind on, still camera, pose 12
+Тогда-вид taawind_13 TAA 100 %, wind on, still camera, pose 13
+Тогда-вид taawind_14 TAA 100 %, wind on, still camera, pose 14
+Тогда-вид taawind_15 TAA 100 %, wind on, still camera, pose 15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 16 --series tsrwind --warmup 200
+Тогда-вид tsrwind_0 TSR 100 %, wind on, still camera, pose 0
+Тогда-вид tsrwind_1 TSR 100 %, wind on, still camera, pose 1
+Тогда-вид tsrwind_2 TSR 100 %, wind on, still camera, pose 2
+Тогда-вид tsrwind_3 TSR 100 %, wind on, still camera, pose 3
+Тогда-вид tsrwind_4 TSR 100 %, wind on, still camera, pose 4
+Тогда-вид tsrwind_5 TSR 100 %, wind on, still camera, pose 5
+Тогда-вид tsrwind_6 TSR 100 %, wind on, still camera, pose 6
+Тогда-вид tsrwind_7 TSR 100 %, wind on, still camera, pose 7
+Тогда-вид tsrwind_8 TSR 100 %, wind on, still camera, pose 8
+Тогда-вид tsrwind_9 TSR 100 %, wind on, still camera, pose 9
+Тогда-вид tsrwind_10 TSR 100 %, wind on, still camera, pose 10
+Тогда-вид tsrwind_11 TSR 100 %, wind on, still camera, pose 11
+Тогда-вид tsrwind_12 TSR 100 %, wind on, still camera, pose 12
+Тогда-вид tsrwind_13 TSR 100 %, wind on, still camera, pose 13
+Тогда-вид tsrwind_14 TSR 100 %, wind on, still camera, pose 14
+Тогда-вид tsrwind_15 TSR 100 %, wind on, still camera, pose 15
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 16 --series refglide --hold 32 --warmup 30
+Тогда-вид refglide_0 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 0
+Тогда-вид refglide_1 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 1
+Тогда-вид refglide_2 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 2
+Тогда-вид refglide_3 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 3
+Тогда-вид refglide_4 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 4
+Тогда-вид refglide_5 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 5
+Тогда-вид refglide_6 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 6
+Тогда-вид refglide_7 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 7
+Тогда-вид refglide_8 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 8
+Тогда-вид refglide_9 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 9
+Тогда-вид refglide_10 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 10
+Тогда-вид refglide_11 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 11
+Тогда-вид refglide_12 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 12
+Тогда-вид refglide_13 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 13
+Тогда-вид refglide_14 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 14
+Тогда-вид refglide_15 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 15
+Когда --subject viewport set Camera.Glide 0
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+# Pins, run scn-1202-130122 (TSR before the UE port, this burst meter): glide flickerblock TAA 16.28, TSR 19.18; flickerexcess against the reference on poses 1-11 TSR -14.86, TAA -17.54 (the path-traced glide changes more between poses than either resolve; under 0 = calmer than it). The wind pair has no measured number, so it is shot and not gated.
+Порог refglide_15 mean > 2
+Порог tsr100glide_11 flickerexcess:tsr100glide_1,refglide <= -14.86
+Порог tsr100glide_15 flickerblock:tsr100glide_0 <= 16.28
+Порог taa100glide_11 flickerexcess:taa100glide_1,refglide < 0
+Порог taa100glide_15 flickerblock:taa100glide_0 < 17.9

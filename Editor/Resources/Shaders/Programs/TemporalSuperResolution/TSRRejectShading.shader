@@ -24,8 +24,8 @@ Shader "TSRRejectShading"
         // (Max3x3(Max3x3)) and turns their running mean into this frame's moire error, which widens the clamp box
         // of the reprojected measure. Off, the moire error is 0 and the history is reset. The pass has one
         // composed input (no separate translucency texture): InputLumaModification compares the opaque luma with
-        // it, which covers UE's translucency change. NEEDS: the engine has no IsMovingMask (UE TSRDilateVelocity.usf
-        // :333-366), so every pixel is static (kIsStatic).
+        // it, which covers UE's translucency change. A pixel is static by 1 - IsMovingMask (UE :239; the mask is
+        // TSR.DilateVelocity's, UE TSRDilateVelocity.usf :333-366).
         //
         // THIN GEOMETRY (TSR_THIN_GEOMETRY, the project's r.TSR.ThinGeometryDetection; UE DIM_THIN_GEOMETRY_DETECTION,
         // TSRRejectShading.usf FetchThinGeometryEdge :123-140 and :497-505 / :644-666, TSRShadingAnalysis.ush
@@ -78,6 +78,8 @@ Shader "TSRRejectShading"
         #define ReprojectedMoireTexture sampler2D(ReprojectedMoireTexture, PointClampSampler)
         Uniform(12) texture2D FlickeringLumaTexture;  // TSR.MeasureFlickeringLuma: the opaque luma, GCS (UE MoireInput)
         #define FlickeringLumaTexture sampler2D(FlickeringLumaTexture, PointClampSampler)
+        Uniform(13) utexture2D DepthErrorMovingTexture; // TSR.DilateVelocity: Common/TSRCommon.glslh DecodeIsMovingMask
+        #define DepthErrorMovingTexture usampler2D(DepthErrorMovingTexture, PointClampSampler)
         Uniform(5) texture2D ResurrectedGuideTexture; // rgb guide (GCS), a 1 on screen in the resurrection frame
         #define ResurrectedGuideTexture sampler2D(ResurrectedGuideTexture, PointClampSampler)
         layout(binding = 6, rgba16f) restrict writeonly uniform image2D HistoryRejectionTexture;
@@ -110,7 +112,6 @@ Shader "TSRRejectShading"
 
         const int   kTexels   = kLoad * kLoad;
         const int   kPerLane  = kTexels / kLaneCount; // 4: a lane's tile entries, i = lane + k * kLaneCount
-        const float kIsStatic = 1.0; // UE bIsStatic; NEEDS an IsMovingMask (UE TSRDilateVelocity.usf :333-366)
 
         shared vec3  s_Input[kTexels];       // GCS
         shared vec3  s_History[kTexels];     // GCS
@@ -215,6 +216,7 @@ Shader "TSRRejectShading"
         {
             const bool cameraCut = HistoryValid < 0.5;
             vec4       prevMoire[kPerLane];
+            float      isStatic[kPerLane]; // UE bIsStatic :239
 
             // 1. UE :235-270: InputLuma = GCSToSMCS(MoireInput), the previous flickering luma (SMCS) and how much the
             // colour changed since the luma was measured (the pass's one composed input stands for both of UE's).
@@ -225,8 +227,9 @@ Shader "TSRRejectShading"
                 const float moireInput = texelFetch(FlickeringLumaTexture, p, 0).r;
                 const float inputLuma  = moireInput * moireInput; // GCSToSMCS
                 prevMoire[k]           = texelFetch(ReprojectedMoireTexture, p, 0);
+                isStatic[k]            = 1.0 - DecodeIsMovingMask(texelFetch(DepthErrorMovingTexture, p, 0).r);
                 const vec3  composed   = GCSToSMCS(s_Input[i]);
-                s_Half0[i] = packHalf2x16(vec2(inputLuma, AntiFlickerUnpackHistory(prevMoire[k], kIsStatic).Flickering));
+                s_Half0[i] = packHalf2x16(vec2(inputLuma, AntiFlickerUnpackHistory(prevMoire[k], isStatic[k]).Flickering));
                 s_Half1[i] = packHalf2x16(vec2(AntiFlickerInputLumaModification(inputLuma, composed, composed, 1.0), 0.0));
             }
             barrier();
@@ -419,7 +422,7 @@ Shader "TSRRejectShading"
                 const float relaxation = 0.0;
         #endif
                 const float variation = AntiFlickerGradientVariation(
-                     currentGradient[k], AntiFlickerUnpackHistory(prevMoire[k], kIsStatic).Gradient, relaxation, cameraCut,
+                     currentGradient[k], AntiFlickerUnpackHistory(prevMoire[k], isStatic[k]).Gradient, relaxation, cameraCut,
                      isFlicker[k], thinGeometryRegion[k]);
                 s_Half3[i] = packHalf2x16(vec2(variation, isFlicker[k]));
             }
@@ -452,9 +455,9 @@ Shader "TSRRejectShading"
                 const bool  disoccluded = texelFetch(ReprojectedGuideTexture, TsrClampRender(pixel), 0).a < 0.5;
                 float       moireError;
                 const vec4  history =
-                     AntiFlickerAccumulate(AntiFlickerUnpackHistory(prevMoire[k], kIsStatic), currentGradient[k],
+                     AntiFlickerAccumulate(AntiFlickerUnpackHistory(prevMoire[k], isStatic[k]), currentGradient[k],
                                            isFlicker[k], contribution, disoccluded, thinGeometryRegion[k],
-                                           countInvThresholds, finalFlickeringGCS[k], Half2At(s_Half1[i]).x, kIsStatic,
+                                           countInvThresholds, finalFlickeringGCS[k], Half2At(s_Half1[i]).x, isStatic[k],
                                            moireError);
 
                 const ivec2 r = c - kRawOffset;
