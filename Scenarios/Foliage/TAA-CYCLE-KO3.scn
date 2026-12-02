@@ -1,0 +1,61 @@
+# TAA-CYCLE-KO3: three plays of the pan from the same pose with a 600-frame warm-up (wa, wb, wc) against the 30-frame plays (sa, sb): whether the replay remainder is the GI's memory of the frames before the cut (it shrinks with the warm-up: a contraction, the cut's warm-up decides) or a GI schedule whose phase at the cut differs per play (it stays).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series sa --warmup 30
+Тогда-вид sa_0 pan, warm-up 30, play sa, pose 0
+Тогда-вид sa_1 pan, warm-up 30, play sa, pose 1
+Тогда-вид sa_2 pan, warm-up 30, play sa, pose 2
+Тогда-вид sa_3 pan, warm-up 30, play sa, pose 3
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series sb --warmup 30
+Тогда-вид sb_0 pan, warm-up 30, play sb, pose 0
+Тогда-вид sb_1 pan, warm-up 30, play sb, pose 1
+Тогда-вид sb_2 pan, warm-up 30, play sb, pose 2
+Тогда-вид sb_3 pan, warm-up 30, play sb, pose 3
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series wa --warmup 600
+Тогда-вид wa_0 pan, warm-up 600, play wa, pose 0
+Тогда-вид wa_1 pan, warm-up 600, play wa, pose 1
+Тогда-вид wa_2 pan, warm-up 600, play wa, pose 2
+Тогда-вид wa_3 pan, warm-up 600, play wa, pose 3
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series wb --warmup 600
+Тогда-вид wb_0 pan, warm-up 600, play wb, pose 0
+Тогда-вид wb_1 pan, warm-up 600, play wb, pose 1
+Тогда-вид wb_2 pan, warm-up 600, play wb, pose 2
+Тогда-вид wb_3 pan, warm-up 600, play wb, pose 3
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series wc --warmup 600
+Тогда-вид wc_0 pan, warm-up 600, play wc, pose 0
+Тогда-вид wc_1 pan, warm-up 600, play wc, pose 1
+Тогда-вид wc_2 pan, warm-up 600, play wc, pose 2
+Тогда-вид wc_3 pan, warm-up 600, play wc, pose 3
+Когда --subject viewport set Camera.Spin 0
