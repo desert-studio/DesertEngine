@@ -135,7 +135,9 @@ namespace Desert::Graphic::QualityBoot
             window->SetDisplay( machine.Display );
 
         const auto& capabilities = EngineContext::GetInstance().GetCapabilities();
-        if ( persistence == Persistence::ThisProcess )
+        const bool unattended = persistence == Persistence::ThisProcess;
+        MachineSettings::StartingQuality start;
+        if ( unattended )
         {
             // UE automation / -benchmark runs start on a fixed scalability set, never on a measured
             // recommendation: a benchmark timed while other work loads the GPU picks a different preset on each
@@ -145,32 +147,27 @@ namespace Desert::Graphic::QualityBoot
             // (KeepInSession): nothing is measured, written or migrated.
             MachineSettings::KeepInSession( "unattended run" );
             LOG_INFO( "[Scalability] unattended run: every group starts on High, no benchmark" );
-            Common::Scalability::QualitySelection high = MachineSettings::HighSelection();
-            Common::Scalability::QualityState::Initialize( table.ExtractValue(), capabilities.Catalog,
-                                                           std::move( high ), &SaveSelection );
-            Common::Scalability::QualityState::KeepInSession( "unattended run" );
-            SubscribeAndRecommendUpscaler( capabilities );
-            PushSamplerState( Common::Scalability::QualityState::Resolved(), nullptr );
-            return Common::MakeSuccess( true );
+            start.Selection = MachineSettings::HighSelection();
         }
-
-        const Common::Scalability::BenchmarkCacheKey device =
-             Engine::MakeBenchmarkCacheKey( capabilities, table.GetValue().Version );
-        // Only where StartFrom reads the recommendation (no saved selection, or a group the file does not choose:
-        // machine.json keeps only the groups chosen away from the preset).
-        const bool startsFromRecommendation =
-             !machine.Quality.has_value() || MachineSettings::UnreadLevels().any();
-        if ( startsFromRecommendation && !Common::Scalability::CacheValid( machine.Recommended, device ) )
-            MeasureRecommendation( table.GetValue(), device );
-        const MachineSettings::StartingQuality start =
-             MachineSettings::StartFrom( machine, MachineSettings::UnreadLevels(), device );
-        // Load named each refused level (ERROR); this is the level the group actually starts on.
-        for ( std::size_t g = 0; g < Common::Scalability::kGroupCount; ++g )
-            if ( MachineSettings::UnreadLevels().test( g ) )
-                LOG_INFO( "[Scalability] the {} group has no saved choice (or it did not read): it starts on the "
-                          "preset, {}",
-                          Common::Scalability::GroupKey( static_cast<Common::Scalability::Group>( g ) ),
-                          Common::Scalability::LevelKey( start.Selection.Levels[g] ) );
+        else
+        {
+            const Common::Scalability::BenchmarkCacheKey device =
+                 Engine::MakeBenchmarkCacheKey( capabilities, table.GetValue().Version );
+            // Only where StartFrom reads the recommendation (no saved selection, or a group the file does not
+            // choose: machine.json keeps only the groups chosen away from the preset).
+            const bool startsFromRecommendation =
+                 !machine.Quality.has_value() || MachineSettings::UnreadLevels().any();
+            if ( startsFromRecommendation && !Common::Scalability::CacheValid( machine.Recommended, device ) )
+                MeasureRecommendation( table.GetValue(), device );
+            start = MachineSettings::StartFrom( machine, MachineSettings::UnreadLevels(), device );
+            // Load named each refused level (ERROR); this is the level the group actually starts on.
+            for ( std::size_t g = 0; g < Common::Scalability::kGroupCount; ++g )
+                if ( MachineSettings::UnreadLevels().test( g ) )
+                    LOG_INFO( "[Scalability] the {} group has no saved choice (or it did not read): it starts on "
+                              "the preset, {}",
+                              Common::Scalability::GroupKey( static_cast<Common::Scalability::Group>( g ) ),
+                              Common::Scalability::LevelKey( start.Selection.Levels[g] ) );
+        }
         // A first run with a valid recommendation starts on High and then APPLIES the recommendation, so the
         // Saver writes it: from then on machine.json holds a selection and the benchmark never overrides it.
         // A named local, not the conditional inline in the by-value argument: MSVC 19.44 never finishes compiling
@@ -179,10 +176,12 @@ namespace Desert::Graphic::QualityBoot
              start.FromRecommended ? MachineSettings::HighSelection() : start.Selection;
         Common::Scalability::QualityState::Initialize( table.ExtractValue(), capabilities.Catalog,
                                                        std::move( initial ), &SaveSelection );
+        if ( unattended )
+            Common::Scalability::QualityState::KeepInSession( "unattended run" );
         SubscribeAndRecommendUpscaler( capabilities );
         // Quality.Levels was read from the former positional list or missed a group of this build: the file is
         // rewritten by group name, with the level each group actually starts on (no legacy form kept on disk).
-        if ( MachineSettings::LevelsMigrated() && !start.FromRecommended )
+        if ( MachineSettings::LevelsMigrated() && !start.FromRecommended && !unattended )
             if ( const auto saved = SaveSelection( start.Selection ); !saved )
                 LOG_ERROR( "[Scalability] the migrated quality levels were not written back: {}",
                            saved.GetError() );
