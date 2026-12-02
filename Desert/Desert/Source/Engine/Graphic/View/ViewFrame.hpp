@@ -125,6 +125,27 @@ namespace Desert::Graphic
     // here only so the function stays total; its frames take Fsr3Upscaler's sequence.
     [[nodiscard]] uint32_t TemporalJitterSequenceLength( TemporalMethod method, const ResolutionSplit& split );
 
+    // ---- THE TEMPORAL CYCLE (TAA-CYCLE): one period for the jitter and every per-frame noise ------------------
+    //
+    // Frames after which a view's frame repeats exactly at rest: the jitter sequence and the noise frame
+    // (ViewFrame::NoiseIndex) are both periodic with it, so the mean over one cycle is a frame that stands
+    // (TAA's cycle accumulator, Programs/TemporalAA/TemporalAA.shader) and a replay from a cut draws the same
+    // samples. The smallest multiple of the jitter length that is at least kTemporalCycleMinFrames: every reader
+    // that walks the noise frame modulo its own N (contact march 8, volumetric fog 16, the landscape virtual
+    // texture's feedback phase 16, GTAO 24) visits each of its phases within one cycle. Jitter length 0 (method
+    // None): kTemporalCycleMinFrames.
+    inline constexpr uint32_t kTemporalCycleMinFrames = 32;
+
+    // PURE. 8 -> 32, 11 -> 33, 32 -> 32, 72 -> 72, 0 -> 32.
+    [[nodiscard]] constexpr uint32_t TemporalCycleLength( const uint32_t jitterSequenceLength )
+    {
+        if ( jitterSequenceLength == 0 )
+            return kTemporalCycleMinFrames;
+        return ( ( kTemporalCycleMinFrames + jitterSequenceLength - 1 ) / jitterSequenceLength ) * jitterSequenceLength;
+    }
+    static_assert( TemporalCycleLength( 8 ) == 32 && TemporalCycleLength( 11 ) == 33 && TemporalCycleLength( 0 ) == 32 &&
+                   TemporalCycleLength( 72 ) == 72 );
+
     // PURE. Halton(base 2, base 3) at 1-based index (index % length) + 1, minus 0.5: an offset in RENDER pixels in
     // [-0.5, 0.5) per axis. +x right, +y down (Vulkan framebuffer and NDC agree on y-down). Length 0 -> (0, 0).
     [[nodiscard]] glm::vec2 TemporalJitterPixels( uint32_t index, uint32_t length );
@@ -207,10 +228,14 @@ namespace Desert::Graphic
     struct ViewFrame
     {
         uint64_t FrameIndex = 0; // this view's frame count (SceneViewState), not the engine's
-        // THE NOISE FRAME (NG-MEASURE): what every stochastic term cycles on. Counts the frames since the last
-        // history reset (0 on the reset's frame, as JitterIndex), or stands at FrameDeterminism::FrozenNoiseIndex
-        // while the sequences are frozen. Decided once in SceneViewState::BeginFrame.
+        // THE NOISE FRAME (NG-MEASURE, TAA-CYCLE): what every stochastic term cycles on. The frames since the last
+        // history reset MODULO TemporalCycleLength (0 on the reset's frame, as JitterIndex; JitterIndex ==
+        // NoiseIndex % JitterSequenceLength whenever the jitter runs), or stands at FrameDeterminism::FrozenNoiseIndex
+        // while the sequences are frozen. Periodic, never free-running: a frame at rest repeats every
+        // TemporalCycleLength frames. Decided once in SceneViewState::BeginFrame.
         uint64_t NoiseIndex = 0;
+        // TemporalCycleLength( JitterSequenceLength ): the period of NoiseIndex and of the TAA cycle accumulator.
+        uint32_t NoiseCycleLength = kTemporalCycleMinFrames;
 
         // Pose and lens of this frame. View / Projection are the camera's, unmodified.
         glm::mat4 View{ 1.0f };
