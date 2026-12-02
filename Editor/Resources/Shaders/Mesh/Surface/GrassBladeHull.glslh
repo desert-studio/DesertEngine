@@ -34,14 +34,14 @@
 // THE THIN-GEOMETRY FLOOR (GRASS-ZERO D3; Ghost of Tsushima grass, GDC 2021: a blade is never drawn narrower than
 // about a pixel, and its opacity falls by the factor its width grew, so its screen coverage is the same at every
 // distance). The strip of a row whose centre stands at view depth z is drawn max(width, F x z / P) wide - F the
-// view's floor in render pixels (CameraUB::TemporalCycle.w), P its render pixels per unit of x at depth 1
+// variety's floor in render pixels (BladeHullTexels.w = MinScreenWidth), P its render pixels per unit of x at depth 1
 // (CameraUB::GrassLens.y, GrassFieldLens::PixelsPerUnit) - and the fragment keeps the share width / drawn of the
 // frames (BladeFloorCoverage -> v_Surface.Coverage -> SurfaceTypes.glslh DESERT_SURFACE_COVERAGE_CLIPPED). Only a
 // Masked template pays coverage with its clip, so only its strips are widened; a caster (a light view: no
 // GrassLens, and its texel law is MeshRenderer::BladeShadowSet's) draws the true width. Every raster cell and the
 // visibility resolve reach it through BladeHullSideOf / BladeHullPointOf, so they place the same corners.
 // GrassCull.shader GrassLawScaleBound bounds this width for the chunk cull (GrassParams Lean.w = the variety's
-// MinScreenWidth / P, the floor this view publishes as F).
+// MinScreenWidth / P, the same floor).
 #if defined( DESERT_SURFACE_MASKED ) && !defined( DESERT_SURFACE_CASTER_PASS )
 #define GRASS_BLADE_THIN_FLOOR 1
 #endif
@@ -50,7 +50,7 @@
 float BladeFloorWidth( const BladePoint blade, const float width, const float side )
 {
 #ifdef GRASS_BLADE_THIN_FLOOR
-    const float floorPixels   = cameraUB.TemporalCycle.w;
+    const float floorPixels   = BladeHullTexels.w;
     const float pixelsPerUnit = cameraUB.GrassLens.y;
     if ( floorPixels <= 0.0 || pixelsPerUnit <= 0.0 )
         return width;
