@@ -388,8 +388,10 @@ Shader "GrassGenerate"
             GrassChunkData[at + kGrassChunkPageWord] =
                  count != 0u && next < kTilePages ? TileWordsData[Base.z + header + kTilePageWord + next] : 0u;
             GrassChunkData[at + kGrassChunkCountWord] = count;
-            // The chunk's records are new: GrassCull laws them anew (the chunk contract's law words).
+            // The chunk's records are new: GrassCull laws them anew (the chunk contract's law words), and its tile's
+            // rows are laid out again (GRASS-STABLE, the chunk contract's Chunks header w).
             GrassChunkData[at + kGrassChunkLawWord] = 0u;
+            GrassChunkData[Ranges.y + kGrassChunkRowsGenWord] = 0u;
         }
 
         // Tile slot @p slot's node (Common/GrassVarietyRows.glslh, the tiles' nodes): past the chunks' room.
@@ -433,7 +435,10 @@ Shader "GrassGenerate"
                 // A new (or grown and reset) pool: every page free, every slot empty, every chunk empty - a reset pool
                 // keeps its chunk buffer, whose counts would name records of pages handed out again.
                 if ( serial == 0u )
+                {
                     TileWordsData[Base.z + 0] = Mode.w;
+                    GrassChunkData[Ranges.y + kGrassChunkRowsGenWord] = 0u;
+                }
                 if ( serial < Mode.w )
                     TileWordsData[Base.z + 1u + serial] = serial;
                 if ( serial < Mode.z * kTileHeaderWords )
@@ -465,6 +470,8 @@ Shader "GrassGenerate"
                                    kGrassChunkCountWord] = 0u;
                 uint node = Ranges.y + TileNodeAt( TileEntries[Mode.y + serial].x );
                 GrassChunkData[node + kGrassTileNodeScaleWord] = 0u;
+                // The freed slot's rows go back to the layout (GRASS-STABLE, the chunk contract's Chunks header w).
+                GrassChunkData[Ranges.y + kGrassChunkRowsGenWord] = 0u;
                 for ( uint w = 0u; w < kTilePageWord; ++w )
                     TileWordsData[Base.z + header + w] = InitialHeaderWord( w );
                 return;
