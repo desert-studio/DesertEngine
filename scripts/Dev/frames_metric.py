@@ -16,6 +16,9 @@ the printed number itself. METRIC is one of:
                               (cpu-ms, gpu-ms, gpu-self, cpu-self, cpu-wait, cpu-max, cpu-p99, x = calls), <scope> the
                               row name as editor.log prints it; the first row of that name; a scope that did not run
                               has no row, and that is an error, not a zero
+  fly:<value>:<segment>       a fly measure of the run's `[FrameLog]` segment, lwc:<value> the `[LWC]` probe's mm:
+                              scripts/Dev/fly_metrics.py reads them (its docstring lists the values); FRAME only
+                              names the step the threshold belongs to
 A relative <path> is taken from --root (default: the current directory). --dump K names the K-th `profile-dump` of
 the run's editor.log (1 = the first); play_scenario passes the count of dumps taken before FRAME.
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
@@ -128,11 +131,18 @@ def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
     if kind == "profile":
         return profile_metric(run, arg, k)
+    if kind in ("fly", "lwc"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fly_metrics
+        try:
+            return fly_metrics.measure(run, metric)
+        except fly_metrics.Refused as e:
+            raise Refused(str(e))
     if kind in ("mean", "max", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, profile:)")
+    raise Refused(f"unknown metric «{kind}» (mean, max, ref:, refmax:, flicker:, flickermax:, profile:, fly:, lwc:)")
 
 
 def main(argv):
