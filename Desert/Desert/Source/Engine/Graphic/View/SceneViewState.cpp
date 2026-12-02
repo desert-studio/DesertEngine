@@ -657,10 +657,15 @@ namespace Desert::Graphic
         ViewFrame f;
         f.FrameIndex = m_HasCommitted ? m_Committed.FrameIndex + 1 : 0;
         // THE NOISE FRAME (FrameDeterminism.hpp): decided here once; FrameIndex keeps counting for the history
-        // stamps, rings and ages, so a frozen measure keeps its histories valid.
+        // stamps, rings and ages, so a frozen measure keeps its histories valid. A history reset restarts the
+        // noise sequence with the jitter sequence below: the frames after a cut draw the same noise whenever the
+        // cut is played (FrameBurst.hpp: two plays of one burst give the same images), where FrameIndex gave each
+        // play the phase the frames before it happened to leave.
         const FrameDeterminism& determinism = inputs.Determinism;
-        f.NoiseIndex = determinism.FreezeSequences ? static_cast<uint64_t>( determinism.FrozenNoiseIndex )
-                                                   : f.FrameIndex;
+        if ( determinism.FreezeSequences )
+            f.NoiseIndex = determinism.FrozenNoiseIndex;
+        else
+            f.NoiseIndex = isReset ? 0 : m_NoiseIndex;
         f.Split      = split.GetValue();
         // The scene is rasterised into the whole render target (VulkanRenderGraph: the render pass's viewport is
         // the target's extent, which the view's targets are built at, Split.Render).
@@ -775,6 +780,7 @@ namespace Desert::Graphic
         m_JitterIndex             = m_Committed.JitterSequenceLength == 0
                                          ? 0
                                          : ( m_Committed.JitterIndex + 1 ) % m_Committed.JitterSequenceLength;
+        m_NoiseIndex              = m_Committed.NoiseIndex + 1;
         m_PendingFaultReset       = m_History.LostToFault( report );
         m_Clouds.EndFrame( report );
         m_ScreenProbeGather.EndFrame( report );
@@ -795,6 +801,7 @@ namespace Desert::Graphic
         m_FrameOpen               = false;
         m_PendingFaultReset       = false;
         m_JitterIndex             = 0;
+        m_NoiseIndex              = 0;
     }
 
 } // namespace Desert::Graphic
