@@ -78,7 +78,13 @@ Shader "TSRDecimateHistory"
                 const vec4  prevClip  = PreviousViewProjection * world;
                 const float prevZ     = clamp(prevClip.z / prevClip.w, 0.0, 1.0);
                 const float ownDepth  = TsrPrevViewDepth(prevZ);
-                const vec2  prevPixel = prevUv * RenderSize - 0.5;
+                // UE ProcessPrevAtomicTexturesSamples (TSRClosestOccluder.ush :205-208; called from
+                // TSRDecimateHistory.usf :431-440 with InputPixelPosToScreenPos): the gather position is the one
+                // TSR.DilateVelocity scattered from, this pixel's centre in the jittered input minus the
+                // reprojection vector. prevUv (the unjittered surface, UE InputPixelPosToReprojectScreenPos :171)
+                // is for the histories only: gathering there mixed the neighbours' closest depths by the jitter's
+                // fraction and called every pixel behind a thin blade disoccluded at a still camera.
+                const vec2  prevPixel = vec2(pixel) - velocity * vec2(0.5, -0.5) * RenderSize;
                 const ivec2 base      = ivec2(floor(prevPixel));
                 const vec2  f         = prevPixel - vec2(base);
                 float       weightSum = 0.0;

@@ -244,12 +244,22 @@ Shader "TSRDilateVelocity"
             if (closest <= 0.0 || prevClip.w <= 0.0)
                 return;
             const float prevDepth = clamp(prevClip.z / prevClip.w, 0.0, 1.0);
-            const vec2  prevPixel = (uv - velocity * vec2(0.5, -0.5)) * RenderSize - 0.5;
+            // UE ScatterClosestOccluder (TSRClosestOccluder.ush :105-112, :148-155; called from TSRDilateVelocity.usf
+            // :422 with InputPixelPosToScreenPos): the scatter position is this pixel's CENTRE in the jittered input
+            // minus the reprojection vector, not the unjittered surface uv (UE keeps that one, InputPixelPosToReproject
+            // ScreenPos, for sampling the histories). The scatter and TSR.DecimateHistory's gather are of the same
+            // frame, so the jitter is not part of it: a pixel that does not move scatters into its own texel alone.
+            // Only the texels the bilinear footprint really weighs are written (UE FinalAdd > 0).
+            const vec2  prevPixel = vec2(pixel) - velocity * vec2(0.5, -0.5) * RenderSize;
             const ivec2 base      = ivec2(floor(prevPixel));
+            const vec2  f         = prevPixel - vec2(base);
             for (int i = 0; i < 4; ++i)
             {
                 const ivec2 q = base + ivec2(i & 1, i >> 1);
                 if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(RenderSize))))
+                    continue;
+                const float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);
+                if (round(w * 63.0) <= 0.0) // UE PrevUseCountQuantization
                     continue;
                 // Positive floats order as their bit patterns: atomicMax on the bits keeps the nearest.
                 atomicMax(PreviousAtomicData[q.y * int(RenderSize.x) + q.x], floatBitsToUint(prevDepth));
