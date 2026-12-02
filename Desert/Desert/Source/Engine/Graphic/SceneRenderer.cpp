@@ -5937,7 +5937,7 @@ namespace Desert::Graphic
         return SceneResources::ContactShadowSettings{
              .Steps                  = hasOpaqueDepth && m_RenderMethods.ContactShadows ? m_ContactShadowSteps : 0,
              .TanHalfFovY            = 1.0f / std::max( std::abs( frame.Projection[1][1] ), 1e-6f ),
-             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) % 8u ),
+             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ),
              .SunLength              = m_SunContactShadowLength,
              .SunInWorldSpace        = m_SunContactShadowLengthInWorldSpace,
              .SunCastingIntensity    = m_SunContactShadowCastingIntensity,
