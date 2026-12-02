@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Common/Core/ResultStr.hpp>
 #include <Common/Json/Document.hpp>
 #include <Common/Json/Json.hpp>
 #include <Editor/Core/TextList.hpp>
@@ -86,6 +87,18 @@ namespace Desert::Editor::Control
         Lua, ///< run a Luau chunk in the open (or played) scene's world, as the editor's Lua console does
         Spawn, ///< place an asset (a mesh or a prefab) at a world point as a new entity, through the viewport's
                ///< own drop body (one undo step), under the UUID the caller names (UE Remote Control SpawnActor)
+        FrameLog, ///< open, close or summarise a named segment of the Play session's frame log (UE CSV profiler's
+                  ///< named capture): one [FrameLog] row per frame, flight = a frame stepped inside an `advance`
+        LwcProbe, ///< log how far the float render and physics paths put an entity from its world position, mm
+                  ///< ([LWC] line, Editor/Core/LwcProbe.hpp)
+    };
+
+    /// Op::FrameLog — what the request does to the segment (FrameLogRecorder Begin / End / Summary).
+    enum class FrameLogAction
+    {
+        Begin,
+        End,
+        Summary,
     };
 
     /**
@@ -148,6 +161,8 @@ namespace Desert::Editor::Control
          { "select", Op::Select, RequiresReady::Yes },
          { "lua", Op::Lua, RequiresReady::Yes },
          { "spawn", Op::Spawn, RequiresReady::Yes },
+         { "frame-log", Op::FrameLog, RequiresReady::Yes },
+         { "lwc-probe", Op::LwcProbe, RequiresReady::Yes },
     };
 
     /// The longest `advance`. Its reply waits behind the settle gate (ControlPipeline.hpp
@@ -261,8 +276,13 @@ namespace Desert::Editor::Control
         std::string Property;
 
         /// Subject::Entity — the entity's UUID, decimal. Op::Spawn — the UUID the new entity takes (empty: a
-        /// fresh one, as a drop by mouse gets).
+        /// fresh one, as a drop by mouse gets). Op::LwcProbe — the entity measured.
         std::string Entity;
+
+        /// Op::FrameLog — begin, end or summary ('action'), and of which segment ('segment'; required for begin,
+        /// optional for end and summary: absent = the open one / the last one begun).
+        FrameLogAction LogAction = FrameLogAction::Begin;
+        std::string    Segment;
 
         /// Op::Set on Subject::Entity / Subject::World — the value as text, parsed by the field's own type
         /// (Panels/PropertyEditor/ReflectedFieldText.hpp): a float array cannot carry an int64 asset id.
@@ -653,6 +673,31 @@ namespace Desert::Editor::Control
                     return Common::MakeError<Request>( "'lua' needs 'code' (the Luau chunk to run)." );
                 break;
             }
+            case Op::FrameLog:
+            {
+                const std::string action = ReadString( fields, "action" );
+                request.Segment          = ReadString( fields, "segment" );
+                if ( action == "begin" )
+                    request.LogAction = FrameLogAction::Begin;
+                else if ( action == "end" )
+                    request.LogAction = FrameLogAction::End;
+                else if ( action == "summary" )
+                    request.LogAction = FrameLogAction::Summary;
+                else
+                    return Common::MakeError<Request>(
+                         "'frame-log' needs 'action': begin, end or summary, and 'segment' (its name) for begin." );
+                if ( request.LogAction == FrameLogAction::Begin && request.Segment.empty() )
+                    return Common::MakeError<Request>( "'frame-log' begin needs 'segment', the segment's name." );
+                break;
+            }
+            case Op::LwcProbe:
+            {
+                request.Entity = ReadString( fields, "entity" );
+                if ( request.Entity.empty() )
+                    return Common::MakeError<Request>(
+                         "'lwc-probe' needs 'entity' (the UUID of the entity measured, decimal)." );
+                break;
+            }
             case Op::Select:
             {
                 request.Entity = ReadString( fields, "entity" );
@@ -818,6 +863,12 @@ namespace Desert::Editor::Control
             response.m_Ok      = true;
             response.m_Payload = std::move( payload );
             return response;
+        }
+
+        /// The reply to an operation whose whole answer is its success or its error.
+        [[nodiscard]] static Response From( int64_t id, const Common::BoolResultStr& done )
+        {
+            return done ? Success( id ) : Failure( id, done.GetError() );
         }
 
         [[nodiscard]] static Response Failure( int64_t id, std::string reason )
