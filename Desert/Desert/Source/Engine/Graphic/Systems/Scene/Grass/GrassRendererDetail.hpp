@@ -180,8 +180,9 @@ namespace Desert::Graphic::System
         // from an earlier frame (VarietyGpu::CameraKey); GrassCull gives the row no camera cull groups.
         inline constexpr uint32_t kRowCameraHeld = 4u;
         // GrassVarietyRows.glslh kGrassChunkHeader / kGrassChunkWords (the chunk contract): Chunks' header (x = the
-        // chunks, one per tile slot and cluster, y = the law's slots handed out, z = the room, w = their law
-        // generation; GrassCull writes y and w) and the words of one chunk.
+        // chunks, one per tile slot and cluster, y = the records dropped for want of room, z = the room, w = the layout's
+        // generation; GrassCull writes y and w) and the words of one chunk. A tile build or free is a new
+        // VarietyGpu::Generation (TileVersion -> FrameKey), so the held cascade lists never see a reused row.
         inline constexpr uint32_t kChunkHeaderWords = 4u;
         // GRASS-CULL-COST-3: words 10..25 are the camera cull's law words (the generation, the kept box, the codes,
         // the first slot of Instances).
