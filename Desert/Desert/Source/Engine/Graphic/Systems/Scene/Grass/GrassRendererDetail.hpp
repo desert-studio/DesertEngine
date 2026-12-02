@@ -591,8 +591,10 @@ namespace Desert::Graphic::System
         uint32_t                Capacity = 0u, Buckets = 0u, Records = 0u;
         uint64_t                FieldRevision = 0u;
         // GRASS-STABLE, PrepareFrame's (render thread, before PrepareVariety): the variety's fixed share of the
-        // view's row budget - ViewRowBudget x its VarietyRowWeight over the plan's (VarietyGpu::RowBudget).
+        // view's row budget - ViewRowBudget x its VarietyRowWeight over the plan's (VarietyGpu::RowBudget) - and
+        // where it starts in the view's one range of rows (the prefix of the shares before it).
         uint32_t RowBudget = 0u;
+        uint32_t RowBase   = 0u;
         // PlanVariety's, on a task: the params and the tile build's inputs (UpdateTiles).
         GrassParamsGpu        Params{};
         std::vector<uint32_t> TilePlacement;

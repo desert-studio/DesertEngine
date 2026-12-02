@@ -566,10 +566,10 @@ namespace Desert::Graphic::System
             // the view law made of each record before its chunk's cut, written once per law generation by
             // GrassCull's LawChunk and read by id by every frame's culls and draws (FPS-ARCH-GRASSROWS).
             // GRASS-STABLE (UE Nanite MaxVisibleClusters): RowBudget rows, the variety's FIXED share of the view's
-            // row budget (VarietyPlan::RowBudget), handed out again only when the Foliage tier or the plan's set
-            // of varieties changes; a record's row is its tile's TileRowBase plus its rank in the tile, and a tile
-            // past it is not drawn (the far edge). A remade instances pool is a new law generation
-            // (CommitListPools).
+            // row budget (VarietyPlan::RowBudget), a sub-range of the view's one range (m_ViewRows, RowBase) that
+            // moves only when the Foliage tier or the plan's set of varieties changes; a record's row is its
+            // tile's TileRowBase plus its rank in the tile, and a tile past it is not drawn (the far edge). A
+            // remade instances pool is a new law generation (CommitListPools).
             uint32_t RowBudget = 0;
             // What the view law reads this frame (LawKey: the params with the field eye, the pool's identity, Args,
             // Instances and its room, the field's revision) and what the chunks were last lawed from (LawedKey);
@@ -765,8 +765,8 @@ namespace Desert::Graphic::System
         // (PrepareVariety reads them there) - a StorageBuffer read, so never on the plan task.
         void ReadVarietyFeedback( VarietyPlan& plan ) const;
         // GRASS-STABLE: every plan's RowBudget, its share of the view's row budget (ViewRowBudget x its
-        // VarietyRowWeight over the plans'), and m_RowBudgetChanged when the shares moved. Render thread,
-        // PrepareFrame, before any PrepareVariety.
+        // VarietyRowWeight over the plans'), and its RowBase in m_ViewRows, handed out here once per Foliage
+        // tier. Render thread, PrepareFrame, before any PrepareVariety.
         void AssignRowBudgets( std::vector<VarietyPlan>& plans );
         // The GPU objects PrepareVariety decided on: a (re)build's blade shape buffer and its data, a mesh
         // variety's section visibility tables. False: the variety is not drawn this frame.
@@ -897,12 +897,13 @@ namespace Desert::Graphic::System
         // of m_Varieties per variety (O(V^2) a frame). m_Varieties is never erased, so no variety leaves the sum.
         uint64_t                         m_TileSegmentCount = 0u;
         bool m_Settling = false; // InstancesSettling, decided by the last AddFrame's tiles
-        // GRASS-STABLE, THE VIEW'S ROW BUDGET: what the plan's varieties were last given (ViewRowBudget, then per
-        // variety its key and RowBudget; m_RowBudgetScratch this frame's, swapped in on a change) and whether this
-        // frame changed it - the one frame the instances pool may grow (CommitListPools says any other).
-        std::vector<uint64_t> m_RowBudgetKey;
-        std::vector<uint64_t> m_RowBudgetScratch;
-        bool                  m_RowBudgetChanged = false;
+        // GRASS-STABLE, THE VIEW'S ROWS: one range of the instances pool, ViewRowBudget rows (m_ViewRowsHeld, 0
+        // while none is held), handed out once per (view, Foliage tier) by AssignRowBudgets; every variety's
+        // Instances is a sub-range of it. m_ViewRowsHanded: this frame handed it out - the one frame the instances
+        // pool may grow (CommitListPools says any other).
+        PoolRange m_ViewRows;
+        uint32_t  m_ViewRowsHeld   = 0u;
+        bool      m_ViewRowsHanded = false;
         // GRASS-STABLE, THE DROP STAT: the records the read-back stats dropped past RowBudget and the tiles the
         // walks dropped for want of a slot, summed over a frame's varieties; the log says them once a frame when
         // they change (PrepareFrame), never sizes anything by them.

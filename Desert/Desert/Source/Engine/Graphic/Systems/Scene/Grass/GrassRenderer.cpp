@@ -357,23 +357,15 @@ namespace Desert::Graphic::System
         // FPS-ARCH-GRASSROWS (UE GPU Scene: an instance's data persists, the views' lists hold ids): THE ROWS are
         // the law's - one mat4 per row, written by LawChunk, the culled lists only name them. A row's index is its
         // offset in 64-byte rows (InstancesBase): the pool's 256-byte alignment keeps every range on a whole row.
-        // GRASS-STABLE: RowBudget rows, the variety's fixed share of the view's budget (PrepareFrame), handed out
-        // again only when that share changes - the Foliage tier or the plan's set of varieties (a new Instances is
-        // a new law generation, LawKey: its address and room).
-        if ( gpu.Instances.Bytes == 0u || gpu.RowBudget != plan.RowBudget )
-        {
-            const uint64_t rowBytes = uint64_t{ std::max( plan.RowBudget, 1u ) } * sizeof( glm::mat4 );
-            gpu.RowBudget           = 0u;
-            if ( !m_InstancesPool.Allocate( gpu.Instances, rowBytes ) )
-            {
-                LOG_ERROR( "[Grass] variety {:016x}: its {} rows of the view's row budget ({} bytes; the pool of "
-                           "every variety's at most a storage buffer's 4 GB) were not handed out; asked anew next "
-                           "frame",
-                           variety.Key, plan.RowBudget, rowBytes );
-                return nullptr;
-            }
-            gpu.RowBudget = plan.RowBudget;
-        }
+        // GRASS-STABLE: RowBudget rows from RowBase of the view's one range (m_ViewRows, AssignRowBudgets) - a
+        // view of it, never a range of the pool of its own, so a share that moves (the plan's set of varieties)
+        // moves the rows inside the fixed range and hands out nothing (a moved Instances is a new law generation,
+        // LawKey: its address and room). No range (it was refused, logged there) or no share: no rows to law.
+        if ( m_ViewRows.Bytes == 0u || plan.RowBudget == 0u )
+            return nullptr;
+        gpu.Instances = PoolRange{ m_ViewRows.Offset + uint64_t{ plan.RowBase } * sizeof( glm::mat4 ),
+                                   uint64_t{ plan.RowBudget } * sizeof( glm::mat4 ) };
+        gpu.RowBudget = plan.RowBudget;
 
         if ( gpu.Mesh != &mesh || gpu.Capacity != capacity || gpu.Buckets != buckets ||
              !std::ranges::equal( gpu.BucketCapacities, std::span( capacities.data(), buckets ) ) ||
@@ -1034,7 +1026,7 @@ namespace Desert::Graphic::System
             m_LoggedDropped = m_FrameDropped;
         }
         m_FrameDropped     = {};
-        m_RowBudgetChanged = false;
+        m_ViewRowsHanded   = false;
         m_Settling         = false;
         m_FrameTested      = testsHzb;
         m_FrameNeutral   = occlusion.Neutral;
@@ -1086,29 +1078,39 @@ namespace Desert::Graphic::System
     {
         // GRASS-STABLE, THE VIEW'S ROW BUDGET (UE r.Nanite.MaxVisibleClusters: one fixed capacity per view; the
         // design's rejected alternative, sizing by the GPU's count, lagged FramesInFlight frames and cut the field
-        // in flight): ViewRowBudget(the Foliage tier) shared by the plan's varieties in proportion to what each one's
-        // disc can hold (VarietyRowWeight) - decided here, on the render thread, before any PrepareVariety, from the
-        // tier and the set of varieties alone. A variety's Instances is handed out again only when its share moves.
+        // in flight): ViewRowBudget(the Foliage tier) shared by the plan's varieties in proportion to what each
+        // one's disc can hold (VarietyRowWeight) - decided here, on the render thread, before any PrepareVariety,
+        // from the tier and the set of varieties alone. The rows are ONE range of the instances pool,
+        // ViewRowBudget rows, handed out once per (view, tier): a share is a sub-range of it (RowBase, the prefix
+        // of the shares before it), so a variety that joins or leaves the plan moves the shares inside it and
+        // never grows the pool, and a variety out of the plan holds nothing.
         const uint32_t viewRows = ViewRowBudget( m_Quality );
-        uint64_t       weights  = 0u;
+        if ( m_ViewRows.Bytes == 0u || m_ViewRowsHeld != viewRows )
+        {
+            m_ViewRowsHeld       = 0u;
+            const uint64_t bytes = uint64_t{ viewRows } * sizeof( glm::mat4 );
+            m_ViewRowsHanded     = true; // a refusal below may still have moved the pool's end
+            if ( !m_InstancesPool.Allocate( m_ViewRows, bytes ) )
+                LOG_ERROR( "[Grass] the view's {} rows ({} bytes, the Foliage tier's row budget) were not handed "
+                           "out (the instances pool is at a storage buffer's 4 GB): no grass is drawn; asked anew "
+                           "next frame",
+                           viewRows, bytes );
+            else
+                m_ViewRowsHeld = viewRows;
+        }
+        uint64_t weights = 0u;
         for ( VarietyPlan& plan : plans )
         {
             plan.RowBudget = VarietyRowWeight( *plan.Variety, m_Quality );
             weights += plan.RowBudget;
         }
-        std::vector<uint64_t>& key = m_RowBudgetScratch;
-        key.assign( 1u, viewRows );
+        uint32_t base = 0u; // the shares sum to at most viewRows (each rounds down)
         for ( VarietyPlan& plan : plans )
         {
             plan.RowBudget =
                  weights == 0u ? 0u : static_cast<uint32_t>( uint64_t{ viewRows } * plan.RowBudget / weights );
-            key.push_back( plan.Variety->Key );
-            key.push_back( plan.RowBudget );
-        }
-        if ( key != m_RowBudgetKey )
-        {
-            std::swap( m_RowBudgetKey, key );
-            m_RowBudgetChanged = true;
+            plan.RowBase = base;
+            base += plan.RowBudget;
         }
     }
 
