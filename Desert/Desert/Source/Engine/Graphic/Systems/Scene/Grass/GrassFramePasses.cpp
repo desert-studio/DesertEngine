@@ -60,6 +60,56 @@ namespace Desert::Graphic::System
                    std::begin( header.CascadePlanes ) );
         header.CasterWindOrigin = glm::vec4( glm::vec3( volumes.CascadeWind[0] ), 0.0f );
         header.TrampleWindow    = volumes.TrampleWindow;
+        // GRASS-GPU-BASES, THE MESH SECTION LIST (UE 5 InstanceCulling's per-view draw list): every tabled mesh
+        // section of the culled varieties, in table row order - what GrassCull's FIRSTS lays the view's mesh
+        // range [B, E) out by, into each section's setup records (its Visibility.x, reserved by PrepareVariety
+        // after the view's law-row records CommitBladeSetup sized). Per frame in flight, read by address.
+        m_MeshSectionList.clear();
+        m_VisibilityMeshSectionRecords.clear();
+        m_MeshSectionsRef = RDG::BufferRef{};
+        const uint64_t setupRecords =
+             m_BladeSetupCapacity + uint64_t{ kGrassMeshSectionRecords } * m_BladeSetupSections;
+        for ( size_t r = 0; r < m_FrameCull.size() && m_BladeSetupRef.IsValid(); ++r )
+        {
+            const VarietyGpu& gpu      = *m_FrameCull[r];
+            const size_t      sections = std::min( { gpu.MeshVisibilityRows.size(), gpu.MeshVisibilityTabled.size(),
+                                                     gpu.MeshVisibility.size() } );
+            for ( size_t s = 0; s < sections; ++s )
+            {
+                if ( gpu.MeshVisibilityTabled[s] == 0u || gpu.MeshVisibility[s] == nullptr )
+                    continue;
+                const GrassMeshVisibilityGpu& mesh = gpu.MeshVisibilityRows[s];
+                if ( uint64_t{ mesh.Visibility.x } + kGrassMeshSectionRecords > setupRecords )
+                    return Common::MakeError( std::format( "a mesh section's setup records [{}, +{}) pass the "
+                                                           "{}-record setup buffer",
+                                                           mesh.Visibility.x, kGrassMeshSectionRecords,
+                                                           setupRecords ) );
+                GrassMeshSectionRowGpu section{};
+                section.Info      = glm::uvec4( static_cast<uint32_t>( r ), mesh.Visibility.x, mesh.Visibility.z, 0u );
+                section.LevelRows = mesh.LevelRows;
+                m_MeshSectionList.push_back( section );
+                m_VisibilityMeshSectionRecords.push_back( mesh.Visibility.x );
+            }
+        }
+        if ( !m_MeshSectionList.empty() )
+        {
+            const auto listBytes = static_cast<uint32_t>( m_MeshSectionList.size() * sizeof( GrassMeshSectionRowGpu ) );
+            if ( !m_MeshSections )
+                m_MeshSections = ShaderResources::StorageBuffer::Create( "GrassMeshSections", listBytes, 0 );
+            if ( !m_MeshSections )
+                return Common::MakeError( std::string( "the mesh section list's buffer was not made" ) );
+            if ( const auto wrote = m_MeshSections->SetData( m_MeshSectionList.data(), listBytes ); !wrote.IsSuccess() )
+                return wrote;
+            const uint64_t listAddress = BufferAddress( m_MeshSections );
+            if ( listAddress == 0u )
+                return Common::MakeError( std::string( "the mesh section list has no device address" ) );
+            if ( const auto imported = Renderer::ImportBuffer( m_MeshSections, m_MeshSectionsImport ); !imported )
+                return imported;
+            m_MeshSectionsRef   = graph.RegisterExternal( m_MeshSectionsImport, "GrassMeshSections" );
+            header.MeshSections = glm::uvec4( split( listAddress ),
+                                              static_cast<uint32_t>( m_MeshSectionList.size() ), 0u );
+        }
+        header.MeshRows             = glm::uvec4( m_VisibilityMeshRows, 0u, 0u );
         std::vector<uint8_t>& image = m_TableImage;
         image.reserve( sizeof( GrassVarietyTableGpu ) + m_FrameCull.size() * sizeof( GrassVarietyRowGpu ) );
         image.resize( sizeof( GrassVarietyTableGpu ) );
@@ -253,10 +303,20 @@ namespace Desert::Graphic::System
         // under every copy written before it (FIELD_Barn TURN losses scn-1120-175921, scn-1121-082654) - but
         // binds this buffer (GpuInstancedRenderData::SetupRecords, the resolve's GrassMeshSetup block, its read
         // declared on the graph) and reads it at the table's row offset, bounded by the bound buffer's length.
-        const uint64_t rows = std::max<uint64_t>( m_ViewRows.Bytes / sizeof( glm::mat4 ), 1u );
-        if ( rows != m_BladeSetupCapacity || m_BladeSetup == nullptr )
+        // GRASS-GPU-BASES: then kGrassMeshSectionRecords records per tabled mesh section (GrassMeshSectionRows,
+        // GrassCull's FIRSTS writes them every frame; PrepareVariety reserved them after the view's rows), held
+        // in steps of kSectionStep sections and never shrunk while the view's rows stay - a frame's section count
+        // never remakes the buffer (and drops the held lists' records) back and forth.
+        constexpr uint32_t kSectionStep = 64u;
+        const uint64_t     rows = SetupViewRecords( m_ViewRows.Bytes );
+        if ( rows != m_BladeSetupCapacity || m_BladeSetup == nullptr ||
+             m_MeshSectionsReserved > m_BladeSetupSections )
         {
-            const uint64_t bytes = rows * kBladeSetupRecordBytes;
+            const uint32_t sections =
+                 std::max( rows == m_BladeSetupCapacity && m_BladeSetup != nullptr ? m_BladeSetupSections : 0u,
+                           ( m_MeshSectionsReserved + kSectionStep - 1u ) / kSectionStep * kSectionStep );
+            const uint64_t bytes =
+                 ( rows + uint64_t{ kGrassMeshSectionRecords } * sections ) * kBladeSetupRecordBytes;
             if ( bytes > std::numeric_limits<uint32_t>::max() )
                 return Common::MakeError(
                      std::format( "{} setup records ({} bytes) pass a buffer's 4 GB", rows, bytes ) );
@@ -265,9 +325,11 @@ namespace Desert::Graphic::System
             if ( m_BladeSetup == nullptr )
             {
                 m_BladeSetupCapacity = 0u;
+                m_BladeSetupSections = 0u;
                 return Common::MakeError( std::format( "the {}-byte setup buffer was not made", bytes ) );
             }
             m_BladeSetupCapacity = rows;
+            m_BladeSetupSections = sections;
         }
         if ( const Common::BoolResultStr imported = Renderer::ImportBuffer( m_BladeSetup, m_BladeSetupImport );
              !imported )
@@ -315,15 +377,13 @@ namespace Desert::Graphic::System
                 for ( size_t s = 0u; s < sections && !tabled; ++s )
                     tabled = gpu.MeshVisibilityTabled[s] != 0u && gpu.MeshVisibility[s] != nullptr;
                 const GrassMeshVisibilityGpu& mesh = gpu.MeshVisibilityRows[setupSection];
-                if ( !tabled || mesh.Visibility.y == 0u || mesh.Visibility.z == 0u || mesh.Visibility.w == 0u )
+                if ( !tabled || mesh.Visibility.z == 0u || mesh.Visibility.w == 0u || mesh.Slots.x == 0u )
                     continue;
-                // Visibility: the setup section's first row, its rows per instance, levels, its law rows
-                // (RowBudget). Lists.w: the variety's first setup record, as a blade's (GRASS-MEM: a record lies
-                // at w + its law row).
-                row.Shape.Visibility =
-                     glm::uvec4( mesh.Visibility.x, mesh.Visibility.y, mesh.Visibility.z, mesh.Slots.x );
-                row.Shape.BucketFirst = mesh.BucketFirst;
-                row.Shape.Lists       = glm::uvec4( mesh.Slots.y, 0u, 0u, gpu.SetupFirst );
+                // GRASS-GPU-BASES: Visibility = (0, 1: a tabled section, levels, its law rows - RowBudget); the
+                // setup's level is the bucket its append took (no CPU bucket firsts). Lists.w: the variety's
+                // first setup record, as a blade's (GRASS-MEM: a record lies at w + its law row).
+                row.Shape.Visibility = glm::uvec4( 0u, 1u, mesh.Visibility.z, mesh.Slots.x );
+                row.Shape.Lists      = glm::uvec4( mesh.Slots.y, 0u, 0u, gpu.SetupFirst );
                 row.Kind              = glm::uvec4( kCullSetupMesh, 0u, 0u, 0u );
                 continue;
             }

@@ -319,55 +319,22 @@ namespace Desert::Graphic::System
                 gpu.DrawnCameraTriangles += static_cast<uint64_t>( counted[buckets + kFeedbackCameraWord + b] ) *
                                             BucketTriangles( submeshes, b, variety.Blade.has_value() );
             m_FrameDropped.Records += counted[buckets + kFeedbackDroppedWord];
+            m_FrameCut += counted[buckets + kFeedbackCutWord];
         }
 
-        // GRASS-STABLE, THE LISTS' BUCKETS (UE Nanite MaxVisibleClusters, LandscapeGrass MaxInstancesPerComponent:
-        // a fixed capacity, decided before the GPU runs, never by a read-back): a bucket holds at most every record
-        // the GPU can keep in it - every cell whose jittered instance can lie within the bucket's ring of the cull
-        // radius (`bound`, RingCapacity) and never more than the variety's RowBudget, past which GrassCull draws no
-        // tile. Rounded up to the steps (CapacityStep), so a zooming lens remakes the lists only on its steps.
-        std::array<uint32_t, kLawBuckets> capacities{}; // [0, buckets) used
-        uint32_t                          capacity = 0;
-        for ( uint32_t b = 0; b < buckets; ++b )
-        {
-            // A blade's level is a ring of distance; a mesh level's screen size reaches anywhere in the disc (a
-            // large instance keeps its detail farther than a small one), so it is bounded by the whole disc.
-            // A blade's last bucket is its small one (BladeStrip's BladeSmall): the coarsest level's instances
-            // from SmallDistance out (none without it); the levels before it are rings.
-            const uint32_t levels = variety.Blade && buckets > 1u ? buckets - 1u : buckets;
-            const bool     tail   = variety.Blade && buckets > 1u && b == levels; // the small bucket
-            const bool     ring   = variety.Blade && levels > 1u && !tail;
-            double         inner  = ring ? static_cast<double>( b ) * lodDistance : 0.0;
-            if ( tail )
-                inner = static_cast<double>( smallDistance > 0.0f ? smallDistance : radius );
-            // The coarsest level also holds the far LOD's instances (GrassBladeLodAt), from where the smallest
-            // blade's radius stands at its screen size.
-            if ( ring && b + 1u == levels && farLodDistance > 0.0f )
-            {
-                const float minScale = std::min( { p.ScaleX.x, p.ScaleY.x, p.ScaleZ.x } );
-                inner = std::min( inner, static_cast<double>( farLodDistance ) * std::max( minScale, 0.0f ) );
-            }
-            const double outer = !ring || b + 1u == levels ? static_cast<double>( radius )
-                                                           : std::min<double>( radius, ( b + 1.0 ) * lodDistance );
-            const uint32_t bound = inner >= radius ? 0u : RingCapacity( inner, outer, cell, moved );
-            capacities[b]        = std::min( plan.RowBudget, CapacityStep( bound ) );
-            capacity += capacities[b];
-        }
-        // GRASS-MEM, THE TRACED LIST'S BUCKETS (UE RayTracingInstanceCulling: the TLAS takes the instances inside
-        // the ray-tracing cull radius and is sized by them, never by the raster's lists): the variety's share of
-        // the view's traced rows, the radius whose disc holds at most that many records (a mesh with levels may
-        // hold a record twice, its fade twin: LawChunk), and each bucket's capacity cut to the share - the
-        // records inside the radius are at most the share however the buckets split them.
+        // GRASS-GPU-BASES, THE LISTS' BUCKETS (UE 5 InstanceCulling: count, prefix, write - the frame's counts on the
+        // GPU give each bucket its first; Nanite MaxVisibleClusters: the list's room is the budget, never a sum of
+        // CPU guesses): every list holds RowBudget records - the law keeps at most RowBudget rows, each in one
+        // bucket - and GrassCull's FIRSTS (mode 1's last group) writes each bucket's first and capacity, the
+        // exclusive prefix of the frame's counts and the count, before mode 8 appends. The CPU writes 0 there: no
+        // ring of the cull radius sizes a bucket, so neither a zooming lens nor a moved LOD distance remakes a list.
+        // GRASS-MEM, THE TRACED LIST: the variety's share of the view's traced rows and the radius whose disc holds
+        // at most that many records (a mesh with levels may hold a record twice, its fade twin: LawChunk) - the
+        // records inside the radius are at most the share however the buckets split them, and FIRSTS cuts its
+        // prefix at TraceRows.
         const uint32_t traceRows   = plan.TraceRows;
         const float    traceRadius =
              TraceRadius( traceRows, plan.RowBudget, !variety.Blade && buckets > 1u ? 2u : 1u, cell, moved );
-        std::array<uint32_t, kLawBuckets> traceCapacities{}; // [0, buckets) used
-        uint32_t                          traceCapacity = 0;
-        for ( uint32_t b = 0; b < buckets; ++b )
-        {
-            traceCapacities[b] = std::min( capacities[b], traceRows );
-            traceCapacity += traceCapacities[b];
-        }
         // This frame's, whether or not the lists are remade below; the sphere's centre is the field eye of the
         // frame's plan (ApplyVariety).
         gpu.TraceRows     = traceRows;
@@ -384,23 +351,20 @@ namespace Desert::Graphic::System
             return nullptr;
         gpu.Instances = PoolRange{ m_ViewRows.Offset + uint64_t{ plan.RowBase } * sizeof( glm::mat4 ),
                                    uint64_t{ plan.RowBudget } * sizeof( glm::mat4 ) };
-        // GRASS-MEM: the candidates are RowBudget records (below), so a moved share remakes the lists as a moved
-        // capacity does.
+        // GRASS-MEM: every list and the candidates are RowBudget records (below), so a moved share remakes them;
+        // GRASS-GPU-BASES: and a moved share of the traced rows remakes TraceIds, TraceRows ids. Nothing else of
+        // the frame (no bucket's count, no lens) sizes a list.
         const bool rowsMoved = gpu.RowBudget != plan.RowBudget;
         gpu.RowBudget        = plan.RowBudget;
         gpu.SetupFirst       = plan.RowBase;
 
-        if ( gpu.Mesh != &mesh || gpu.Capacity != capacity || gpu.Buckets != buckets || rowsMoved ||
-             !std::ranges::equal( gpu.BucketCapacities, std::span( capacities.data(), buckets ) ) ||
-             !std::ranges::equal( gpu.TraceBucketCapacities, std::span( traceCapacities.data(), buckets ) ) ||
+        if ( gpu.Mesh != &mesh || gpu.Buckets != buckets || rowsMoved || gpu.TraceListRows != traceRows ||
              gpu.Args.Bytes == 0u || gpu.List != volumes.List || gpu.CascadeMask != volumes.CascadeMask )
         {
-            gpu.List             = volumes.List;
-            gpu.Mesh             = &mesh;
-            gpu.Capacity         = capacity;
-            gpu.Buckets          = buckets;
-            gpu.BucketCapacities.assign( capacities.begin(), capacities.begin() + buckets );
-            gpu.TraceBucketCapacities.assign( traceCapacities.begin(), traceCapacities.begin() + buckets );
+            gpu.List          = volumes.List;
+            gpu.Mesh          = &mesh;
+            gpu.Buckets       = buckets;
+            gpu.TraceListRows = traceRows;
             if ( gpu.Index == 0 )
                 gpu.Index = ++m_NextIndex;
             // GRASS-VIEW-LAW-1: the id lists below are written and read by the GPU alone, so they live in
@@ -421,12 +385,14 @@ namespace Desert::Graphic::System
             // The records' static half: record L x submeshCount + si draws submesh si at level L (a submesh with a
             // shorter chain its coarsest level, one without a chain its base range); a blade's record k x
             // submeshCount + s draws strip level max(s, k) for bucket s (set k, the shadow LOD). instanceCount and
-            // firstInstance are GrassCull's (FinalizeFull, FinalizeCamera). The bucket table: each bucket's first instance, capacity and - a
-            // mesh level - half its screen size.
+            // firstInstance are GrassCull's (FinalizeFull, FinalizeCamera). The bucket table: each bucket's count,
+            // first instance and capacity - GrassCull's every frame (GRASS-GPU-BASES: FIRSTS, the prefix of the
+            // frame's counts; 0 here) - and a mesh level's half screen size. The header's capacity is the list's,
+            // RowBudget.
             std::vector<uint32_t>& args = gpu.ArgsWords;
             args.assign( argBytes / 4u, 0u );
             args[0] = buckets;
-            args[1] = capacity;
+            args[1] = gpu.RowBudget;
             args[2] = records;
             for ( uint32_t level = 0; level < sets; ++level )
                 for ( uint32_t si = 0; si < submeshCount; ++si )
@@ -446,13 +412,9 @@ namespace Desert::Graphic::System
                     }
                     record[3] = sm.VertexOffset;
                 }
-            for ( uint32_t b = 0, first = 0; b < buckets; first += capacities[b], ++b )
-            {
-                args[tableWord + b * kBucketWords + 1u] = first;
-                args[tableWord + b * kBucketWords + 2u] = capacities[b];
-                if ( !variety.Blade )
+            if ( !variety.Blade )
+                for ( uint32_t b = 0; b < buckets; ++b )
                     args[tableWord + b * kBucketWords + 3u] = std::bit_cast<uint32_t>( 0.5f * screenSizes[b] );
-            }
             // CPU-GRASS-POOL-5: device-local ranges of the args pool, written by one range upload each after the
             // pool's Commit (CommitListPools), no longer host-visible buffers of their own.
             if ( !m_ArgsPool.Allocate( gpu.Args, argBytes ) )
@@ -463,29 +425,27 @@ namespace Desert::Graphic::System
                      variety.Key, argBytes );
                 return nullptr;
             }
-            // The camera's list (GRASS-VIS): the same records and bucket table, its own counts; CameraArgs adds
+            // The camera's list (GRASS-VIS): the same records and bucket table, its own counts and firsts (the
+            // camera's prefix, GRASS-GPU-BASES); CameraArgs adds
             // the phase words, and only an HZB-tested list has candidates and phase 2's records (PlanesAndHzb).
             // What this frame's list does not use is a one-word stand-in (the passes bind it, Hzb.w / Mode.y keep
             // it idle).
             {
-                const uint64_t idBytes = uint64_t{ std::max( capacity, 1u ) } * kGrassIdBytes;
+                // GRASS-GPU-BASES: RowBudget ids a list - the law's rows, each in at most one bucket of it.
+                const uint64_t idBytes = uint64_t{ std::max( gpu.RowBudget, 1u ) } * kGrassIdBytes;
                 bool           handed  = m_IdsPool.Allocate( gpu.CameraIds, idBytes );
                 // The full list (GrassCull.shader CullInstance): the records the views keep, in Args' buckets.
                 handed = handed && m_IdsPool.Allocate( gpu.FullIds, idBytes );
                 // GRASS-MEM, the traced list: the full list's records inside the ray-tracing cull radius, in
-                // buckets of their own - the same records and bucket table with the traced firsts and capacities,
-                // its own counts (GrassCull.shader CullInstance, FinalizeFull).
-                const uint64_t traceIdBytes = uint64_t{ std::max( traceCapacity, 1u ) } * kGrassIdBytes;
+                // buckets of their own - the same records and bucket table, its own counts, firsts and capacities
+                // (GrassCull.shader CullInstance; GRASS-GPU-BASES: FIRSTS, its prefix cut at TraceRows): TraceRows
+                // ids, the records inside the radius however the buckets split them (TraceRadius).
+                const uint64_t traceIdBytes = uint64_t{ std::max( traceRows, 1u ) } * kGrassIdBytes;
                 handed                      = handed && m_IdsPool.Allocate( gpu.TraceIds, traceIdBytes );
                 std::vector<uint32_t>& traceArgs = gpu.TraceArgsWords;
                 traceArgs.assign( args.begin(), args.end() );
-                traceArgs[1] = traceCapacity;
-                for ( uint32_t b = 0, first = 0; b < buckets; first += traceCapacities[b], ++b )
-                {
-                    traceArgs[tableWord + b * kBucketWords + 1u] = first;
-                    traceArgs[tableWord + b * kBucketWords + 2u] = traceCapacities[b];
-                }
-                handed = handed && m_ArgsPool.Allocate( gpu.TraceArgs, traceArgs.size() * 4u );
+                traceArgs[1] = traceRows;
+                handed       = handed && m_ArgsPool.Allocate( gpu.TraceArgs, traceArgs.size() * 4u );
                 // The lists hold ids of the law's rows (FPS-ARCH-GRASSROWS; Instances, RowBudget rows).
                 std::vector<uint32_t>& cameraArgs = gpu.CameraArgsWords;
                 cameraArgs.assign( args.begin(), args.end() );
@@ -536,7 +496,8 @@ namespace Desert::Graphic::System
                 return refuse();
             }
             // The cascades' lists (GPU-COST-21): per cascade view this frame draws a copy of the records and the
-            // bucket table, list k's bucket firsts moved by k x capacity into CascadeIds; then its rest twin
+            // bucket table, list k's RowBudget ids at k x RowBudget of CascadeIds (GRASS-GPU-BASES: FIRSTS writes
+            // its bucket firsts, k x RowBudget + the prefix of the frame's counts); then its rest twin
             // (GRASS-SHADOW-1): the records once more, for the rest-pose casters at each bucket's end, and one
             // rest count per bucket (GrassGenerate.shader appends, GrassCull.shader FinalizeCascades).
             const auto recordsWord = static_cast<uint32_t>( GpuInstanceArgsOffset( 0u ) / 4u );
@@ -548,14 +509,11 @@ namespace Desert::Graphic::System
             uint64_t cascadeIdBytes = 16u; // no live view: one-word stand-ins the passes bind
             if ( const auto lists = static_cast<uint32_t>( std::popcount( volumes.CascadeMask ) ); lists > 0u )
             {
-                cascadeIdBytes = uint64_t{ std::max( lists * capacity, 1u ) } * kGrassIdBytes;
+                cascadeIdBytes = std::max<uint64_t>( uint64_t{ lists } * gpu.RowBudget, 1u ) * kGrassIdBytes;
                 cascadeArgs.reserve( static_cast<size_t>( gpu.CascadeArgWords ) * lists );
                 for ( uint32_t k = 0; k < lists; ++k )
                 {
-                    const size_t at = cascadeArgs.size();
                     cascadeArgs.insert( cascadeArgs.end(), args.begin(), args.end() );
-                    for ( uint32_t b = 0; b < buckets; ++b )
-                        cascadeArgs[at + tableWord + b * kBucketWords + 1u] += k * capacity;
                     cascadeArgs.insert( cascadeArgs.end(), args.begin() + recordsWord, args.begin() + tableWord );
                     cascadeArgs.insert( cascadeArgs.end(), buckets, 0u );
                 }
@@ -621,9 +579,9 @@ namespace Desert::Graphic::System
             // range of RowBudget rows shared by the variety's buckets, keyed by the law row - the law keeps at
             // most RowBudget rows, while the buckets' capacities (each up to RowBudget) summed reached 15 x it and
             // the view's rows past the 2^(32 - kVisTriangleBits) a visibility word addresses. The view's shares
-            // sum to at most ViewRowBudget (AssignRowBudgets), so its blade rows do too. Past
-            // kGrassVisibilityMaxRows the view refuses the path this frame (VisibilityRowsOverflow), so a row cut
-            // to 32 bits here is never resolved.
+            // sum to at most ViewRowBudget (AssignRowBudgets), so its blade rows do too. GRASS-GPU-BASES: the
+            // blades' rows come first, [0, B), and the view's mesh range follows them (PlanFrame); a bucket's
+            // slots are the GPU's, so the setup's level is the bucket its append took (no CPU bucket table).
             gpu.VisibilityRow = static_cast<uint32_t>( m_VisibilityRows );
             m_VisibilitySectionFirstRows.push_back( gpu.VisibilityRow );
             m_VisibilityRows += gpu.RowBudget;
@@ -637,25 +595,26 @@ namespace Desert::Graphic::System
             gpu.ShapeData.Blade.Lists =
                  glm::uvec4( static_cast<uint32_t>( gpu.CameraIds.Offset / kGrassIdBytes ), 0u,
                              static_cast<uint32_t>( gpu.Instances.Offset / sizeof( glm::mat4 ) ), gpu.SetupFirst );
-            for ( uint32_t bucket = 0, first = 0; bucket < std::min( buckets, kGrassBladeVisibilityMaxBuckets );
-                  first += capacities[bucket], ++bucket )
-                gpu.ShapeData.Blade.BucketFirst[bucket / 4u][bucket % 4u] = first;
             // FPS-GRASS-PLAN: written into Shape by CommitVarietyObjects (render thread).
         }
 
-        // GRASS-VIS-MESH-1: a mesh variety's sections each take their rows of this frame's raster stream
-        // (GrassMeshVisibilityGpu, Mesh/Surface/GrassMeshVisibility.glslh; UE 5 Nanite's visible clusters): law
-        // row i (GRASS-VISROWS: of the variety's one RowBudget range, as the blade's) owns RowsPerInstance rows, a
-        // level's submesh one row per 128 of its triangles. A section whose table
-        // cannot be stated (rows past kGrassVisibilityMaxRows, more submeshes or ranges than the table holds, a
-        // mesh without device addresses) has none and stays in the masked prepass and the EQUAL G-buffer
-        // (MeshRenderer admits only a tabled section), said once.
+        // GRASS-VIS-MESH-1: a mesh variety's sections each take rows of this frame's raster stream
+        // (GrassMeshVisibilityGpu, Mesh/Surface/GrassMeshVisibility.glslh). GRASS-GPU-BASES (UE 5 Nanite: visible
+        // clusters take rows of one MaxVisibleClusters range on the GPU, only when drawn): this half states what
+        // one instance of level b takes (LevelRows[b]: one row per 128 of a drawn submesh's level-b triangles)
+        // and reserves the section's kGrassMeshSectionRecords setup records; GrassCull's FIRSTS lays the drawn
+        // instances' rows out of the view's mesh range (VarietyMeshRows, PlanFrame) into them. A section whose
+        // table cannot be stated (more submeshes, levels or ranges than the table holds, a mesh without device
+        // addresses, drawn submeshes sharing vertices) has none and stays in the masked prepass and the EQUAL
+        // G-buffer (MeshRenderer admits only a tabled section), said once per section.
         if ( !variety.Blade )
         {
             // FPS-GRASS-PLAN: the rows and the tabled flags here; the tables are made and written by
             // CommitVarietyObjects (render thread).
             gpu.MeshVisibilityRows.resize( variety.Sections.size() );
             gpu.MeshVisibilityTabled.assign( variety.Sections.size(), uint8_t{ 0u } );
+            if ( gpu.MeshUntabledSaid.size() != variety.Sections.size() )
+                gpu.MeshUntabledSaid.assign( variety.Sections.size(), uint8_t{ 0u } );
             const auto&    geometry      = mesh.GetGeometry();
             const auto     submeshCount  = static_cast<uint32_t>( submeshes.size() );
             const uint64_t vertexAddress = geometry.Vertices ? geometry.Vertices->GetDeviceAddress() : 0u;
@@ -667,7 +626,7 @@ namespace Desert::Graphic::System
             const bool addressed =
                  vertexAddress != 0u && indexAddress != 0u && ( !geometry.Streams || streamAddress != 0u );
             const bool fits = submeshCount <= kGrassMeshVisibilityMaxSubmeshes &&
-                              buckets <= kGrassBladeVisibilityMaxBuckets &&
+                              buckets <= kGrassBladeVisibilityMaxBuckets && buckets <= kGrassMeshSectionLevels &&
                               buckets * submeshCount <= kGrassMeshVisibilityMaxRanges;
             constexpr uint32_t kRowTriangles = 1u << VirtualGeometry::kVisTriangleBits;
             for ( size_t s = 0; s < variety.Sections.size(); ++s )
@@ -689,7 +648,8 @@ namespace Desert::Graphic::System
                              glm::uvec4( indices.First, triangles, offset, 0u );
                         offset += ( triangles + kRowTriangles - 1u ) / kRowTriangles;
                     }
-                    perInstance = std::max( perInstance, offset );
+                    rows.LevelRows[level / 4u][level % 4u] = offset;
+                    perInstance                            = std::max( perInstance, offset );
                 }
                 // The raster names a vertex's submesh by its vertex range among the section's drawn submeshes
                 // (Vertex_Instanced.glslh GrassMeshVisibilityRow): a drawn submesh with no range, or two drawn
@@ -712,31 +672,31 @@ namespace Desert::Graphic::System
                             distinct = false;
                     }
                 }
-                const uint64_t need = uint64_t{ gpu.RowBudget } * perInstance;
-                if ( !addressed || !fits || !distinct || perInstance == 0u ||
-                     m_VisibilityRows + need > kGrassVisibilityMaxRows )
+                if ( !addressed || !fits || !distinct || perInstance == 0u )
                 {
-                    // Untabled (MeshVisibilityTabled 0): CommitVarietyObjects drops the table. One thread at a
-                    // time says it: the plan task, or the render thread's serial rest after the join.
-                    static std::unordered_set<uint64_t> s_Untabled;
-                    if ( s_Untabled.insert( variety.Key * 64u + s ).second )
+                    // Untabled (MeshVisibilityTabled 0): CommitVarietyObjects drops the table. A section all of
+                    // whose drawn submeshes are hidden draws nothing and is not said.
+                    if ( !( addressed && fits && distinct ) )
                     {
-                        LOG_INFO( "[Grass] variety {:016x} section {}: not drawn through the visibility buffer "
-                                  "(device addresses {}, {} submeshes x {} levels, distinct vertex ranges {}, {} "
-                                  "rows past {}); it stays in the masked depth prepass and the G-buffer.",
-                                  variety.Key, s, addressed, submeshCount, buckets, distinct,
-                                  m_VisibilityRows + need, kGrassVisibilityMaxRows );
+                        if ( gpu.MeshUntabledSaid[s] == 0u )
+                            LOG_INFO( "[Grass] variety {:016x} section {}: not drawn through the visibility buffer "
+                                      "(device addresses {}, {} submeshes x {} levels, distinct vertex ranges {}); "
+                                      "it stays in the masked depth prepass and the G-buffer.",
+                                      variety.Key, s, addressed, submeshCount, buckets, distinct );
+                        gpu.MeshUntabledSaid[s] = 1u;
                     }
                     continue;
                 }
-                rows.Visibility =
-                     glm::uvec4( static_cast<uint32_t>( m_VisibilityRows ), perInstance, buckets, submeshCount );
+                // The section's GrassMeshSectionRows records follow the view's law-row records in the setup
+                // buffer (CommitBladeSetup sizes it by m_MeshSectionsReserved); FIRSTS writes them every frame.
+                const uint64_t record = SetupViewRecords( m_ViewRows.Bytes ) +
+                                        uint64_t{ kGrassMeshSectionRecords } * m_MeshSectionsReserved;
+                ++m_MeshSectionsReserved;
+                rows.Visibility = glm::uvec4( static_cast<uint32_t>( record ), 0u, buckets, submeshCount );
                 const auto cameraFirst = static_cast<uint32_t>( gpu.CameraIds.Offset / kGrassIdBytes );
                 rows.Slots             = glm::uvec4( gpu.RowBudget, cameraFirst, 0u, 0u );
                 rows.Instances =
                      glm::uvec4( static_cast<uint32_t>( gpu.Instances.Offset / sizeof( glm::mat4 ) ), 0u, 0u, 0u );
-                for ( uint32_t bucket = 0, first = 0; bucket < buckets; first += capacities[bucket], ++bucket )
-                    rows.BucketFirst[bucket / 4u][bucket % 4u] = first;
                 const uint64_t vertexAt = vertexAddress + geometry.VertexByteOffset;
                 uint64_t       streamAt = 0u; // 0: the default streams
                 if ( streamAddress != 0u )
@@ -755,8 +715,8 @@ namespace Desert::Graphic::System
                          glm::uvec4( submeshes[si].VertexOffset, submeshes[si].VertexCount, drawn, 0u );
                 }
                 gpu.MeshVisibilityTabled[s] = 1u;
-                m_VisibilitySectionFirstRows.push_back( static_cast<uint32_t>( m_VisibilityRows ) );
-                m_VisibilityRows += need;
+                gpu.MeshUntabledSaid[s]     = 0u;
+                m_MeshRowsWanted += uint64_t{ gpu.RowBudget } * rows.LevelRows[0][0];
             }
         }
 
@@ -780,7 +740,6 @@ namespace Desert::Graphic::System
         plan.SmallDistance  = smallDistance;
         plan.BoundsHeight   = boundsHeight;
         plan.Moved          = moved;
-        plan.Capacity       = capacity;
         plan.Buckets        = buckets;
         plan.Records        = records;
         plan.FieldRevision  = fieldRevision;
@@ -1080,6 +1039,15 @@ namespace Desert::Graphic::System
                           m_FrameDropped.Records, ViewRowBudget( m_Quality ), m_FrameDropped.Tiles );
             m_LoggedDropped = m_FrameDropped;
         }
+        // GRASS-GPU-BASES, THE CUT STAT: the last frame's mesh instances GrassCull's FIRSTS found past the view's
+        // mesh range (read-back stats), said once when it changes - never a size or a gate.
+        if ( m_FrameCut != m_LoggedCut )
+        {
+            if ( m_FrameCut != 0u )
+                LOG_INFO( "[Grass] the view cut {} mesh instances past the visibility buffer's rows", m_FrameCut );
+            m_LoggedCut = m_FrameCut;
+        }
+        m_FrameCut         = 0u;
         m_FrameDropped     = {};
         m_ViewRowsHanded   = false;
         m_Settling         = false;
@@ -1088,6 +1056,11 @@ namespace Desert::Graphic::System
         m_FrameTable     = false;
         m_VisibilityRows = 0;
         m_VisibilitySectionFirstRows.clear();
+        m_VisibilityMeshRows   = glm::uvec2( 0u );
+        m_MeshRowsWanted       = 0u;
+        m_MeshSectionsReserved = 0u;
+        m_VisibilityMeshSectionRecords.clear();
+        m_MeshSectionsRef = RDG::BufferRef{};
         // FPS-GRASS-MESH-SETUP-4: the setup records' graph ref, address and varieties are this frame's or none.
         // A frame that returns below (no queue, no generate / cull program) never reaches CommitBladeSetup, and
         // its graph must not be handed the previous graph's ref (SceneRendererFrameMesh declares a resolve's read
@@ -1232,6 +1205,15 @@ namespace Desert::Graphic::System
             plan.Prepared = PrepareVariety( *plan.Variety, *plan.MeshAsset, *framePlan.Frame, framePlan.Volumes,
                                             *framePlan.Meshes, revision, plan ) != nullptr;
         }
+        // GRASS-GPU-BASES, THE VIEW'S MESH RANGE (UE 5 Nanite: one MaxVisibleClusters range the GPU hands out to
+        // the visible clusters): the blades' rows are [0, B); the tabled mesh sections share [B, E), E the least
+        // of kGrassVisibilityMaxRows and B + their RowBudget x level-0 rows - GrassCull's FIRSTS gives a drawn
+        // instance its level's rows in it and cuts (counts) what passes E (VarietyMeshRows).
+        const uint64_t bladeRows = m_VisibilityRows;
+        const uint64_t meshEnd =
+             std::max( bladeRows, std::min( kGrassVisibilityMaxRows, bladeRows + m_MeshRowsWanted ) );
+        m_VisibilityMeshRows = glm::uvec2( static_cast<uint32_t>( bladeRows ), static_cast<uint32_t>( meshEnd ) );
+        m_VisibilityRows     = meshEnd;
         // RISK 9 (UE ParallelFor MinBatchSize / FParallelMeshDrawCommandPass): the plans in contiguous slices, one
         // task each (a TaskGroup inside a task: its Join runs the unstarted slices here), never under
         // kMinGrassPlansPerTask plans a slice. Each plan is written by exactly one task, in variety order.
@@ -1455,9 +1437,8 @@ namespace Desert::Graphic::System
                        // GRASS-MEM: the TLAS takes the traced list - the records inside the ray-tracing cull
                        // radius, at most the variety's share of the view's traced rows - never the raster's
                        // RowBudget.
-                       .TraceRefs             = &gpu->TraceRefs,
-                       .TraceRows             = gpu->TraceRows,
-                       .TraceBucketCapacities = gpu->TraceBucketCapacities,
+                       .TraceRefs        = &gpu->TraceRefs,
+                       .TraceRows        = gpu->TraceRows,
                        .Levels           = variety.Blade ? 1u : gpu->Buckets,
                        .PrepassBuckets   = gpu->PrepassBuckets,
                        .ShadowLod        = gpu->ShadowLod,
@@ -1710,46 +1691,57 @@ namespace Desert::Graphic::System
                      return Renderer::DispatchComputeIndirect( bindings, *m_Cull, dispatchBuffer, 0u );
                  } );
 
-            graph.AddPass(
-                 "Grass: Camera Cull", cullFlags,
-                 [this, hzb]( RDG::PassBuilder& pass )
-                 {
-                     // The chunk pass over the tile pass's tiles: the law, the chunks' views and (FPS-GRASS-CULL-2)
-                     // the met chunks' records into the lists. Its last group to finish runs the camera cull's
-                     // finalize (FPS-GRASS-CULL-COST, GrassCull CameraCullGroup) - the camera's and the full list's
-                     // records, the cascades' lists, Feedback and phase 2's dispatch (CullDispatch [1] and the rows'
-                     // y, its done count before) - so no pass follows it on the async chain.
-                     BindCull( pass, hzb, RDG::Access::StorageWrite, RDG::Access::StorageRead, RDG::Access::StorageWrite );
-                     pass.Read( m_FrameTiles, RDG::Access::IndirectArgs );
-                     // FPS-ARCH-GRASSROWS: every variety's law rows (LawChunk writes them, the instance cull reads
-                     // them by id), one pool.
-                     pass.Write( m_InstancesPool.Ref(), RDG::Access::StorageWrite );
-                     pass.Write( m_CandidatesPool.Ref(), RDG::Access::StorageWrite );
-                     // The view law's records: every held segment, declared once (CPU-GRASS-POOL-2).
-                     DeclareTileSegments( pass, RDG::Access::StorageRead );
-                     for ( const VarietyGpu* gpu : m_FrameCull )
-                     {
-                         pass.Write( m_ChunksPool.Ref(), RDG::Access::StorageWrite ); // the law words (LawChunk)
-                         pass.Read( m_SegmentTablesPool.Ref(), RDG::Access::StorageRead );
-                         pass.Read( m_ParamsPool.Ref(), RDG::Access::StorageRead );
-                         pass.Read( gpu->FieldRef, RDG::Access::StorageRead );
-                         pass.Write( gpu->Refs.Ids, RDG::Access::StorageWrite ); // the full list
-                         pass.Write( gpu->Refs.Args, RDG::Access::StorageWrite ); // the law's bucket table, its counts
-                         pass.Write( gpu->CameraRefs.Ids, RDG::Access::StorageWrite );
-                         pass.Write( gpu->CameraRefs.Args, RDG::Access::StorageWrite );
-                         pass.Write( gpu->CascadeRefs.Ids, RDG::Access::StorageWrite );
-                         pass.Write( gpu->CascadeRefs.Args, RDG::Access::StorageWrite );
-                         pass.Write( m_FeedbackPool.Ref(), RDG::Access::StorageWrite ); // the finalize's counts
-                     }
-                 },
-                 [this, cull, tilesBuffer = m_FrameTiles]( RDG::PassContext& context ) -> Common::BoolResultStr
-                 {
-                     // GrassCull kChunkGroupsPerTile groups per tile: the dispatch the tile pass grew
-                     // (TileCommand, one group at least).
-                     RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
-                     bindings.PushConstants( cull );
-                     return Renderer::DispatchComputeIndirect( bindings, *m_Cull, tilesBuffer, 0u );
-                 } );
+            // The chunk pass over the tile pass's tiles: the law, the chunks' views and (FPS-GRASS-CULL-2) the met
+            // chunks' records. GRASS-GPU-BASES (UE 5 InstanceCulling: count, prefix, write): mode 1 counts the
+            // records into the lists' buckets and its last group lays the buckets' firsts out (FIRSTS); mode 8, the
+            // same tiles again, appends them at those firsts and its last group runs the camera cull's finalize
+            // (FPS-GRASS-CULL-COST, GrassCull CameraCullGroup) - the camera's and the full list's records, the
+            // cascades' lists, Feedback, phase 2's dispatch and the mesh sections' rows of the view's mesh range
+            // (GrassMeshSectionRows, the setup records) - so no pass follows them on the async chain. Both
+            // declare the same bindings.
+            const auto declareCameraCull = [this, hzb]( RDG::PassBuilder& pass )
+            {
+                BindCull( pass, hzb, RDG::Access::StorageWrite, RDG::Access::StorageRead, RDG::Access::StorageWrite );
+                pass.Read( m_FrameTiles, RDG::Access::IndirectArgs );
+                // FPS-ARCH-GRASSROWS: every variety's law rows (LawChunk writes them, the instance cull reads them by
+                // id), one pool.
+                pass.Write( m_InstancesPool.Ref(), RDG::Access::StorageWrite );
+                pass.Write( m_CandidatesPool.Ref(), RDG::Access::StorageWrite );
+                // The view law's records: every held segment, declared once (CPU-GRASS-POOL-2).
+                DeclareTileSegments( pass, RDG::Access::StorageRead );
+                // GRASS-GPU-BASES: the view's mesh section list (VarietyMeshSections' address), read by FIRSTS.
+                if ( m_MeshSectionsRef.IsValid() )
+                    pass.Read( m_MeshSectionsRef, RDG::Access::StorageRead );
+                for ( const VarietyGpu* gpu : m_FrameCull )
+                {
+                    pass.Write( m_ChunksPool.Ref(), RDG::Access::StorageWrite ); // the law words (LawChunk)
+                    pass.Read( m_SegmentTablesPool.Ref(), RDG::Access::StorageRead );
+                    pass.Read( m_ParamsPool.Ref(), RDG::Access::StorageRead );
+                    pass.Read( gpu->FieldRef, RDG::Access::StorageRead );
+                    pass.Write( gpu->Refs.Ids, RDG::Access::StorageWrite );  // the full list
+                    pass.Write( gpu->Refs.Args, RDG::Access::StorageWrite ); // the law's bucket table, its counts
+                    pass.Write( gpu->CameraRefs.Ids, RDG::Access::StorageWrite );
+                    pass.Write( gpu->CameraRefs.Args, RDG::Access::StorageWrite );
+                    pass.Write( gpu->CascadeRefs.Ids, RDG::Access::StorageWrite );
+                    pass.Write( gpu->CascadeRefs.Args, RDG::Access::StorageWrite );
+                    pass.Write( m_FeedbackPool.Ref(), RDG::Access::StorageWrite ); // the finalize's counts
+                }
+            };
+            // GrassCull kChunkGroupsPerTile groups per tile: the dispatch the tile pass grew (TileCommand, one group
+            // at least), both modes.
+            const auto dispatchCameraCull = [this, tilesBuffer = m_FrameTiles]( const ShaderPush::GrassCull& push )
+            {
+                return [this, push, tilesBuffer]( RDG::PassContext& context ) -> Common::BoolResultStr
+                {
+                    RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
+                    bindings.PushConstants( push );
+                    return Renderer::DispatchComputeIndirect( bindings, *m_Cull, tilesBuffer, 0u );
+                };
+            };
+            ShaderPush::GrassCull append = cull;
+            append.Hzb.w                 = kCullModeCameraAppend;
+            graph.AddPass( "Grass: Camera Cull", cullFlags, declareCameraCull, dispatchCameraCull( cull ) );
+            graph.AddPass( "Grass: Camera Cull Append", cullFlags, declareCameraCull, dispatchCameraCull( append ) );
 
             // FPS-GRASS-SETUP-FUSE, THE HELD LISTS' SETUP (GrassCull mode 7): a row whose camera list holds
             // (kRowCameraHeld) had no thread append to it this frame, but the wind moved - a thread per drawn slot,

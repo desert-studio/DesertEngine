@@ -2797,24 +2797,35 @@ namespace Desert::Graphic
             // GRASS-VIS: the visibility buffer is allocated and cleared BEFORE the G-buffer's setup decides which
             // blade sections leave it, so a buffer that could not be made keeps every blade on the G-buffer path.
             VirtualGeometry::VisibilityBufferFrame grassVisibility;
-            // The grass's raster-stream rows past what a visibility word addresses alias ids: the path is refused
-            // this frame, by name when the overflow starts, and the blades draw through the G-buffer.
-            const bool rowsOverflow = m_Systems.Grass->VisibilityRowsOverflow();
+            // GRASS-GPU-BASES: the grass's rows are the blades' [0, B) and the view's mesh range [B, E), E capped at
+            // what a visibility word addresses (GrassCull's FIRSTS cuts the mesh instances past it). Only the
+            // blades' rows can pass it: then the path is refused this frame, said with B and E when it starts,
+            // and the grass draws through the G-buffer.
+            const uint64_t   grassRows    = m_Systems.Grass->VisibilityRows();
+            const glm::uvec2 meshRows     = m_Systems.Grass->VisibilityMeshRows();
+            const bool       rowsOverflow = m_Systems.Grass->VisibilityRowsOverflow();
             if ( m_GrassVisibilityBuffer && rowsOverflow && !m_GrassVisibilityRowsOverflow )
-                LOG_ERROR( "[SceneRenderer] {}: the grass draws through the G-buffer: its instances need more "
-                           "visibility-buffer rows than a visibility word addresses (32 - kVisTriangleBits bits)",
-                           m_ViewResources.GetName() );
+                LOG_ERROR( "[SceneRenderer] {}: the grass draws through the G-buffer: its rows (blades [0, {}), "
+                           "meshes [{}, {})) pass the {} a visibility word addresses (32 - kVisTriangleBits bits)",
+                           m_ViewResources.GetName(), grassRows, meshRows.x, meshRows.y,
+                           uint64_t{ 1 } << ( 32u - VirtualGeometry::kVisTriangleBits ) );
             m_GrassVisibilityRowsOverflow = m_GrassVisibilityBuffer && rowsOverflow;
             // VG-SW-RASTER R2: the view keeps the buffer for the grass, for the VG's SW clusters, or for both; the
-            // grass's sections join it only when the grass draws through it (an empty span: no grass section).
+            // grass's sections join it only when the grass draws through it (empty spans: no grass section).
             const bool grassOnVisibility = m_GrassVisibilityBuffer && !rowsOverflow;
             const bool vgOnVisibility    = m_FrameVirtualGeometry && m_FrameVirtualGeometry->SoftwareRaster;
             if ( ( grassOnVisibility || vgOnVisibility ) && meshRenderer != nullptr )
             {
+                VirtualGeometry::GrassVisibilitySections grassSections{};
+                if ( grassOnVisibility )
+                {
+                    grassSections.BladeFirstRows     = m_Systems.Grass->VisibilitySectionFirstRows();
+                    grassSections.MeshSectionRecords = m_Systems.Grass->VisibilityMeshSectionRecords();
+                    if ( !grassSections.MeshSectionRecords.empty() )
+                        grassSections.SetupRecords = m_Systems.Grass->BladeSetupRef();
+                }
                 auto made =
-                     m_GrassVisibility.AddFrame( graph, m_RenderExtent.Width, m_RenderExtent.Height,
-                                                 grassOnVisibility ? m_Systems.Grass->VisibilitySectionFirstRows()
-                                                                   : std::span<const uint32_t>{} );
+                     m_GrassVisibility.AddFrame( graph, m_RenderExtent.Width, m_RenderExtent.Height, grassSections );
                 if ( made )
                 {
                     grassVisibility = made.GetValue();

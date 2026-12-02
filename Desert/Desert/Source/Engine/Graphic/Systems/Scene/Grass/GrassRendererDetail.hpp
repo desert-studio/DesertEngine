@@ -140,11 +140,14 @@ namespace Desert::Graphic::System
         // far edge, GrassCull.shader kFeedbackDroppedWord). The words are STATS under the variety table's
         // StatsMark - the profiler's drawn counts and the log's dropped rows; nothing is sized or gated by them.
         inline constexpr uint32_t kFeedbackDroppedWord = 4u + kGrassCascadeLists;
-        inline constexpr uint32_t kFeedbackTailWords   = kFeedbackDroppedWord + 1u;
+        // GRASS-GPU-BASES: then the mesh instances FIRSTS cut past the view's mesh range (GrassMeshSectionRows
+        // Rows.w summed over the variety's sections, GrassCull.shader kFeedbackCutWord) - the log's cut, a stat.
+        inline constexpr uint32_t kFeedbackCutWord   = kFeedbackDroppedWord + 1u;
+        inline constexpr uint32_t kFeedbackTailWords = kFeedbackCutWord + 1u;
         // FPS-GRASS-VIS, THE RASTER'S CENSUS (UE's GPU-culling stats per LOD): past the tail, one word per bucket -
         // the camera's phase-1 drawn instances of it (GrassCull.shader kFeedbackCameraWord), priced in triangles
         // by the bucket's strip level or LOD (BucketTriangles). A variety's feedback is 2 x buckets + the tail.
-        inline constexpr uint32_t kFeedbackCameraWord = kFeedbackDroppedWord + 1u;
+        inline constexpr uint32_t kFeedbackCameraWord = kFeedbackTailWords;
 
         // The triangles one instance of bucket @p bucket draws: a blade's strip level (submesh b = bucket b), a
         // mesh's LOD level over every submesh (its base range where it has no chain).
@@ -207,6 +210,10 @@ namespace Desert::Graphic::System
         // GrassCull.shader's modes (Hzb.w).
         // 0, the dispatch, has no pass of its own (FPS-GRASS-CULL-COST): CommitFrame uploads it.
         inline constexpr uint32_t kCullModeCameraCull     = 1u;
+        // GRASS-GPU-BASES (UE 5 InstanceCulling: count, prefix, write): mode 1 counts the buckets and its last
+        // group lays the firsts out (FIRSTS); mode 8 appends the counted records at those firsts and lays the mesh
+        // sections' rows out (its last group).
+        inline constexpr uint32_t kCullModeCameraAppend = 8u;
         // 2, the camera cull's finalize, has no pass of its own (FPS-GRASS-CULL-COST): mode 1's last group runs it.
         inline constexpr uint32_t kCullModePostOcclusion = 3u;
         inline constexpr uint32_t kCullModePostFinalize  = 4u;
@@ -310,17 +317,6 @@ namespace Desert::Graphic::System
             const double hi = outer + 1.5 * cell + moved;
             return static_cast<uint32_t>( std::ceil( 3.14159265 * ( hi * hi - lo * lo ) / ( cell * cell ) ) );
         }
-        // A bucket's capacity rounded up to the next power of sqrt(2). The lens changes every frame while a scope
-        // zooms, and an exact capacity would reallocate the variety's buffers on every one of those frames; on the
-        // steps it reallocates about seven times across a 90-to-12-degree zoom and never wastes more than 41 %.
-        inline uint32_t CapacityStep( uint32_t needed )
-        {
-            if ( needed == 0u )
-                return 0u;
-            const double step = std::exp2( 0.5 * std::ceil( 2.0 * std::log2( static_cast<double>( needed ) ) ) );
-            return std::max( needed, static_cast<uint32_t>( std::ceil( step ) ) );
-        }
-
         // UE FGrassBuilderBase: SqrtMaxInstances = sqrt(Extent^2 * GrassDensity / 1000 / 1000), i.e. one instance
         // per (1e6 / Density) cm^2 - the grid cell's side.
         inline float CellSizeCm( const GrassPlacement& placement )
@@ -537,13 +533,19 @@ namespace Desert::Graphic::System
         };
 
         inline constexpr uint64_t kBladeSetupRecordBytes = 64u; // GrassBlade.glslh GrassBladeSetupData
+        // The setup buffer's records of the view's law rows (one a row of @p viewRowBytes, at least one): the mesh
+        // sections' GrassMeshSectionRows records follow them (PrepareVariety reserves, CommitBladeSetup sizes).
+        inline uint64_t SetupViewRecords( const uint64_t viewRowBytes )
+        {
+            return std::max<uint64_t>( viewRowBytes / kBladeSetupRecordBytes, 1u );
+        }
 
         // FPS-GRASS-BLADE-SETUP, ONE MESH SETUP A VARIETY (UE 5 Nanite: instance data is per instance, never per
         // material bin): a mesh variety's setup record - the instance's wind sway now and before, its LOD level -
         // is the same for every section (the sections share the camera list, its bucket firsts and the level
         // records; the sway reads only the instance's origin and the wind). It is set up once, with the
-        // FIRST TABLED section's rows per instance, levels and bucket firsts (the cull row's Visibility /
-        // BucketFirst), at the variety's own record (GRASS-MEM: VarietyGpu::SetupFirst + its law row of the view's
+        // FIRST TABLED section's levels and submeshes (the cull row's Visibility; GRASS-GPU-BASES: the bucket
+        // firsts are the GPU's, FIRSTS), at the variety's own record (GRASS-MEM: VarietyGpu::SetupFirst + its law row of the view's
         // setup records - one record an instance, never a section's raster-stream rows), and every section's
         // resolve reads it there (Slots.z: that record in the bound setup buffer, FPS-GRASS-MESH-SETUP-5). Was:
         // one setup row per section, each writing the same record into its own rows - the mesh setup's threads and
@@ -638,7 +640,7 @@ namespace Desert::Graphic::System
         float                   FarLodDistance = 0.0f, BoundsRadius = 0.0f, BoundsHeight = 0.0f, SnowDepth = 0.0f;
         float                   SmallDistance = 0.0f; // a blade's small bucket's start (GrassCull p.Lod.w)
         double                  Moved    = 0.0;
-        uint32_t                Capacity = 0u, Buckets = 0u, Records = 0u;
+        uint32_t                Buckets = 0u, Records = 0u;
         uint64_t                FieldRevision = 0u;
         // GRASS-STABLE, PrepareFrame's (render thread, before PrepareVariety): the variety's fixed share of the
         // view's row budget - ViewRowBudget x its VarietyRowWeight over the plan's (VarietyGpu::RowBudget) - and
