@@ -27,7 +27,9 @@ namespace Desert::Graphic
     // overlays drawn after the temporal pass (Debug, UI) draw into that transient; drawn into the history they
     // would be smeared into the following frames, and their blend would overwrite the history's alpha (the
     // anti-ghost sign, the still-frame count, the CLOSED mark). The two writes are therefore not a duplicate: the
-    // post input is a graph transient the RDG aliases, the history is the one target that persists.
+    // post input is a graph transient the RDG aliases, the history is the one target that persists. GRASS-ZERO D8
+    // (return the history as the post input) waits for SceneRenderer AddFrameTemporal to give the overlays their
+    // own target where nothing after the resolve made one (overlay.Color = resolvedColor).
     //
     // FOUR HISTORIES (HistoryDescs, one TemporalHistory set: made and reset together), all at the resolve extent:
     //   - the colour ("TAA.History", RGBA16F; alpha the anti-ghost flag as its sign, the still-frame count or the
