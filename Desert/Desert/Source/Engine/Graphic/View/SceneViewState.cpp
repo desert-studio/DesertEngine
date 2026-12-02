@@ -660,12 +660,9 @@ namespace Desert::Graphic
         // stamps, rings and ages, so a frozen measure keeps its histories valid. A history reset restarts the
         // noise sequence with the jitter sequence below: the frames after a cut draw the same noise whenever the
         // cut is played (FrameBurst.hpp: two plays of one burst give the same images), where FrameIndex gave each
-        // play the phase the frames before it happened to leave.
+        // play the phase the frames before it happened to leave. Decided below, once the jitter length is known:
+        // the noise is periodic with THE TEMPORAL CYCLE (ViewFrame.hpp TemporalCycleLength).
         const FrameDeterminism& determinism = inputs.Determinism;
-        if ( determinism.FreezeSequences )
-            f.NoiseIndex = determinism.FrozenNoiseIndex;
-        else
-            f.NoiseIndex = isReset ? 0 : m_NoiseIndex;
         f.Split      = split.GetValue();
         // The scene is rasterised into the whole render target (VulkanRenderGraph: the render pass's viewport is
         // the target's extent, which the view's targets are built at, Split.Render).
@@ -685,13 +682,17 @@ namespace Desert::Graphic
         // The method's own sample pattern (ITemporalUpscaler::JitterSequenceLength / JitterPixels; the engine's
         // Halton sequence unless a vendor SDK prescribes another). No upscaler = method None = no jitter.
         f.JitterSequenceLength = upscaler != nullptr ? upscaler->JitterSequenceLength( f.Split ) : 0;
-        // Frozen: the sequence stands at FrozenNoiseIndex every frame (a reset included), whatever m_JitterIndex holds.
-        if ( f.JitterSequenceLength == 0 )
-            f.JitterIndex = 0;
-        else if ( determinism.FreezeSequences )
-            f.JitterIndex = determinism.FrozenNoiseIndex % f.JitterSequenceLength;
+        // THE TEMPORAL CYCLE: one counter, frames since the last reset modulo the cycle; the jitter follows the
+        // noise (JitterIndex == NoiseIndex % JitterSequenceLength, and the cycle is a multiple of the jitter
+        // length), so the jitter and every per-frame noise repeat together every NoiseCycleLength frames. Frozen:
+        // the sequences stand at FrozenNoiseIndex every frame (a reset included), whatever m_NoiseIndex holds.
+        f.NoiseCycleLength = TemporalCycleLength( f.JitterSequenceLength );
+        if ( determinism.FreezeSequences )
+            f.NoiseIndex = determinism.FrozenNoiseIndex;
         else
-            f.JitterIndex = isReset ? 0 : m_JitterIndex % f.JitterSequenceLength;
+            f.NoiseIndex = isReset ? 0 : m_NoiseIndex % f.NoiseCycleLength;
+        f.JitterIndex =
+             f.JitterSequenceLength == 0 ? 0 : static_cast<uint32_t>( f.NoiseIndex % f.JitterSequenceLength );
         f.JitterPixels         = f.JitterSequenceLength == 0
                                       ? glm::vec2( 0.0f )
                                       : upscaler->JitterPixels( f.JitterIndex, f.JitterSequenceLength );
@@ -777,10 +778,8 @@ namespace Desert::Graphic
         m_CommittedCameraIdentity = m_PendingCameraIdentity;
         m_HasCommitted            = true;
         m_FrameOpen               = false;
-        m_JitterIndex             = m_Committed.JitterSequenceLength == 0
-                                         ? 0
-                                         : ( m_Committed.JitterIndex + 1 ) % m_Committed.JitterSequenceLength;
-        m_NoiseIndex              = m_Committed.NoiseIndex + 1;
+        // The cycle advances and wraps; the next BeginFrame derives the jitter from it.
+        m_NoiseIndex              = ( m_Committed.NoiseIndex + 1 ) % m_Committed.NoiseCycleLength;
         m_PendingFaultReset       = m_History.LostToFault( report );
         m_Clouds.EndFrame( report );
         m_ScreenProbeGather.EndFrame( report );
@@ -800,7 +799,6 @@ namespace Desert::Graphic
         m_PendingCameraIdentity   = 0;
         m_FrameOpen               = false;
         m_PendingFaultReset       = false;
-        m_JitterIndex             = 0;
         m_NoiseIndex              = 0;
     }
 
