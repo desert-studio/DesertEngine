@@ -482,10 +482,10 @@ Shader "TSRRejectShading"
             for (int i = lane; i < kTexels; i += kLaneCount)
             {
                 const ivec2 c          = TileCoord(i);
-                const vec3  input      = GCSToSMCS(s_Input[i]);
+                const vec3  inputSm      = GCSToSMCS(s_Input[i]);
                 const vec3  history    = GuideSMCS(i, resurrected);
-                vec3        inputMin   = input;
-                vec3        inputMax   = input;
+                vec3        inputMin   = inputSm;
+                vec3        inputMax   = inputSm;
                 vec3        historyMin = history;
                 vec3        historyMax = history;
                 for (int y = -1; y <= 1; ++y)
@@ -502,7 +502,7 @@ Shader "TSRRejectShading"
                     }
                 }
                 StorePlaneA(i, clamp(history, inputMin, inputMax));
-                StorePlaneB(i, clamp(input, historyMin, historyMax));
+                StorePlaneB(i, clamp(inputSm, historyMin, historyMax));
             }
             barrier();
 
