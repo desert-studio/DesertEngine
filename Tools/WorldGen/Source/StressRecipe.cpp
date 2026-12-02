@@ -16,7 +16,9 @@
 
 namespace Desert::Tools::WorldGen
 {
-    namespace
+    // THE FILE'S OWN SHAPE in a named namespace, not an anonymous one: rfl reflects a struct's fields through
+    // templates that need the type to have linkage.
+    namespace detail
     {
         // THE FILE'S OWN SHAPE. Every key optional: Common::Json::Read fills a missing non-optional field with
         // its default (rfl::DefaultIfMissing), which would turn an absent "TilesPerSide" into 0 or an absent
@@ -76,7 +78,10 @@ namespace Desert::Tools::WorldGen
             std::optional<FixturesFile>  Fixtures;
             std::optional<PartitionFile> Partition;
         };
+    } // namespace detail
 
+    namespace
+    {
         // Which sections a recipe file must state; the others it must not.
         enum class RecipeScope
         {
@@ -106,13 +111,13 @@ namespace Desert::Tools::WorldGen
         }
 
         // The parse into the contract's struct: every key of every section the scope reads, present.
-        Common::ResultStr<StressRecipe> Parse( const RecipeFile& f, const std::string& file, RecipeScope scope )
+        Common::ResultStr<StressRecipe> Parse( const detail::RecipeFile& f, const std::string& file, RecipeScope scope )
         {
             if ( const char* key = FirstMissing( { { f.Landscape.has_value(), "Landscape" },
                                                    { f.Field.has_value(), "Field" } } ) )
                 return Missing( file, key );
-            const LandscapeFile& ls = *f.Landscape;
-            const FieldFile&     fd = *f.Field;
+            const detail::LandscapeFile& ls = *f.Landscape;
+            const detail::FieldFile&     fd = *f.Field;
             if ( const char* key = FirstMissing(
                       { { ls.Material.has_value(), "Landscape.Material" }, { ls.Layers.has_value(), "Landscape.Layers" },
                         { ls.TilesPerSide.has_value(), "Landscape.TilesPerSide" },
@@ -161,9 +166,9 @@ namespace Desert::Tools::WorldGen
                                                    { f.Fixtures.has_value(), "Fixtures" },
                                                    { f.Partition.has_value(), "Partition" } } ) )
                 return Missing( file, key );
-            const CityFile&      city = *f.City;
-            const FixturesFile&  fx   = *f.Fixtures;
-            const PartitionFile& part = *f.Partition;
+            const detail::CityFile&      city = *f.City;
+            const detail::FixturesFile&  fx   = *f.Fixtures;
+            const detail::PartitionFile& part = *f.Partition;
             if ( const char* key = FirstMissing(
                       { { city.Prefab.has_value(), "City.Prefab" }, { city.BlockCm.has_value(), "City.BlockCm" },
                         { city.RectCm.has_value(), "City.RectCm" },
@@ -244,7 +249,7 @@ namespace Desert::Tools::WorldGen
         Common::ResultStr<StressRecipe> ReadRecipeFile( const std::filesystem::path& path, RecipeScope scope )
         {
             const std::string file = path.generic_string();
-            const auto        read = Common::Json::ReadFile<RecipeFile>( path );
+            const auto        read = Common::Json::ReadFile<detail::RecipeFile>( path );
             if ( !read )
                 return Common::MakeError<StressRecipe>( std::format( "recipe '{}': {}", file, read.GetError() ) );
             auto parsed = Parse( read.GetValue(), file, scope );

@@ -60,7 +60,7 @@ namespace Desert::Editor::LwcProbe
     // Reads the live Play scene and its PhysicsWorld without stepping it; viewProjection is the active camera's
     // unjittered ViewProjection, supplied by the caller. Errors as values: no such entity, no mesh bounds,
     // no runtime body, a degenerate clip (the probe behind the camera).
-    [[nodiscard]] Common::ResultStr<Report> Measure( Core::Scene& scene, const glm::mat4& viewProjection,
+    [[nodiscard]] Common::ResultStr<Report> Measure( ::Desert::Core::Scene& scene, const glm::mat4& viewProjection,
                                                      uint64_t entityId );
 
     // "[LWC] entity <id> at <x>,<y>,<z> cm (<d> m from origin) render <mm> mm physics <mm> mm drift <mm> mm asleep 0|1"

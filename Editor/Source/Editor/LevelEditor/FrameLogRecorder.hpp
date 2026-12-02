@@ -60,9 +60,9 @@ namespace Desert::Editor
             bool  WorldHeld   = false; // streaming held the world this frame (WP12): the step was not applied
             float StreamMs    = 0.0f;  // the streamer's tick, wall ms, measured around it by the caller
             // Null for a world that does not stream: no activation rows, zero records.
-            const Core::WorldStreamer* Streamer = nullptr;
+            const ::Desert::Core::WorldStreamer* Streamer = nullptr;
             // The scene's active camera BEFORE this frame's update: the pose the previous frame was rendered from.
-            const Core::Camera* Camera = nullptr;
+            const ::Desert::Core::Camera* Camera = nullptr;
         };
 
         // Play began / ended: the frame count and the simulated clock restart; an open segment is ended (its end
@@ -129,7 +129,7 @@ namespace Desert::Editor
             bool                     CameraMissingLogged = false;
         };
 
-        void                              Complete( PendingFrame& pending, const Core::Camera* camera );
+        void                              Complete( PendingFrame& pending, const ::Desert::Core::Camera* camera );
         void                              LogHitchIfAny( uint64_t frame, float cpuMs );
         [[nodiscard]] PendingFrame        Start( const FrameInputs& inputs ) const;
         [[nodiscard]] const SegmentStats* Find( std::string_view segment ) const;

@@ -899,11 +899,14 @@ namespace Desert::Editor
 
     Common::BoolResultStr PlaySession::ProbeLwc( const uint64_t entityId ) const
     {
-        const auto                    scene    = m_Workspace.ActiveScene();
-        const Graphic::SceneRenderer* renderer = m_Workspace.PrimaryRenderer();
-        if ( !scene || renderer == nullptr )
-            return Common::MakeError<bool>( std::string( "lwc-probe: no open scene with a view to measure in" ) );
-        const auto report = LwcProbe::Measure( *scene, *renderer, entityId );
+        const auto scene = m_Workspace.ActiveScene();
+        if ( !scene )
+            return Common::MakeError<bool>( std::string( "lwc-probe: no open scene to measure in" ) );
+        const std::shared_ptr<::Desert::Core::Camera> camera = scene->GetActiveCamera();
+        if ( !camera )
+            return Common::MakeError<bool>( std::string( "lwc-probe: the scene has no active camera to project with" ) );
+        const glm::mat4 viewProjection = camera->GetProjectionMatrix() * camera->GetViewMatrix();
+        const auto      report         = LwcProbe::Measure( *scene, viewProjection, entityId );
         if ( !report )
             return Common::MakeError<bool>( std::format( "lwc-probe: {}", report.GetError() ) );
         LOG_INFO( "{}", LwcProbe::Line( report.GetValue() ) );

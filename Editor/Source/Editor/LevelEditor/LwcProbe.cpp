@@ -13,8 +13,6 @@
 #include <Engine/ECS/TransformComponent.hpp>
 #include <Engine/Geometry/DynamicMesh.hpp>
 #include <Engine/Geometry/MeshBounds.hpp>
-#include <Engine/Graphic/SceneRenderer.hpp>
-#include <Engine/Graphic/View/ViewFrame.hpp>
 #include <Engine/Physics/RigidBodyComponent.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/Mesh/MeshService.hpp>
@@ -120,7 +118,7 @@ namespace Desert::Editor::LwcProbe
         return Common::MakeSuccess( maxErrorMm );
     }
 
-    Common::ResultStr<Report> Measure( Core::Scene& scene, const Graphic::SceneRenderer& renderer,
+    Common::ResultStr<Report> Measure( ::Desert::Core::Scene& scene, const glm::mat4& viewProjection,
                                        const uint64_t entityId )
     {
         // Every input is checked first; the probe only reads (scene, view frame, physics world).
@@ -150,12 +148,6 @@ namespace Desert::Editor::LwcProbe
             return Common::MakeError<Report>(
                  std::format( "LWC probe: entity {}'s mesh has no submesh bounds", entityId ) );
 
-        const Graphic::ViewFrame* view = renderer.GetViewFrame();
-        if ( view == nullptr )
-            return Common::MakeError<Report>(
-                 "LWC probe: the renderer has no view frame (SceneRenderer::GetViewFrame answers only while it "
-                 "draws a frame)" );
-
         const auto* rigidBody = registry.try_get<ECS::RigidBodyComponent>( handle );
         if ( rigidBody == nullptr || rigidBody->RuntimeBody == Physics::kInvalidBody )
             return Common::MakeError<Report>( std::format(
@@ -170,7 +162,7 @@ namespace Desert::Editor::LwcProbe
         input.World                              = transform->GetWorldTransform();
         input.WorldExact                         = WorldExact( registry, handle );
         input.LocalCorners                       = BoxCorners( local );
-        input.ViewProjection                     = view->ViewProjection;
+        input.ViewProjection                     = viewProjection;
         const Common::ResultStr<double> renderMm = RenderRoundTripMm( input );
         if ( !renderMm.IsSuccess() )
             return Common::MakeError<Report>( renderMm.GetError() );
