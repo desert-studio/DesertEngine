@@ -1,6 +1,8 @@
 #include "AllocationCounter.hpp"
 #include "HostMemoryTag.hpp"
 
+#include <Common/Core/DevInstruments.hpp>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -50,6 +52,9 @@ namespace Common::Memory
         // adds. A reader sums the totals and every slot's pending part, so a live figure is exact up to the adds
         // in flight; a peak can miss at most kHostFlushBytes per thread that was allocating at the peak.
         constexpr int64_t kHostFlushBytes = 64 * 1024;
+        // The census is a development instrument: in Shipping no block is tagged, sized or footed, and operator
+        // new / delete cost what they cost before it (one malloc / free and the three counters).
+        constexpr bool kHostCensus = DESERT_DEV_INSTRUMENTS != 0;
 
         constexpr uint32_t    kSlots = 1024; // threads that ever allocated; later ones share the overflow slot
         Slot                  g_Slots[kSlots];
@@ -193,15 +198,11 @@ namespace Common::Memory
             std::free( memory );
         }
 
-        // Counts the allocation and charges the host census; a tagged block's footer is written here.
-        void* Account( void* const memory, const std::size_t bytes, const std::size_t alignment,
-                       const HostMemoryTag tag ) noexcept
+        // Charges the host census for a new block; a tagged block's footer is written here.
+        void FootAndCharge( Slot& slot, const bool shared, void* const memory, const std::size_t bytes,
+                            const std::size_t alignment, const HostMemoryTag tag ) noexcept
         {
-            Slot&             slot   = LocalSlot();
-            const bool        shared = &slot == &g_Overflow;
             const std::size_t usable = UsableSize( memory, alignment );
-            Bump( slot.Allocations, shared, 1u );
-            Bump( slot.Bytes, shared, static_cast<uint64_t>( bytes ) );
             if ( tag != HostMemoryTag::Untagged )
             {
                 Footer footer;
@@ -209,7 +210,7 @@ namespace Common::Memory
                 footer.Cookie      = FooterCookie( memory, footer.BytesAndTag );
                 std::memcpy( FooterAt( memory, usable ), &footer, kFooterBytes );
                 ChargeHost( slot, shared, tag, static_cast<int64_t>( bytes ), 1 );
-                return memory;
+                return;
             }
             if ( usable >= kFooterBytes )
             {
@@ -217,6 +218,18 @@ namespace Common::Memory
                 std::memcpy( FooterAt( memory, usable ), &cleared, sizeof( cleared ) );
             }
             ChargeHost( slot, shared, HostMemoryTag::Untagged, static_cast<int64_t>( usable ), 1 );
+        }
+
+        // Counts the allocation and, outside Shipping, charges the host census.
+        void* Account( void* const memory, const std::size_t bytes, const std::size_t alignment,
+                       const HostMemoryTag tag ) noexcept
+        {
+            Slot&      slot   = LocalSlot();
+            const bool shared = &slot == &g_Overflow;
+            Bump( slot.Allocations, shared, 1u );
+            Bump( slot.Bytes, shared, static_cast<uint64_t>( bytes ) );
+            if constexpr ( kHostCensus )
+                FootAndCharge( slot, shared, memory, bytes, alignment, tag );
             return memory;
         }
 
@@ -226,7 +239,7 @@ namespace Common::Memory
         {
             if ( bytes == 0 )
                 bytes = 1; // a distinct non-null pointer for a zero-size request
-            tag = CurrentHostMemoryTag();
+            tag = kHostCensus ? CurrentHostMemoryTag() : HostMemoryTag::Untagged;
             if ( static_cast<std::size_t>( tag ) >= kHostMemoryTagCount )
                 tag = HostMemoryTag::Untagged; // HostMemoryTag::Count is a size, not a row
             request = bytes;
@@ -269,13 +282,9 @@ namespace Common::Memory
             return Account( memory, bytes, alignment, tag );
         }
 
-        // Debits the row the block was charged to (its footer's tag, or Untagged by its usable size), frees it.
-        void Free( void* const memory, const std::size_t alignment ) noexcept
+        // Debits the row the block was charged to: its footer's tag, or Untagged by its usable size.
+        void DebitHost( Slot& slot, const bool shared, void* const memory, const std::size_t alignment ) noexcept
         {
-            if ( memory == nullptr )
-                return;
-            Slot&             slot   = LocalSlot();
-            const bool        shared = &slot == &g_Overflow;
             const std::size_t usable = UsableSize( memory, alignment );
             HostMemoryTag     tag    = HostMemoryTag::Untagged;
             int64_t           debit  = static_cast<int64_t>( usable );
@@ -296,6 +305,17 @@ namespace Common::Memory
                 }
             }
             ChargeHost( slot, shared, tag, -debit, -1 );
+        }
+
+        // Counts the free and, outside Shipping, debits the host census; then frees the block.
+        void Free( void* const memory, const std::size_t alignment ) noexcept
+        {
+            if ( memory == nullptr )
+                return;
+            Slot&      slot   = LocalSlot();
+            const bool shared = &slot == &g_Overflow;
+            if constexpr ( kHostCensus )
+                DebitHost( slot, shared, memory, alignment );
             Bump( slot.Frees, shared, 1u );
             RawFree( memory, alignment );
         }

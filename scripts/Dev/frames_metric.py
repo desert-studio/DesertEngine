@@ -38,7 +38,8 @@ the printed number itself. METRIC is one of:
   profile:gpu-frame-ms        GPU ms of a frame in that dump
   profile:device-local-mb     device-local memory in that dump, MB (the driver's usage: saturates at the budget)
   profile:vma-mb              the bytes VMA's live allocations hold in every heap in that dump, MB
-  profile:process-peak-mb     the editor's footprint high-water mark since start in that dump, MB
+  profile:process-peak-mb     the editor's resident-set high-water mark since start in that dump, MB (paged-out
+                              private memory is not in it: a private-memory gate is peak-mb)
   profile:host-mb             operator new's live bytes, every host census tag, in that dump, MB
                               (the three: the dump's `memory:` line; `unknown (...)` there is refused with its reason)
   profile:water-spike-ratio   the water surface's worst height outlier over 2 x its amplitude in that dump (GOALS 1,

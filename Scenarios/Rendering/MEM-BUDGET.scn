@@ -76,4 +76,6 @@
 Порог rest_meadow profile:vma-mb <= 4608
 Порог rest_turn profile:vma-mb <= 4608
 Порог pt_meadow profile:vma-mb <= 4608
-Порог pt_meadow profile:process-peak-mb <= 7168
+# The process peak is the private (committed) high-water of the whole run, through the PathTraced switch: run_capped's
+# peak=N MB. profile:process-peak-mb is the resident high-water, which leaves paged-out private memory out.
+Порог pt_meadow peak-mb <= 7168
