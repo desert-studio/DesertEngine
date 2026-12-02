@@ -87,7 +87,9 @@ namespace Desert::Editor::FrameLogFormat
         return std::string( kTag ) + " frame " + std::string( segment ) + " " + buf;
     }
 
-    // The unit name holds no comma (DescribeResidencyUnit); a name that would is refused by the writer, not escaped.
+    // The unit name may hold commas (DescribeResidencyUnit writes names like G0L0(12,-3)); it is written as is, not
+    // escaped. The reader takes the fields by position: the first is the frame, the last four are records,
+    // distance, in-view and ms, and everything between them is the unit name (scripts/Dev/fly_metrics.py).
     [[nodiscard]] inline std::string ActivationLine( std::string_view segment, const ActivationRow& r )
     {
         char buf[256];
