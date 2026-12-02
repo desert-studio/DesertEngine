@@ -128,7 +128,9 @@ namespace Desert::Graphic::System
         // GpuInstanceBucket: count, first, capacity, and a mesh level's half screen size (bit pattern; 0 for a blade).
         inline constexpr uint32_t kBucketWords = 4u;
         // GRASS-VIS: CameraArgs' words per bucket after its bucket table (GrassGenerate.shader CameraArgs):
-        // candidates appended, candidates frozen, phase 1's drawn, phase 2's appended.
+        // candidates appended, candidates frozen, phase 1's drawn, phase 2's appended. GRASS-MEM: the candidates
+        // are ONE list a variety (each names its bucket), so the first two words are the variety's and live in
+        // bucket 0's (GrassCull.shader CullInstance, FinalizeCamera); the other buckets' pairs stay 0.
         inline constexpr uint32_t kPhaseWords = 4u;
         // GRASS-VIS-7: Feedback's words per variety past its bucket counts (GrassCull.shader FinalizeFull): the
         // written mark, the full list's drawn count, the camera's phase-1 drawn count, phase 2's appended count.
@@ -161,7 +163,9 @@ namespace Desert::Graphic::System
              kGrassCascadeLists == MeshRenderer::kCascadeViews &&
                   kGrassCascadeLists == GrassDrawCounters::kCascadeViews && kGrassCascadeLists == 8u,
              "GrassCull.shader VarietyCascadePlanes[48] and FinalizeCascades' eight views are sized by it" );
-        // A camera candidate's two uvec4 (GrassGenerate.shader Candidates): its sphere and its row of Instances.
+        // A camera candidate's two uvec4 (GrassCull.shader CullInstance): its sphere, and its row of Instances
+        // with its bucket. GRASS-MEM (UE Nanite: one candidate buffer a view, never one per list): a variety holds
+        // RowBudget of them - a law row is a candidate at most once a frame.
         inline constexpr uint32_t kCandidateBytes = 32u;
         // GPU-COST-22: one slot of the camera's list or a cascade's (GrassGenerate.shader CameraIds / CascadeIds,
         // the vertex stages' GpuInstanceIds): the row of Instances it draws. An instance's mat4 lies in Instances
@@ -494,11 +498,13 @@ namespace Desert::Graphic::System
         // FPS-GRASS-BLADE-SETUP, ONE MESH SETUP A VARIETY (UE 5 Nanite: instance data is per instance, never per
         // material bin): a mesh variety's setup record - the instance's wind sway now and before, its LOD level -
         // is the same for every section (the sections share the camera list, its bucket firsts and the level
-        // records; the sway reads only the instance's origin and the wind). It is set up once, at slot s of the
-        // FIRST TABLED section's rows (Visibility.x + s: that section owns capacity x perInstance >= capacity
-        // rows, and no other record lies there), and every section's resolve reads it there (Slots.z: that row in
-        // the bound setup buffer, FPS-GRASS-MESH-SETUP-5). Was: one setup row per section, each writing the same record into its own rows - the mesh
-        // setup's threads and writes times the section count. The section count when none is tabled.
+        // records; the sway reads only the instance's origin and the wind). It is set up once, with the
+        // FIRST TABLED section's rows per instance, levels and bucket firsts (the cull row's Visibility /
+        // BucketFirst), at the variety's own record (GRASS-MEM: VarietyGpu::SetupFirst + its law row of the view's
+        // setup records - one record an instance, never a section's raster-stream rows), and every section's
+        // resolve reads it there (Slots.z: that record in the bound setup buffer, FPS-GRASS-MESH-SETUP-5). Was:
+        // one setup row per section, each writing the same record into its own rows - the mesh setup's threads and
+        // writes times the section count. The section count when none is tabled.
         inline size_t MeshSetupSection( const std::vector<uint8_t>& tabled )
         {
             for ( size_t s = 0u; s < tabled.size(); ++s )

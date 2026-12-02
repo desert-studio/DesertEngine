@@ -57,7 +57,8 @@ uvec2 GrassMeshAddressAdd( const uvec2 address, const uint bytes )
 
 // FPS-GRASS-MESH-SETUP: a drawn instance's setup record ("Grass: Mesh Setup", Programs/Grass/GrassBladeSetup.shader
 // SetUpMeshInstance), 64 bytes in the view's setup records (GrassBladeSetupData's size and words), one an instance
-// for all the variety's sections (FPS-GRASS-BLADE-SETUP): record law row from Slots.z, the setup section's first row.
+// for all the variety's sections (FPS-GRASS-BLADE-SETUP): record law row from Slots.z, the variety's first record
+// (GRASS-MEM: its first row of the view's rows).
 struct GrassMeshSetupData
 {
     vec4  Sway;     // Common/FoliageWind.glslh FoliageWindInstanceSway now (the raster's wind, gust, local wind)

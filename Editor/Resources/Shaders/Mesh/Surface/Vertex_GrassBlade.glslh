@@ -150,8 +150,8 @@ layout( location = 15 ) flat out uint v_VisibilityRow;
 // rebuilds its pixel from (Pass_VisibilityResolve.glslh): the curve, width, card and clump draw are read, not the
 // transform, the ids, the deformation field and the local wind. Per vertex only BladeCurvePoint and the hull remain.
 // FPS-GRASS-BLADE-SETUP-BIND: the records are the view's bound GrassBladeSetupRecords block (GrassBlade.glslh
-// GRASS_BLADE_SETUP_BINDING; GrassRenderer::CommitBladeSetup), read at the blade's raster-stream row bounded by the
-// block's length - never by an address a per-frame shape copy held (Lists.yz, retired by a growth of the records).
+// GRASS_BLADE_SETUP_BINDING; GrassRenderer::CommitBladeSetup), read at the blade's record (GRASS-MEM: Lists.w + its law
+// row) bounded by the block's length - never by an address a per-frame shape copy held (Lists.yz, retired by a growth of the records).
 #define GRASS_BLADE_FROM_SETUP 1
 layout( std430, binding = GRASS_BLADE_SETUP_BINDING ) readonly buffer GrassBladeSetupRecords
 {
@@ -179,17 +179,19 @@ void main()
     // GRASS-VISROWS: the blade's law row - its id less the variety's first row of InstanceTransforms (Lists.z) -
     // keys its raster-stream row, so the variety owns RowBudget rows (Visibility.w), never its lists' capacity.
     const uint lawRow = GRASS_BLADE_ROW( uint( gl_InstanceIndex ) ) - Blade.Lists.z;
-    const uint row    = Blade.Visibility.x + lawRow;
-    v_VisibilityRow   = row;
+    v_VisibilityRow   = Blade.Visibility.x + lawRow;
+    // GRASS-MEM (UE GPU Scene: one record an instance): its setup record is its law row's of the view's setup
+    // records - Lists.w the variety's first -, never its raster-stream row's.
+    const uint record = Blade.Lists.w + lawRow;
     // No records this frame (Lists.y 0, the setup buffer refused - logged by GrassRenderer), a row past the
-    // variety's range or past the bound records (FPS-GRASS-BLADE-SETUP-BIND: never read): no blade is placed, as
-    // the resolve then draws no blade pixel.
-    if ( Blade.Lists.y == 0u || lawRow >= Blade.Visibility.w || row >= uint( BladeSetupRows.length() ) )
+    // variety's range or a record past the bound ones (FPS-GRASS-BLADE-SETUP-BIND: never read): no blade is placed,
+    // as the resolve then draws no blade pixel.
+    if ( Blade.Lists.y == 0u || lawRow >= Blade.Visibility.w || record >= uint( BladeSetupRows.length() ) )
     {
         gl_Position = vec4( 0.0, 0.0, -2.0, 1.0 ); // a degenerate, clipped
         return;
     }
-    const GrassBladeSetupData setup = BladeSetupRows[row];
+    const GrassBladeSetupData setup = BladeSetupRows[record];
     const float               side  = a_Position.x;
     const float               t     = a_Position.y;
     const float               width = BladeSetupWidth( setup );

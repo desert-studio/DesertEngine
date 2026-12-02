@@ -228,18 +228,22 @@ namespace Desert::Graphic::System
         m_BladeSetupVarieties.clear();
         m_BladeSetupRef     = RDG::BufferRef{};
         m_BladeSetupAddress = 0u;
-        // Past kGrassVisibilityMaxRows the view refuses its grass visibility path (VisibilityRowsOverflow): no
-        // record past it is ever read, so the records stop there. GRASS-VISROWS: a record lies at its variety's
-        // first row + its law row, so the rows are the varieties' RowBudget ranges (PrepareVariety) - at most
-        // ViewRowBudget for the blades - never their buckets' capacities summed.
+        // GRASS-MEM (UE GPU Scene / Nanite: instance data is one record an instance, its buffer made once per
+        // view and setting - r.Nanite.MaxVisibleClusters -, never sized by what a frame rasters): a record is its
+        // LAW ROW's, record SetupFirst + law row (VarietyGpu::SetupFirst, the variety's first row of the view's
+        // rows), so the records are the view's rows - m_ViewRows, the Foliage tier's ViewRowBudget: 64 bytes x
+        // 4 194 304 = 256 MB at High - made once per (view, tier), as Instances is. They were one per
+        // RASTER-STREAM row (m_VisibilityRows), of which a mesh section owns RowBudget x its rows per instance
+        // while only RowBudget records of them were ever written: 2 GB (kGrassVisibilityMaxRows x 64 bytes) for
+        // the same 4 194 304 instances (FIELD_Barn, Foliage High, scn-1202-153952).
         // FPS-GRASS-MESH-SETUP-5 (UE GPUScene: a consumer binds the frame's buffer through the graph and indexes
-        // it by offset): the buffer grows to this frame's rows. The mesh resolve no longer reads the records at a
+        // it by offset): the buffer follows the view's rows. The mesh resolve no longer reads the records at a
         // device address held in a host-written per-(view x frame) table copy - a growth moved that address
         // under every copy written before it (FIELD_Barn TURN losses scn-1120-175921, scn-1121-082654) - but
         // binds this buffer (GpuInstancedRenderData::SetupRecords, the resolve's GrassMeshSetup block, its read
         // declared on the graph) and reads it at the table's row offset, bounded by the bound buffer's length.
-        const uint64_t rows = std::min( std::max<uint64_t>( m_VisibilityRows, 1u ), kGrassVisibilityMaxRows );
-        if ( rows > m_BladeSetupCapacity || m_BladeSetup == nullptr )
+        const uint64_t rows = std::max<uint64_t>( m_ViewRows.Bytes / sizeof( glm::mat4 ), 1u );
+        if ( rows != m_BladeSetupCapacity || m_BladeSetup == nullptr )
         {
             const uint64_t bytes = rows * kBladeSetupRecordBytes;
             if ( bytes > std::numeric_limits<uint32_t>::max() )
@@ -303,11 +307,12 @@ namespace Desert::Graphic::System
                 if ( !tabled || mesh.Visibility.y == 0u || mesh.Visibility.z == 0u || mesh.Visibility.w == 0u )
                     continue;
                 // Visibility: the setup section's first row, its rows per instance, levels, its law rows
-                // (RowBudget; GRASS-VISROWS: a record lies at x + its law row).
+                // (RowBudget). Lists.w: the variety's first setup record, as a blade's (GRASS-MEM: a record lies
+                // at w + its law row).
                 row.Shape.Visibility =
                      glm::uvec4( mesh.Visibility.x, mesh.Visibility.y, mesh.Visibility.z, mesh.Slots.x );
                 row.Shape.BucketFirst = mesh.BucketFirst;
-                row.Shape.Lists       = glm::uvec4( mesh.Slots.y, 0u, 0u, 0u );
+                row.Shape.Lists       = glm::uvec4( mesh.Slots.y, 0u, 0u, gpu.SetupFirst );
                 row.Kind              = glm::uvec4( kCullSetupMesh, 0u, 0u, 0u );
                 continue;
             }
