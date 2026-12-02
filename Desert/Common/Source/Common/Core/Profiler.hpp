@@ -239,6 +239,17 @@ namespace Common::Profiling
     inline constexpr const char* kGpuGapScopePrefix = "GPU Gap: ";
     inline constexpr double      kGpuGapReportMs    = 0.1;
 
+    // THE SYSTEM A GPU SCOPE IS BILLED TO (UE DECLARE_GPU_STAT): a small number the graphics layer defines (its
+    // enum, Engine/Graphic/RDG/GpuStat.hpp - Common cannot name it) and the profiler only sums by. A scope that
+    // carries kGpuStatUnattributed has no stat of its own and is billed to its enclosing scope's (a pass's own
+    // DESERT_PROFILE_PASS inside the pass's row); one at the top stays Unattributed, a row of its own.
+    // kGpuStatNone: a sample that is no pass - the frame bracket, a remainder, a gap, an async segment - and is
+    // billed to no system (a sum against the frame leaves those out already). kMaxGpuStats: the table's size;
+    // the graphics layer asserts its enum fits.
+    inline constexpr uint8_t     kGpuStatUnattributed = 0;
+    inline constexpr uint8_t     kGpuStatNone         = 0xFF;
+    inline constexpr std::size_t kMaxGpuStats         = 32;
+
     // What a CPU scope is. Work is the default; Wait marks a scope whose time is the thread BLOCKED on
     // something outside it (vkWaitForFences, vkAcquireNextImageKHR, vkQueuePresentKHR, the frame pacer's
     // sleep). Every enclosing scope reports that time in its WaitMs column, so a parent row splits into work
@@ -254,13 +265,14 @@ namespace Common::Profiling
     //
     // BeginScope returns an opaque handle, or -1 when the scope cannot be timed this frame (no command
     // buffer recording, GPU timing off, the frame's query budget spent). EndScope ignores -1, so a caller
-    // never has to check.
+    // never has to check. @p stat: the system the scope is billed to (kGpuStatUnattributed: its enclosing
+    // scope's, see kMaxGpuStats above).
     class IGpuProfilerSink
     {
     public:
         virtual ~IGpuProfilerSink() = default;
 
-        virtual int32_t BeginScope( const char* name ) = 0;
+        virtual int32_t BeginScope( const char* name, uint8_t stat ) = 0;
         virtual void    EndScope( int32_t handle )     = 0;
         // The queue the scopes opened from now on are recorded on. The render graph's backend switches it at
         // every pipe segment it begins and ends; outside the graph it is Graphics (the frame's own buffer).
@@ -329,10 +341,12 @@ namespace Common::Profiling
         // Resolved GPU time for a scope, fed by the backend once the queries for a finished frame are
         // readable. Lands in the same row as the CPU sample of the same name. @p inclusiveMs covers nested
         // passes, @p selfMs has them subtracted. Into the calling thread's buffer, like AddSample.
+        // A row that is no pass (the frame bracket, a remainder, a gap): billed to no system (kGpuStatNone).
         void AddGpuSample( const char* name, double inclusiveMs, double selfMs );
         // The same into row @p nameId (InternedScopeName::Id): what a backend that keeps ids passes, no lookup.
         // @p queue: the queue the pair was written on; an AsyncCompute sample's self lands in GpuAsyncSelfMs too.
-        void AddGpuSample( uint32_t nameId, double inclusiveMs, double selfMs, GpuQueue queue );
+        // @p stat: the system the sample's self time is billed to (LastGpuStatSelfMs); kGpuStatNone bills none.
+        void AddGpuSample( uint32_t nameId, double inclusiveMs, double selfMs, GpuQueue queue, uint8_t stat );
 
         // Installed once by the graphics backend; null in a build with no GPU timing (or a device whose
         // queues report no valid timestamp bits). Not owned.
@@ -402,6 +416,15 @@ namespace Common::Profiling
         const std::vector<ScopeResult>& LastFrame() const
         {
             return m_Display;
+        }
+        // GPU PER SYSTEM (UE "stat gpu" by DECLARE_GPU_STAT): the GPU self ms per frame billed to each stat (index
+        // = the stat's value, kGpuStatUnattributed included), averaged over the published window like LastFrame().
+        // Summed PER SAMPLE as the backend resolves it, not per row: one pass name may be recorded by two systems,
+        // and a row keyed by name could not say which of them a sample was. Self times only, so a nested pass is
+        // never counted twice; the async compute queue's passes are in it too (they overlap the graphics queue).
+        [[nodiscard]] const std::array<double, kMaxGpuStats>& LastGpuStatSelfMs() const
+        {
+            return m_DisplayGpuStatSelfMs;
         }
         // The published window's hitches, slowest first, at most kMaxPublishedHitches (HitchFrame).
         const std::vector<HitchFrame>& LastHitches() const
@@ -525,6 +548,7 @@ namespace Common::Profiling
         uint64_t                                         m_PublishCount        = 0;
         double                                       m_DisplayFrameMs = 0.0;
         double                                           m_DisplayFrameNamedMs = 0.0; // see LastFrameNamedMs
+        std::array<double, kMaxGpuStats>                 m_DisplayGpuStatSelfMs{};    // see LastGpuStatSelfMs
         // The heap row: the counter's last read (BeginFrame), the open window's sums and max, the published ones.
         uint64_t m_AllocLastAllocations   = 0;
         uint64_t m_AllocLastBytes         = 0;
@@ -605,7 +629,9 @@ namespace Common::Profiling
                 if ( IGpuProfilerSink* sink = profiler.GetGpuSink() )
                 {
                     m_Sink   = sink;
-                    m_Handle = sink->BeginScope( name );
+                    // No stat of its own: billed to the scope it opens inside (a pass's row; Common cannot know
+                    // which system it is, the graph's pass that encloses it does).
+                    m_Handle = sink->BeginScope( name, kGpuStatUnattributed );
                 }
             }
         }

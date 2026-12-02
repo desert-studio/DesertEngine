@@ -98,7 +98,7 @@ namespace Desert::Graphic::API::Vulkan
 
         // --- IGpuProfilerSink ---------------------------------------------------------------------------
 
-        int32_t BeginScope( const char* name ) override;
+        int32_t BeginScope( const char* name, uint8_t stat ) override;
         void    EndScope( int32_t handle ) override;
         void    SetQueue( Common::Profiling::GpuQueue queue ) override;
         // RDG-PARALLEL-1: @p chunks consecutive recording-order ticks for graph chunks about to record in parallel
@@ -138,6 +138,10 @@ namespace Desert::Graphic::API::Vulkan
             uint32_t         QueryCount = 0;
             // Keyed by the profiler row id (Profiler::LocalScopeName): no string per scope.
             GpuScopeRecorder<uint32_t> Recorder;
+            // The stat each scope was opened with (IGpuProfilerSink::BeginScope), by scope index: beside the
+            // recorder, at least its capacity (grown with it at Reset), so a chunk's scope writes its own slot and
+            // takes no lock, as the recorder's slot.
+            std::vector<uint8_t> Stats;
             bool             FrameTotalWritten = false; // queries 0/1 were written and not yet resolved
 
             // THE MESH DRAW SPLIT's own pool (Profiler::MeshDrawSplit): group i = queries 2i / 2i+1. Created
@@ -218,6 +222,7 @@ namespace Desert::Graphic::API::Vulkan
         // ResolveDraws keeps m_ResultScratch for itself.
         std::vector<uint64_t>                        m_ResolveWords;
         std::vector<GpuScopeRecorder<uint32_t>::Scope> m_ResolveScopes;
+        std::vector<uint8_t>                           m_ResolveStats; // FrameQueries::Stats of those scopes
         // THE RESOLVE JOB'S CLAIM (WaitResolve): (generation << 2) | idle/queued/running, shared with the job so a
         // job that lost the claim may outlive the profiler. m_ResolveGeneration: the last submitted job's.
         std::shared_ptr<std::atomic<uint64_t>> m_ResolveState = std::make_shared<std::atomic<uint64_t>>( 0 );
@@ -235,6 +240,8 @@ namespace Desert::Graphic::API::Vulkan
         std::vector<double>  m_Inclusive;
         std::vector<double>  m_Self;
         std::vector<int32_t> m_Parents;
+        // The stat each scope's self time is billed to (its own, else its live parent's: ResolveTimes).
+        std::vector<uint8_t> m_Billed;
         std::vector<GpuInterval> m_Intervals;
         // PublishUnaccounted's scratch (CPU-ONE-SYNC): cleared each frame, never reallocated once grown.
         std::vector<int32_t> m_GraphicsScopes;

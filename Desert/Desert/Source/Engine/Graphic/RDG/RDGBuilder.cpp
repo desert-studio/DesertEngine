@@ -603,6 +603,9 @@ namespace Desert::Graphic::RDG
             m_UploadBatch                = static_cast<uint32_t>( m_Passes.size() - 1 );
             m_Passes.back().QueuedUpload = true;
             m_Passes.back().UploadBatch  = true;
+            // The batch carries every system's uploads of the graph: billed to none of them, not to whichever
+            // system's scope happened to open it.
+            m_Passes.back().Stat = GpuStat::Unattributed;
         }
         PassRecord& batch = m_Passes[m_UploadBatch];
         if ( !batch.DeclarationError.empty() )
@@ -852,6 +855,7 @@ namespace Desert::Graphic::RDG
             KeyClosedPasses();
         PassRecord record( m_Arena );
         record.Name.assign( name.data(), name.size() );
+        record.Stat = CurrentGpuStat();
         // SetAsyncCompute( false ): the request is dropped here, before Compile sees it (the declaration check
         // below still reads what the caller declared).
         record.Flags = m_AsyncCompute ? flags
@@ -1884,6 +1888,9 @@ namespace Desert::Graphic::RDG
                 costSlot = recordMicros + position;
             const RecordCostTimer   cost( costSlot );
             const uint32_t          p = planned.Pass;
+            // GPU PER SYSTEM: the pass's stat is this thread's while it records (a chunk worker's too), so the
+            // backend's pass scope - and every scope its exec opens - is billed to the system that added it.
+            const GpuStatScope      stat( m_Passes[p].Stat );
             CompiledPass            adjusted;
             bool                    useAdjusted = false;
             std::optional<uint32_t> skipRoot;
