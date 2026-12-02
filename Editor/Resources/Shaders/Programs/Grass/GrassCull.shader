@@ -796,6 +796,21 @@ Shader "GrassCull"
                 {
                     GrassWords( VarietyRows[r].FullIds ).Words[first + full] = id;
                     CascadeCull( r, b, table, id, instance[3].xyz, holds );
+                    // GRASS-MEM, THE TRACED LIST (UE r.RayTracing.Culling.Radius, RayTracingInstanceCulling: the
+                    // instances that enter the TLAS are the ones inside the ray-tracing cull radius, and the TLAS
+                    // is sized by them, never by the raster's lists): a record of the full list rooted within
+                    // TraceSphere's radius of the field eye, in the ground plane, takes a slot of its bucket in
+                    // TraceIds (TraceArgs: Args' layout, the traced counts, firsts and capacities). The radius is
+                    // the one whose disc holds at most the variety's traced rows (GrassRendererDetail
+                    // TraceRadius), so the cut is the radius, never the order of the appends.
+                    vec4 sphere = VarietyRows[r].TraceSphere;
+                    if ( distance( instance[3].xz, sphere.xz ) <= sphere.w )
+                    {
+                        GrassWords trace  = GrassWords( VarietyRows[r].TraceArgs );
+                        uint       traced = WaveAppend( trace, table, r );
+                        if ( traced < trace.Words[table + 2u] )
+                            GrassWords( VarietyRows[r].TraceIds ).Words[trace.Words[table + 1u] + traced] = id;
+                    }
                 }
             }
             if ( !inside )
@@ -969,8 +984,13 @@ Shader "GrassCull"
                 {
                     GrassWords args    = GrassWords( VarietyRows[r].Args );
                     uint       tableAt = VarietyRows[r].Info.y;
+                    // GRASS-MEM: and the traced list's, cut from the full list by the same appends.
+                    GrassWords trace = GrassWords( VarietyRows[r].TraceArgs );
                     for ( uint b = 0u; b < VarietyRows[r].Info.x; ++b )
-                        args.Words[tableAt + b * 4u] = 0u;
+                    {
+                        args.Words[tableAt + b * 4u]  = 0u;
+                        trace.Words[tableAt + b * 4u] = 0u;
+                    }
                 }
             }
         }
@@ -1629,6 +1649,15 @@ Shader "GrassCull"
                 uint at = table + GrassBucketOfRecord( s, records, buckets, blade ) * 4u;
                 args.Words[4u + s * 5u + 1u] = min( CounterRead( args, at ), args.Words[at + 2u] );
                 args.Words[4u + s * 5u + 4u] = args.Words[at + 1u] + VarietyRows[r].FullIdsBase;
+            }
+            // GRASS-MEM: the traced list's records (the TLAS's rows read their counts and firsts,
+            // RayTracingGpuInstances.shader), held with the full list's.
+            GrassWords trace = GrassWords( VarietyRows[r].TraceArgs );
+            for ( uint s = 0u; s < records; ++s )
+            {
+                uint at = table + GrassBucketOfRecord( s, records, buckets, blade ) * 4u;
+                trace.Words[4u + s * 5u + 1u] = min( CounterRead( trace, at ), trace.Words[at + 2u] );
+                trace.Words[4u + s * 5u + 4u] = trace.Words[at + 1u] + VarietyRows[r].TraceIdsBase;
             }
             uint drawn = 0u;
             for ( uint b = 0u; b < buckets; ++b )

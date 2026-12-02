@@ -316,11 +316,12 @@ namespace Desert::Graphic::RayTracing
     {
         uint32_t Primitive            = 0; // RayTracingGatherResult::Primitives index: BLAS, segment run, shadows
         const GpuInstanceRefs* Refs   = nullptr;
-        // GRASS-ROWS-TLAS (UE: the TLAS holds what the GPU kept, never the raster's capacity): the rows the
+        // GRASS-ROWS-TLAS, GRASS-MEM (UE: the TLAS holds what the ray-tracing cull kept, never the raster's
+        // capacity): Refs is the producer's TRACED list (GpuInstancedRenderData::TraceRefs), Rows the rows the
         // producer's levels SHARE (GpuInstancedRenderData::TraceRows; every source of one producer names the same,
-        // its sources are consecutive) - each level's drawn instances packed after the traced levels before it,
-        // the rest inactive. LevelRows: the most of them this level takes (its bucket's capacity, the threads it
-        // runs).
+        // its sources are consecutive) - each level's traced instances packed after the traced levels before it,
+        // the rest inactive. LevelRows: the most of them this level takes (its bucket's traced capacity, the
+        // threads it runs).
         uint32_t               Rows      = 0;
         uint32_t               LevelRows = 0;
         uint32_t               Record = 0; // the indexed-indirect record (submesh) that states count and first

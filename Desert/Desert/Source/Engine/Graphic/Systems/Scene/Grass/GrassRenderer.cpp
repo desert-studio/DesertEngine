@@ -353,6 +353,25 @@ namespace Desert::Graphic::System
             capacities[b]        = std::min( plan.RowBudget, CapacityStep( bound ) );
             capacity += capacities[b];
         }
+        // GRASS-MEM, THE TRACED LIST'S BUCKETS (UE RayTracingInstanceCulling: the TLAS takes the instances inside
+        // the ray-tracing cull radius and is sized by them, never by the raster's lists): the variety's share of
+        // the view's traced rows, the radius whose disc holds at most that many records (a mesh with levels may
+        // hold a record twice, its fade twin: LawChunk), and each bucket's capacity cut to the share - the
+        // records inside the radius are at most the share however the buckets split them.
+        const uint32_t traceRows   = plan.TraceRows;
+        const float    traceRadius =
+             TraceRadius( traceRows, plan.RowBudget, !variety.Blade && buckets > 1u ? 2u : 1u, cell, moved );
+        std::array<uint32_t, kLawBuckets> traceCapacities{}; // [0, buckets) used
+        uint32_t                          traceCapacity = 0;
+        for ( uint32_t b = 0; b < buckets; ++b )
+        {
+            traceCapacities[b] = std::min( capacities[b], traceRows );
+            traceCapacity += traceCapacities[b];
+        }
+        // This frame's, whether or not the lists are remade below; the sphere's centre is the field eye of the
+        // frame's plan (ApplyVariety).
+        gpu.TraceRows     = traceRows;
+        gpu.TraceSphere.w = traceRadius;
 
         // FPS-ARCH-GRASSROWS (UE GPU Scene: an instance's data persists, the views' lists hold ids): THE ROWS are
         // the law's - one mat4 per row, written by LawChunk, the culled lists only name them. A row's index is its
@@ -373,6 +392,7 @@ namespace Desert::Graphic::System
 
         if ( gpu.Mesh != &mesh || gpu.Capacity != capacity || gpu.Buckets != buckets || rowsMoved ||
              !std::ranges::equal( gpu.BucketCapacities, std::span( capacities.data(), buckets ) ) ||
+             !std::ranges::equal( gpu.TraceBucketCapacities, std::span( traceCapacities.data(), buckets ) ) ||
              gpu.Args.Bytes == 0u || gpu.List != volumes.List || gpu.CascadeMask != volumes.CascadeMask )
         {
             gpu.List             = volumes.List;
@@ -380,6 +400,7 @@ namespace Desert::Graphic::System
             gpu.Capacity         = capacity;
             gpu.Buckets          = buckets;
             gpu.BucketCapacities.assign( capacities.begin(), capacities.begin() + buckets );
+            gpu.TraceBucketCapacities.assign( traceCapacities.begin(), traceCapacities.begin() + buckets );
             if ( gpu.Index == 0 )
                 gpu.Index = ++m_NextIndex;
             // GRASS-VIEW-LAW-1: the id lists below are written and read by the GPU alone, so they live in
@@ -451,6 +472,20 @@ namespace Desert::Graphic::System
                 bool           handed  = m_IdsPool.Allocate( gpu.CameraIds, idBytes );
                 // The full list (GrassCull.shader CullInstance): the records the views keep, in Args' buckets.
                 handed = handed && m_IdsPool.Allocate( gpu.FullIds, idBytes );
+                // GRASS-MEM, the traced list: the full list's records inside the ray-tracing cull radius, in
+                // buckets of their own - the same records and bucket table with the traced firsts and capacities,
+                // its own counts (GrassCull.shader CullInstance, FinalizeFull).
+                const uint64_t traceIdBytes = uint64_t{ std::max( traceCapacity, 1u ) } * kGrassIdBytes;
+                handed                      = handed && m_IdsPool.Allocate( gpu.TraceIds, traceIdBytes );
+                std::vector<uint32_t>& traceArgs = gpu.TraceArgsWords;
+                traceArgs.assign( args.begin(), args.end() );
+                traceArgs[1] = traceCapacity;
+                for ( uint32_t b = 0, first = 0; b < buckets; first += traceCapacities[b], ++b )
+                {
+                    traceArgs[tableWord + b * kBucketWords + 1u] = first;
+                    traceArgs[tableWord + b * kBucketWords + 2u] = traceCapacities[b];
+                }
+                handed = handed && m_ArgsPool.Allocate( gpu.TraceArgs, traceArgs.size() * 4u );
                 // The lists hold ids of the law's rows (FPS-ARCH-GRASSROWS; Instances, RowBudget rows).
                 std::vector<uint32_t>& cameraArgs = gpu.CameraArgsWords;
                 cameraArgs.assign( args.begin(), args.end() );
@@ -1136,6 +1171,47 @@ namespace Desert::Graphic::System
             plan.RowBase = base;
             base += plan.RowBudget;
         }
+        // GRASS-MEM, THE VIEW'S TRACED ROWS (UE r.RayTracing.Culling.Radius: the TLAS takes what its own cull
+        // keeps): kGrassTraceRowBudget rows shared by the plan's varieties, decided here with the row budgets.
+        // Every variety's near disc first (VarietyTraceNearRows: the disc about the field eye that reaches
+        // kGrassTraceNearCells cells past the camera wherever it stands in its tile - a share alone left a sparse
+        // variety a disc smaller than the camera's distance from the field eye), then what is left in proportion
+        // to the rows each still has outside it. The rows sum to at most kGrassTraceRowBudget; a variety given
+        // its whole RowBudget traces its whole list (TraceRadius).
+        uint64_t nearRows = 0u;
+        uint64_t restRows = 0u;
+        for ( VarietyPlan& plan : plans )
+        {
+            plan.TraceRows = std::min( plan.RowBudget, VarietyTraceNearRows( *plan.Variety, m_Quality ) );
+            nearRows += plan.TraceRows;
+            restRows += plan.RowBudget - plan.TraceRows;
+        }
+        if ( nearRows > kGrassTraceRowBudget )
+        {
+            // The near discs alone pass the budget: each is cut in proportion (its radius falls short of the
+            // near disc's), said once per sum.
+            if ( m_TraceNearRowsSaid != nearRows )
+            {
+                m_TraceNearRowsSaid = nearRows;
+                LOG_ERROR( "[Grass] the near traced discs of {} varieties hold {} rows, past the view's {} traced "
+                           "rows (kGrassTraceRowBudget): each is cut in proportion, so grass next to the camera "
+                           "may be absent from the ray-tracing scene",
+                           plans.size(), nearRows, kGrassTraceRowBudget );
+            }
+            for ( VarietyPlan& plan : plans )
+            {
+                plan.TraceRows =
+                     static_cast<uint32_t>( uint64_t{ kGrassTraceRowBudget } * plan.TraceRows / nearRows );
+            }
+            return;
+        }
+        const uint64_t spare = kGrassTraceRowBudget - nearRows;
+        for ( VarietyPlan& plan : plans )
+        {
+            const uint64_t rest = plan.RowBudget - plan.TraceRows;
+            if ( rest != 0u )
+                plan.TraceRows += static_cast<uint32_t>( std::min( rest, spare * rest / restRows ) );
+        }
     }
 
     void GrassRenderer::PlanFrame() noexcept
@@ -1376,11 +1452,12 @@ namespace Desert::Graphic::System
                        .CascadeMask      = gpu->CascadeMask,
                        .CascadeArgBytes  = gpu->CascadeArgWords * 4u,
                        .CascadeRestShift = gpu->CascadeRestShift,
-                       .Capacity         = gpu->Capacity,
-                       // GRASS-ROWS-TLAS: a law row is in one camera bucket at most and GrassCull keeps at most
-                       // RowBudget of them - the TLAS takes that, never the buckets' capacities summed.
-                       .TraceRows        = std::min( gpu->RowBudget, gpu->Capacity ),
-                       .BucketCapacities = gpu->BucketCapacities,
+                       // GRASS-MEM: the TLAS takes the traced list - the records inside the ray-tracing cull
+                       // radius, at most the variety's share of the view's traced rows - never the raster's
+                       // RowBudget.
+                       .TraceRefs             = &gpu->TraceRefs,
+                       .TraceRows             = gpu->TraceRows,
+                       .TraceBucketCapacities = gpu->TraceBucketCapacities,
                        .Levels           = variety.Blade ? 1u : gpu->Buckets,
                        .PrepassBuckets   = gpu->PrepassBuckets,
                        .ShadowLod        = gpu->ShadowLod,

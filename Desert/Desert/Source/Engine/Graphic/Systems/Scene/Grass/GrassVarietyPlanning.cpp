@@ -297,6 +297,9 @@ namespace Desert::Graphic::System
                            gpu.FrameKey.begin() +
                                 static_cast<std::ptrdiff_t>( sizeof( GrassParamsGpu ) / sizeof( uint32_t ) ) );
         gpu.LawKey.push_back( gpu.PoolGeneration );
+        // GRASS-MEM: the traced list's sphere stands about the field eye - the law's, so the list moves only when
+        // the law's generation does and holds with the full list it is cut from (its radius: PrepareVariety).
+        gpu.TraceSphere = glm::vec4( plan.Eye, gpu.TraceSphere.w );
         // LOD-DITHER-GRASS-SIDE: the law's two LOD eyes (a mesh's levels and its fade twins are selected at them).
         for ( int k = 0; k < 2; ++k )
         {

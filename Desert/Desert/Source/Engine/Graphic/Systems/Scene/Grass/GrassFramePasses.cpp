@@ -88,7 +88,8 @@ namespace Desert::Graphic::System
                 row.Feedback     = split( m_FeedbackPool.Address( gpu->Feedback ) );
                 row.StatsMark    = gpu->StatsMark;
                 // CPU-GRASS-POOL-1: the pooled kinds, at the variety's range of their pool.
-                if ( gpu->Candidates.Bytes == 0u || gpu->Instances.Bytes == 0u || gpu->Args.Bytes == 0u )
+                if ( gpu->Candidates.Bytes == 0u || gpu->Instances.Bytes == 0u || gpu->Args.Bytes == 0u ||
+                     gpu->TraceArgs.Bytes == 0u || gpu->TraceIds.Bytes == 0u )
                     return Common::MakeError( "a variety's pool range was not handed out" );
                 // CPU-GRASS-POOL-5: the rows, ids and records at their ranges; the bases make the ids GrassCull
                 // writes and the records' firstInstance absolute in the pools (GrassVarietyRowGpu).
@@ -100,6 +101,11 @@ namespace Desert::Graphic::System
                 row.CascadeArgs    = split( m_ArgsPool.Address( gpu->CascadeArgs ) );
                 row.CascadeIds     = split( m_IdsPool.Address( gpu->CascadeIds ) );
                 row.FullIds        = split( m_IdsPool.Address( gpu->FullIds ) );
+                // GRASS-MEM: the traced list - the full list's records inside the ray-tracing cull radius.
+                row.TraceArgs    = split( m_ArgsPool.Address( gpu->TraceArgs ) );
+                row.TraceIds     = split( m_IdsPool.Address( gpu->TraceIds ) );
+                row.TraceIdsBase = static_cast<uint32_t>( gpu->TraceIds.Offset / kGrassIdBytes );
+                row.TraceSphere  = gpu->TraceSphere;
                 row.InstancesBase  = static_cast<uint32_t>( gpu->Instances.Offset / sizeof( glm::mat4 ) );
                 row.FullIdsBase    = static_cast<uint32_t>( gpu->FullIds.Offset / kGrassIdBytes );
                 row.CameraIdsBase  = static_cast<uint32_t>( gpu->CameraIds.Offset / kGrassIdBytes );
@@ -154,6 +160,11 @@ namespace Desert::Graphic::System
                     append( row.Chunks );
                     append( row.TilePool );
                     append( row.FullIds );
+                    // GRASS-MEM: the traced list is cut from the full list by the frame that culls it, so what
+                    // it reads holds it too.
+                    append( row.TraceArgs );
+                    append( row.TraceIds );
+                    append( row.TraceSphere );
                     append( row.Info );
                     append( row.Bounds );
                     append( row.CascadeWords );
