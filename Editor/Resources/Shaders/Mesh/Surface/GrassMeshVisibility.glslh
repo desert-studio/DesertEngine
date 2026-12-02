@@ -1,10 +1,12 @@
 // THE MESH GRASS'S RASTER-STREAM ROWS (GRASS-VIS-MESH-1; UE 5 Nanite's visible cluster: a row of the view's
 // visibility buffer, Common/VisibilityBuffer.glslh, is 128 triangles of ONE instance). GrassMeshVisibilityData
 // (Generated/Grass/Grass.glslh, from GrassLayout.hpp GrassMeshVisibilityGpu), std430, one per mesh grass SECTION (one
-// material; GrassRenderer::PrepareVariety writes it every frame): law row i of the variety (GRASS-VISROWS: its id
-// less Instances.x, i < RowBudget = Slots.x) owns rows [x + i * y, x + (i + 1) * y); the draw of level L (its
-// camera-list slot's bucket), submesh s fills them from Ranges[L * w + s].z on, one row per
-// 128 of its triangles (Pass_Visibility.glslh adds gl_PrimitiveID / 128). The Visibility cell of the Instanced path
+// material; GrassRenderer::PrepareVariety writes it every frame). GRASS-GPU-BASES (UE 5 Nanite: visible clusters take
+// rows of one MaxVisibleClusters range on the GPU, only when drawn, at the level drawn): the rows are the GPU's -
+// GrassCull's FIRSTS writes the section's GrassMeshSectionRows (GrassLayout.hpp) into the view's setup records at
+// Visibility.x; camera-list slot s of bucket (= level) b owns rows [Base[b] + (s - FirstSlot[b]) * LevelRows[b],
+// + LevelRows[b]); the draw of level b, submesh k fills them from Ranges[b * w + k].z on, one row per 128 of its
+// triangles (Pass_Visibility.glslh adds gl_PrimitiveID / 128). The Visibility cell of the Instanced path
 // (Vertex_Instanced.glslh) writes the rows, its resolve (Pass_VisibilityResolve.glslh) reads them back.
 #ifndef GRASS_MESH_VISIBILITY_GLSLH
 #define GRASS_MESH_VISIBILITY_GLSLH
@@ -26,18 +28,93 @@ layout( std430, binding = 13 ) readonly buffer GrassMeshVisibility
 };
 #endif
 
-// The LOD level slot @p slot was drawn with (the generator's bucket: the blade's BladeLevelSegments rule).
-uint GrassMeshVisibilityLevel( const uint slot )
+#if defined( DESERT_SURFACE_PASS_Visibility ) || defined( DESERT_SURFACE_PASS_VisibilityResolve )
+// FPS-GRASS-MESH-SETUP-5 (UE GPUScene: the consumer binds the frame's buffer and indexes it by offset): the view's
+// setup records as a BOUND block (MeshRenderer GpuInstancedDrawRecord::SetupBlock, GpuInstancedRenderData::
+// SetupRecords; the pass declares the read on the graph), 64 bytes a record, bounded by its length. Slot 14: beside
+// the section's rows (13), free in the Instanced visibility raster and resolve cells (the forward pass's lighting
+// slots are not in them; InstanceTransforms 17, GpuInstanceIds 18, the scene-read range from 25). Bound by name.
+// GRASS-GPU-BASES: read as uint words, never through a float - a section's rows (< 2^25) are denormal float bits,
+// which a flush-to-zero load would zero (GrassLayout.hpp GrassMeshSectionRowsGpu).
+#define GRASS_MESH_SETUP_BINDING 14
+layout( std430, binding = GRASS_MESH_SETUP_BINDING ) readonly buffer GrassMeshSetup
+{
+    uvec4 MeshSetupWords[];
+};
+// The uvec4 words of one 64-byte setup record.
+#define GRASS_MESH_SETUP_RECORD_WORDS 4u
+
+uint GrassMeshSetupRecordCount()
+{
+    return uint( MeshSetupWords.length() ) / GRASS_MESH_SETUP_RECORD_WORDS;
+}
+
+// The levels this section's rows are stated for (its buckets, at most GRASS_MESH_SECTION_LEVELS).
+uint GrassMeshSectionLevels()
+{
+    return min( MeshRows.Visibility.z, GRASS_MESH_SECTION_LEVELS );
+}
+
+// Word b < GRASS_MESH_SECTION_LEVELS of a per-level [b / 4][b % 4] pair.
+uint GrassMeshLevelWord( const uvec4 words[2], const uint b )
+{
+    return words[b >> 2u][b & 3u];
+}
+
+// THIS FRAME's rows of the section (GrassMeshSectionRows, written by GrassCull's FIRSTS at record Visibility.x of the
+// view's setup records): false - nothing of the section is drawn into the buffer - when the view has no records
+// this frame (Slots.w = 0), the section no level, or its record pair lies past the bound records.
+bool GrassMeshSectionRowsOf( out GrassMeshSectionRows rows )
+{
+    rows.Base[0]      = uvec4( 0u );
+    rows.Base[1]      = uvec4( 0u );
+    rows.FirstSlot[0] = uvec4( 0u );
+    rows.FirstSlot[1] = uvec4( 0u );
+    rows.Rows         = uvec4( 0u );
+    rows.Pad[0]       = uvec4( 0u );
+    rows.Pad[1]       = uvec4( 0u );
+    rows.Pad[2]       = uvec4( 0u );
+    const uint record = MeshRows.Visibility.x;
+    const uint count  = GrassMeshSetupRecordCount();
+    if ( MeshRows.Slots.w == 0u || GrassMeshSectionLevels() == 0u || record >= count ||
+         count - record < GRASS_MESH_SECTION_RECORDS )
+        return false;
+    const uint at     = record * GRASS_MESH_SETUP_RECORD_WORDS;
+    rows.Base[0]      = MeshSetupWords[at + 0u];
+    rows.Base[1]      = MeshSetupWords[at + 1u];
+    rows.FirstSlot[0] = MeshSetupWords[at + 2u];
+    rows.FirstSlot[1] = MeshSetupWords[at + 3u];
+    rows.Rows         = MeshSetupWords[at + 4u];
+    return true;
+}
+
+// The level (= bucket) camera-list slot @p slot was drawn with: the last level whose first slot is not past it (a
+// level of no instance shares its first slot with the next, which then owns the slot).
+uint GrassMeshLevelOfSlot( const GrassMeshSectionRows rows, const uint slot )
 {
     uint level = 0u;
-    for ( uint b = 1u; b < min( MeshRows.Visibility.z, 8u ); ++b )
+    for ( uint b = 1u; b < GrassMeshSectionLevels(); ++b )
     {
-        if ( slot < MeshRows.BucketFirst[b / 4u][b % 4u] )
+        if ( slot < GrassMeshLevelWord( rows.FirstSlot, b ) )
             break;
         level = b;
     }
     return level;
 }
+
+// The level whose rows hold @p row: the last level whose first row is not past it (as GrassMeshLevelOfSlot).
+uint GrassMeshLevelOfRow( const GrassMeshSectionRows rows, const uint row )
+{
+    uint level = 0u;
+    for ( uint b = 1u; b < GrassMeshSectionLevels(); ++b )
+    {
+        if ( row < GrassMeshLevelWord( rows.Base, b ) )
+            break;
+        level = b;
+    }
+    return level;
+}
+#endif
 
 #ifdef DESERT_SURFACE_PASS_VisibilityResolve
 // The mesh's buffers by device address (as Common/RayTracingHitRecord.glslh's hit fetch): addresses as uvec2.
@@ -58,27 +135,30 @@ uvec2 GrassMeshAddressAdd( const uvec2 address, const uint bytes )
 // FPS-GRASS-MESH-SETUP: a drawn instance's setup record ("Grass: Mesh Setup", Programs/Grass/GrassBladeSetup.shader
 // SetUpMeshInstance), 64 bytes in the view's setup records (GrassBladeSetupData's size and words), one an instance
 // for all the variety's sections (FPS-GRASS-BLADE-SETUP): record law row from Slots.z, the variety's first record
-// (GRASS-MEM: its first row of the view's rows).
+// (GRASS-MEM: its first row of the view's rows), read at Slots.z + law row of the bound GrassMeshSetup words.
 struct GrassMeshSetupData
 {
     vec4  Sway;     // Common/FoliageWind.glslh FoliageWindInstanceSway now (the raster's wind, gust, local wind)
     vec4  PrevSway; // the same one wind step before (WindB.z, the previous gust and local wind, the previous row)
     vec4  Unused;   // 0 (GrassBladeSetupData.Before's words)
-    uvec4 Info;     // x = the LOD level the slot was drawn with (GrassMeshVisibilityLevel), y = the camera-list
-                    // slot + 1 that drew it, z = the law row + 1 it was written for (GRASS-MESH-RESOLVE-LOST,
-                    // GRASS-VISROWS: the resolve refuses any other row, and a slot not holding it), w = 0
+    uvec4 Info;     // x = the level (= bucket) whose append took the slot (GrassCull SetUpSlot's b), y = the
+                    // camera-list slot + 1 that drew it, z = the law row + 1 it was written for
+                    // (GRASS-MESH-RESOLVE-LOST, GRASS-VISROWS: the resolve refuses any other row, and a slot not
+                    // holding it), w = 0
 };
-// FPS-GRASS-MESH-SETUP-5 (UE GPUScene: the consumer binds the frame's buffer and indexes it by offset): the view's
-// setup records as a BOUND block (MeshRenderer GpuInstancedDrawRecord::SetupBlock, GpuInstancedRenderData::
-// SetupRecords; the pass declares the read on the graph), read at Slots.z + law row and bounded by its length. Was: a
-// device address in Slots.zw, which a growth of the records moved under every table copy written before it.
-// Slot 14: beside the section's rows (13), free in the Instanced resolve cell (the forward pass's lighting slots
-// are not in it; InstanceTransforms 17, GpuInstanceIds 18, the scene-read range from 25). Bound by name.
-#define GRASS_MESH_SETUP_BINDING 14
-layout( std430, binding = GRASS_MESH_SETUP_BINDING ) readonly buffer GrassMeshSetup
+
+// Setup record @p record (< GrassMeshSetupRecordCount()): its words, the floats by their bits (the same bits the
+// raster read).
+GrassMeshSetupData GrassMeshSetupRecord( const uint record )
 {
-    GrassMeshSetupData MeshSetupRecords[];
-};
+    const uint         at = record * GRASS_MESH_SETUP_RECORD_WORDS;
+    GrassMeshSetupData setup;
+    setup.Sway     = uintBitsToFloat( MeshSetupWords[at + 0u] );
+    setup.PrevSway = uintBitsToFloat( MeshSetupWords[at + 1u] );
+    setup.Unused   = uintBitsToFloat( MeshSetupWords[at + 2u] );
+    setup.Info     = MeshSetupWords[at + 3u];
+    return setup;
+}
 
 uint GrassMeshUint( const uvec2 address )
 {
