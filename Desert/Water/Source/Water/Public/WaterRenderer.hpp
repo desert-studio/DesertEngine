@@ -518,7 +518,10 @@ namespace Desert::Graphic::System
         [[nodiscard]] bool EnsureFlow( const Water::WaterFlowDesc& desc, std::uint64_t epoch );
         // Records the step (or registers this frame's atlas); sets m_FrameFlowAtlas / m_FrameFlowWindow first. An
         // invalid tiles buffer (no waves block this frame) or no flow frame binds the zero window and a zero atlas.
-        void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore );
+        // @p river is the rivers' bake, the rest state Resolve adds to every column; @p black fills the off pass's
+        // layout where @p shore or @p river is missing.
+        void AddFlowPasses( RDG::Builder& graph, RDG::BufferRef tiles, RDG::TextureRef shore, RDG::TextureRef river,
+                            RDG::TextureRef black );
         // Reads the slot this frame reuses and publishes it to its sink (before the slot is extracted into); a slot
         // of another epoch than this frame's flow is dropped unread.
         void PublishFlowReadback( uint32_t slot );
