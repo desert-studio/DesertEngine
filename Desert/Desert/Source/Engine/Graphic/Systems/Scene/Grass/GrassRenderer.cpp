@@ -1091,12 +1091,16 @@ namespace Desert::Graphic::System
             const uint64_t bytes = uint64_t{ viewRows } * sizeof( glm::mat4 );
             m_ViewRowsHanded     = true; // a refusal below may still have moved the pool's end
             if ( !m_InstancesPool.Allocate( m_ViewRows, bytes ) )
+            {
                 LOG_ERROR( "[Grass] the view's {} rows ({} bytes, the Foliage tier's row budget) were not handed "
                            "out (the instances pool is at a storage buffer's 4 GB): no grass is drawn; asked anew "
                            "next frame",
                            viewRows, bytes );
+            }
             else
+            {
                 m_ViewRowsHeld = viewRows;
+            }
         }
         uint64_t weights = 0u;
         for ( VarietyPlan& plan : plans )
