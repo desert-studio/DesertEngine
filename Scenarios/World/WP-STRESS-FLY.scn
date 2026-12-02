@@ -11,7 +11,7 @@
 # Z -3000..3000 m (8x8 City_Block, Partitioned); field rect X 400..6400 m (FieldBarn layers, meadow, trees).
 # Flyer 9100001 (pawn + camera + streaming source, Content/Scripts/World/WPStressFly.lua): X=-7000 m, Z=0, 150 m up;
 # holds 4 s, flies +X at 300 m/s, at X=+7000 m turns 180 deg on the spot in 4 s (the end of `field`, the first 8
-# frames of `turn`), then flies -X for good. A teleport makes it hold 4 s again in the heading it has.
+# shots of `turn`), then flies -X for good. A teleport makes it hold 4 s again in the heading it has.
 # Probe 9100002: a dynamic box at rest on a flat pad at the far corner (32000 m, 32000 m), 45.25 km from the origin;
 # the flyer is teleported 300 m east of it, facing -X, so the probe stands ahead of the camera for `lwc-probe`.
 # Play under the control channel moves only inside `advance` at 1/60 s: positions are deterministic, shots hold still.

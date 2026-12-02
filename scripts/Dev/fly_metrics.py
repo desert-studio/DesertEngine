@@ -11,7 +11,8 @@ Editor/Source/Editor/Core/FrameLogFormat.hpp, `v1`) and the `[LWC]` lines of `lw
                         the camera to the unit's box; no such activation prints inf (nothing popped in view)
   fly:valid:<seg>       1 when the measure exists and is whole: one begin and one end, the end's counts equal the
                         rows read, and the flight rows are >= 0.9 x the frames the segment's `advance` seconds step
-                        (seconds / the play step, the step being the smallest sim_s increment of the rows); else 0
+                        (seconds / ShotOptions::PlayStepSeconds 1/60 s; a log whose smallest sim_s increment is
+                        another step is refused); else 0
   lwc:render-mm[:<id>]  the render round trip error of the last `[LWC]` line (of entity <id>), mm
   lwc:physics-mm[:<id>] the physics error of the same line, mm
 With no METRIC it prints X, p99, Y and valid per segment. --noise prints |dX| and |dY| per segment of two runs of
@@ -29,6 +30,10 @@ FRAME_COLUMNS = ("frame,phase,sim_s,x,y,z,cpu_ms,gpu_ms,stream_ms,activation_ms,
                  "units_activated,asset_gpu_bytes").split(",")
 ACTIVATION_COLUMNS = "frame,unit,records,distance_cm,in_view,ms".split(",")
 VALID_SHARE = 0.9  # flight rows / frames the segment's advance stepped (design WP-STRESS-FLY, «Архитектура»)
+# The play step of a channel-driven Play: Editor/Source/Editor/Core/ShotOptions.hpp PlayStepSeconds (1/60 s). The log's
+# own smallest sim_s increment must equal it, or the rows are not one per stepped frame and the measure is refused.
+PLAY_STEP_S = 1.0 / 60.0
+STEP_TOLERANCE_S = 0.0002  # sim_s is printed with 4 decimals
 LWC_TAG = "[LWC]"
 LWC_LINE = re.compile(r"entity (\d+) at \S+ cm \(([-0-9.einfa]+) m from origin\) render ([-0-9.einfa]+) mm "
                       r"physics ([-0-9.einfa]+) mm drift ([-0-9.einfa]+) mm asleep ([01])")
@@ -167,7 +172,10 @@ def valid(run, lines, name):
     asked = advance_seconds(run, name)
     if asked <= 0.0:
         raise Refused(f"segment {name} asked no `advance`: no flight frame to measure")
-    return 1.0 if len(flight) >= VALID_SHARE * asked / min(steps) else 0.0
+    if abs(min(steps) - PLAY_STEP_S) > STEP_TOLERANCE_S:
+        raise Refused(f"segment {name}: the smallest sim_s step of its flight rows is {min(steps):.4f} s, the play "
+                      f"step is {PLAY_STEP_S:.4f} s (ShotOptions::PlayStepSeconds): the rows are not one per frame")
+    return 1.0 if len(flight) >= VALID_SHARE * asked / PLAY_STEP_S else 0.0
 
 
 def cpu_ms(lines, name):
