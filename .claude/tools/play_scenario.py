@@ -12,6 +12,10 @@ Line format (one step per line, `#` comments; the first comment is the title):
   Тогда-вид|Then-view <frame> <text…>     same, the 3D viewport only
   Когда-файл|When-file touch <path>      bump the file's mtime (path relative to the .deproj folder): an edit made
                                           outside the editor, picked up by the asset hot-reload poll
+  Мерило|Measure                          the measuring mode from here on (`measure on`): frozen per-frame noise, the
+                                          world and the camera step only inside `frames N`; every Тогда-вид then also
+                                          writes <frame>.pfm (linear radiance, `shot-viewport --hdr`), and at the end
+                                          a `profile-dump` puts one `gpu <System> <ms>` line per system into result.txt
   Порог <frame> <metric> <op> <number>    the number the run must hold: <metric> of the frame a `Тогда` line shot,
                                           measured after the last step by scripts/Dev/frames_metric.py (its docstring
                                           lists the metrics: mean, max, ref:, flicker:, profile:); <op> is one of
@@ -72,6 +76,7 @@ THRESHOLD = {"порог"}
 OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
 METRIC = os.path.join(REPO, "scripts", "Dev", "frames_metric.py")
 FILESTEP = {"когда-файл", "when-file"}
+MEASURE = {"мерило", "measure"}
 PROJECT = {"проект", "project"}
 
 
@@ -169,7 +174,9 @@ def main():
             return False, [f"editor exited (rc {proc.returncode}) - see editor.log"]
         # 11-18: a pipe read only after exit filled up on a long reply and DesertCtl hung on write - output goes to a file
         cout = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
-        c = subprocess.Popen([ctl, "--socket", sock, "--wait", "2400", *a], stdout=cout, stderr=subprocess.STDOUT)
+        # GRASS-T0 12-01: a burst step (FrameBurst.hpp) writes its series into the run folder itself
+        c = subprocess.Popen([ctl, "--socket", sock, "--wait", "2400", *a], stdout=cout, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, DESERT_SHOT_DIR=out))
         # a wait-idle longer than the step cap (a Debug HLOD approximation build) keeps its own budget
         waited = int(a[1]) if len(a) > 1 and a[0] == "wait-idle" and a[1].isdigit() else 0
         deadline = time.time() + max(2700, waited + 300)
@@ -192,6 +199,7 @@ def main():
     index = []
     thresholds = []  # (frame, metric, op, number as written)
     dump_at = {}     # frame -> profile-dump steps answered before it was shot: the dump a profile metric reads
+    measuring = False  # a `Мерило` line ran: viewport shots also write their PFM, the run ends with a profile-dump
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -231,9 +239,21 @@ def main():
             if len(msg) > 1 or args[0] in ("state", "profile-dump", "properties"):
                 with open(os.path.join(out, f"line_{n:03d}_{args[0].lstrip('-')}.txt"), "w", encoding="utf-8") as f:
                     f.write("\n".join(msg) + "\n")
+        elif key in MEASURE:
+            if rest.strip():
+                fail = f"line {n}: «{kw}» takes nothing"
+                continue
+            ok, msg = desertctl("measure", "on")
+            if not ok:
+                fail = f"line {n} ({kw}): {msg[-1]}"
+                continue
+            measuring = True
         elif key in THEN:
             name, _, text = rest.strip().partition(" ")
-            ok, msg = desertctl(THEN[key], os.path.join(out, name + ".png"))
+            shot = os.path.join(out, name + ".png")
+            hdr = ["--hdr"] if measuring and THEN[key] == "shot-viewport" else []
+            # a frame a burst step already wrote is indexed as is, never shot again (GRASS-T0 12-01)
+            ok, msg = (True, [""]) if os.path.isfile(shot) else desertctl(THEN[key], shot, *hdr)
             if not ok:
                 fail = f"line {n} (shot {name}): {msg[-1]}"
                 continue
@@ -253,7 +273,7 @@ def main():
             os.utime(path, (stamp, stamp))
             time.sleep(1.5)  # > 2 x AssetHotReload poll interval (0.7 s): the poll is wall-clock, no ctl wait exists
         else:
-            fail = f"line {n}: unknown keyword «{kw}» (Дано/Когда/Когда-файл/Тогда/Тогда-вид/Порог)"
+            fail = f"line {n}: unknown keyword «{kw}» (Дано/Когда/Когда-файл/Мерило/Тогда/Тогда-вид/Порог)"
             continue
         steps += 1
 
@@ -261,6 +281,10 @@ def main():
         f.write("\n".join(index) + "\n")
     if fail:
         desertctl("shot-window", os.path.join(out, "fail.png"))
+    elif measuring:  # the run's GPU time per system, read into result.txt below
+        ok, msg = desertctl("profile-dump")
+        if not ok:
+            fail = f"the measure's closing profile-dump: {msg[-1]}"
     if hold and not fail:
         print(f"SCENARIO {code}: held — editor PID {proc.pid}, socket {sock}; quit: {ctl} --socket {sock} quit 0")
     else:
@@ -302,8 +326,16 @@ def main():
     else:
         res = f"PASS {steps} steps, {frames}/{thens} frames, {len(thresholds)} thresholds held"
     res += f"; editor.log errors {errs}"
+    gpu_lines = []
+    if measuring and not fail:  # one `gpu <System> <ms>` per system of the closing dump (frames_metric's parser)
+        sys.path.insert(0, os.path.dirname(METRIC))
+        from frames_metric import gpu_systems, Refused
+        try:
+            gpu_lines = [f"gpu {system} {ms:.3f}" for system, ms in gpu_systems(os.path.join(out, "editor.log")).items()]
+        except Refused as e:
+            fail = res = f"FAIL the measure's GPU table: {e}"
     with open(os.path.join(out, "result.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join([res] + broken) + "\n")
+        f.write("\n".join([res] + broken + gpu_lines) + "\n")
     print(f"SCENARIO {code}: {res}")
     for line in broken:
         print(f"  {line}")
@@ -311,5 +343,13 @@ def main():
     sys.exit(1 if fail or broken else 0)
 
 
+def keep_awake():
+    """A run must not meet a sleeping PC: 12-01 two water runs hung 74 and 143 min across a system sleep."""
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+
+
 if __name__ == "__main__":
+    keep_awake()
     main()

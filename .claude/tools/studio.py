@@ -605,6 +605,13 @@ def cmd_ratchet(args):
     tree = os.path.abspath(args[0]).replace("\\", "/")
     scns = [p.replace("\\", "/") for p in sorted(glob.glob(f"{tree}/Scenarios/**/*.scn", recursive=True))
             if P.has_threshold(p)]
+    # A closed complaint is committed: an uncommitted probe (a knock-out, a lead experiment) is no ratchet step.
+    _, tracked = P.git(tree, "ls-files", "--", "Scenarios")
+    tracked = {f"{tree}/{line.strip()}" for line in tracked.splitlines()}
+    scns = [s for s in scns if s in tracked]
+    if os.name == "nt":  # the whole suite outlives the idle timeout; a sleeping PC hangs the run (12-01)
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
     rows, red, t_all = [], [], time.time()
     for scn in scns:
         rel, t0 = scn[len(tree) + 1:], time.time()
