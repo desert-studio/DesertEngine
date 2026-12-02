@@ -923,6 +923,9 @@ namespace Desert::Graphic::System
         // pool may grow (CommitListPools says any other).
         PoolRange m_ViewRows;
         uint32_t  m_ViewRowsHeld   = 0u;
+        // GRASS-MEM: the near traced discs' sum AssignRowBudgets last said passed kGrassTraceRowBudget (0: none) -
+        // the cut is said once per sum, not every frame.
+        uint64_t m_TraceNearRowsSaid = 0u;
         bool      m_ViewRowsHanded = false;
         // GRASS-STABLE, THE DROP STAT: the records the read-back stats dropped past RowBudget and the tiles the
         // walks dropped for want of a slot, summed over a frame's varieties; the log says them once a frame when

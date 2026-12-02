@@ -1190,9 +1190,9 @@ namespace Desert::Graphic::System
         {
             // The near discs alone pass the budget: each is cut in proportion (its radius falls short of the
             // near disc's), said once per sum.
-            static std::unordered_set<uint64_t> s_Said;
-            if ( s_Said.insert( nearRows ).second )
+            if ( m_TraceNearRowsSaid != nearRows )
             {
+                m_TraceNearRowsSaid = nearRows;
                 LOG_ERROR( "[Grass] the near traced discs of {} varieties hold {} rows, past the view's {} traced "
                            "rows (kGrassTraceRowBudget): each is cut in proportion, so grass next to the camera "
                            "may be absent from the ray-tracing scene",
