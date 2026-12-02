@@ -24,6 +24,7 @@ Shader "TSRDecimateHistory"
         LocalSize(8, 8, 1);
 
         #include <Common/TSRCommon.glslh>
+        #include <Common/VFXNoise.glslh>
 
         #ifndef TSR_THIN_GEOMETRY
         #define TSR_THIN_GEOMETRY 0
@@ -43,8 +44,8 @@ Shader "TSRDecimateHistory"
         };
         Uniform(4) texture2D PreviousGuideTexture; // previous TSR.History.Guide, RenderExtent (bilinear)
         #define PreviousGuideTexture sampler2D(PreviousGuideTexture, LinearClampSampler)
-        Uniform(5) texture2D PreviousMoireTexture; // previous TSR.History.Moire, RenderExtent (bilinear)
-        #define PreviousMoireTexture sampler2D(PreviousMoireTexture, LinearClampSampler)
+        Uniform(5) texture2D PreviousMoireTexture; // previous TSR.History.Moire, RenderExtent (stochastic point)
+        #define PreviousMoireTexture sampler2D(PreviousMoireTexture, PointClampSampler)
         layout(binding = 6, rgba16f) restrict writeonly uniform image2D ReprojectedGuideTexture;
         layout(binding = 7, rgba16f) restrict writeonly uniform image2D ReprojectedMoireTexture;
         Uniform(8) texture2D ResurrectionGuideTexture; // the persistent TSR.History.Guide.Persistent* frame, LINEAR
@@ -106,7 +107,18 @@ Shader "TSRDecimateHistory"
             const bool  disoccluded = !offScreen && parallaxMask < 0.5; // UE bIsParallaxRejected
             const float validity    = (offScreen || disoccluded) ? 0.0 : 1.0;
             const vec4  guide       = offScreen ? vec4(0.0) : textureLod(PreviousGuideTexture, prevUv, 0.0);
-            const vec4  moire       = offScreen ? vec4(0.0) : textureLod(PreviousMoireTexture, prevUv, 0.0);
+            // UE ReprojectPrevHistoryMoire / CorrectMoireExposure (TSRDecimateHistory.usf :100-120, :409): the
+            // nearest texel of a point jittered by up to half a texel (Rand3DPCG16 of the pixel and the frame mod 8),
+            // as the signed gradient and the count do not interpolate; the flickering luma brought to this frame's
+            // pre-exposure, NaN removed. Off screen the history is empty (kAntiFlickerResetHistory).
+            vec4 moire = kAntiFlickerResetHistory;
+            if (!offScreen)
+            {
+                const vec2 e = vec2(VFX_Rand3DPCG16(ivec3(pixel, int(ThinGeometryFrameIndex) & 7)).xy) * (1.0 / 65536.0);
+                moire        = textureLod(PreviousMoireTexture,
+                                          prevUv + (e - 0.5) / vec2(textureSize(PreviousMoireTexture, 0)), 0.0);
+                moire.x = max(LinearToGCS(GCSToLinear(vec3(moire.x)) * HistoryPreExposureCorrection).r, 0.0);
+            }
             imageStore(ReprojectedGuideTexture, pixel, vec4(guide.rgb, validity));
             imageStore(ReprojectedMoireTexture, pixel, moire);
 #if TSR_THIN_GEOMETRY
