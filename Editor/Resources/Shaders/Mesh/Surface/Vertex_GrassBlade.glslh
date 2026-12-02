@@ -200,6 +200,8 @@ void main()
     // FPS-GRASS-HULL: the row narrowed to its card's cooked hull, as the resolve rebuilds it (mesh z = the row span).
     const float      hullSide = BladeHullSideOf( card, width, full, side, t, a_Position.z );
     const BladePoint blade    = BladeHullPointOf( width, full, side, hullSide );
+    // GRASS-ZERO D3: the share of the frames the floor-widened strip's fragments keep (GrassBladeHull.glslh).
+    const float      coverage = BladeFloorCoverage( full, width, side );
 #define GRASS_BLADE_CARD  Blade.Cards[card]
 #define GRASS_BLADE_CLUMP BladeSetupClump( setup )
 #define GRASS_BLADE_PREVIOUS()                                                                                     \
@@ -275,6 +277,8 @@ void main()
     const float      hullSide = BladeHullSide( model, full, side, t, a_Position.z );
 #endif
     const BladePoint blade = BladeHullPoint( model, full, side, hullSide );
+    // GRASS-ZERO D3: the share of the frames the floor-widened strip's fragments keep (GrassBladeHull.glslh).
+    const float      coverage = BladeFloorCoverage( full, BladeWidth( Blade, model ), side );
 #endif // GRASS_BLADE_FROM_SETUP
 // The visibility raster (Pass_Visibility.glslh) is a depth cell too, as Vertex_Instanced.glslh's: its fragment
 // stage reads the opacity mask's UV and nothing else; the resolve rebuilds the frame and the previous wind step.
@@ -286,7 +290,8 @@ void main()
     // THE MASKED DEPTH CELLS - the view's depth prepass and a cascade's caster (UE's depth-only / shadow-depth vertex
     // factory: position and the masked UV, no normal, tangent or velocity) - read one thing of the blade but its
     // place: the opacity mask's UV (Pass_Depth.glslh / Pass_ShadowDepth.glslh: DESERT_SURFACE_CLIP, DShaderParser
-    // OpacityMaskFunction samples `i.UV<set>` and nothing else of SurfaceInput) - no shading frame, no velocity
+    // OpacityMaskFunction samples `i.UV<set>` and nothing else of SurfaceInput) and the strip's coverage (the
+    // coverage clip, SurfaceTypes.glslh DESERT_SURFACE_COVERAGE_CLIPPED) - no shading frame, no velocity
     // ("No velocity", Pass_Depth.glslh:11; a light view has no previous frame). The cells build only that; the frame
     // and the previous wind step are the G-buffer cell's, the pass that reads them. The place itself is the one
     // expression every cell evaluates, so gl_Position stays invariant against the base pass and a blade's shadow is
@@ -295,6 +300,7 @@ void main()
     v_Surface.Normal        = vec3( 0.0, 1.0, 0.0 ); // not read by the depth cells' fragment stage
     v_Surface.UV0           = BladeCardUV( GRASS_BLADE_CARD, hullSide, t );
     v_Surface.UV1           = vec2( GRASS_BLADE_CLUMP, t );
+    v_Surface.Coverage      = coverage; // the coverage clip (SurfaceTypes.glslh DESERT_SURFACE_COVERAGE_CLIPPED)
     v_Surface.ObjectScaleUp = 1.0;
     v_Surface.Along         = vec3( 0.0, 1.0, 0.0 ); // not read by the depth cells' fragment stage
     v_Surface.Right         = vec3( 1.0, 0.0, 0.0 ); // not read by the depth cells' fragment stage
@@ -317,6 +323,7 @@ void main()
     v_Surface.Normal        = normal;
     v_Surface.UV0           = BladeCardUV( card, hullSide, t );
     v_Surface.UV1           = vec2( GRASS_BLADE_CLUMP, t );
+    v_Surface.Coverage      = coverage; // the coverage clip (SurfaceTypes.glslh DESERT_SURFACE_COVERAGE_CLIPPED)
     v_Surface.ObjectScaleUp = 1.0;
     // The shading frame (Right, Along, Normal) without its third axis - Normal is it - and with the blade's one
     // across axis flat; no vertex colour: the strip has none (SurfaceTypes.glslh DESERT_SURFACE_GRASS_BLADE_VARYINGS).

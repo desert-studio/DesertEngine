@@ -19,7 +19,11 @@ Shader "GrassBladeSurface"
         Float       Specular ("Specular", Range(0,1), Category("Surface")) = 0.5
         Float       AOStrength ("Ambient Occlusion", Range(0,1), Category("Surface")) = 1
         Float       NormalScale ("Normal Scale", Range(0,4), Category("Surface")) = 1
-        // UE's Opacity Mask Clip Value: a texel whose mask is below it is cut in every pass.
+        // UE's Opacity Mask Clip Value: a texel whose mask is below it is cut in every pass. It keeps the card's
+        // outline at every distance: where the view's thin-geometry floor widens the strip (GRASS-ZERO,
+        // Mesh/Surface/GrassBladeHull.glslh BladeFloorWidth), the coverage clip - what BlendMode Masked on the
+        // GrassBlades path declares (SurfaceTypes.glslh DESERT_SURFACE_COVERAGE_CLIPPED) - keeps that outline in
+        // true width / drawn width of the temporal cycle, so a far blade covers what it would at its true width.
         Float       OpacityMaskClipValue ("Opacity Mask Clip Value", Range(0,1), Category("Surface")) = 0.35
         // Which channel of OpacityTexture is the mask (0 = R of a separate opacity map, 3 = A of the albedo).
         Float       OpacityChannel ("Opacity Channel", Range(0,3), Category("Surface")) = 0
