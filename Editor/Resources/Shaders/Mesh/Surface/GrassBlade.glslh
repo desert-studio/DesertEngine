@@ -12,18 +12,12 @@
 // Graphic::System's GrassLayout.hpp.
 #include <Generated/Grass/Grass.glslh>
 
-// The strip level instance @p instance was drawn with (GrassGenerate's bucket = GrassRenderer::BladeStrip's
-// submesh) and its segments: level 0 has Visibility.y, each next one half the last, down to one.
-uint BladeLevelSegments( GrassBladeShapeData shape, uint instance )
+// The segments of strip level @p bucket - the bucket the instance's append took (GrassCull SetUpSlot's b; bucket =
+// GrassRenderer::BladeStrip's submesh; GRASS-GPU-BASES: never a search of CPU bucket firsts): level 0 has
+// Visibility.y, each next one half the last, down to one.
+uint BladeLevelSegments( GrassBladeShapeData shape, uint bucket )
 {
-    uint segments = max( shape.Visibility.y, 1u );
-    for ( uint b = 1u; b < min( shape.Visibility.z, 8u ); ++b )
-    {
-        if ( instance < shape.BucketFirst[b / 4u][b % 4u] )
-            break;
-        segments = max( 1u, segments / 2u );
-    }
-    return segments;
+    return max( 1u, shape.Visibility.y >> min( bucket, 31u ) );
 }
 
 // Triangle @p triangle of a level of @p segments segments (GrassBladeRayTracing.cpp MakeGrassBladeStripLevel: rows
