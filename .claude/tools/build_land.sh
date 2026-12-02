@@ -17,7 +17,8 @@ export BUILDPOOL_HOME
 # (scripts/Dev/net_scenario.py cooks the scene before the first role; 12-01 Mac: both NET scenarios FAILed on it).
 # SceneMigrator: a merge that raises a format raises the files on the machine that owns them (12-01: Windows raised
 # TXAS 5, the Mac-only WP_Protocol HLOD textures stayed at 4 and the HLOD build refused them).
-if [ "$(uname)" = Darwin ]; then bash ~/.claude/tools/build_quiet.sh "$1" "$2" Editor DesertCtl DesertServer DesertNetProbe WorldCook SceneMigrator
+# WorldGen: the WP stress world (WP-STRESS-FLY) is generated on the Mac, which owns WP.
+if [ "$(uname)" = Darwin ]; then bash ~/.claude/tools/build_quiet.sh "$1" "$2" Editor DesertCtl DesertServer DesertNetProbe WorldCook SceneMigrator WorldGen
 else bash "$(dirname "$0")/build_win.sh" "$@"; fi
 rc=$?
 echo "$rc" > "$2.rc"
