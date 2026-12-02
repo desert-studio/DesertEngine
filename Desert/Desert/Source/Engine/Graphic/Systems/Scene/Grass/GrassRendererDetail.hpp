@@ -376,6 +376,35 @@ namespace Desert::Graphic::System
         }
         static_assert( kGrassRowsAtAuthoredQuality * 4u / 5u == 4'194'304u, "High holds 4 194 304 rows" );
 
+        // GRASS-MEM, THE VIEW'S TRACED ROWS (UE r.RayTracing.Culling.Radius, RayTracingInstanceCulling: the
+        // instances that enter the TLAS are culled by a ray-tracing radius of its own and the TLAS is sized by
+        // the ones that pass - never by the raster's capacity, as Nanite's MaxVisibleClusters is raster-only): the
+        // TLAS rows every variety one view traces shares, the same at every Foliage tier (the radius is the ray
+        // tracer's, not the field's). A TLAS row costs 64 bytes of instance buffer and about 183 of the
+        // structure (measured: 1532.6 MB for 8 388 608 rows), and both round the view's rows up to a power of two
+        // (VulkanRayTracingScene), so 524 288 traced rows beside up to as many CPU rows are 1 048 576 rows:
+        // 64 MB + 191.6 MB, where the raster's 4 194 304 rows at High made 8 388 608 (512 MB + 1532.6 MB).
+        inline constexpr uint32_t kGrassTraceRowBudget = 524'288u;
+        // A variety's share of it: its share of the view's row budget (VarietyGpu::RowBudget of @p viewRows), so
+        // the shares sum to at most kGrassTraceRowBudget; a tier whose whole field fits traces all of it.
+        inline uint32_t VarietyTraceRows( const uint32_t rowBudget, const uint32_t viewRows )
+        {
+            if ( viewRows <= kGrassTraceRowBudget )
+                return rowBudget;
+            return static_cast<uint32_t>( uint64_t{ kGrassTraceRowBudget } * rowBudget / viewRows );
+        }
+        // The ray-tracing cull radius of a variety (cm, about the field eye, in the ground plane as RingCapacity
+        // counts): the largest whose disc holds at most @p traceRows records - RingCapacity( 0, radius ) x
+        // @p rowsPerCell <= traceRows, inverted - so every record GrassCull keeps inside it has a TLAS row and the
+        // cut is the radius alone, never the order the lists were appended in. 0: no cell fits.
+        inline float TraceRadius( const uint32_t traceRows, const uint32_t rowsPerCell, const double cell,
+                                  const double moved )
+        {
+            const double cells = static_cast<double>( traceRows / std::max( rowsPerCell, 1u ) );
+            return static_cast<float>(
+                 std::max( 0.0, cell * std::sqrt( cells / 3.14159265 ) - 1.5 * cell - moved ) );
+        }
+
         // A variety's weight in the view's row budget: the instances its whole disc can hold under the Foliage
         // tier at the authored lens (every cell within EndCullDistance kept, RingCapacity) - what the generator
         // could keep, never what it kept last frame, so a variety's share depends on the tier and the plan's set

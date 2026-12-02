@@ -486,7 +486,7 @@ namespace Desert::Graphic::System
             // The static half of the four args ranges (the records and bucket tables BuildVariety states), kept
             // so a remade args pool (Epoch: its ranges start empty) gets them anew; ArgsEpoch: the args pool's
             // Epoch they were last uploaded in (0: never - a (re)build uploads them on its first frame).
-            std::vector<uint32_t> ArgsWords, CameraArgsWords, PostArgsWords, CascadeArgsWords;
+            std::vector<uint32_t> ArgsWords, CameraArgsWords, PostArgsWords, CascadeArgsWords, TraceArgsWords;
             uint64_t              ArgsEpoch = 0;
             // CPU-GRASS-POOL-8: the instances and args pools' Epochs the lists were last culled in
             // (CommitListPools, once a frame after every variety applied): a remade pool's ranges hold nothing, so
@@ -629,6 +629,19 @@ namespace Desert::Graphic::System
             // (GrassCull.shader CullInstance: the records the views keep, in Args' buckets; Refs.Ids).
             std::shared_ptr<ShaderResources::StorageBuffer> FieldBuffer;
             PoolRange                                       FullIds;   // of m_IdsPool
+            // GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling: the TLAS takes the instances inside the
+            // ray-tracing cull radius, sized by the ones that pass): the full list's records within TraceSphere,
+            // appended by the same cull into TraceIds through TraceArgs (Args' layout: its own counts, firsts and
+            // capacities - TraceBucketCapacities, each bucket's capacity cut to TraceRows) and held with the full
+            // list. TraceRows: the variety's share of the view's traced rows (VarietyTraceRows) - the TLAS rows
+            // its levels share; TraceSphere: xyz the field eye that culled it, w the radius whose disc holds at
+            // most TraceRows records (TraceRadius).
+            PoolRange             TraceIds;  // of m_IdsPool
+            PoolRange             TraceArgs; // of m_ArgsPool
+            GpuInstanceRefs       TraceRefs;
+            std::vector<uint32_t> TraceBucketCapacities;
+            uint32_t              TraceRows = 0;
+            glm::vec4             TraceSphere{ 0.0f };
             uint32_t                                        Index = 0; // stable section key base
             // GRASS-TILE-1, THE TILE CACHE (UE LandscapeGrass.cpp: a component's grass is built once by
             // FAsyncGrassBuilder into its HISM and kept while the component is within the cull distance, the

@@ -40,7 +40,6 @@ namespace Desert::Graphic::System
     using Vec4ArrayBladeHullLines = std::array<glm::vec4, kGrassBladeMaxCards * kGrassBladeHullClasses>;
     using Vec4ArrayBladeHulls =
          std::array<glm::vec4, kGrassBladeMaxCards * kGrassBladeHullClasses * kGrassBladeHullBands / 2u>;
-    using Uint32Array3            = std::array<uint32_t, 3>;
     using Vec4ArrayCascadeRings   = std::array<glm::vec4, kGrassCascadeLists / 2u>;
     using Vec4ArrayCascadePlanes  = std::array<glm::vec4, kGrassCascadeLists * 6u>;
     using Uvec4Array2             = std::array<glm::uvec4, 2>;
@@ -165,24 +164,37 @@ namespace Desert::Graphic::System
     X( glm::uvec2, Field, "Field", {} )                                                                           \
     X( glm::uvec2, TilePool, "TilePool", {} )                                                                     \
     X( glm::uvec2, FullIds, "FullIds", {} )                                                                       \
-    /* GRASS-STABLE, THE VARIETY'S ROWS (UE Nanite MaxVisibleClusters; LandscapeGrass MaxInstancesPerComponent): */  \
-    /* the law generation (never 0) and RowBudget, the variety's FIXED share of the view's row budget (Foliage */    \
-    /* tier x the variety's RingCapacity share, decided on the CPU from the plan, never from a read-back). */        \
-    /* A record's row is its tile's TileRowBase (a prefix over the culled tiles, nearest first) plus its rank */     \
-    /* in the tile; a tile whose base + kept passes RowBudget is not drawn (the far edge), counted in Stats. */      \
+    /* GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling: the TLAS takes the instances inside the */       \
+    /* ray-tracing cull radius): TraceArgs' address (Args' layout: the traced buckets' counts, firsts and */      \
+    /* capacities, the TLAS's records) and TraceIds', the full list's records inside TraceSphere */               \
+    X( glm::uvec2, TraceArgs, "TraceArgs", {} )                                                                   \
+    X( glm::uvec2, TraceIds, "TraceIds", {} )                                                                     \
+    /* GRASS-STABLE, THE VARIETY'S ROWS (UE Nanite MaxVisibleClusters; LandscapeGrass */                          \
+    /* MaxInstancesPerComponent): */                                                                              \
+    /* the law generation (never 0) and RowBudget, the variety's FIXED share of the view's row budget (Foliage */ \
+    /* tier x the variety's RingCapacity share, decided on the CPU from the plan, never from a read-back). */     \
+    /* A record's row is its tile's TileRowBase (a prefix over the culled tiles, nearest first) plus its rank */  \
+    /* in the tile; a tile whose base + kept passes RowBudget is not drawn (the far edge), counted in Stats. */   \
     X( uint32_t, LawGeneration, "LawGeneration", 0u )                                                             \
-    X( uint32_t, RowBudget, "RowBudget", 0u )                                                                        \
+    X( uint32_t, RowBudget, "RowBudget", 0u )                                                                     \
     /* CPU-GRASS-POOL-5: the ranges' first row of Instances and first slot of each id list in their pools */      \
     /* (GrassCull.shader adds them to the ids it writes and to the records' firstInstance) */                     \
     X( uint32_t, InstancesBase, "InstancesBase", 0u )                                                             \
     X( uint32_t, FullIdsBase, "FullIdsBase", 0u )                                                                 \
     X( uint32_t, CameraIdsBase, "CameraIdsBase", 0u )                                                             \
     X( uint32_t, CascadeIdsBase, "CascadeIdsBase", 0u )                                                           \
-    /* GRASS-STABLE: the mark FinalizeFull stamps into the stats words (kept, dropped past RowBudget, drawn): */     \
-    /* read back for the profiler and the log only; nothing is sized or gated by it */                               \
-    X( uint32_t, StatsMark, "StatsMark", 0u )                                                                        \
-    /* std430 places LodEyes at the next 16 bytes (256); glm::vec4 aligns to 4 in C++, so the gap is spelt out */ \
-    X( Uint32Array3, Pad, "Pad", {} )                                                                             \
+    /* GRASS-STABLE: the mark FinalizeFull stamps into the stats words (kept, dropped past RowBudget, drawn): */  \
+    /* read back for the profiler and the log only; nothing is sized or gated by it */                            \
+    X( uint32_t, StatsMark, "StatsMark", 0u )                                                                     \
+    /* GRASS-MEM: TraceIds' first slot in the ids pool (the traced records' firstInstance) */                     \
+    X( uint32_t, TraceIdsBase, "TraceIdsBase", 0u )                                                               \
+    /* std430 places TraceSphere at the next 16 bytes (272); glm::vec4 aligns to 4 in C++, so the gap is spelt */ \
+    /* out */                                                                                                     \
+    X( uint32_t, Pad0, "Pad0", 0u )                                                                               \
+    X( uint32_t, Pad1, "Pad1", 0u )                                                                               \
+    /* GRASS-MEM: xyz = the field eye the full list was culled at, w = the ray-tracing cull radius (cm, in the */ \
+    /* ground plane; VarietyGpu::TraceSphere) - a record of the full list inside it is a traced one */            \
+    X( glm::vec4, TraceSphere, "TraceSphere", {} )                                                                \
     /* LOD-DITHER-GRASS-SIDE: the law's two LOD eyes (VarietyGpu::LodEyes; GrassCull.shader GrassViewLaw), xyz */ \
     /* = the view's two temporal LOD samples snapped to the field eye's tile grid */                              \
     X( Vec4Array2, LodEyes, "LodEyes", ( Vec4Array2{ glm::vec4( 0.0f ), glm::vec4( 0.0f ) } ) )
