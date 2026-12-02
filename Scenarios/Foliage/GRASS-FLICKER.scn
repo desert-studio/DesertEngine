@@ -1,7 +1,6 @@
 # GRASS-FLICKER: the FIELD_Barn meadow must be temporally stable at rest, under a slow pan and while flying and turning (owner 12-01: "я запустил FIELD Barn и тут трава тупо вся мерцает", "когда летаешь и вращаешь камеру все мерцает ужасно").
 # The meter (GRASS-T0): every block is ONE burst (`frames K --series <stem>`, Common/Core/FrameBurst.hpp) - the views are cut, the warm-up renders at the start pose, then K consecutive frames, the camera drive stepping once per pose; neighbouring images are neighbouring frames, so a replay of one burst from the same pose gives the same images (pan2, fly2).
 # ptpan is the reference of the pan: the same trajectory path-traced, 64 frames per pose (4096 spp). Wind 0, TAAU 87 % (default screen percentage).
-# The bar of the next design (the resolve, D5/D6), NOT gated here: still_15 flickerblock:still_1 < 0.5; pan_15 flickerexcess:pan_1,ptpan < 0.5.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -27,7 +26,7 @@
 Тогда-вид still_12 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 12
 Тогда-вид still_13 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 13
 Тогда-вид still_14 the meadow at rest, 16 consecutive frames: no blade changes brightness, pose 14
-Тогда-вид still_15 луг в покое, TAAU 87 %, ветер 0, 16 кадров подряд одной серией — травинки на месте, картинка не хуже нынешней (разрез C ничего не меняет)
+Тогда-вид still_15 луг в покое, 16 кадров подряд — ни одна травинка не меняет яркость, картинка как km (measure on), а не как k0
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -49,7 +48,7 @@
 Тогда-вид pan_12 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 12
 Тогда-вид pan_13 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 13
 Тогда-вид pan_14 slow pan 0.02 deg/frame, consecutive frames: the grass shifted only, no sparkle, pose 14
-Тогда-вид pan_15 медленная панорама 0.02°/кадр, 16 кадров подряд
+Тогда-вид pan_15 медленная панорама — трава только сдвигается, без искр; отличие от ptpan_15 только в шуме PT, не в мерцании
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -71,7 +70,7 @@
 Тогда-вид pan2_12 the same pan replayed from the same pose: the same picture as pan at this pose, pose 12
 Тогда-вид pan2_13 the same pan replayed from the same pose: the same picture as pan at this pose, pose 13
 Тогда-вид pan2_14 the same pan replayed from the same pose: the same picture as pan at this pose, pose 14
-Тогда-вид pan2_15 та же панорама с той же позы — тот же кадр, что pan_15
+Тогда-вид pan2_15 повтор панорамы — тот же кадр, что pan_15
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -94,7 +93,7 @@
 Тогда-вид fly_12 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 12
 Тогда-вид fly_13 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 13
 Тогда-вид fly_14 flying 10 cm/frame, turning 1 deg/frame, consecutive frames: a meadow of blades, not noise, pose 14
-Тогда-вид fly_15 полёт 10 см/кадр с поворотом 1°/кадр
+Тогда-вид fly_15 полёт с поворотом — луг из травинок, не шум; дальний край поля стоит на месте, а не мигает целыми травинками
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -117,7 +116,7 @@
 Тогда-вид fly2_12 the same flight replayed from the same pose: the same picture as fly at this pose, pose 12
 Тогда-вид fly2_13 the same flight replayed from the same pose: the same picture as fly at this pose, pose 13
 Тогда-вид fly2_14 the same flight replayed from the same pose: the same picture as fly at this pose, pose 14
-Тогда-вид fly2_15 повтор полёта — тот же кадр, что fly_15
+Тогда-вид fly2_15 повтор полёта — тот же кадр, что fly_15 (детерминированный отброс)
 Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
 Когда run Quality "Quality: Reflections.Method PathTraced"
 Когда --subject viewport set Camera.Spin 0
@@ -141,11 +140,13 @@
 Тогда-вид ptpan_12 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 12
 Тогда-вид ptpan_13 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 13
 Тогда-вид ptpan_14 the pan path-traced, 64 frames per pose: the converged meadow at the pan's pose, pose 14
-Тогда-вид ptpan_15 PT той же панорамы, 64 кадра на позу — сошедшийся луг без шума, эталон для pan
+Тогда-вид ptpan_15 переход на PathTraced оседает за < 30 с, PT-кадр луга сошёлся
+Когда profile-dump
 Когда --subject viewport set Camera.Spin 0
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
-Порог still_15 flickerblock:still_1 < 2.54
+Порог still_15 flickerblock:still_1 < 0.1
+Порог pan_15 flickerexcess:pan_1,ptpan < 0.1
 Порог pan2_0 flicker:pan_0 < 0.16
 Порог pan2_15 flicker:pan_15 < 0.16
 Порог fly2_15 flicker:fly_15 < 0.16

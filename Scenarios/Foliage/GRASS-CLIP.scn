@@ -1,0 +1,23 @@
+# GRASS-CLIP: a smooth motion clip of the FIELD_Barn meadow for the owner (owner 12-01: clips must run smoother) - long bursts, small step per frame, glued at 60 fps by .claude/tools/clip.py. The gate (GRASS-STABLE D8): sparkle = pixels brighter than both neighbour frames of the burst by > 0.15 at 448x168, median per frame (scripts/Dev/frames_metric.py); red 644 on fly in scn-1201-201435, the pan 0.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.004
+Когда frames 240 --series pan --warmup 60
+Тогда-вид pan_0 the meadow, start of a slow pan
+Тогда-вид pan_239 конец медленной панорамы — трава только сдвигается, без вспышек (sparkle как у pan: 0)
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 256 --series fly --warmup 60
+Тогда-вид fly_0 the meadow, start of a slow fly forward
+Тогда-вид fly_255 пролёт вперёд на 60 к/с — края травинок не вспыхивают, освещение травы не скачет
+Когда --subject viewport set Camera.Glide 0
+Порог fly_255 sparkle:fly < 50
+Порог pan_239 sparkle:pan < 50

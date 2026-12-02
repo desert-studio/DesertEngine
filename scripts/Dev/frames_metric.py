@@ -20,6 +20,11 @@ the printed number itself. METRIC is one of:
   flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
+  sparkle:<stem>[_<first>]    one-frame flashes of a burst, <stem>_<first> (default 0) to FRAME: per frame, the
+                              pixels brighter than BOTH neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
+                              count does not depend on the capture size); the median over the frames. A still or a
+                              steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
+                              (GRASS-CLIP fly 644, pan 0: GRASS-STABLE D8); clip_check.py's sparkle median, same size and step
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -256,6 +261,42 @@ def profile_metric(run, arg, k):
     raise Refused(f"scope «{want}» is not in dump {k}: it did not execute, or the name differs from editor.log's")
 
 
+SPARKLE_SIZE = (448, 168)  # the size the sparkle count is taken at (clip_check.py's)
+SPARKLE_STEP = 0.15        # brighter than both neighbours by more than this (luminance 0-1)
+
+
+def sparkle_counts(frames):
+    """Per inner frame of a burst (a sequence of HxW luminance arrays 0-1): the pixels brighter than both neighbours
+    by more than SPARKLE_STEP (the `sparkle:` gate)."""
+    import numpy as np
+    L = np.stack(frames)
+    return ((L[1:-1] - np.maximum(L[:-2], L[2:])) > SPARKLE_STEP).sum((1, 2))
+
+
+def sparkle_metric(run, frame, arg):
+    import numpy as np
+    from PIL import Image
+    stem, _, last = frame.rpartition("_")
+    if not stem or not last.isdigit():
+        raise Refused(f"«{frame}» is not a burst frame <stem>_<index>")
+    want, first = arg, "0"
+    head, _, tail = arg.rpartition("_")
+    if head and tail.isdigit():
+        want, first = head, tail
+    if want != stem:
+        raise Refused(f"sparkle:{arg} names another burst than {frame}")
+    start, end = int(first), int(last)
+    if end - start < 2:
+        raise Refused(f"sparkle needs at least 3 frames of {stem}, got {start}..{end}")
+    frames = []
+    for i in range(start, end + 1):
+        path = os.path.join(run, f"{stem}_{i}.png")
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist: the burst is not whole")
+        frames.append(np.asarray(Image.open(path).convert("L").resize(SPARKLE_SIZE), dtype=np.float32) / 255)
+    return float(np.median(sparkle_counts(frames)))
+
+
 def block_metric(run, frame, first, root, kind):
     def split(name):
         stem, _, index = name.rpartition("_")
@@ -293,6 +334,10 @@ def measure(run, frame, metric, k, root):
         return block_metric(run, frame, arg, root, kind)
     if kind == "flickerexcess":
         return excess_metric(run, frame, arg, root)
+    if kind == "sparkle":
+        if not arg:
+            raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
+        return sparkle_metric(run, frame, arg)
     if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
@@ -300,7 +345,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
+                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:)")
 
 
 def main(argv):
