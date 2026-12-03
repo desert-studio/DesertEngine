@@ -65,8 +65,6 @@ Shader "TemporalAA"
         #define SceneDepthTexture sampler2D(SceneDepthTexture, PointClampSampler)
         Uniform(2) texture2D VelocityTexture;   // NDC current - previous, RenderExtent
         #define VelocityTexture sampler2D(VelocityTexture, PointClampSampler)
-        Uniform(3) texture2D ExposureTexture;   // 1x1 previous adapted luminance (AutoExposure)
-        #define ExposureTexture sampler2D(ExposureTexture, PointClampSampler)
         Uniform(4) texture2D PreviousResolvedColorTexture;    // previous resolve, this pass's extent
         #define PreviousResolvedColorTexture sampler2D(PreviousResolvedColorTexture, LinearClampSampler)
         layout(binding = 5, rgba16f) restrict writeonly uniform image2D HistoryOutTexture;
@@ -150,8 +148,9 @@ Shader "TemporalAA"
             return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
         }
 
-        // The tonemapped weight of a sample (UE HdrWeight): exposure from the adapted luminance the history was
-        // resolved under, the same luminance SceneComposite divides its exposure key by.
+        // The tonemapped weight of a sample (UE HdrWeight), on the pre-exposed colour times the constant
+        // WeightExposure (UE TSR HdrWeightY, Exposure = 1). Never the adapted luminance: the auto exposure meters
+        // this pass's output, so a weight reading it would move the next cycle's closed mean with this one's.
         float HdrWeight(vec3 c, float exposure)
         {
             return 1.0 / (1.0 + Luma(c) * exposure);
@@ -297,9 +296,10 @@ Shader "TemporalAA"
             const float historySign = 1.0;
         #endif
 
-            const float adaptedLum = texelFetch(ExposureTexture, ivec2(0), 0).r;
-            // The scene colour is already x PreExposure: divide it out of the weight's exposure.
-            const float exposure   = 1.0 / (max(adaptedLum, 1e-4) * PreExposure);
+            // The weights' exposure is a constant (TemporalAALayout.hpp WeightExposure): the cycle's weights, its
+            // held mean and its accumulator depend on the adapted luminance only through the power-of-two
+            // PreExposure, whose history rescale is exact.
+            const float exposure = WeightExposure;
 
             // 3. The filtered current frame and the neighbourhood statistics of K's 3x3. The filter scale (UE
             // InvFilterScaleFactor, TemporalAA.usf :2203-2220): 1, 0 without history (as wide as the kernel goes),

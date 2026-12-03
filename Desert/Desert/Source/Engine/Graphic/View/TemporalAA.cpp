@@ -2,6 +2,7 @@
 
 #include <Engine/Core/ShaderCompiler/ShaderVariant.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
+#include <Engine/Graphic/PostProcessing/AutoExposureRules.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/Renderer.hpp>
@@ -23,7 +24,6 @@ namespace
         DESERT_SHADER_PARAMETER( Texture, SceneDepthTexture );
         DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
         DESERT_SHADER_PARAMETER( Texture, VelocityTexture );
-        DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
         DESERT_SHADER_PARAMETER( Texture, PreviousResolvedColorTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, HistoryOutTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, ResolvedColorTexture );
@@ -93,7 +93,6 @@ namespace Desert::Graphic
                                             .Slots             = { { "SceneColorTexture", Kind::Texture },
                                                                    { "SceneDepthTexture", Kind::Texture },
                                                                    { "VelocityTexture", Kind::Texture },
-                                                                   { "ExposureTexture", Kind::Texture },
                                                                    { "PreviousResolvedColorTexture", Kind::Texture },
                                                                    { "LinearClampSampler", Kind::Sampler },
                                                                    { "PointClampSampler", Kind::Sampler },
@@ -124,6 +123,11 @@ namespace Desert::Graphic
         params.HistoryValid = frame.HistoryValid() ? 1.0f : 0.0f;
         params.HistoryPreExposureCorrection = frame.PreExposure / frame.PrevPreExposure;
         params.PreExposure                  = frame.PreExposure;
+        // THE WEIGHTS' EXPOSURE is a constant, as UE TSR's HdrWeightY (TSRColorSpace.ush: Exposure = 1): the scene
+        // colour is pre-exposed (key / adapted luminance, a power of two), so Luma x 1 / middle grey is the old
+        // Luma / adapted luminance within 2^0.75. Never the adapted luminance itself: the auto exposure meters this
+        // pass's output, and a weight reading it moves every cycle's closed mean with the cycle before it.
+        params.WeightExposure               = 1.0f / kExposureMiddleGrey;
         // THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength, owned by SceneViewState): the jitter and every per-frame
         // noise repeat together every CycleLength frames, so the envelope spans one cycle and the accumulator closes
         // the exact mean of one. NoiseIndex is already periodic with it; the modulo keeps the phase in range when
@@ -216,8 +220,6 @@ namespace Desert::Graphic
             return missing( "SceneDepth" );
         if ( !inputs.Velocity.IsValid() )
             return missing( "Velocity" );
-        if ( !inputs.Exposure.IsValid() )
-            return missing( "Exposure" );
         if ( !inputs.ResponsiveAA.IsValid() )
             return missing( "ResponsiveAA" );
         if ( !inputs.ThinGeometryCoverage.IsValid() )
@@ -270,8 +272,6 @@ namespace Desert::Graphic
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Sampler( TemporalAAShaderParameters::PointClampSampler, RDG::SamplerDesc::PointClamp() )
                       .Texture( TemporalAAShaderParameters::VelocityTexture, inputs.Velocity,
-                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
-                      .Texture( TemporalAAShaderParameters::ExposureTexture, inputs.Exposure,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Texture( TemporalAAShaderParameters::PreviousResolvedColorTexture, history.Previous,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
