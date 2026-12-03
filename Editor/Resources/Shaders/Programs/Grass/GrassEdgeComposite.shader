@@ -1,3 +1,4 @@
+// DesertAsset {"Kind":"Shader","Guid":"acdd63c29428411a9d1af0a4e5f6b986","Versions":{"SHDR":1},"Dependencies":[]}
 // GRASS-ROOT - "Grass: Edge Composite" (View/BladeEdgeComposite.hpp WHERE IT RUNS).
 Shader "GrassEdgeComposite"
 {
