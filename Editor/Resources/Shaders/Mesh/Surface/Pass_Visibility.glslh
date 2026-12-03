@@ -2,7 +2,8 @@
 // programmable raster into VisBuffer64, NaniteRasterizer.usf WritePixel). No colour attachment: the view's depth is
 // bound read-only and tested before this stage runs (early fragment tests, nothing written), so a blade behind the
 // opaque scene costs no atomic; a surviving fragment of a Masked template clips by the material's own opacity mask
-// (DESERT_SURFACE_CLIP, the line every masked cell clips with), then atomic-maxes its reversed-Z depth over its
+// (DESERT_SURFACE_CLIP's cuts: a grass blade's coverage stratified over the temporal cycle, then the mask against
+// the material's threshold - SurfaceTypes.glslh), then atomic-maxes its reversed-Z depth over its
 // raster-stream row and triangle into the pixel's word (Common/VisibilityBuffer.glslh). The nearest blade wins the
 // word whatever order the draws ran in: no overdraw is ever SHADED - the material runs once per pixel, in the
 // resolve (Pass_VisibilityResolve.glslh).
@@ -28,7 +29,8 @@ void main()
     // A computed mask (impostor frame coverage) has no UV/gradient pair: hidden test first, then the function.
     if ( DesertVisibilityHidden( ivec2( gl_FragCoord.xy ), gl_FragCoord.z ) )
         return;
-    if ( DESERT_SURFACE_LOD_CLIPPED() || DesertSurfaceOpacityMask( i ) < DESERT_SURFACE_CLIP_THRESHOLD() )
+    if ( DESERT_SURFACE_LOD_CLIPPED() || DESERT_SURFACE_COVERAGE_CLIPPED() ||
+         DesertSurfaceOpacityMask( i ) < DESERT_SURFACE_CLIP_THRESHOLD() )
         discard;
 #else
     const vec2  maskUV   = DesertSurfaceOpacityMaskUV( i );
@@ -37,8 +39,9 @@ void main()
     const vec2  maskDy   = dFdyCoarse( maskUV ) * mipScale;
     if ( DesertVisibilityHidden( ivec2( gl_FragCoord.xy ), gl_FragCoord.z ) )
         return;
-    // DESERT_SURFACE_CLIP's two cuts: the other level of a dithered LOD transition, then the mask.
-    if ( DESERT_SURFACE_LOD_CLIPPED() ||
+    // DESERT_SURFACE_CLIP's three cuts: the other level of a dithered LOD transition, a blade's coverage (no fetch),
+    // then the mask.
+    if ( DESERT_SURFACE_LOD_CLIPPED() || DESERT_SURFACE_COVERAGE_CLIPPED() ||
          DesertSurfaceOpacityMaskGrad( maskUV, maskDx, maskDy ) < DESERT_SURFACE_CLIP_THRESHOLD() )
         discard;
 #endif

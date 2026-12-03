@@ -31,6 +31,44 @@
 
 #include <Generated/Grass/Grass.glslh>
 
+// THE THIN-GEOMETRY FLOOR (GRASS-ZERO D3; Ghost of Tsushima grass, GDC 2021: a blade is never drawn narrower than
+// about a pixel, and its opacity falls by the factor its width grew, so its screen coverage is the same at every
+// distance). The strip of a row whose centre stands at view depth z is drawn max(width, F x z / P) wide - F the
+// variety's floor in render pixels (BladeHullTexels.w = MinScreenWidth), P its render pixels per unit of x at depth 1
+// (CameraUB::GrassLens.y, GrassFieldLens::PixelsPerUnit) - and the fragment keeps the share width / drawn of the
+// frames (BladeFloorCoverage -> v_Surface.Coverage -> SurfaceTypes.glslh DESERT_SURFACE_COVERAGE_CLIPPED). Only a
+// Masked template pays coverage with its clip, so only its strips are widened; a caster (a light view: no
+// GrassLens, and its texel law is MeshRenderer::BladeShadowSet's) draws the true width. Every raster cell and the
+// visibility resolve reach it through BladeHullSideOf / BladeHullPointOf, so they place the same corners.
+// GrassCull.shader GrassLawScaleBound bounds this width for the chunk cull (GrassParams Lean.w = the variety's
+// MinScreenWidth / P, the same floor).
+#if defined( DESERT_SURFACE_MASKED ) && !defined( DESERT_SURFACE_CASTER_PASS )
+#define GRASS_BLADE_THIN_FLOOR 1
+#endif
+
+// The strip width a row whose true strip is @p width wide and whose BladeAt at @p side is @p blade is drawn with.
+float BladeFloorWidth( const BladePoint blade, const float width, const float side )
+{
+#ifdef GRASS_BLADE_THIN_FLOOR
+    const float floorPixels   = BladeHullTexels.w;
+    const float pixelsPerUnit = cameraUB.GrassLens.y;
+    if ( floorPixels <= 0.0 || pixelsPerUnit <= 0.0 )
+        return width;
+    // The row's centre: the two corners of a row are drawn equally wide, so the strip stays centred on its curve.
+    const vec3  centre = blade.Position - blade.Right * ( 0.5 * width * side );
+    const float depth  = ( cameraUB.ViewProjection * vec4( centre, 1.0 ) ).w;
+    return max( width, floorPixels * max( depth, 0.0 ) / pixelsPerUnit );
+#else
+    return width;
+#endif
+}
+
+// The share of the frames a fragment of the row at @p blade keeps (true width / drawn width, <= 1).
+float BladeFloorCoverage( const BladePoint blade, const float width, const float side )
+{
+    return width / max( BladeFloorWidth( blade, width, side ), 1.0e-6 );
+}
+
 // Pixels of the view that the world-space step @p d at @p p spans on screen (its projection's derivative).
 float BladeHullScreenPixels( const vec3 p, const vec3 d )
 {
@@ -65,16 +103,17 @@ vec2 BladeHullBand( const uint card, const uint cls, const uint band )
 // Where the strip vertex at @p side (-1 / +1) of the row at height share @p t stands across the card, for a level
 // whose segments are @p rowSpan of t each; @p blade is BladeAt at (side, t). The full card (side itself) when the
 // variety draws no hull.
-// @p card is the blade's card (BladeCardIndex), @p width its strip's width (BladeWidth): the resolve takes both from
-// the blade's setup record (Mesh/Surface/GrassBlade.glslh GrassBladeSetupData), a raster cell from its matrix
-// (BladeHullSide below).
+// @p card is the blade's card (BladeCardIndex), @p width its strip's true width (BladeWidth): the resolve takes both
+// from the blade's setup record (Mesh/Surface/GrassBlade.glslh GrassBladeSetupData), a raster cell from its matrix
+// (BladeHullSide below). The side is a share of the card, so it holds on the floor-widened strip as well; the
+// class is the drawn strip's (its card texels spread over the drawn width).
 float BladeHullSideOf( const uint card, const float width, const BladePoint blade, const float side, const float t,
                        const float rowSpan )
 {
     if ( BladeHullTexels.z < 0.5 )
         return side;
     const vec4  rect  = Blade.Cards[card];
-    const uint  cls   = BladeHullClass( blade, rect, width );
+    const uint  cls   = BladeHullClass( blade, rect, BladeFloorWidth( blade, width, side ) );
     // FPS-GRASS-RASTER-2: a one-segment strip (the far levels) stands on the card's fitted trapezoid
     // (GrassBladeShapeRecord.BladeHullLine, GrassBladeHullLine) - its rows' lines hold every band, so no fragment the clip
     // keeps is lost, and the tapered tip no longer spans the widest band (fewer fragments, no 8-band walk).
@@ -109,19 +148,18 @@ float BladeHullSide( const mat4 model, const BladePoint blade, const float side,
 }
 
 // The point of the strip at the narrowed side @p hullSide of the row whose BladeAt at @p side is @p blade, on a
-// strip @p width wide: the row's place moved across by the card's width (BladeAt's position is affine in side, its
-// frame is not a function of it). Every cell and the resolve place a narrowed corner through this one expression.
+// strip @p width wide drawn BladeFloorWidth wide: the row's place moved across to the drawn strip's hullSide
+// (BladeAt's position is affine in side, its frame is not a function of it). Every cell and the resolve place a
+// corner through this one expression.
 BladePoint BladeHullPointOf( const float width, const BladePoint blade, const float side, const float hullSide )
 {
-    BladePoint p = blade;
-    if ( hullSide != side )
-        p.Position += blade.Right * ( 0.5 * width * ( hullSide - side ) );
+    const float drawn = BladeFloorWidth( blade, width, side );
+    BladePoint  p     = blade;
+    p.Position += blade.Right * ( 0.5 * ( drawn * hullSide - width * side ) );
     return p;
 }
 BladePoint BladeHullPoint( const mat4 model, const BladePoint blade, const float side, const float hullSide )
 {
-    if ( hullSide == side )
-        return blade;
     return BladeHullPointOf( BladeWidth( Blade, model ), blade, side, hullSide );
 }
 
