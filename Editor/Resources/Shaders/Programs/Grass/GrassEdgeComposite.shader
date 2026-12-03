@@ -50,28 +50,34 @@ Shader "GrassEdgeComposite"
         // the blade stands in front of it. When that neighbour is the nearer surface the blade's edge is hidden
         // by it and its colour is not behind the blade; the pixel opposite is then the other candidate (the far
         // side of a thin blade, the same blade's interior of a wide one) and the farther of the two is taken - a
-        // blade thinner than its strip never covers its whole pixel, whatever stands around it. False only when
-        // neither pixel is on the frame.
+        // blade thinner than its strip never covers its whole pixel, whatever stands around it. At the frame's
+        // border one of the two is missing and the other counts only when the blade stands in front of it.
+        // False when no pixel qualifies: the blade's pixel keeps its colour.
         bool BehindBlade(const ivec2 pixel, const ivec2 toward, const ivec2 size, const float bladeDepth,
                          out vec3 behind)
         {
-            const ivec2 across      = pixel + toward;
-            const ivec2 opposite    = pixel - toward;
-            const bool  hasAcross   = InFrame(across, size);
-            const bool  hasOpposite = InFrame(opposite, size);
-            behind                  = vec3(0.0);
-            if (!hasAcross && !hasOpposite)
-                return false;
-            ivec2 from = hasAcross ? across : opposite;
-            if (hasAcross && hasOpposite)
+            const ivec2 across   = pixel + toward;
+            const ivec2 opposite = pixel - toward;
+            ivec2       from     = across;
+            bool        found    = false;
+            if (InFrame(across, size))
             {
                 const float acrossDepth = texelFetch(SceneDepthTexture, across, 0).r;
-                if (!BladeEdgeInFront(bladeDepth, acrossDepth) &&
-                    texelFetch(SceneDepthTexture, opposite, 0).r < acrossDepth)
-                    from = opposite;
+                found                   = BladeEdgeInFront(bladeDepth, acrossDepth);
+                if (!found && InFrame(opposite, size))
+                {
+                    found = true;
+                    if (BladeEdgeInFront(acrossDepth, texelFetch(SceneDepthTexture, opposite, 0).r))
+                        from = opposite;
+                }
             }
-            behind = texelFetch(SceneColorTexture, from, 0).rgb;
-            return true;
+            else if (InFrame(opposite, size))
+            {
+                from  = opposite;
+                found = BladeEdgeInFront(bladeDepth, texelFetch(SceneDepthTexture, opposite, 0).r);
+            }
+            behind = found ? texelFetch(SceneColorTexture, from, 0).rgb : vec3(0.0);
+            return found;
         }
 
         void main()
