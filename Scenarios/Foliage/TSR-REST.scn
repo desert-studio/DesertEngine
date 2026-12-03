@@ -88,7 +88,7 @@
 Тогда-вид tsr100_14 TSR 100 %, shot 14
 Когда frames 1
 Тогда-вид tsr100_15 TSR 100 %, shot 15
-Порог tsr100_15 flickerblock:tsr100_0 < 1.49
+Порог tsr100_15 flickerblock:tsr100_0 < 0.1
 Порог taa100_15 flickerblock:taa100_0 < 2
 # Moving camera and wind: every block below is ONE burst (`frames 16 --series <stem>`, Common/Core/FrameBurst.hpp) - the views are cut, the warm-up renders at the start pose, then 16 consecutive frames on a fixed step, so the blocks of a pair share the trajectory and the clock.
 # Glide (Camera.Glide 2.69, wind off). refglide (the last block: the longest step) is the reference of the glide: the same trajectory path-traced, 32 frames per pose; TAA is gated against it (flickerexcess). A moving camera's flickerblock is mostly true motion and the picture's sharpness, so TSR is gated against TAA on the same glide with the travel removed (flickermovedexcess, below). The taa100glide lines print TAA's numbers beside TSR's.

@@ -122,11 +122,10 @@ Shader "TemporalAA"
         // not shown is a shading change, not the jitter). kMaxStillFrames is the ceiling of UE's
         // r.TSR.History.SampleCount: a change inside those ranges reaches a still pixel within that many frames.
         const float kMaxStillFrames = 32.0;
-        // THE CYCLE (step 7). The history alpha's magnitude kClosedCycle + 1 marks a history that IS a closed
-        // cycle's mean (above every still-frame count + 1); a pixel at rest holds it. The accumulator's broken
-        // state: no weight, a < 0.
+        // THE CYCLE (step 7; its hold, accumulation and close are Common/TemporalAntiFlicker.glslh THE CYCLE
+        // ACCUMULATOR, shared with TSR). The history alpha's magnitude kClosedCycle + 1 marks a history that IS a
+        // closed cycle's mean (above every still-frame count + 1); a pixel at rest holds it.
         const float kClosedCycle = kMaxStillFrames + 1.0;
-        const vec4  kCycleBroken = vec4(0.0, 0.0, 0.0, -1.0);
 
         // UE ComputeSampleWeigth / ComputePixelWeigth: 1 - 1.9 x^2 + 0.905 x^4 of x^2 = saturate(u2 * d.d), d in
         // render pixels, u2 = (upscale * filter scale)^2. Never negative (0.005 at x^2 = 1).
@@ -432,7 +431,7 @@ Shader "TemporalAA"
             {
                 // 7b. The closed cycle's mean stands: the history as it is, no clip, no blend (the picture at rest
                 // does not move until the next cycle closes).
-                result       = max(historyAtTexel.rgb * HistoryPreExposureCorrection, vec3(0.0));
+                result       = AntiFlickerCycleHold(historyAtTexel.rgb, HistoryPreExposureCorrection);
                 historyCount = kClosedCycle + 1.0;
             }
             else if (!ignoreHistory)
@@ -481,32 +480,22 @@ Shader "TemporalAA"
             // unbroken one; a frame not at rest breaks it until the next phase 0. The weight is step 6's (the
             // output pixel's temporal weight x the tonemapped HdrWeight), so the closed mean is the quantity the
             // running mean converges to: no brightness step between rest and motion.
-            const float cycleWeight = temporalWeight * HdrWeight(filtered, exposure);
-            vec4        cycleAccum  = kCycleBroken;
-            if (atRest)
-            {
-                if (CyclePhase < 0.5)
-                    cycleAccum = vec4(filtered * cycleWeight, cycleWeight);
-                else if (CycleHistoryValid > 0.5)
-                {
-                    // A frame weighs at most max(1, upscale^2) (temporalWeight's u2 <= upscale^2, HdrWeight <= 1),
-                    // so more than CycleLength frames of it is no longer one cycle: a phase that stands frozen
-                    // between 0 and CycleLength - 1 (FrameDeterminism::FrozenNoiseIndex) breaks the accumulator
-                    // there instead of summing without bound.
-                    const float cycleCapacity = CycleLength * max(1.0, upscale * upscale);
-                    const vec4  prevAccum     = texelFetch(PreviousCycleAccumTexture, historyTexel, 0);
-                    if (prevAccum.a > 0.0 && prevAccum.a + cycleWeight <= cycleCapacity)
-                        cycleAccum = vec4(prevAccum.rgb * HistoryPreExposureCorrection + filtered * cycleWeight,
-                                          prevAccum.a + cycleWeight);
-                }
-            }
+            // A frame weighs at most max(1, upscale^2) (temporalWeight's u2 <= upscale^2, HdrWeight <= 1): the
+            // capacity of one cycle.
+            const float cycleWeight   = temporalWeight * HdrWeight(filtered, exposure);
+            const float cycleCapacity = CycleLength * max(1.0, upscale * upscale);
+            const vec4  prevAccum     = atRest && CyclePhase > 0.5 && CycleHistoryValid > 0.5
+                                            ? texelFetch(PreviousCycleAccumTexture, historyTexel, 0)
+                                            : kAntiFlickerCycleBroken;
+            vec4 cycleAccum = AntiFlickerCycleAccumulate(atRest, prevAccum, filtered, cycleWeight, CyclePhase,
+                                                         CycleHistoryValid, cycleCapacity, HistoryPreExposureCorrection);
             // 7d. The last phase closes an unbroken cycle: its mean becomes the history and the output, marked
             // CLOSED. The accumulator is consumed: the next frame is phase 0 and opens a new one.
-            if (CyclePhase > CycleLength - 1.5 && cycleAccum.a > 0.0)
+            vec3 closedMean;
+            if (AntiFlickerCycleClose(cycleAccum, CyclePhase, CycleLength, closedMean))
             {
-                result       = cycleAccum.rgb / cycleAccum.a;
+                result       = closedMean;
                 historyCount = kClosedCycle + 1.0;
-                cycleAccum   = kCycleBroken;
             }
 
             imageStore(HistoryOutTexture, pixel, vec4(result, historySign * historyCount));
