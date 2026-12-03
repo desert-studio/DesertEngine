@@ -204,6 +204,8 @@ namespace Desert::Editor
         void ServiceRequest();
         // A placed pose or a frame burst is a camera cut of every view @p camera feeds (see the definition).
         void CutViewsOf( const ::Desert::Core::EditorCamera& camera );
+        // A frame burst's warm-up ends: every view @p camera feeds settles its exposure (see the definition).
+        void SettleExposureOf( const ::Desert::Core::EditorCamera& camera );
         // THE FRAME BURST'S HALVES. The burst frame (counted from 0 after the cut) the frame with @p serial is;
         // empty outside the running burst.
         [[nodiscard]] std::optional<uint32_t> BurstFrameOf( uint64_t serial ) const;

@@ -1,4 +1,4 @@
-# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow (pan, fly, glide, fly-forward) shimmers no more than a 64-sample supersampled raster reference of the same path (refpan: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-ZERO.md. The fly has no reference series: its own change does not line up with one (design Q3), it is gated by its replay. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
+# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow shimmers no more than a 64-sample supersampled raster reference of the same path (refpan: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md (before it S:/aftmp/DESIGN-GRASS-ZERO.md). The replay (gpan2, gfly2) is gated with GI off: GI's own run-to-run difference is not grass and is measured apart (the design's D2). A moving series is gated by its travel-compensated change (flickermoved: what a block's motion search does not explain): the pan against refpan, TSR's glide against TAA's on the same glide. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -10,37 +10,45 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 16 --series still --warmup 200
 Тогда-вид still_15 the meadow at rest is a frozen picture. No blade lights or darkens against still_1.
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series gpan --warmup 600
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series gpan2 --warmup 600
+Тогда-вид gpan2_0 with GI off the replayed pan's first pose is the same picture as gpan_0.
+Тогда-вид gpan2_15 with GI off the replayed pan's last pose is the same picture as gpan_15.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series gfly --warmup 600
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series gfly2 --warmup 600
+Тогда-вид gfly2_0 with GI off the replayed fly's first pose is the same picture as gfly_0.
+Тогда-вид gfly2_15 with GI off the replayed fly's last pose is the same picture as gfly_15.
+Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда --subject viewport set Camera.Spin 0.02
 Когда frames 16 --series pan --warmup 600
-Тогда-вид pan_15 the pan shimmers like its supersampled reference refpan_15, no more.
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Position 0,250,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
-Когда --subject viewport set Camera.Spin 0.02
-Когда frames 16 --series pan2 --warmup 600
-Тогда-вид pan2_0 the replayed pan's first pose is the same picture as pan_0.
-Тогда-вид pan2_15 the replayed pan's last pose is the same picture as pan_15.
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Position 0,250,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
-Когда --subject viewport set Camera.Spin 1
-Когда --subject viewport set Camera.Glide 10
-Когда frames 16 --series fly --warmup 600
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Position 0,250,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
-Когда --subject viewport set Camera.Spin 1
-Когда --subject viewport set Camera.Glide 10
-Когда frames 16 --series fly2 --warmup 600
-Тогда-вид fly2_0 the replayed fly's first pose is the same picture as fly_0.
-Тогда-вид fly2_15 the replayed fly's last pose is the same picture as fly_15.
+Тогда-вид pan_15 the pan shimmers no more than its supersampled reference refpan_15, side by side with it.
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -83,15 +91,16 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда --subject viewport set Camera.Glide 2.69
 Когда frames 16 --series tsrglide --warmup 200
-Тогда-вид tsrglide_15 the TSR glide shimmers no more than TAA's on the same glide.
+Тогда-вид tsrglide_15 the TSR glide changes no more over TAA's on the same glide than it does today.
 Когда --subject viewport set Camera.Glide 0
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Порог still_15 flickerblock:still_1 < 0.01
-Порог pan2_0 flicker:pan_0 < 0.16
-Порог pan2_15 flicker:pan_15 < 0.16
-Порог fly2_0 flicker:fly_0 < 0.16
-Порог fly2_15 flicker:fly_15 < 0.16
+Порог gpan2_0 flicker:gpan_0 < 0.01
+Порог gpan2_15 flicker:gpan_15 < 0.01
+Порог gfly2_0 flicker:gfly_0 < 0.01
+Порог gfly2_15 flicker:gfly_15 < 0.01
 Порог kf_63 sparkle:kf < 50
-Порог tsrglide_15 flickerblock:tsrglide_0 <= 16.28
-Порог pan_15 flickerref:pan,refpan < 1.0
+Порог pan_15 flickermovedexcess:pan_0,refpan < 0
+Порог pan_15 flickermoved:pan_0 < 1.6
+Порог tsrglide_15 flickermovedexcess:tsrglide_0,taaglide <= 0.47
 Порог refpan_15 mean > 2

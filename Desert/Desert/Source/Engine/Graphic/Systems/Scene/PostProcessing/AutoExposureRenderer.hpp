@@ -145,6 +145,13 @@ namespace Desert::Graphic::System
             m_SnapNextAdaptation = true;
         }
 
+        // SETTLED EXPOSURE without a cut (SceneRenderer::SettleExposure, UE bResetExposure): the same one-dispatch
+        // snap, and every other history is kept.
+        void SettleAdaptation()
+        {
+            m_SnapNextAdaptation = true;
+        }
+
         // The world's step this frame (Core::WorldTime::GetDeltaSeconds): the eye adapts in game time, so
         // it holds on pause and follows dilation, as UE's eye adaptation does.
         void SetDeltaSeconds( float seconds )
@@ -215,7 +222,8 @@ namespace Desert::Graphic::System
         mutable ShaderBindingLayoutCache m_AverageLayout;
 
         int m_ReadIndex = 0; // holds the latest adapted luminance; Prepare points it at this frame's write
-        // Set by OnSceneReplaced, consumed and cleared by the next RecordAverage — see that override.
+        // Set by OnSceneReplaced, OnTemporalHistoryReset and SettleAdaptation; consumed and cleared by the next
+        // RecordAverage — see OnSceneReplaced.
         bool               m_SnapNextAdaptation = false;
         AutoExposureParams m_Params;
         AutoExposureWindow m_Window =
