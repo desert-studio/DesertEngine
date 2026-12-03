@@ -75,6 +75,9 @@ THEN = {"тогда": "shot-window", "then": "shot-window", "тогда-вид":
 THRESHOLD = {"порог"}
 OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
 METRIC = os.path.join(REPO, "scripts", "Dev", "frames_metric.py")
+def tree_metric(tree):  # the played tree measures with its own frames_metric: metrics land with the code that gates on them
+    own = os.path.join(tree, "scripts", "Dev", "frames_metric.py")
+    return own if os.path.isfile(own) else METRIC
 FILESTEP = {"когда-файл", "when-file"}
 MEASURE = {"мерило", "measure"}
 PROJECT = {"проект", "project"}
@@ -308,7 +311,7 @@ def main():
         if name not in dump_at:
             got = f"n/a (no `Тогда {name}` line shot this frame)"
         else:
-            m = subprocess.run([sys.executable, METRIC, out, name, metric, "--dump", str(dump_at[name]), "--root", tree],
+            m = subprocess.run([sys.executable, tree_metric(tree), out, name, metric, "--dump", str(dump_at[name]), "--root", tree],
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             said = (m.stdout.strip() or m.stderr.strip() or f"frames_metric exited {m.returncode}").splitlines()[-1]
             try:
