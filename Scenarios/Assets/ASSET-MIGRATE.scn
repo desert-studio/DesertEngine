@@ -14,6 +14,7 @@
 Когда run Assets "Open folder: Materials/FieldBarn"
 Когда run Assets "Select asset Materials/FieldBarn/M_FieldBarn_Landscape.demat"
 Когда run Assets "Migrate…"
+Когда run Assets "Migrate target: ../CityGame/CityGame.deproj"
 Тогда 2_dialog окно «Migrate»: замыкание M_FieldBarn_Landscape.demat — 59 файлов, ~74 МБ, цель ../CityGame/CityGame.deproj, конфликтов 0
 Когда migrate Materials/FieldBarn/M_FieldBarn_Landscape.demat ../CityGame/CityGame.deproj
 Когда migrate Scenes/WP_Protocol.desce ../CityGame/CityGame.deproj
