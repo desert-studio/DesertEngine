@@ -124,8 +124,7 @@ namespace Desert::Graphic::RadianceCache
        w = distance-moment probe resolution */                                                                    \
     X( glm::uvec4, Atlas, "atlas", glm::uvec4( 0u ) )                                                             \
     /* x = reprojection radius scale, y = 1 / clipmap fade size (cells), z = 1 / final radiance atlas texels,     \
-       w = 1: a probe texel's ray is jittered inside the texel each trace, 0: it is the texel's centre            \
-       (Scalability GlobalIllumination.RadianceCacheTexelJitter) */                                               \
+       w = 0, the vector's std430 padding (read by no shader) */                                                  \
     X( glm::vec4, Sampling, "sampling", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( RadianceCacheParamsPayload, "RadianceCacheParams", Std430,
                           DESERT_RADIANCE_CACHE_PARAMS_PAYLOAD_FIELDS );
