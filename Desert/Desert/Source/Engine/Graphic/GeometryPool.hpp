@@ -34,7 +34,8 @@
 // mesh plus an eighth, as its scene reservation is the skinned sum plus an eighth); nothing is copied and no
 // buffer is ever reallocated, so the pool's device memory is the sum of its pages at every moment - never an old
 // and a new buffer at once (a resize-and-copy pool peaks at three times its contents while it doubles;
-// FIELD-MEM: 406 + 728 MB transient on FIELD_Barn). A mesh's buffers and device addresses therefore never change while it is resident.
+// FIELD-MEM: 406 + 728 MB transient on FIELD_Barn). A mesh's buffers and device addresses therefore never
+// change while it is resident.
 //
 // FREE: a released allocation's spans go back to the free list only after every frame that could still read
 // them has retired (kRetireFrames frames of BeginFrame), so an upload into a reused span never overwrites
