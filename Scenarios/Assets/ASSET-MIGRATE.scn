@@ -1,0 +1,33 @@
+# ASSET-MIGRATE: an asset and its whole dependency closure migrate to another project, GUIDs kept, references rewritten
+# (UE Asset Actions -> Migrate, AssetTools::MigratePackages). Source: Projects/Desert WP_Protocol (the smoke scene, it
+# carries M_FieldBarn_Landscape on a small landscape); target ../CityGame. FIELD_Barn itself is not opened: it exceeds
+# the editor memory cap (12-03, 3/3 KILLED > 6144 MB), which is its own card, not this feature's scope.
+# Every migrate prints one line "[AssetMigrate] root=... closure=N written=W identical=I rewritten=R missing=M
+# guid-mismatch=G bytes=B"; the Порог lines read the n-th such line through frames_metric.py migrate:<field>:<n>.
+# A second Проект line quits the editor and reopens it on the target project in the same run folder.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/WP_Protocol.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Spin 0
+Дано --subject viewport set Camera.Glide 0
+Когда frames 120
+Тогда-вид 1_source Desert: WP_Protocol с камеры сцены — ландшафт в материале M_FieldBarn_Landscape (слои FieldGrass/FieldDry/FieldDirt), трава, город, небо; не плоский цвет
+Когда run Assets "Open folder: Materials/FieldBarn"
+Когда run Assets "Select asset Materials/FieldBarn/M_FieldBarn_Landscape.demat"
+Когда run Assets "Migrate…"
+Тогда 2_dialog окно «Migrate»: замыкание M_FieldBarn_Landscape.demat — 59 файлов, ~74 МБ, цель ../CityGame/CityGame.deproj, конфликтов 0
+Когда migrate Materials/FieldBarn/M_FieldBarn_Landscape.demat ../CityGame/CityGame.deproj
+Когда migrate Scenes/WP_Protocol.desce ../CityGame/CityGame.deproj
+Когда migrate Materials/FieldBarn/M_FieldBarn_Landscape.demat ../CityGame/CityGame.deproj
+Проект ../CityGame/CityGame.deproj --scene Content/Scenes/WP_Protocol.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Spin 0
+Дано --subject viewport set Camera.Glide 0
+Когда frames 120
+Тогда-вид 3_target CityGame: тот же вид, что в 1_source — тот же ландшафт, слои и трава, без розовых/чёрных текстур
+Порог 3_target flicker:1_source <= 1.3
+Порог 2_dialog migrate:missing:1 == 0
+Порог 2_dialog migrate:guid-mismatch:1 == 0
+Порог 2_dialog migrate:closure:1 >= 59
+Порог 2_dialog migrate:missing:2 == 0
+Порог 2_dialog migrate:guid-mismatch:2 == 0
+Порог 2_dialog migrate:written:3 == 0

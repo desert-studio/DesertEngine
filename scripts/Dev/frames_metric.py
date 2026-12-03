@@ -52,6 +52,11 @@ the printed number itself. METRIC is one of:
   peak-mb                     the editor process's peak memory, MB: N of the run's editor.log line
                               `[run_capped] ... peak=N MB` (the last one); a log without it is an error, not a zero
   log-count:<text>            the number of the run's editor.log lines holding <text> (0 when none does)
+  migrate:<field>:<n>         <field> of the n-th (1 = the first) `[AssetMigrate]` line of the run's editor.log, the
+                              line every migrate entry prints (Common/Content/AssetMigrate.hpp FormatMigrationReportLine):
+                              closure, written, identical, rewritten, missing, guid-mismatch, bytes, refused (a field the
+                              line does not carry - refused on a plan that was not refused - is an error, not a zero);
+                              fewer than n such lines is an error
 A relative <path> is taken from --root (default: the current directory). --dump K names the K-th `profile-dump` of
 the run's editor.log (1 = the first); play_scenario passes the count of dumps taken before FRAME.
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
@@ -390,8 +395,32 @@ def peak_metric(run):
     return float(peaks[-1])
 
 
+MIGRATE_TAG = "[AssetMigrate]"  # AssetMigrate.hpp kMigrationLogTag
+MIGRATE_FIELDS = ("closure", "written", "identical", "rewritten", "missing", "guid-mismatch", "bytes", "refused")
+
+
+def migrate_metric(run, arg):
+    """<field> of the n-th `[AssetMigrate] root=... closure=N ... bytes=B[ refused=C first=<reason>]` line."""
+    field, _, nth = arg.partition(":")
+    if field not in MIGRATE_FIELDS or not nth.isdigit() or int(nth) < 1:
+        raise Refused(f"metric «migrate» takes migrate:<field>:<n>, <field> one of {', '.join(MIGRATE_FIELDS)}, "
+                      "<n> from 1")
+    n = int(nth)
+    found = [line.split(MIGRATE_TAG, 1)[1] for line in editor_log_lines(run) if MIGRATE_TAG in line]
+    if len(found) < n:
+        raise Refused(f"editor.log holds {len(found)} `{MIGRATE_TAG}` line(s), line {n} was asked")
+    # the refusal reason after ` first=` is free text: no field is read from it
+    line = found[n - 1].split(" first=", 1)[0]
+    m = re.search(rf"(?:^|\s){re.escape(field)}=(\d+)(?=\s|$)", line)
+    if not m:
+        raise Refused(f"`{MIGRATE_TAG}` line {n} has no «{field}=»: {line.strip()[:200]}")
+    return float(m.group(1))
+
+
 def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
+    if kind == "migrate":
+        return migrate_metric(run, arg)
     if kind == "peak-mb":
         if arg:
             raise Refused("metric «peak-mb» takes no argument")
@@ -419,7 +448,8 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
+                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "migrate:)")
 
 
 def main(argv):
