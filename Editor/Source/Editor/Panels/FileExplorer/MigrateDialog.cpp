@@ -1,5 +1,6 @@
 #include "MigrateDialog.hpp"
 
+#include <Editor/Panels/WorldPartition/EditorLoadedRegions.hpp>
 #include <Editor/Platform/DesktopPlatform.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Common/Core/Logger.hpp>
@@ -171,6 +172,30 @@ namespace Desert::Editor
         }
         const std::string line = Common::Content::FormatMigrationReportLine( report.GetValue() );
         LOG_INFO( "{}", line );
+
+        // A scene this migrate brought (a Copy row) arrives with the user's World Partition loaders of it, or
+        // it opens in the target with its always-loaded part alone: every entity file is there, none is read.
+        const MigrationPlan& executed = plan.GetValue();
+        for ( const Common::Content::PlannedFile& row : executed.Files )
+        {
+            if ( row.Action != MigrationAction::Copy ||
+                 std::filesystem::path( row.Key ).extension() != Common::Constants::Extensions::SCENE_EXTENSION )
+                continue;
+            const auto carried = EditorLoadedRegions::CarryTo(
+                 executed.Roots.SourceAssets / row.Key, executed.Roots.TargetAssets / row.TargetKey,
+                 deproj.GetValue().parent_path() );
+            if ( !carried )
+            {
+                // Not under kMigrationLogTag: frames_metric.py counts those lines as the reports, one per migrate.
+                LOG_ERROR( "[AssetMigrate.Regions] root={}: the files were written, the editor's loaded regions of "
+                           "'{}' were not: {}",
+                           rootKey, row.Key, carried.GetError() );
+                return Common::MakeError<std::string>( carried.GetError() );
+            }
+            if ( carried.GetValue() )
+                LOG_INFO( "[AssetMigrate.Regions] root={}: the editor's loaded regions of '{}' carried into '{}'",
+                          rootKey, row.Key, deproj.GetValue().string() );
+        }
         return Common::MakeSuccess( line );
     }
 
