@@ -95,6 +95,8 @@
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
 #include <Engine/Graphic/Neural/NeuralRadianceCache.hpp>
+#include <Engine/Runtime/ResourceRegistry.hpp>
+#include <Engine/Runtime/Services/Texture/TextureService.hpp>
 
 namespace Desert::Editor
 {
@@ -596,6 +598,22 @@ namespace Desert::Editor
                             apply( *renderer );
         }
     } // namespace
+
+    ControlService::StreamingBlock::StreamingBlock( Runtime::TextureService& textures ) : m_Textures( &textures )
+    {
+        m_Textures->SetStreamingBlocking( true );
+    }
+
+    ControlService::StreamingBlock::StreamingBlock( StreamingBlock&& other ) noexcept
+        : m_Textures( std::exchange( other.m_Textures, nullptr ) )
+    {
+    }
+
+    ControlService::StreamingBlock::~StreamingBlock()
+    {
+        if ( m_Textures != nullptr )
+            m_Textures->SetStreamingBlocking( false );
+    }
 
     void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
     {
@@ -1740,8 +1758,13 @@ namespace Desert::Editor
                     ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera();
                     if ( camera == nullptr )
                         return Control::Response::Failure( request.Id, NoEditorCameraReason() );
+                    // From the cut on, the texture streamer settles every move before a frame is drawn
+                    // (StreamingBlock), so a replay samples the mips its own frames asked for (GRASS-FLICKER-CYCLE
+                    // D7: the quiescence wait holds only uncounted frames, and every burst frame is counted).
                     CutViewsOf( *camera );
-                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex, PlaySimulatedSeconds() };
+                    Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
+                    m_Burst.emplace( RunningBurst{
+                         *request.Burst, m_FrameIndex, PlaySimulatedSeconds(), StreamingBlock{ textures } } );
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump
