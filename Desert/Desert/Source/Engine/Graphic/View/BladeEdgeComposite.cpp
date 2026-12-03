@@ -21,6 +21,7 @@ namespace
     {
         DESERT_SHADER_PARAMETER( Texture, SceneColorTexture );
         DESERT_SHADER_PARAMETER( Texture, BladeEdgeTexture );
+        DESERT_SHADER_PARAMETER( Texture, SceneDepthTexture );
         DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
         DESERT_SHADER_PARAMETER( StorageTexture, DestinationColorTexture );
     };
@@ -34,7 +35,7 @@ namespace Desert::Graphic
         constexpr const char* kCompositeShaderName = "GrassEdgeComposite";
         constexpr const char* kCompositePassName   = "Grass: Edge Composite";
 
-        uint32_t Groups( const uint32_t size )
+        uint32_t CompositeGroups( const uint32_t size )
         {
             return ( size + kCompositeGroupSize - 1 ) / kCompositeGroupSize;
         }
@@ -89,19 +90,21 @@ namespace Desert::Graphic
              RDG::ShaderBindingLayout{ .ShaderName = kCompositeShaderName,
                                        .Slots      = { { "SceneColorTexture", Kind::Texture },
                                                        { "BladeEdgeTexture", Kind::Texture },
+                                                       { "SceneDepthTexture", Kind::Texture },
                                                        { "PointClampSampler", Kind::Sampler },
                                                        { "DestinationColorTexture", Kind::StorageTexture } } } );
     }
 
     BladeEdgeComposite::~BladeEdgeComposite() = default;
 
-    Common::ResultStr<RDG::TextureRef>
-    BladeEdgeComposite::AddPass( RDG::Builder& graph, RDG::TextureRef sceneColor, RDG::TextureRef bladeEdge ) const
+    Common::ResultStr<RDG::TextureRef> BladeEdgeComposite::AddPass( RDG::Builder& graph, RDG::TextureRef sceneColor,
+                                                                    RDG::TextureRef sceneDepth,
+                                                                    RDG::TextureRef bladeEdge ) const
     {
-        if ( !sceneColor.IsValid() || !bladeEdge.IsValid() )
+        if ( !sceneColor.IsValid() || !sceneDepth.IsValid() || !bladeEdge.IsValid() )
             return Common::MakeFormattedError<RDG::TextureRef>(
                  "{}: the input {} is not a texture of this graph", kCompositePassName,
-                 sceneColor.IsValid() ? "Grass.BladeEdge" : "SceneColor" );
+                 !sceneColor.IsValid() ? "SceneColor" : !sceneDepth.IsValid() ? "SceneDepth" : "Grass.BladeEdge" );
         const auto colorDesc = graph.GetTextureDesc( sceneColor );
         if ( !colorDesc )
             return Common::MakeFormattedError<RDG::TextureRef>( "{}: {}", kCompositePassName,
@@ -110,14 +113,21 @@ namespace Desert::Graphic
         if ( !edgeDesc )
             return Common::MakeFormattedError<RDG::TextureRef>( "{}: {}", kCompositePassName,
                                                                 edgeDesc.GetError() );
-        const RDG::Extent3D extent = colorDesc.GetValue().Size;
-        if ( colorDesc.GetValue().Format != ViewTargetFormats::kSceneColor ||
-             extent.Width != edgeDesc.GetValue().Size.Width || extent.Height != edgeDesc.GetValue().Size.Height )
+        const auto depthDesc = graph.GetTextureDesc( sceneDepth );
+        if ( !depthDesc )
+            return Common::MakeFormattedError<RDG::TextureRef>( "{}: {}", kCompositePassName,
+                                                                depthDesc.GetError() );
+        const RDG::Extent3D extent      = colorDesc.GetValue().Size;
+        const RDG::Extent3D edgeExtent  = edgeDesc.GetValue().Size;
+        const RDG::Extent3D depthExtent = depthDesc.GetValue().Size;
+        if ( colorDesc.GetValue().Format != ViewTargetFormats::kSceneColor || extent.Width != edgeExtent.Width ||
+             extent.Height != edgeExtent.Height || extent.Width != depthExtent.Width ||
+             extent.Height != depthExtent.Height )
             return Common::MakeFormattedError<RDG::TextureRef>(
-                 "{}: the scene colour is {}x{} in format {}, Grass.BladeEdge is {}x{}; the pass composites "
-                 "ViewTargetFormats::kSceneColor at the extent the blades resolved at",
+                 "{}: the scene colour is {}x{} in format {}, the scene depth is {}x{}, Grass.BladeEdge is {}x{}; "
+                 "the pass composites ViewTargetFormats::kSceneColor at the one extent the blades resolved at",
                  kCompositePassName, extent.Width, extent.Height, static_cast<int>( colorDesc.GetValue().Format ),
-                 edgeDesc.GetValue().Size.Width, edgeDesc.GetValue().Size.Height );
+                 depthExtent.Width, depthExtent.Height, edgeExtent.Width, edgeExtent.Height );
 
         RDG::TextureDesc desc;
         desc.Size                     = extent;
@@ -134,6 +144,8 @@ namespace Desert::Graphic
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Texture( BladeEdgeCompositeShaderParameters::BladeEdgeTexture, bladeEdge,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                      .Texture( BladeEdgeCompositeShaderParameters::SceneDepthTexture, sceneDepth,
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Sampler( BladeEdgeCompositeShaderParameters::PointClampSampler,
                                 RDG::SamplerDesc::PointClamp() )
                       .Storage( BladeEdgeCompositeShaderParameters::DestinationColorTexture, output,
@@ -146,8 +158,8 @@ namespace Desert::Graphic
                  if ( !pipeline )
                      return Common::MakeFormattedError( "{}: {}", kCompositePassName, error );
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
-                 return Renderer::DispatchCompute( bindings, *pipeline, Groups( extent.Width ),
-                                                   Groups( extent.Height ), 1 );
+                 return Renderer::DispatchCompute( bindings, *pipeline, CompositeGroups( extent.Width ),
+                                                   CompositeGroups( extent.Height ), 1 );
              } );
         return Common::MakeSuccess( output );
     }

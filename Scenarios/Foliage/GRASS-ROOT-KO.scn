@@ -1,0 +1,723 @@
+# GRASS-ROOT-KO: which term makes the meadow sparkle in wind (w) and in a fast turn (fpan) - GRASS-ROOT.scn's own w and fpan bursts, replayed with one term knocked out at a time: the contact shadow, the swaying shadow casters, the blade edge composite. Design S:/aftmp/DESIGN-GRASS-FLICKER-ROOT.md
+# EVERY SWITCH IS A SCALABILITY OVERRIDE (`run Quality`), set in edit mode BEFORE `run Action Simulate`: the renderer
+# reads the quality table every frame (SceneRenderer::BeginScene), whichever scene plays. No switch is a `set` on an
+# entity: the morning's `set <sun> DirectionLightComponent.*` under Simulate changed nothing.
+#   contact shadow off   Shadows.ContactShadowSteps 0: SceneRenderer.cpp:1373 -> GetContactShadowSettings :5952 ->
+#                        ContactShadow.glslh:102-104 (no march). The Shadow Factor view shows the term
+#                        (DeferredLighting.shader:584-586).
+#   casters at rest      Shadows.WindAnimationDistance 500 (its minimum, cm): SceneRenderer.cpp:1599 ->
+#                        MeshRenderer::ShadowWindDistanceOf -> CasterWindLayer.glslh; only casters within 5 m of the
+#                        camera sway.
+#   casters all sway     Shadows.WindAnimationDistance 200000 (its maximum; the default is 15000, the sun shadow's
+#                        150 m).
+#   no caster ring       Shadows.Cascades 2: no cascade c >= 2, so no caster inside the ring's inner distance casts
+#                        its rest pose (MeshRenderer::ShadowWindInnerOf). CONFOUND: two cascades over the same 150 m
+#                        are coarser.
+#   edge composite off   Foliage.GrassVisibilityBuffer 0. THE COMPOSITE HAS NO SWITCH OF ITS OWN (SceneRenderer.cpp:5608
+#                        runs it whenever the blades' resolve wrote Grass.BladeEdge). This one moves the grass to the
+#                        masked depth prepass + G-buffer path (SceneRenderer.cpp:1245), where no pass writes
+#                        Grass.BladeEdge and the composite adds no node. CONFOUND: the raster path changes with it.
+# THE `Порог` LINES ARE THE SWITCHES' PROOF, NOT ACCEPTANCE: a switch that fails its line was void and its bursts say
+# nothing. Their bounds (0.5 at rest in the Shadow Factor view, 1 in wind) are NOT MEASURED. The Lit rest bound is 1.5:
+# two Lit rest shots of run scn-1203-125518 differ by 0.82 (the first bound, 0.5, sat inside that noise).
+# Read the bursts with scripts/Dev/frames_metric.py RUN <series>_7 sparkle:<series> (and flickerblock:<series>_0):
+#   w w2 | wc | w5 wm wk | wg | wr        Lit, in wind: base twice (the noise), contact off, casters, G-buffer path, 200 %
+#   ws ws2 | wsc | ws5 wsm wsk            the same seconds in the Shadow Factor view, the term FIX1 saw flip on whole blades
+#   fpan fpan2 | fpc | fpg | rfpan rfpg   the fast turn: base twice, contact off, G-buffer path, 200 %, 200 % G-buffer path
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+# BASE: as built.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда profile-dump
+Когда frames 1
+Тогда-вид pl_b the meadow at rest, Lit, as built: the composite's row is in the profile dump taken before it
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид pl_b2 the same shot again: the noise the rest proofs are read against
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpan_0 the meadow in a fast turn, as built, frame 0
+Когда frames 1
+Тогда-вид fpan_1 the meadow in a fast turn, as built, frame 1
+Когда frames 1
+Тогда-вид fpan_2 the meadow in a fast turn, as built, frame 2
+Когда frames 1
+Тогда-вид fpan_3 the meadow in a fast turn, as built, frame 3
+Когда frames 1
+Тогда-вид fpan_4 the meadow in a fast turn, as built, frame 4
+Когда frames 1
+Тогда-вид fpan_5 the meadow in a fast turn, as built, frame 5
+Когда frames 1
+Тогда-вид fpan_6 the meadow in a fast turn, as built, frame 6
+Когда frames 1
+Тогда-вид fpan_7 the meadow in a fast turn, as built, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpan2_0 the fast turn again, as built: the burst's own noise, frame 0
+Когда frames 1
+Тогда-вид fpan2_1 the fast turn again, as built: the burst's own noise, frame 1
+Когда frames 1
+Тогда-вид fpan2_2 the fast turn again, as built: the burst's own noise, frame 2
+Когда frames 1
+Тогда-вид fpan2_3 the fast turn again, as built: the burst's own noise, frame 3
+Когда frames 1
+Тогда-вид fpan2_4 the fast turn again, as built: the burst's own noise, frame 4
+Когда frames 1
+Тогда-вид fpan2_5 the fast turn again, as built: the burst's own noise, frame 5
+Когда frames 1
+Тогда-вид fpan2_6 the fast turn again, as built: the burst's own noise, frame 6
+Когда frames 1
+Тогда-вид fpan2_7 the fast turn again, as built: the burst's own noise, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид w_0 the meadow swaying in the scene's wind, as built, step 0
+Когда advance 0.0167
+Тогда-вид w_1 the meadow swaying in the scene's wind, as built, step 1
+Когда advance 0.0167
+Тогда-вид w_2 the meadow swaying in the scene's wind, as built, step 2
+Когда advance 0.0167
+Тогда-вид w_3 the meadow swaying in the scene's wind, as built, step 3
+Когда advance 0.0167
+Тогда-вид w_4 the meadow swaying in the scene's wind, as built, step 4
+Когда advance 0.0167
+Тогда-вид w_5 the meadow swaying in the scene's wind, as built, step 5
+Когда advance 0.0167
+Тогда-вид w_6 the meadow swaying in the scene's wind, as built, step 6
+Когда advance 0.0167
+Тогда-вид w_7 the meadow swaying in the scene's wind, as built, step 7
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид w2_0 the wind burst again, as built: the burst's own noise, step 0
+Когда advance 0.0167
+Тогда-вид w2_1 the wind burst again, as built: the burst's own noise, step 1
+Когда advance 0.0167
+Тогда-вид w2_2 the wind burst again, as built: the burst's own noise, step 2
+Когда advance 0.0167
+Тогда-вид w2_3 the wind burst again, as built: the burst's own noise, step 3
+Когда advance 0.0167
+Тогда-вид w2_4 the wind burst again, as built: the burst's own noise, step 4
+Когда advance 0.0167
+Тогда-вид w2_5 the wind burst again, as built: the burst's own noise, step 5
+Когда advance 0.0167
+Тогда-вид w2_6 the wind burst again, as built: the burst's own noise, step 6
+Когда advance 0.0167
+Тогда-вид w2_7 the wind burst again, as built: the burst's own noise, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_b the meadow at rest, Shadow Factor view, as built
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_b2 the same Shadow Factor shot again: its noise
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид ws_0 the shadow factor of the meadow swaying in wind, as built, step 0
+Когда advance 0.0167
+Тогда-вид ws_1 the shadow factor of the meadow swaying in wind, as built, step 1
+Когда advance 0.0167
+Тогда-вид ws_2 the shadow factor of the meadow swaying in wind, as built, step 2
+Когда advance 0.0167
+Тогда-вид ws_3 the shadow factor of the meadow swaying in wind, as built, step 3
+Когда advance 0.0167
+Тогда-вид ws_4 the shadow factor of the meadow swaying in wind, as built, step 4
+Когда advance 0.0167
+Тогда-вид ws_5 the shadow factor of the meadow swaying in wind, as built, step 5
+Когда advance 0.0167
+Тогда-вид ws_6 the shadow factor of the meadow swaying in wind, as built, step 6
+Когда advance 0.0167
+Тогда-вид ws_7 the shadow factor of the meadow swaying in wind, as built, step 7
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид ws2_0 the shadow factor in wind again, as built: its noise, step 0
+Когда advance 0.0167
+Тогда-вид ws2_1 the shadow factor in wind again, as built: its noise, step 1
+Когда advance 0.0167
+Тогда-вид ws2_2 the shadow factor in wind again, as built: its noise, step 2
+Когда advance 0.0167
+Тогда-вид ws2_3 the shadow factor in wind again, as built: its noise, step 3
+Когда advance 0.0167
+Тогда-вид ws2_4 the shadow factor in wind again, as built: its noise, step 4
+Когда advance 0.0167
+Тогда-вид ws2_5 the shadow factor in wind again, as built: its noise, step 5
+Когда advance 0.0167
+Тогда-вид ws2_6 the shadow factor in wind again, as built: its noise, step 6
+Когда advance 0.0167
+Тогда-вид ws2_7 the shadow factor in wind again, as built: its noise, step 7
+Когда run Action "Stop"
+# CONTACT SHADOW OFF.
+Когда run Quality "Quality: Shadows.ContactShadowSteps 0"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_c Shadow Factor at rest with the contact shadow off: lighter between the blades than ps_b
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsc_0 the shadow factor in wind with the contact shadow off, step 0
+Когда advance 0.0167
+Тогда-вид wsc_1 the shadow factor in wind with the contact shadow off, step 1
+Когда advance 0.0167
+Тогда-вид wsc_2 the shadow factor in wind with the contact shadow off, step 2
+Когда advance 0.0167
+Тогда-вид wsc_3 the shadow factor in wind with the contact shadow off, step 3
+Когда advance 0.0167
+Тогда-вид wsc_4 the shadow factor in wind with the contact shadow off, step 4
+Когда advance 0.0167
+Тогда-вид wsc_5 the shadow factor in wind with the contact shadow off, step 5
+Когда advance 0.0167
+Тогда-вид wsc_6 the shadow factor in wind with the contact shadow off, step 6
+Когда advance 0.0167
+Тогда-вид wsc_7 the shadow factor in wind with the contact shadow off, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид pl_c the meadow at rest, Lit, contact shadow off
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpc_0 the fast turn with the contact shadow off, frame 0
+Когда frames 1
+Тогда-вид fpc_1 the fast turn with the contact shadow off, frame 1
+Когда frames 1
+Тогда-вид fpc_2 the fast turn with the contact shadow off, frame 2
+Когда frames 1
+Тогда-вид fpc_3 the fast turn with the contact shadow off, frame 3
+Когда frames 1
+Тогда-вид fpc_4 the fast turn with the contact shadow off, frame 4
+Когда frames 1
+Тогда-вид fpc_5 the fast turn with the contact shadow off, frame 5
+Когда frames 1
+Тогда-вид fpc_6 the fast turn with the contact shadow off, frame 6
+Когда frames 1
+Тогда-вид fpc_7 the fast turn with the contact shadow off, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wc_0 the meadow in wind with the contact shadow off, step 0
+Когда advance 0.0167
+Тогда-вид wc_1 the meadow in wind with the contact shadow off, step 1
+Когда advance 0.0167
+Тогда-вид wc_2 the meadow in wind with the contact shadow off, step 2
+Когда advance 0.0167
+Тогда-вид wc_3 the meadow in wind with the contact shadow off, step 3
+Когда advance 0.0167
+Тогда-вид wc_4 the meadow in wind with the contact shadow off, step 4
+Когда advance 0.0167
+Тогда-вид wc_5 the meadow in wind with the contact shadow off, step 5
+Когда advance 0.0167
+Тогда-вид wc_6 the meadow in wind with the contact shadow off, step 6
+Когда advance 0.0167
+Тогда-вид wc_7 the meadow in wind with the contact shadow off, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
+# SHADOW CASTERS AT REST: only those within 5 m of the camera sway.
+Когда run Quality "Quality: Shadows.WindAnimationDistance 500"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид w5_0 the meadow in wind, its shadow casters at their rest pose, step 0
+Когда advance 0.0167
+Тогда-вид w5_1 the meadow in wind, its shadow casters at their rest pose, step 1
+Когда advance 0.0167
+Тогда-вид w5_2 the meadow in wind, its shadow casters at their rest pose, step 2
+Когда advance 0.0167
+Тогда-вид w5_3 the meadow in wind, its shadow casters at their rest pose, step 3
+Когда advance 0.0167
+Тогда-вид w5_4 the meadow in wind, its shadow casters at their rest pose, step 4
+Когда advance 0.0167
+Тогда-вид w5_5 the meadow in wind, its shadow casters at their rest pose, step 5
+Когда advance 0.0167
+Тогда-вид w5_6 the meadow in wind, its shadow casters at their rest pose, step 6
+Когда advance 0.0167
+Тогда-вид w5_7 the meadow in wind, its shadow casters at their rest pose, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид ws5_0 the shadow factor in wind, the casters at their rest pose, step 0
+Когда advance 0.0167
+Тогда-вид ws5_1 the shadow factor in wind, the casters at their rest pose, step 1
+Когда advance 0.0167
+Тогда-вид ws5_2 the shadow factor in wind, the casters at their rest pose, step 2
+Когда advance 0.0167
+Тогда-вид ws5_3 the shadow factor in wind, the casters at their rest pose, step 3
+Когда advance 0.0167
+Тогда-вид ws5_4 the shadow factor in wind, the casters at their rest pose, step 4
+Когда advance 0.0167
+Тогда-вид ws5_5 the shadow factor in wind, the casters at their rest pose, step 5
+Когда advance 0.0167
+Тогда-вид ws5_6 the shadow factor in wind, the casters at their rest pose, step 6
+Когда advance 0.0167
+Тогда-вид ws5_7 the shadow factor in wind, the casters at their rest pose, step 7
+Когда run Action "Stop"
+# EVERY SHADOW CASTER SWAYS.
+Когда run Quality "Quality: Shadows.WindAnimationDistance 200000"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsm_0 the shadow factor in wind, every caster swaying, step 0
+Когда advance 0.0167
+Тогда-вид wsm_1 the shadow factor in wind, every caster swaying, step 1
+Когда advance 0.0167
+Тогда-вид wsm_2 the shadow factor in wind, every caster swaying, step 2
+Когда advance 0.0167
+Тогда-вид wsm_3 the shadow factor in wind, every caster swaying, step 3
+Когда advance 0.0167
+Тогда-вид wsm_4 the shadow factor in wind, every caster swaying, step 4
+Когда advance 0.0167
+Тогда-вид wsm_5 the shadow factor in wind, every caster swaying, step 5
+Когда advance 0.0167
+Тогда-вид wsm_6 the shadow factor in wind, every caster swaying, step 6
+Когда advance 0.0167
+Тогда-вид wsm_7 the shadow factor in wind, every caster swaying, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wm_0 the meadow in wind, every shadow caster swaying, step 0
+Когда advance 0.0167
+Тогда-вид wm_1 the meadow in wind, every shadow caster swaying, step 1
+Когда advance 0.0167
+Тогда-вид wm_2 the meadow in wind, every shadow caster swaying, step 2
+Когда advance 0.0167
+Тогда-вид wm_3 the meadow in wind, every shadow caster swaying, step 3
+Когда advance 0.0167
+Тогда-вид wm_4 the meadow in wind, every shadow caster swaying, step 4
+Когда advance 0.0167
+Тогда-вид wm_5 the meadow in wind, every shadow caster swaying, step 5
+Когда advance 0.0167
+Тогда-вид wm_6 the meadow in wind, every shadow caster swaying, step 6
+Когда advance 0.0167
+Тогда-вид wm_7 the meadow in wind, every shadow caster swaying, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Shadows.WindAnimationDistance Level"
+# EDGE COMPOSITE OFF: the grass on the G-buffer path, no Grass.BladeEdge, no 'Grass: Edge Composite' row in the dump.
+Когда run Quality "Quality: Foliage.GrassVisibilityBuffer 0"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда profile-dump
+Когда frames 1
+Тогда-вид pl_g the meadow at rest, Lit, grass on the G-buffer path: no edge composite ran (the profile dump before it)
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpg_0 the fast turn without the edge composite (G-buffer grass path), frame 0
+Когда frames 1
+Тогда-вид fpg_1 the fast turn without the edge composite (G-buffer grass path), frame 1
+Когда frames 1
+Тогда-вид fpg_2 the fast turn without the edge composite (G-buffer grass path), frame 2
+Когда frames 1
+Тогда-вид fpg_3 the fast turn without the edge composite (G-buffer grass path), frame 3
+Когда frames 1
+Тогда-вид fpg_4 the fast turn without the edge composite (G-buffer grass path), frame 4
+Когда frames 1
+Тогда-вид fpg_5 the fast turn without the edge composite (G-buffer grass path), frame 5
+Когда frames 1
+Тогда-вид fpg_6 the fast turn without the edge composite (G-buffer grass path), frame 6
+Когда frames 1
+Тогда-вид fpg_7 the fast turn without the edge composite (G-buffer grass path), frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wg_0 the meadow in wind without the edge composite (G-buffer grass path), step 0
+Когда advance 0.0167
+Тогда-вид wg_1 the meadow in wind without the edge composite (G-buffer grass path), step 1
+Когда advance 0.0167
+Тогда-вид wg_2 the meadow in wind without the edge composite (G-buffer grass path), step 2
+Когда advance 0.0167
+Тогда-вид wg_3 the meadow in wind without the edge composite (G-buffer grass path), step 3
+Когда advance 0.0167
+Тогда-вид wg_4 the meadow in wind without the edge composite (G-buffer grass path), step 4
+Когда advance 0.0167
+Тогда-вид wg_5 the meadow in wind without the edge composite (G-buffer grass path), step 5
+Когда advance 0.0167
+Тогда-вид wg_6 the meadow in wind without the edge composite (G-buffer grass path), step 6
+Когда advance 0.0167
+Тогда-вид wg_7 the meadow in wind without the edge composite (G-buffer grass path), step 7
+Когда run Action "Stop"
+# THE 200 % REFERENCE of both paths (GRASS-ROOT.scn's rfpan and wr).
+Когда run Quality "Quality: Resolution.Percent 200"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид rfpg_0 the reference of the fast turn at 200 %, G-buffer grass path, frame 0
+Когда frames 1
+Тогда-вид rfpg_1 the reference of the fast turn at 200 %, G-buffer grass path, frame 1
+Когда frames 1
+Тогда-вид rfpg_2 the reference of the fast turn at 200 %, G-buffer grass path, frame 2
+Когда frames 1
+Тогда-вид rfpg_3 the reference of the fast turn at 200 %, G-buffer grass path, frame 3
+Когда frames 1
+Тогда-вид rfpg_4 the reference of the fast turn at 200 %, G-buffer grass path, frame 4
+Когда frames 1
+Тогда-вид rfpg_5 the reference of the fast turn at 200 %, G-buffer grass path, frame 5
+Когда frames 1
+Тогда-вид rfpg_6 the reference of the fast turn at 200 %, G-buffer grass path, frame 6
+Когда frames 1
+Тогда-вид rfpg_7 the reference of the fast turn at 200 %, G-buffer grass path, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда run Quality "Quality: Foliage.GrassVisibilityBuffer Level"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид rfpan_0 the reference: the fast turn rendered at 200 %, as built, frame 0
+Когда frames 1
+Тогда-вид rfpan_1 the reference: the fast turn rendered at 200 %, as built, frame 1
+Когда frames 1
+Тогда-вид rfpan_2 the reference: the fast turn rendered at 200 %, as built, frame 2
+Когда frames 1
+Тогда-вид rfpan_3 the reference: the fast turn rendered at 200 %, as built, frame 3
+Когда frames 1
+Тогда-вид rfpan_4 the reference: the fast turn rendered at 200 %, as built, frame 4
+Когда frames 1
+Тогда-вид rfpan_5 the reference: the fast turn rendered at 200 %, as built, frame 5
+Когда frames 1
+Тогда-вид rfpan_6 the reference: the fast turn rendered at 200 %, as built, frame 6
+Когда frames 1
+Тогда-вид rfpan_7 the reference: the fast turn rendered at 200 %, as built, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wr_0 the reference: the wind burst rendered at 200 %, as built, step 0
+Когда advance 0.0167
+Тогда-вид wr_1 the reference: the wind burst rendered at 200 %, as built, step 1
+Когда advance 0.0167
+Тогда-вид wr_2 the reference: the wind burst rendered at 200 %, as built, step 2
+Когда advance 0.0167
+Тогда-вид wr_3 the reference: the wind burst rendered at 200 %, as built, step 3
+Когда advance 0.0167
+Тогда-вид wr_4 the reference: the wind burst rendered at 200 %, as built, step 4
+Когда advance 0.0167
+Тогда-вид wr_5 the reference: the wind burst rendered at 200 %, as built, step 5
+Когда advance 0.0167
+Тогда-вид wr_6 the reference: the wind burst rendered at 200 %, as built, step 6
+Когда advance 0.0167
+Тогда-вид wr_7 the reference: the wind burst rendered at 200 %, as built, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Resolution.Percent Level"
+# NO CASTER RING: two cascades. Last: a refused cascade change costs no other burst.
+Когда run Quality "Quality: Shadows.Cascades 2"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wk_0 the meadow in wind under two shadow cascades: no caster ring, step 0
+Когда advance 0.0167
+Тогда-вид wk_1 the meadow in wind under two shadow cascades: no caster ring, step 1
+Когда advance 0.0167
+Тогда-вид wk_2 the meadow in wind under two shadow cascades: no caster ring, step 2
+Когда advance 0.0167
+Тогда-вид wk_3 the meadow in wind under two shadow cascades: no caster ring, step 3
+Когда advance 0.0167
+Тогда-вид wk_4 the meadow in wind under two shadow cascades: no caster ring, step 4
+Когда advance 0.0167
+Тогда-вид wk_5 the meadow in wind under two shadow cascades: no caster ring, step 5
+Когда advance 0.0167
+Тогда-вид wk_6 the meadow in wind under two shadow cascades: no caster ring, step 6
+Когда advance 0.0167
+Тогда-вид wk_7 the meadow in wind under two shadow cascades: no caster ring, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsk_0 the shadow factor in wind under two shadow cascades, step 0
+Когда advance 0.0167
+Тогда-вид wsk_1 the shadow factor in wind under two shadow cascades, step 1
+Когда advance 0.0167
+Тогда-вид wsk_2 the shadow factor in wind under two shadow cascades, step 2
+Когда advance 0.0167
+Тогда-вид wsk_3 the shadow factor in wind under two shadow cascades, step 3
+Когда advance 0.0167
+Тогда-вид wsk_4 the shadow factor in wind under two shadow cascades, step 4
+Когда advance 0.0167
+Тогда-вид wsk_5 the shadow factor in wind under two shadow cascades, step 5
+Когда advance 0.0167
+Тогда-вид wsk_6 the shadow factor in wind under two shadow cascades, step 6
+Когда advance 0.0167
+Тогда-вид wsk_7 the shadow factor in wind under two shadow cascades, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: Shadows.Cascades Level"
+# The switches' proof (the head of the file says what each line proves).
+Порог w_7 flickerblock:w_0 > 1
+Порог pl_b profile:x:Grass: Edge Composite >= 1
+Порог pl_b2 flicker:pl_b < 1.5
+Порог ps_b2 flicker:ps_b < 0.5
+Порог ws2_7 flicker:ws_7 < 1
+Порог ps_c flicker:ps_b > 0.5
+Порог ws5_7 flicker:wsm_7 > 1
+Порог wsk_7 flicker:ws_7 > 1
+Порог pl_g flicker:pl_b > 1.5
+Порог pl_g log-count:grass path: masked depth prepass + G-buffer >= 1

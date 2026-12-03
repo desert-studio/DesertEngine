@@ -5631,17 +5631,8 @@ namespace Desert::Graphic
         // and the SSAA downsample have no history.
         const std::vector<HistoryRefs> histories =
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
-        RDG::TextureRef sceneColor = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" );
-        if ( bladeEdge )
-        {
-            const Common::ResultStr<RDG::TextureRef> composited =
-                 m_BladeEdgeComposite.AddPass( graph, sceneColor, textures.Transients.BladeEdge );
-            if ( !composited )
-                return withoutTemporal( composited.GetError() );
-            sceneColor = composited.GetValue();
-        }
-        const TemporalUpscalerInputs inputs{
-             .SceneColor   = sceneColor,
+        TemporalUpscalerInputs inputs{
+             .SceneColor   = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
              .SceneDepth   = textures.Depth( m_TargetFramebuffer, "SceneColor" ),
              .Velocity     = textures.Transients.Velocity,
              .ResponsiveAA = textures.Transients.ResponsiveAA,
@@ -5659,6 +5650,15 @@ namespace Desert::Graphic
              .History              = histories,
              .PrevHistory          = temporal ? m_ViewState.UpscalerHistory() : nullptr,
              .Quality              = &m_Quality };
+        if ( bladeEdge )
+        {
+            // The colour every method below starts from, ordered by the depth the same methods read.
+            const Common::ResultStr<RDG::TextureRef> composited = m_BladeEdgeComposite.AddPass(
+                 graph, inputs.SceneColor, inputs.SceneDepth, textures.Transients.BladeEdge );
+            if ( !composited )
+                return withoutTemporal( composited.GetError() );
+            inputs.SceneColor = composited.GetValue();
+        }
         RDG::TextureRef resolvedColor;
         if ( spatial )
         {

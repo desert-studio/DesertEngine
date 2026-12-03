@@ -3164,6 +3164,17 @@ namespace Desert::Graphic::System
         // CullMode None - a full-screen triangle). Null: no grass visibility path, the sections keep the G-buffer.
         std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityPipeline;
         std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityResolvePipeline;
+        // GRASS-ROOT: the BLADES' resolve state - the same state on GrassBladeResolveLayout (the G-buffer's slots
+        // plus "Grass.BladeEdge", which "Grass: Visibility Resolve" alone binds and the (GrassBlade x
+        // VisibilityResolve) cells alone write). m_InstancedVisibilityResolvePipeline stays the mesh grass's, on
+        // GBufferLayout. Made and refused together with the three above.
+        std::shared_ptr<GraphicsPipeline> m_GrassBladeVisibilityResolvePipeline;
+        // The resolve carrier of a section of @p path: one per pass, as each pass has its own targets.
+        [[nodiscard]] GraphicsPipeline* GrassVisibilityResolveCarrier( const MeshVertexPath path ) const
+        {
+            return path == MeshVertexPath::GrassBlade ? m_GrassBladeVisibilityResolvePipeline.get()
+                                                      : m_InstancedVisibilityResolvePipeline.get();
+        }
         // FPS-GRASS-VIS: the raster's state for an OPAQUE cell (no clip): the same test WITH depth writes, so a
         // blade behind one already rastered is rejected by early-Z before its fragment runs (UE: HW-raster
         // overdraw bounded by the depth it writes). A Masked cell keeps m_InstancedVisibilityPipeline: under

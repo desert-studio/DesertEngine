@@ -28,9 +28,11 @@ namespace Desert::Graphic::RDG
 //
 // WHERE IT RUNS. After the lighting, on the render-extent scene colour, BEFORE the frame's resolve
 // (SceneRenderer::AddFrameTemporal, ahead of the spatial / temporal fork): the spatial upscale, TAA, TSR and a
-// frame with no method all start from the composited colour. Depth and velocity are not touched: a pixel still
-// belongs to the surface the raster gave it to. A frame whose blade resolve did not run (no blade drawn) has no
-// "Grass.BladeEdge" (FrameTransients::BladeEdge stays invalid) and adds no node.
+// frame with no method all start from the composited colour. The scene depth is read for the order of the
+// surfaces at an edge (the contract's BladeEdgeInFront: a blade's area shows only over what is behind the blade);
+// depth and velocity are not written: a pixel still belongs to the surface the raster gave it to. A frame whose
+// blade resolve did not run (no blade drawn) has no "Grass.BladeEdge" (FrameTransients::BladeEdge stays invalid)
+// and adds no node.
 //
 // NO STATE BETWEEN FRAMES. No history, no frame index, no jitter: the same pose gives the same colour. The object
 // owns the node's compute pipeline and binding layout and nothing else.
@@ -58,9 +60,11 @@ namespace Desert::Graphic
         BladeEdgeComposite( const BladeEdgeComposite& )            = delete;
         BladeEdgeComposite& operator=( const BladeEdgeComposite& ) = delete;
 
-        // Error (named) when @p sceneColor or @p bladeEdge is not a texture of this graph, when the scene colour
-        // is not ViewTargetFormats::kSceneColor (the shader's image qualifier), or when the two extents differ.
+        // @p sceneDepth is the reversed-Z device depth the scene colour was lit over. Error (named) when
+        // @p sceneColor, @p sceneDepth or @p bladeEdge is not a texture of this graph, when the scene colour is
+        // not ViewTargetFormats::kSceneColor (the shader's image qualifier), or when the three extents differ.
         [[nodiscard]] Common::ResultStr<RDG::TextureRef> AddPass( RDG::Builder& graph, RDG::TextureRef sceneColor,
+                                                                  RDG::TextureRef sceneDepth,
                                                                   RDG::TextureRef bladeEdge ) const;
 
     private:
