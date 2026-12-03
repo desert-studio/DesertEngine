@@ -427,8 +427,8 @@
 Когда --subject viewport set Camera.Spin 0
 Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
 # FILTER TAPS AT THEIR MAXIMUM.
-Когда run Quality "Quality: Shadows.FilterTaps 64"
-Когда run Quality "Quality: Shadows.BlockerSearchTaps 32"
+Когда run Quality "Quality: Shadows.VirtualSMRTRayCount 0"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay 1"
 Когда run View "View mode: Shadow Factor"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
@@ -552,8 +552,8 @@
 Когда advance 0.0167
 Тогда-вид wf_7 the meadow in wind with 64 filter taps and 32 blocker search taps, step 7
 Когда run Action "Stop"
-Когда run Quality "Quality: Shadows.FilterTaps Level"
-Когда run Quality "Quality: Shadows.BlockerSearchTaps Level"
+Когда run Quality "Quality: Shadows.VirtualSMRTRayCount Level"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay Level"
 # RENDER SCALE 100 %.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run View "View mode: Shadow Factor"
@@ -640,7 +640,7 @@
 Когда run Action "Stop"
 Когда run Quality "Quality: Resolution.Percent Level"
 # SUN SHADOW DISTANCE 10 M.
-Когда run Quality "Quality: Shadows.Distance 1000"
+Когда run Quality "Quality: Shadows.VirtualResolutionLodBias -10"
 Когда run View "View mode: Shadow Factor"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
@@ -716,9 +716,9 @@
 Когда advance 0.0167
 Тогда-вид wd_7 the meadow in wind with the shadow distance at 10 m, step 7
 Когда run Action "Stop"
-Когда run Quality "Quality: Shadows.Distance Level"
+Когда run Quality "Quality: Shadows.VirtualResolutionLodBias Level"
 # SHADOW MAP 4096. Last: it re-allocates.
-Когда run Quality "Quality: Shadows.MapSize 4096"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay 16"
 Когда run View "View mode: Shadow Factor"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
@@ -794,7 +794,7 @@
 Когда advance 0.0167
 Тогда-вид wz_7 the meadow in wind with the shadow map at 4096, step 7
 Когда run Action "Stop"
-Когда run Quality "Quality: Shadows.MapSize Level"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay Level"
 # THE BASE AGAIN, every override cleared: the proofs' own control.
 Когда run View "View mode: Shadow Factor"
 Когда --subject viewport set Camera.Spin 0
