@@ -1619,6 +1619,8 @@ set(DESERT_SOURCES
     "Engine/Graphic/VertexBuffer.cpp"
     "Engine/Graphic/VertexBuffer.hpp"
     "Engine/Graphic/VertexBufferLayout.hpp"
+    "Engine/Graphic/View/BladeEdgeComposite.cpp"
+    "Engine/Graphic/View/BladeEdgeComposite.hpp"
     "Engine/Graphic/View/DepthOfField.cpp"
     "Engine/Graphic/View/DepthOfField.hpp"
     "Engine/Graphic/View/DepthOfFieldLayout.hpp"
