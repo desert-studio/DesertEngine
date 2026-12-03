@@ -11,8 +11,7 @@
 #include <Engine/Graphic/VirtualGeometry/VirtualMeshTable.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRenderer.hpp>
-
-
+#include <Engine/Graphic/View/BladeEdgeComposite.hpp>
 
 #include <Common/Core/Profiler.hpp>
 
@@ -922,6 +921,9 @@ namespace Desert::Graphic
         {
             const char*    Name;
             MeshVertexPath Path;
+            // GRASS-ROOT: the blades' resolve alone carries "Grass.BladeEdge" as its last colour slot (output
+            // location 6, Shaders Common/BladeEdgeCoverage.glslh); no other pass of the frame binds it.
+            bool WritesBladeEdge;
         };
         // FPS-GRASS-RESOLVE-2 (Ghost of Tsushima, GDC 2021): every drawn blade evaluated once - its curve now and
         // one wind step before, width, card and strip level - by each phase's "Grass: Blade Setup" before its
@@ -949,15 +951,38 @@ namespace Desert::Graphic
         RasterTargets resolveTargets = *targets;
         resolveTargets.Depth         = materialDepth;
         constexpr std::array<ResolvePass, 2> kResolvePasses{
-             ResolvePass{ "Grass: Visibility Resolve", MeshVertexPath::GrassBlade },
-             ResolvePass{ "Grass: Mesh Visibility Resolve", MeshVertexPath::Instanced } };
+             ResolvePass{ "Grass: Visibility Resolve", MeshVertexPath::GrassBlade, true },
+             ResolvePass{ "Grass: Mesh Visibility Resolve", MeshVertexPath::Instanced, false } };
         for ( const ResolvePass& resolve : kResolvePasses )
         {
             if ( !meshRenderer->DrawsGrassVisibility( resolve.Path ) )
                 continue;
-            const MeshVertexPath path = resolve.Path;
+            const MeshVertexPath path        = resolve.Path;
+            const RasterTargets* passTargets = &resolveTargets;
+            RasterTargets        bladeTargets;
+            if ( resolve.WritesBladeEdge )
+            {
+                // GRASS-ROOT: this frame's "Grass.BladeEdge" at the extent the blades resolve at, cleared to
+                // kBladeEdgeNone here (its one writer), read by "Grass: Edge Composite" before the frame's
+                // anti-aliasing (FrameTransients::BladeEdge; View/BladeEdgeComposite.hpp). A frame that does not
+                // reach this line has no such target and no composite.
+                const Common::ResultStr<RDG::TextureDesc> extentOf = graph.GetTextureDesc( materialDepth );
+                if ( !extentOf )
+                {
+                    LOG_ERROR( "[SceneRenderer] '{}' is not recorded: the extent of its depth target is unknown, "
+                               "so 'Grass.BladeEdge' cannot be declared: {}",
+                               resolve.Name, extentOf.GetError() );
+                    continue;
+                }
+                textures.Transients.BladeEdge = CreateBladeEdgeTarget( graph, extentOf.GetValue().Size );
+                bladeTargets                  = resolveTargets;
+                bladeTargets.OwnClears.resize( bladeTargets.Colors.size() );
+                bladeTargets.Colors.push_back( textures.Transients.BladeEdge );
+                bladeTargets.OwnClears.emplace_back( kBladeEdgeNoneClear );
+                passTargets = &bladeTargets;
+            }
             AddRaster(
-                 graph, resolve.Name, resolveTargets, textures.ColorLoads( *targets, RDG::LoadOp::Load() ),
+                 graph, resolve.Name, *passTargets, textures.ColorLoads( *passTargets, RDG::LoadOp::Load() ),
                  RDG::LoadOp::Load(), {},
                  [meshRenderer, path]( const RDG::PassContext& context ) -> Common::BoolResultStr
                  { return meshRenderer->RenderGrassVisibilityResolveManual( context, path ); },
