@@ -205,14 +205,14 @@ namespace Desert::Editor
         if ( inputs.Streamer == nullptr )
             return pending;
 
-        const Core::WorldStreamer::TickReport& report = inputs.Streamer->LastTick();
-        const Core::Rules::WorldPartitionPlan& plan   = inputs.Streamer->Plan();
+        const ::Desert::Core::WorldStreamer::TickReport& report = inputs.Streamer->LastTick();
+        const ::Desert::Core::Rules::WorldPartitionPlan& plan   = inputs.Streamer->Plan();
         row.ActivationMs                              = static_cast<float>( report.ActivationMs );
         row.LiveRecords                               = static_cast<uint32_t>( report.LiveRecords );
         row.LoadsInFlight                             = static_cast<uint32_t>( report.LoadsInFlight );
         row.UnitsActivated                            = static_cast<uint32_t>( report.Tick.Completed.size() );
-        const std::size_t unitCount                   = Core::Rules::ResidencyUnitCount( plan );
-        for ( const Core::Rules::ActivationDone& done : report.Tick.Completed )
+        const std::size_t unitCount                   = ::Desert::Core::Rules::ResidencyUnitCount( plan );
+        for ( const ::Desert::Core::Rules::ActivationDone& done : report.Tick.Completed )
         {
             if ( done.Unit >= unitCount )
             {
@@ -223,12 +223,12 @@ namespace Desert::Editor
             }
             PendingActivation activation;
             activation.Row.Frame   = m_PlayFrame;
-            activation.Row.Unit    = Core::Rules::DescribeResidencyUnit( plan, done.Unit );
+            activation.Row.Unit    = ::Desert::Core::Rules::DescribeResidencyUnit( plan, done.Unit );
             activation.Row.Records = static_cast<uint32_t>( done.Records );
             activation.Row.Ms      = static_cast<float>( done.Ms );
             if ( done.Unit >= plan.AlwaysLoaded.size() )
             {
-                const Core::Rules::PlannedCell& cell = plan.Cells[done.Unit - plan.AlwaysLoaded.size()];
+                const ::Desert::Core::Rules::PlannedCell& cell = plan.Cells[done.Unit - plan.AlwaysLoaded.size()];
                 activation.Box =
                      Common::Math::AABB{ glm::vec3( cell.Bounds.MinX, cell.Height.MinY, cell.Bounds.MinZ ),
                                          glm::vec3( cell.Bounds.MaxX, cell.Height.MaxY, cell.Bounds.MaxZ ) };
@@ -272,7 +272,7 @@ namespace Desert::Editor
              m_Open->Stats.Name, frame, cpuMs, cpuMs / medianMs, medianMs, unnamedMs, top );
     }
 
-    void FrameLogRecorder::Complete( PendingFrame& pending, const Core::Camera* const camera )
+    void FrameLogRecorder::Complete( PendingFrame& pending, const ::Desert::Core::Camera* const camera )
     {
         OpenSegment&  open  = *m_Open;
         SegmentStats& stats = open.Stats;
@@ -287,7 +287,7 @@ namespace Desert::Editor
                 if ( scope.Name == Common::Profiling::kGpuFrameTotalScope )
                     row.GpuMs = static_cast<float>( scope.GpuMs );
 
-        std::optional<Core::Frustum> frustum;
+        std::optional<::Desert::Core::Frustum> frustum;
         if ( camera != nullptr )
         {
             row.Camera = camera->GetPosition();
