@@ -1,0 +1,38 @@
+# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md). At rest TSR closes the temporal cycle as TAA does (D1-D4); a replayed pan with GI on is the same picture once the radiance cache traces texel centres (D5-D6).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series a --warmup 200
+Тогда-вид a_71 TAA, the control: the meadow at rest is a frozen picture over two temporal cycles.
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series t --warmup 200
+Тогда-вид t_71 TSR at 100 %: the meadow at rest is the same frozen picture as under TAA, no grain crawling on the grass.
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series na --warmup 600
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series nb --warmup 600
+Тогда-вид nb_3 GI on: the replayed pan is the same picture as na_3, no object lit a step lighter or darker.
+Когда --subject viewport set Camera.Spin 0
+Порог a_71 flickerblock:a_0 < 0.1
+Порог t_71 flickerblock:t_0 < 0.1
+Порог nb_3 flicker:na_3 < 0.2

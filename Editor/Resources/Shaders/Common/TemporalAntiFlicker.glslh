@@ -1,8 +1,8 @@
 #ifndef TEMPORAL_ANTI_FLICKER_GLSLH
 #define TEMPORAL_ANTI_FLICKER_GLSLH
 //
-// Temporal anti-flicker, one source for both resolves: TSR (below, the moire error) and TAA (THE LUMA ENVELOPE at
-// the end). The per-pixel flickering history of a temporal accumulator and the moire error it widens
+// Temporal anti-flicker, one source for both resolves: TSR (below, the moire error), TAA (THE LUMA ENVELOPE) and
+// both (THE CYCLE ACCUMULATOR at the end). The per-pixel flickering history of a temporal accumulator and the moire error it widens
 // the shading-rejection box by, so a detail that oscillates under the jitter (sub-pixel grass, far leaves) keeps its
 // history instead of being rejected every frame. Ported line for line from UE 5.8
 // Engine/Shaders/Private/TemporalSuperResolution/TSRShadingAnalysis.ush ComputeMoireError :215-491; the constants
@@ -312,7 +312,8 @@ vec2 AntiFlickerTravelToKeep(vec2 travel, float hold)
     return travel * hold;
 }
 
-// Whether a pixel is AT REST for the cycle accumulator (TemporalAA.shader step 7): it travels under
+// Whether a pixel is AT REST for the cycle accumulator (TemporalAA.shader step 7, TSRUpdateHistory.shader THE
+// CYCLE): it travels under
 // kAntiFlickerRestTravelPixels over a cycle of @p cycleLength frames at @p velocityPixels per frame, the responsive
 // mask leaves it whole (@p responsive 0), and this frame's box @p frameBox lies inside @p closedRange, the range the
 // pixel showed over its last closed cycle (AntiFlickerCycleEnvelope's xy), within kAntiFlickerRestExcursion of
@@ -326,6 +327,59 @@ bool AntiFlickerCycleRest(vec2 closedRange, float closedTravel, vec2 frameBox, f
                             kAntiFlickerHalfEncodingError * max(abs(closedRange.x), abs(closedRange.y));
     return velocityPixels * cycleLength < kAntiFlickerRestTravelPixels && responsive <= 0.0 &&
            frameBox.x >= closedRange.x - excursion && frameBox.y <= closedRange.y + excursion;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// THE CYCLE ACCUMULATOR (TAA-CYCLE, GRASS-FLICKER-SRC): the hold, the accumulation and the close of one temporal
+// cycle, one source for both resolves (TemporalAA.shader steps 7b-7d, TSRUpdateHistory.shader THE CYCLE). A pixel
+// at rest (AntiFlickerCycleRest plus the resolve's own terms) through a whole cycle closes it into the exact mean of
+// one sample sequence; that mean stands as its history and output until the next cycle closes. The accumulator is a
+// history of the resolve's own (linear and pre-exposed as its colour history): rgb the sum of weight x filtered over
+// the open cycle, a the sum of the weights. The broken state: no weight, a < 0 - a frame not at rest, a reset or a
+// rejection breaks it until the next phase 0.
+const vec4 kAntiFlickerCycleBroken = vec4(0.0, 0.0, 0.0, -1.0);
+
+// The colour a pixel at rest on a closed cycle holds: the closed mean of its own history texel (read unresampled,
+// at the one texel it stands on), brought to this frame's pre-exposure; no clip, no blend.
+vec3 AntiFlickerCycleHold(vec3 closedMean, float preExposureCorrection)
+{
+    return max(closedMean * preExposureCorrection, vec3(0.0));
+}
+
+// The accumulator this frame. @p atRest: the resolve's rest test; @p prevAccum: last frame's accumulator (only read
+// past phase 0 with @p cycleHistoryValid, the caller may pass kAntiFlickerCycleBroken otherwise); @p filtered: this
+// frame's filtered input, weighted by @p weight (the weight the resolve's running mean gives the current frame, so the
+// closed mean is the quantity the running mean converges to: no brightness step between rest and motion). Phase 0
+// opens it at a pixel at rest; every later frame at rest adds to an unbroken one; anything else breaks it. A frame
+// weighs at most @p cycleCapacity / CycleLength, so more than one cycle's weight is no longer one cycle: a phase that
+// stands frozen between 0 and CycleLength - 1 (FrameDeterminism::FrozenNoiseIndex) breaks the accumulator there
+// instead of summing without bound.
+vec4 AntiFlickerCycleAccumulate(bool atRest, vec4 prevAccum, vec3 filtered, float weight, float cyclePhase,
+                                float cycleHistoryValid, float cycleCapacity, float preExposureCorrection)
+{
+    if (!atRest)
+        return kAntiFlickerCycleBroken;
+    if (cyclePhase < 0.5)
+        return vec4(filtered * weight, weight);
+    if (cycleHistoryValid > 0.5 && prevAccum.a > 0.0 && prevAccum.a + weight <= cycleCapacity)
+        return vec4(prevAccum.rgb * preExposureCorrection + filtered * weight, prevAccum.a + weight);
+    return kAntiFlickerCycleBroken;
+}
+
+// The last phase (@p cyclePhase == @p cycleLength - 1) closes an unbroken accumulator: an unbroken one at that phase
+// was opened at phase 0 and added to at every phase since, so it holds the whole cycle. Returns true with its mean in
+// @p mean, the new history and output, and consumes the accumulator (the next frame is phase 0 and opens a new one);
+// false leaves both as they are.
+bool AntiFlickerCycleClose(inout vec4 cycleAccum, float cyclePhase, float cycleLength, out vec3 mean)
+{
+    mean = vec3(0.0);
+    if (cyclePhase > cycleLength - 1.5 && cycleAccum.a > 0.0)
+    {
+        mean       = cycleAccum.rgb / cycleAccum.a;
+        cycleAccum = kAntiFlickerCycleBroken;
+        return true;
+    }
+    return false;
 }
 
 #endif // TEMPORAL_ANTI_FLICKER_GLSLH
