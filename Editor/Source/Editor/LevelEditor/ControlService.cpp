@@ -463,7 +463,8 @@ namespace Desert::Editor
         // - so `frames N` is exactly N steps of the camera and of the world's clock (DrivenPreviewCounting)
         // whatever the runner's poll cost between steps. An idle frame between two requests moves neither: a
         // camera that stepped on them gave two plays of one pan different frames (GRASS-T0 D1). Inside a frame
-        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up.
+        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up; a
+        // Play the channel drives takes its fixed step on the same frames (DrivenFrameSeconds).
         m_FrameCounted  = m_FramesUntil.has_value();
         m_FrameAdvances = m_FrameCounted;
         if ( m_Burst && m_FrameCounted )
@@ -538,6 +539,29 @@ namespace Desert::Editor
                  std::format( "the series '{}' ended with {} of its {} images written; the log has the "
                               "frames that had no copy.",
                               burst.Burst.Series, burst.Written, burst.Burst.Poses ) );
+        // In a Play the channel drives every pose is ONE fixed step of the world (DrivenFrameSeconds), and the
+        // world's clock counts the steps it took. A step the scene held back (SceneWorkspace: Play's time stops
+        // while streaming waits for the cell under the camera) leaves two images of one pose, and a frozen series
+        // reads calm in every flicker metric: refused, never handed over as consecutive steps.
+        if ( burst.PlayClockAtStart )
+        {
+            const double step  = static_cast<double>( ShotOptions::PlayStepSeconds );
+            const double asked = static_cast<double>( burst.Burst.Poses ) * step;
+            const auto   now   = PlaySimulatedSeconds();
+            if ( !now )
+                return Control::Response::Failure(
+                     reply.Id(), std::format( "the series '{}' began in Play and Play ended before its last pose; its "
+                                              "images are not {} consecutive steps of the world.",
+                                              burst.Burst.Series, burst.Burst.Poses ) );
+            const double moved = *now - *burst.PlayClockAtStart;
+            if ( moved < asked - 0.5 * step || moved > asked + 0.5 * step )
+                return Control::Response::Failure(
+                     reply.Id(),
+                     std::format( "the series '{}' moved Play's clock by {:.4f} s where its {} poses step {:.4f} s: a "
+                                  "step was held (streaming waits for the cell under the camera) or taken twice; "
+                                  "its images are not consecutive steps of the world.",
+                                  burst.Burst.Series, moved, burst.Burst.Poses, asked ) );
+        }
         rfl::Generic::Object payload;
         payload["series"] = rfl::Generic( burst.Burst.Series );
         payload["images"] = rfl::Generic( static_cast<int64_t>( burst.Written ) );
@@ -732,7 +756,10 @@ namespace Desert::Editor
     {
         if ( !m_ControlSocket.IsListening() || !PlaySimulatedSeconds() )
             return std::nullopt;
-        return m_AdvanceUntil ? ShotOptions::PlayStepSeconds : 0.0f;
+        // A frame burst steps Play on the frames it steps the camera drive on - ServiceChannel's one verdict, a
+        // pose's first frame (Common::FrameBurst::AdvancesOn) - so a burst's images are consecutive steps of the
+        // world. FinishBurst refuses the series whose steps the world did not take.
+        return ( m_AdvanceUntil || ( m_Burst && m_FrameAdvances ) ) ? ShotOptions::PlayStepSeconds : 0.0f;
     }
 
     std::optional<bool> ControlService::DrivenPreviewCounting() const
@@ -1669,7 +1696,7 @@ namespace Desert::Editor
                     if ( camera == nullptr )
                         return Control::Response::Failure( request.Id, NoEditorCameraReason() );
                     CutViewsOf( *camera );
-                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex };
+                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex, PlaySimulatedSeconds() };
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump

@@ -31,6 +31,11 @@ the printed number itself. METRIC is one of:
                               count does not depend on the capture size); the median over the frames. A still or a
                               steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
                               (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step
+  sparkleexcess:<stem>[_<first>],<ref>
+                              sparkle of <stem> minus sparkle of the burst <ref>_<i> on the same indices: the
+                              flashes a resolve adds over a reference of the same trajectory (the 200 % replay);
+                              the count's own floor - a turn's sub-pixel shift against the SPARKLE_SIZE grid - is in
+                              both and cancels; at or under 0 = no more flashes than the reference
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -356,6 +361,19 @@ def sparkle_metric(run, frame, arg):
     return float(np.median(sparkle_counts(frames)))
 
 
+def sparkle_excess_metric(run, frame, arg):
+    mine, _, ref = arg.partition(",")
+    if not mine or not ref or "," in ref or ref.rpartition("_")[2].isdigit():
+        raise Refused("metric «sparkleexcess» needs sparkleexcess:<stem>[_<first>],<ref stem> (the reference takes "
+                      "the indices of <stem>, it names none)")
+    stem, _, last = frame.rpartition("_")
+    head, _, tail = mine.rpartition("_")
+    first = tail if head and tail.isdigit() else "0"
+    if ref == stem:
+        raise Refused(f"sparkleexcess of burst {stem} against itself is always 0")
+    return sparkle_metric(run, frame, mine) - sparkle_metric(run, f"{ref}_{last}", f"{ref}_{first}")
+
+
 def block_metric(run, frame, first, root, kind):
     def split(name):
         stem, _, index = name.rpartition("_")
@@ -463,6 +481,8 @@ def measure(run, frame, metric, k, root):
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
         return sparkle_metric(run, frame, arg)
+    if kind == "sparkleexcess":
+        return sparkle_excess_metric(run, frame, arg)
     if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
@@ -470,7 +490,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, flickerref:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
+                  "flickerexcess:, flickerref:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
 
 
 def main(argv):

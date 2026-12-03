@@ -9,8 +9,9 @@
 //   1. the viewport's views are cut (history reset, jitter index 0 - the same cut a placed pose makes);
 //   2. W warm-up frames render at the start pose; nothing moves, nothing is written;
 //   3. K poses follow. Each pose renders S frames in a row; the camera drive (Camera.Spin / Glide / Tilt) and the
-//      preview clock advance ONCE, on the pose's first frame, and hold for its other S - 1 frames (a path-traced
-//      pose accumulates S frames of samples); the pose's LAST frame is written to "<dir>/<stem>_<i>.png", i = 0..K-1;
+//      world's clock (the preview clock while editing; one fixed play step in a Play the channel drives) advance
+//      ONCE, on the pose's first frame, and hold for its other S - 1 frames (a path-traced pose accumulates S
+//      frames of samples); the pose's LAST frame is written to "<dir>/<stem>_<i>.png", i = 0..K-1;
 //   4. the request is answered when the K-th image is on disk.
 // Every frame of the burst is counted: no frame renders between two of them, so two plays of one burst give the same
 // images. Errors are values: a malformed request is refused at parse with the reason, never clamped.
@@ -50,7 +51,7 @@ namespace Common
             return frame < Warmup ? -1 : static_cast<int32_t>( ( frame - Warmup ) / Hold );
         }
 
-        /// True on the frame where the camera drive and the preview clock advance (a pose's first frame).
+        /// True on the frame where the camera drive and the world's clock advance (a pose's first frame).
         [[nodiscard]] constexpr bool AdvancesOn( uint32_t frame ) const
         {
             return frame >= Warmup && ( frame - Warmup ) % Hold == 0;
