@@ -7,9 +7,9 @@
 //   {"id":1,"op":"frames","value":[K],"series":"<dir>/<stem>","hold":S,"warmup":W}
 // A request without "series" is the plain wait it always was (value = frames to wait for). With "series":
 //   1. the viewport's views are cut (history reset, jitter index 0 - the same cut a placed pose makes);
-//   2. W warm-up frames render at the start pose; nothing moves, nothing is written; the last of them settles the
-//      views' exposure (SceneRenderer::SettleExposure, UE bResetExposure): the clock is held, so the eye adapted in
-//      none of them, and the first pose starts at the exposure the warmed-up frame measures, not the cut's;
+//   2. W warm-up frames render at the start pose; nothing moves, nothing is written; one of them settles the views'
+//      exposure (SceneRenderer::SettleExposure, UE bResetExposure): the clock is held, so the eye adapted in none of
+//      them, and the first pose starts at the exposure the warmed-up frames measure, not the cut's;
 //   3. K poses follow. Each pose renders S frames in a row; the camera drive (Camera.Spin / Glide / Tilt) and the
 //      world's clock (the preview clock while editing; one fixed play step in a Play the channel drives) advance
 //      ONCE, on the pose's first frame, and hold for its other S - 1 frames (a path-traced pose accumulates S
@@ -59,11 +59,13 @@ namespace Common
             return frame >= Warmup && ( frame - Warmup ) % Hold == 0;
         }
 
-        /// True on the frame whose exposure lands on its own measured luminance (the warm-up's last frame). No
-        /// warm-up: none - the cut already snaps the exposure on the first pose's frame.
-        [[nodiscard]] constexpr bool SettlesExposureOn( uint32_t frame ) const
+        /// True on the frame whose exposure lands on its own measured luminance: @p readbackLag frames (the frames
+        /// in flight the CPU pre-exposure reads the adapted luminance back after) before the warm-up's last frame,
+        /// so every pose renders at the settled exposure AND the pre-exposure that follows it. A warm-up no longer
+        /// than the lag (none included): no frame - the cut's own snap on burst frame 0 is the earliest settle.
+        [[nodiscard]] constexpr bool SettlesExposureOn( uint32_t frame, uint32_t readbackLag ) const
         {
-            return Warmup > 0 && frame == Warmup - 1;
+            return Warmup > readbackLag && frame == Warmup - 1 - readbackLag;
         }
 
         /// True on the frame whose image is written (a pose's last frame).

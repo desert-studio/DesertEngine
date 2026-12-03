@@ -471,7 +471,9 @@ namespace Desert::Editor
             if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
             {
                 m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
-                if ( m_Burst->Burst.SettlesExposureOn( *frame ) )
+                // The pre-exposure follows the adapted luminance one frames-in-flight read-back later
+                // (SceneRenderer: ScenePreExposure's source).
+                if ( m_Burst->Burst.SettlesExposureOn( *frame, EngineContext::GetInstance().GetMaxFramesInFlight() ) )
                 {
                     if ( const ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
                         SettleExposureOf( *camera );
@@ -604,7 +606,7 @@ namespace Desert::Editor
 
     void ControlService::SettleExposureOf( const ::Desert::Core::EditorCamera& camera )
     {
-        // THE WARM-UP'S LAST FRAME of a frame burst (Common::FrameBurst::SettlesExposureOn): every view this camera
+        // A FRAME BURST'S WARM-UP ENDS (Common::FrameBurst::SettlesExposureOn): every view this camera
         // feeds lands its eye adaptation on what this frame measures, as CutViewsOf finds them; nothing else resets.
         ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.SettleExposure(); } );
     }

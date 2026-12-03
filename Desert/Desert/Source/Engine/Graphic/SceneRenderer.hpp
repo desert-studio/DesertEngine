@@ -414,8 +414,9 @@ namespace Desert::Graphic
         virtual void ResetTemporalHistory() = 0;
 
         // SETTLED EXPOSURE: the next frame this view renders lands its eye adaptation on that frame's own measured
-        // luminance (UE bResetExposure), with no cut - every other history is kept. A captured sequence asks it on
-        // the last frame of its warm-up: the warm-up holds the world's clock, the eye adapts in game time, so it
+        // luminance (UE bResetExposure), with no cut - every other history is kept. A captured sequence asks it
+        // late in its warm-up, frames-in-flight frames before the end, so the CPU pre-exposure (read back that many
+        // frames later) has followed too: the warm-up holds the world's clock, the eye adapts in game time, so it
         // adapts in none of those frames, and without this the first poses would carry the adaptation the cut left
         // as a ramp of the whole frame. Legal between any two frames.
         virtual void SettleExposure() = 0;
