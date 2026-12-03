@@ -249,9 +249,11 @@ namespace Desert::Runtime
                     if ( skinned )
                         arena += chain / 3u;
                 }
-                // Every submesh's cluster DAG as StaticMesh stages it: its VertexRefs, then its Triangles.
-                if ( const auto* cooked = dynamic_cast<const Assets::StaticMeshAsset*>( asset ) )
-                    for ( const Geometry::ClusterDag& dag : cooked->GetClusterDags() )
+                // Every submesh's cluster DAG as StaticMesh stages it: its VertexRefs, then its Triangles (a
+                // static mesh is a StaticMeshAsset, MeshFactory::CreateStatic).
+                if ( !skinned )
+                    for ( const Geometry::ClusterDag& dag :
+                          static_cast<const Assets::StaticMeshAsset*>( asset )->GetClusterDags() )
                         clusterWords += dag.VertexRefs.size() + dag.Triangles.size();
                 ++counted;
             }
