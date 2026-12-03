@@ -1,4 +1,4 @@
-# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md). At rest TSR closes the temporal cycle as TAA does (D1-D4); a replayed pan with GI on is the same picture once the radiance cache traces texel centres (D5-D6).
+# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md, then S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md). At rest TSR closes the temporal cycle as TAA does, at 100 % and from 50 %, and with GI off a cycle closes into the picture of the previous one (frame 64 against 32) under TAA and TSR; a replayed pan is the same picture with GI off and with GI on. Every GI-off block sets its whole state; the exposure range stays the scene's (auto exposure adapting).
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -32,7 +32,88 @@
 Когда --subject viewport set Camera.Spin 0.02
 Когда frames 4 --series nb --warmup 600
 Тогда-вид nb_3 GI on: the replayed pan is the same picture as na_3, no object lit a step lighter or darker.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series c --warmup 200
+Тогда-вид c_64 TAA, GI off, exposure adapting: frame 64 is the picture of frame 32, no pixel a code lighter or darker.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series u --warmup 200
+Тогда-вид u_64 TSR 100 %, GI off: frame 64 is the picture of frame 32.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Resolution.Percent 50"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series h --warmup 200
+Тогда-вид h_64 TAA from 50 %, GI off: frame 64 is the picture of frame 32.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 50"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series w --warmup 200
+Тогда-вид w_71 TSR from 50 %, GI off: the meadow at rest is a frozen picture, no crawl.
+Тогда-вид w_64 TSR from 50 %, GI off: frame 64 is the picture of frame 32.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series pa --warmup 600
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series pb --warmup 600
+Тогда-вид pb_3 GI off: the replayed pan is the same picture as pa_3.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Когда --subject viewport set Camera.Spin 0
 Порог a_71 flickerblock:a_0 < 0.1
 Порог t_71 flickerblock:t_0 < 0.1
+Порог c_64 flicker:c_32 < 0.01
+Порог u_64 flicker:u_32 < 0.01
+Порог h_64 flicker:h_32 < 0.01
+Порог w_71 flickerblock:w_0 < 0.1
+Порог w_64 flicker:w_32 < 0.01
+Порог pb_3 flicker:pa_3 < 0.01
 Порог nb_3 flicker:na_3 < 0.2

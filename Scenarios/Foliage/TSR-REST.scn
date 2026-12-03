@@ -1,4 +1,4 @@
-# TSR-REST: TSR at 100 % at a still camera must be calmer than TAA at 100 % (16 shots each, wind off).
+# TSR-REST: TSR at 100 % at a still camera must be calmer than TAA at 100 % (16 shots each, wind off). Closed by S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md: tsr100_15 rests through the shared rest test alone (no TSR-only rejection, parallax or resurrection term), on cycle histories kept as single images and a power-of-two pre-exposure.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано run Quality "Quality: Textures High"
