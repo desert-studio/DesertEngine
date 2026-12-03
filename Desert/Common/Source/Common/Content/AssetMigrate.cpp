@@ -283,8 +283,24 @@ namespace Common::Content
                 return {};
             }
 
+            // An `engine:<key>` literal with no GUID beside it: an engine edge stated by path only. One with a GUID
+            // beside it is that GUID's locator, and the header edge already answers for it.
+            EdgeTarget EnginePath( std::string_view spelled ) const
+            {
+                const std::string key = NormalKey( spelled.substr( EnginePrefix.size() ) );
+                if ( !key.empty() && Engine.Find( key ) )
+                    return { EdgeKind::Engine, {} };
+                return {};
+            }
+
+            static bool HasGuidBeside( std::string_view spelled, const std::vector<BodyString>& body )
+            {
+                const auto siblings = SiblingsOf( body, spelled );
+                return std::any_of( siblings.begin(), siblings.end(), IsGuidText );
+            }
+
             // Every edge one file states: its header's GUID dependencies, then (a text body) each distinct
-            // `assets:` literal. `visit( target, spelled, guid-or-null )`.
+            // `assets:` literal and each distinct GUID-less `engine:` literal. `visit( target, spelled, guid-or-null )`.
             template <class Visit>
             void ForEachEdge( const std::optional<AssetHeader>& header, const std::vector<BodyString>* body,
                               Visit&& visit ) const
@@ -297,11 +313,15 @@ namespace Common::Content
                 std::unordered_set<std::string_view> seen;
                 for ( const BodyString& s : *body )
                 {
-                    if ( !s.Text.starts_with( AssetsPrefix ) || !seen.insert( s.Text ).second )
+                    const bool assets = s.Text.starts_with( AssetsPrefix );
+                    if ( ( !assets && !s.Text.starts_with( EnginePrefix ) ) || !seen.insert( s.Text ).second )
                         continue;
-                    const std::string key = NormalKey( s.Text.substr( AssetsPrefix.size() ) );
-                    visit( Path( key, s.Text, *body ), std::string( s.Text ),
-                           static_cast<const AssetGuid*>( nullptr ) );
+                    if ( assets )
+                        visit( Path( NormalKey( s.Text.substr( AssetsPrefix.size() ) ), s.Text, *body ),
+                               std::string( s.Text ), static_cast<const AssetGuid*>( nullptr ) );
+                    else if ( !HasGuidBeside( s.Text, *body ) )
+                        visit( EnginePath( s.Text ), std::string( s.Text ),
+                               static_cast<const AssetGuid*>( nullptr ) );
                 }
             }
         };
@@ -401,6 +421,12 @@ namespace Common::Content
                 const IndexRow* atKey = targetIndex.Find( row.Key );
                 return atKey && atKey->Header && atKey->Header->Guid == row.Guid;
             };
+            // Two files may state one GUID (a mesh and its import record): a target key that is another planned
+            // row of the same GUID is that row's own place, not this row's GUID living elsewhere.
+            std::unordered_set<std::string> plannedKeys;
+            for ( const PlannedFile& row : plan.Files )
+                if ( !row.Guid.IsNull() )
+                    plannedKeys.insert( row.Key );
             const auto elsewhere = [&]( const PlannedFile& row )
             {
                 std::vector<std::string> keys;
@@ -408,7 +434,7 @@ namespace Common::Content
                     return keys;
                 if ( const auto* stated = targetIndex.KeysOf( row.Guid ) )
                     for ( const std::string& key : *stated )
-                        if ( key != row.Key )
+                        if ( key != row.Key && !plannedKeys.contains( key ) )
                             keys.push_back( key );
                 return keys;
             };
@@ -506,9 +532,6 @@ namespace Common::Content
                 return MakeError<Out>( "migrate: source and target are one assets root ('" +
                                        roots.SourceAssets.string() + "'); migrate copies into ANOTHER project" );
         }
-        if ( !roots.EngineRoot.empty() && !fs::is_directory( roots.EngineRoot, ec ) )
-            return MakeError<Out>( "migrate: the engine root '" + roots.EngineRoot.string() + "' is no folder" );
-
         const fs::path    source       = NormalRoot( roots.SourceAssets );
         const fs::path    target       = NormalRoot( roots.TargetAssets );
         const std::string assetsPrefix = MountPrefix( AssetHandle::AssetsTag() );
@@ -516,15 +539,19 @@ namespace Common::Content
         if ( spelledRoot.starts_with( assetsPrefix ) )
             spelledRoot.remove_prefix( assetsPrefix.size() );
         const std::string key = NormalKey( spelledRoot );
-        if ( key.empty() || !fs::is_regular_file( source / key, ec ) )
-            return MakeError<Out>( "migrate: '" + std::string( rootKey ) + "' is no file under '" +
+
+        // EVERY KEY THE WALK QUEUES IS A ROW OF THIS INDEX: the root is checked against it here, an edge resolves
+        // through it, a companion folder is a range of it. A file the index skips (a `.tmp` working file) is no
+        // root either.
+        const ContentIndex sourceIndex = BuildIndex( source );
+        if ( key.empty() || !sourceIndex.Find( key ) )
+            return MakeError<Out>( "migrate: '" + std::string( rootKey ) + "' is no asset file under '" +
                                    source.string() + "'" );
 
         MigrationPlan plan;
         plan.Roots   = roots;
         plan.RootKey = key;
 
-        const ContentIndex sourceIndex = BuildIndex( source );
         const ContentIndex engineIndex = BuildIndex( NormalRoot( roots.EngineRoot ) );
         const Resolver     resolver{ sourceIndex, engineIndex };
 
@@ -545,14 +572,7 @@ namespace Common::Content
             queue.pop_front();
             const fs::path file = source / current;
 
-            const IndexRow* indexed = sourceIndex.Find( current );
-            if ( !indexed )
-            {
-                plan.Files.push_back( RefusedRow( current, {}, MigrationRefusal::UnresolvedDependency,
-                                                  "'" + file.string() + "' is not on disk" ) );
-                walked.emplace_back();
-                continue;
-            }
+            const IndexRow* indexed = sourceIndex.Find( current ); // non-null: see the index above
             if ( !indexed->HeaderError.empty() )
             {
                 plan.Files.push_back(
@@ -712,9 +732,11 @@ namespace Common::Content
                 missingFolders.push_back( folder );
             if ( !missingFolders.empty() )
                 fs::create_directories( to.parent_path(), folderEc );
+            // Recorded before the check: a creation that failed half-way leaves its upper folders, and the
+            // rollback removes them (a folder that was never made is simply not there to remove).
+            createdFolders.insert( createdFolders.end(), missingFolders.rbegin(), missingFolders.rend() );
             if ( folderEc )
                 return rollback( "cannot create '" + to.parent_path().string() + "': " + folderEc.message() );
-            createdFolders.insert( createdFolders.end(), missingFolders.rbegin(), missingFolders.rend() );
 
             if ( const auto wrote = FileSystem::WriteBytesToFileAtomic(
                       to, std::as_bytes( std::span<const char>( content.data(), content.size() ) ) );
