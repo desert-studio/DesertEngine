@@ -1762,6 +1762,7 @@ namespace Desert::Editor
                     // (StreamingBlock), so a replay samples the mips its own frames asked for (GRASS-FLICKER-CYCLE
                     // D7: the quiescence wait holds only uncounted frames, and every burst frame is counted).
                     CutViewsOf( *camera );
+                    m_Burst.reset(); // the old owner lets the streamer go before the new one holds it
                     Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
                     m_Burst.emplace( RunningBurst{
                          *request.Burst, m_FrameIndex, PlaySimulatedSeconds(), StreamingBlock{ textures } } );

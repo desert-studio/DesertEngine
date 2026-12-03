@@ -352,9 +352,8 @@ namespace Desert::Editor
         // blocking streaming on, so every frame of the burst, warm-up included, samples the mips the fit granted
         // to the frames played and never the ones the wall clock happened to deliver; its destruction turns it
         // off. The one owner of the pair: a finished, refused or abandoned burst - every path that ends m_Burst -
-        // destroys it, so no path leaves the streamer blocked. Move-only, and not assignable: a burst replaces
-        // another only through destruction (std::optional::emplace), so two owners never hold the streamer at
-        // once.
+        // destroys it, so no path leaves the streamer blocked. Move-only, and not assignable: the old burst is reset before
+        // the new one is built, so two owners never hold the streamer at once.
         class StreamingBlock
         {
         public:
