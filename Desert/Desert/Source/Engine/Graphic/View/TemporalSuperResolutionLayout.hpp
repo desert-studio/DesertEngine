@@ -8,6 +8,30 @@
 // spans d * DepthPixelRadiusScale + DepthPixelRadiusBias world units (UE GetDepthPixelRadiusForProjectionType).
 // ClipToResurrectionClip is this frame's unjittered clip -> the resurrection frame's clip (UE
 // ClipToResurrectionClip). Layout only: MakeTsrParams (TemporalSuperResolution.hpp) fills it.
+//
+// THE TEMPORAL CYCLE (GRASS-FLICKER-SRC): TSR.UpdateHistory closes ViewFrame::NoiseCycleLength as the TAA resolve
+// does, through the same functions of Common/TemporalAntiFlicker.glslh. Cycle* below are filled by MakeTsrParams
+// from ViewFrame (NoiseCycleLength, NoiseIndex) exactly as TemporalAA.cpp fills TemporalAAParams. The cycle keeps
+// three more histories, declared by TemporalSuperResolution::HistoryDescs right after the moire history (indices
+// 3, 4, 5; the persistent and coverage histories follow them), all Frame lifetime, all at TsrHistoryExtent:
+//   TSR.History.CycleEnvelope (+ .Previous)  RGBA16F  r,g: luma box min / max over the last closed cycle,
+//                                                     b,a: over the open one (AntiFlickerCycleEnvelope)
+//   TSR.History.CycleAccum    (+ .Previous)  RGBA16F  rgb: weighted sum of the open cycle's filtered frames,
+//                                                     a: the sum of the weights; a < 0: the cycle is broken
+//   TSR.History.CycleTravel   (+ .Previous)  RGBA16F  r,g: the luma box's travel over the closed / the open
+//                                                     cycle (AntiFlickerCycleTravel); b: 1 while the colour
+//                                                     history holds a closed cycle's mean, else 0; a: the
+//                                                     frames the pixel has stood at rest, 0..CycleLength
+// TSR.History.Color's alpha stays UE's validity (0..1): the closed mark lives in CycleTravel.b, so no TSR pass
+// that reads the validity changes.
+// THEIR SLOTS in TsrUpdateHistoryLayout and in TSRUpdateHistory.shader: OutputTexture keeps binding 13 and the
+// samplers 14 and 15, so the six take the numbers after the samplers, in both variants (with and without
+// OutputTexture), in this order and under these names:
+//   16 PreviousCycleEnvelopeTexture (Texture)   17 CycleEnvelopeOutTexture (StorageTexture, rgba16f)
+//   18 PreviousCycleAccumTexture    (Texture)   19 CycleAccumOutTexture    (StorageTexture, rgba16f)
+//   20 PreviousCycleTravelTexture   (Texture)   21 CycleTravelOutTexture   (StorageTexture, rgba16f)
+// The three Previous textures are read with texelFetch at the pixel (a pixel at rest reads its own texel).
+// On a history reset (HistoryValid 0) CycleHistoryValid is 0, none of them is read and the cycle opens broken.
 #include <Engine/Graphic/ShaderProtocols/ShaderLayout.hpp>
 #include <Engine/Graphic/ShaderProtocols/ShaderProtocol.hpp>
 
@@ -47,7 +71,11 @@
     X( float, ResurrectionPreExposureCorrection, "ResurrectionPreExposureCorrection", 1.0f ) /* PreExposure / the resurrected frame's; 1 without resurrection */ \
     X( float, InvFlickeringMaxParallaxVelocity, "InvFlickeringMaxParallaxVelocity", 0.0f ) /* UE InvFlickeringMaxParralaxVelocity: 1 / the parallax pixel speed that makes a pixel moving */ \
     X( glm::mat4, PrevInvViewProjection, "PreviousInverseViewProjection", glm::mat4( 1.0f ) ) /* previous frame, unjittered: previous uv (+ device depth) -> world */ \
-    X( glm::mat4, RotationalClipToPrevClip, "RotationalClipToPrevClip", glm::mat4( 1.0f ) ) /* UE RotationalClipToPrevClip: this clip -> previous clip by the camera's rotation alone */
+    X( glm::mat4, RotationalClipToPrevClip, "RotationalClipToPrevClip", glm::mat4( 1.0f ) ) /* UE RotationalClipToPrevClip: this clip -> previous clip by the camera's rotation alone */ \
+    X( float, CycleLength, "CycleLength", 32.0f ) /* ViewFrame::NoiseCycleLength, frames of one temporal cycle: the span of the luma envelope and of the cycle accumulator; never 0 */ \
+    X( float, CyclePhase, "CyclePhase", 0.0f ) /* ViewFrame::NoiseIndex % NoiseCycleLength: 0 opens a cycle, CycleLength - 1 closes it */ \
+    X( float, CycleHistoryValid, "CycleHistoryValid", 0.0f ) /* 1 when the three cycle histories hold this view's previous frame (== HistoryValid) */ \
+    X( float, CycleCapacity, "CycleCapacity", 32.0f ) /* the weight sum a whole cycle reaches: CycleLength * max( 1, InputToHistoryFactor^2 ) */
 
 namespace Desert::Graphic
 {
