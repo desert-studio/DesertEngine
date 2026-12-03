@@ -962,10 +962,10 @@ namespace Desert::Graphic
             RasterTargets        bladeTargets;
             if ( resolve.WritesBladeEdge )
             {
-                // GRASS-ROOT: this frame's "Grass.BladeEdge" at the extent the blades resolve at, cleared to
-                // kBladeEdgeNone here (its one writer), read by "Grass: Edge Composite" before the frame's
-                // anti-aliasing (FrameTransients::BladeEdge; View/BladeEdgeComposite.hpp). A frame that does not
-                // reach this line has no such target and no composite.
+                // GRASS-ROOT: this frame's "Grass.BladeEdge" at the extent the blades resolve at, read by "Grass:
+                // Edge Composite" before the frame's anti-aliasing (FrameTransients::BladeEdge;
+                // View/BladeEdgeComposite.hpp). A frame that does not reach this line has no such target and no
+                // composite.
                 const Common::ResultStr<RDG::TextureDesc> extentOf = graph.GetTextureDesc( materialDepth );
                 if ( !extentOf )
                 {
@@ -975,10 +975,18 @@ namespace Desert::Graphic
                     continue;
                 }
                 textures.Transients.BladeEdge = CreateBladeEdgeTarget( graph, extentOf.GetValue().Size );
-                bladeTargets                  = resolveTargets;
-                bladeTargets.OwnClears.resize( bladeTargets.Colors.size() );
+                // The clear to kBladeEdgeNone is a node of its own and the resolve LOADS the slot: were the clear
+                // the resolve's, a fault of the resolve would leave the target without contents and cull the
+                // composite - and with it the scene colour of everything after (RDG/RDGFault.hpp). This way a
+                // faulted resolve leaves "no blade owns any pixel", which the composite passes through unchanged.
+                RasterTargets clearTargets;
+                clearTargets.Colors.push_back( textures.Transients.BladeEdge );
+                const std::array<RDG::LoadOp, 1> clearLoads{
+                     RDG::LoadOp{ RDG::LoadAction::Clear, kBladeEdgeNoneClear } };
+                AddRaster( graph, "Grass: Blade Edge Clear", clearTargets, clearLoads, RDG::LoadOp::Load(), {},
+                           []( const RDG::PassContext& ) -> Common::BoolResultStr { return BOOLSUCCESS; } );
+                bladeTargets = resolveTargets;
                 bladeTargets.Colors.push_back( textures.Transients.BladeEdge );
-                bladeTargets.OwnClears.emplace_back( kBladeEdgeNoneClear );
                 passTargets = &bladeTargets;
             }
             AddRaster(

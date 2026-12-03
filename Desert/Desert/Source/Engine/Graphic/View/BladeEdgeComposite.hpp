@@ -22,7 +22,9 @@ namespace Desert::Graphic::RDG
 //
 // ONE WRITER, ONE READER. The target is the LAST colour slot of "Grass: Visibility Resolve" (the blades' pass,
 // output location 6) and of no other pass: the mesh grass resolve, the virtual geometry resolve and every
-// G-buffer fill leave it out. Its only reader is the compute node "Grass: Edge Composite" below.
+// G-buffer fill leave it out. The graph clears it in a node of its own right before ("Grass: Blade Edge Clear"),
+// so a faulted resolve leaves "no blade owns any pixel" instead of a target without contents (RDG/RDGFault.hpp).
+// Its only reader is the compute node "Grass: Edge Composite" below.
 //
 // WHERE IT RUNS. After the lighting, on the render-extent scene colour, BEFORE the frame's resolve
 // (SceneRenderer::AddFrameTemporal, ahead of the spatial / temporal fork): the spatial upscale, TAA, TSR and a
@@ -34,9 +36,10 @@ namespace Desert::Graphic::RDG
 // owns the node's compute pipeline and binding layout and nothing else.
 namespace Desert::Graphic
 {
-    // Common/BladeEdgeCoverage.glslh kBladeEdgeNone as the target's clear: the texel of a pixel no blade owns
-    // (zero offset at 128, opacity 1, not owned). The graph clears "Grass.BladeEdge" to it on the blades' resolve,
-    // which then writes only the pixels its blades own.
+    // Common/BladeEdgeCoverage.glslh kBladeEdgeNone as the target's clear, the one place C++ restates that file
+    // (a clear value cannot be read from a shader): the texel of a pixel no blade owns - zero offset at 128,
+    // opacity 1, not owned. "Grass: Blade Edge Clear" writes it; the blades' resolve then writes only the pixels
+    // its blades own. Change it only together with the contract's constant.
     inline constexpr RDG::ClearValue kBladeEdgeNoneClear{
          .Color = { 128.0f / 255.0f, 128.0f / 255.0f, 1.0f, 0.0f } };
 
