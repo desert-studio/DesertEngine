@@ -5603,7 +5603,12 @@ namespace Desert::Graphic
         // (UE: TAA -> DOF -> MotionBlur), under the same single-sample rule.
         const bool depthOfField = DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
                                   m_TargetFramebuffer->GetSpecification().Samples == 1;
-        if ( !m_TargetFramebuffer || ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur ) )
+        // GRASS-ROOT: the blade edge composite (View/BladeEdgeComposite.hpp WHERE IT RUNS) gives every method
+        // below, and a frame with none, one scene colour; such a frame comes here as motion blur's does.
+        const bool bladeEdge = textures.Transients.BladeEdge.IsValid() && m_TargetFramebuffer &&
+                               m_TargetFramebuffer->GetSpecification().Samples == 1;
+        if ( !m_TargetFramebuffer ||
+             ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur && !bladeEdge ) )
             return {};
         // Every refusal below renders the frame WITHOUT the resolve and says so by name: an invalid set, so the
         // caller post-processes the scene colour and draws the overlays into the scene target.
@@ -5626,8 +5631,17 @@ namespace Desert::Graphic
         // and the SSAA downsample have no history.
         const std::vector<HistoryRefs> histories =
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
+        RDG::TextureRef sceneColor = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" );
+        if ( bladeEdge )
+        {
+            const Common::ResultStr<RDG::TextureRef> composited =
+                 m_BladeEdgeComposite.AddPass( graph, sceneColor, textures.Transients.BladeEdge );
+            if ( !composited )
+                return withoutTemporal( composited.GetError() );
+            sceneColor = composited.GetValue();
+        }
         const TemporalUpscalerInputs inputs{
-             .SceneColor   = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
+             .SceneColor   = sceneColor,
              .SceneDepth   = textures.Depth( m_TargetFramebuffer, "SceneColor" ),
              .Velocity     = textures.Transients.Velocity,
              .ResponsiveAA = textures.Transients.ResponsiveAA,
