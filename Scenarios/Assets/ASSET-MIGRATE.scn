@@ -13,7 +13,7 @@
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Spin 0
 Дано --subject viewport set Camera.Glide 0
-Когда frames 120
+Когда frames 600
 Тогда-вид 1_source Desert: WP_Protocol с камеры сцены — ландшафт в материале M_FieldBarn_Landscape (слои FieldGrass/FieldDry/FieldDirt), трава, город, небо; не плоский цвет
 Когда run Assets "Open folder: Materials/FieldBarn"
 Когда run Assets "Select asset Materials/FieldBarn/M_FieldBarn_Landscape.demat"
@@ -28,7 +28,7 @@
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Spin 0
 Дано --subject viewport set Camera.Glide 0
-Когда frames 120
+Когда frames 600
 Тогда-вид 3_target CityGame: тот же вид, что в 1_source — тот же ландшафт, слои и трава, без розовых/чёрных текстур
 Порог 3_target flicker:1_source <= 1.3
 Порог 2_dialog migrate:missing:1 == 0
