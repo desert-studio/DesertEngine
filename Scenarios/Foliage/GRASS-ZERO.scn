@@ -1,0 +1,97 @@
+# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow (pan, fly, glide, fly-forward) shimmers no more than a 64-sample supersampled raster reference of the same path (refpan: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-ZERO.md. The fly has no reference series: its own change does not line up with one (design Q3), it is gated by its replay. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 16 --series still --warmup 200
+Тогда-вид still_15 the meadow at rest is a frozen picture. No blade lights or darkens against still_1.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series pan --warmup 600
+Тогда-вид pan_15 the pan shimmers like its supersampled reference refpan_15, no more.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series pan2 --warmup 600
+Тогда-вид pan2_0 the replayed pan's first pose is the same picture as pan_0.
+Тогда-вид pan2_15 the replayed pan's last pose is the same picture as pan_15.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fly --warmup 600
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fly2 --warmup 600
+Тогда-вид fly2_0 the replayed fly's first pose is the same picture as fly_0.
+Тогда-вид fly2_15 the replayed fly's last pose is the same picture as fly_15.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kf --warmup 60
+Тогда-вид kf_63 flying forward at 4 cm/frame, no blade edge flashes for one frame.
+Когда run Quality "Quality: Resolution.Percent 200"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series refpan --hold 64 --warmup 200
+Тогда-вид refpan_15 REFERENCE, the pan at 200 % held 64 frames per pose.
+Когда run Quality "Quality: Textures High"
+Когда run Quality "Quality: Filtering Epic"
+Когда run Quality "Quality: Shadows High"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: Reflections Medium"
+Когда run Quality "Quality: PostProcess High"
+Когда run Quality "Quality: Effects High"
+Когда run Quality "Quality: ViewDistance High"
+Когда run Quality "Quality: AntiAliasing High"
+Когда run Quality "Quality: ResolutionScale Medium"
+Когда run Quality "Quality: Shading High"
+Когда run Quality "Quality: PathTracing Medium"
+Когда run Quality "Quality: Foliage High"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 16 --series taaglide --warmup 200
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 16 --series tsrglide --warmup 200
+Тогда-вид tsrglide_15 the TSR glide shimmers no more than TAA's on the same glide.
+Когда --subject viewport set Camera.Glide 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Порог still_15 flickerblock:still_1 < 0.01
+Порог pan2_0 flicker:pan_0 < 0.16
+Порог pan2_15 flicker:pan_15 < 0.16
+Порог fly2_0 flicker:fly_0 < 0.16
+Порог fly2_15 flicker:fly_15 < 0.16
+Порог kf_63 sparkle:kf < 50
+Порог tsrglide_15 flickerblock:tsrglide_0 <= 16.28
+Порог pan_15 flickerref:pan,refpan < 1.0
+Порог refpan_15 mean > 2

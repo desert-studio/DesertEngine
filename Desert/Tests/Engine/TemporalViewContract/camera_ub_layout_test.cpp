@@ -150,7 +150,7 @@ TEST( CameraUBLayout, CppStructHasTheStd140OffsetsOfTheGlslBlock )
          { "ParallaxShadowSteps", offsetof( Camera, ParallaxShadowSteps ) },
          { "PreExposure", offsetof( Camera, PreExposure ) },
          { "PrevPreExposure", offsetof( Camera, PrevPreExposure ) },
-         { "FrameIndexMod8", offsetof( Camera, FrameIndexMod8 ) },
+         { "TemporalPhase", offsetof( Camera, TemporalPhase ) },
          { "CasterWindOrigin", offsetof( Camera, CasterWindOrigin ) },
          { "GrassLens", offsetof( Camera, GrassLens ) },
          { "CasterWindRing", offsetof( Camera, CasterWindRing ) },
@@ -162,6 +162,7 @@ TEST( CameraUBLayout, CppStructHasTheStd140OffsetsOfTheGlslBlock )
          { "LocalWindSpeed", offsetof( Camera, LocalWindSpeed ) },
          { "PrevLocalWind", offsetof( Camera, PrevLocalWind ) },
          { "PrevLocalWindSpeed", offsetof( Camera, PrevLocalWindSpeed ) },
+         { "TemporalCycle", offsetof( Camera, TemporalCycle ) },
     };
 
     ASSERT_EQ( block.Members.size(), cpp.size() )
@@ -172,7 +173,7 @@ TEST( CameraUBLayout, CppStructHasTheStd140OffsetsOfTheGlslBlock )
         EXPECT_EQ( block.Members[i].Offset, cpp[i].Offset ) << cpp[i].Name;
     }
     EXPECT_EQ( block.Size, sizeof( Camera ) );
-    EXPECT_EQ( sizeof( Camera ), 912u );
+    EXPECT_EQ( sizeof( Camera ), 928u );
 }
 
 TEST( CameraUBLayout, MakeCameraUBCopiesTheViewFrame )
