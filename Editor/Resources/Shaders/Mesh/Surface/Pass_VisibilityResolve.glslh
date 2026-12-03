@@ -5,7 +5,9 @@
 // whose word (Common/VisibilityBuffer.glslh) names a row of THIS variety (Blade.Visibility.x, + its RowBudget) rebuilds
 // the blade triangle that won it - from the blade's setup record (FPS-GRASS-RESOLVE-2, "Grass: Blade Setup": the
 // raster's BladeCurveAt with its wind, evaluated once a blade; BladeCurvePoint places the corners) - takes the perspective-correct barycentrics of the pixel centre, evaluates the surface ONCE and
-// writes the texel through the G-buffer's one writer (GBufferOutputs.glslh). No depth is written here
+// writes the texel through the G-buffer's one writer (GBufferOutputs.glslh). The blade resolve writes one value more,
+// alone (GRASS-ROOT): the blade's edge at the pixel, oBladeEdge (Common/BladeEdgeCoverage.glslh; the mesh grass and
+// virtual-geometry mains below write none - their passes hold no such target). No depth is written here
 // (FPS-GRASS-RESOLVE, UE Nanite's material pass): the pass's depth target is the material depth
 // ("Grass: Visibility Material Depth", Common/VisibilityTiles.glslh DesertVisibilityMaterialDepth), tested EQUAL
 // against the section's own value before this stage runs, so another section's pixel and a pixel a nearer mesh
@@ -142,6 +144,66 @@ vec3 VisibilityUnitTurn( const vec3 v0, const vec3 v1, const vec3 v2, const vec3
 }
 
 #ifdef DESERT_SURFACE_PATH_GrassBlade
+// THE BLADE'S EDGE AT THE PIXEL (GRASS-ROOT; Common/BladeEdgeCoverage.glslh, E. Persson's GBAA: the edge is
+// antialiased from the distance the geometry itself knows). The blade resolve is the one stage that holds the blade
+// a pixel shows, so it is the one writer of the blade's coverage: where the two sides of the strip segment under
+// the pixel run on the screen, and how much wider than the blade the thin floor drew the strip (GrassBladeHull.glslh
+// BladeFloorCoverage). Both go into the texel oBladeEdge (GBufferOutputs.glslh); "Grass: Edge Composite" turns
+// them into the blade's area of the pixel before any anti-aliasing. The corners are the raster's own (the same
+// BladeCurvePoint / BladeHullSideOf / BladeHullPointOf under the same JitteredViewProjection), so the pixel centre
+// the raster covered lies between the two sides.
+
+// The edge a-b of the strip (two clip positions under the raster's projection) on the screen, in render pixels
+// (gl_FragCoord's: the inverse of DesertPixelToJitteredNdc). The part behind the camera's plane has no place on the
+// screen and is cut off first, as the raster's clipper cut the triangle; false: the whole edge stands behind it.
+bool BladeEdgeOnScreen( vec4 a, vec4 b, out vec2 screenA, out vec2 screenB )
+{
+    const float kPlane = 1.0e-4; // clip w, as GrassBladeHull.glslh BladeHullScreenPixels
+    screenA            = vec2( 0.0 );
+    screenB            = vec2( 0.0 );
+    if ( a.w < kPlane && b.w < kPlane )
+        return false;
+    if ( a.w < kPlane )
+        a = mix( a, b, ( kPlane - a.w ) / ( b.w - a.w ) );
+    else if ( b.w < kPlane )
+        b = mix( b, a, ( kPlane - b.w ) / ( a.w - b.w ) );
+    screenA = ( a.xy / a.w - cameraUB.PixelToNdc.zw ) / cameraUB.PixelToNdc.xy;
+    screenB = ( b.xy / b.w - cameraUB.PixelToNdc.zw ) / cameraUB.PixelToNdc.xy;
+    return true;
+}
+
+// The vector from @p pixel (a pixel centre, render pixels) to the nearest point of the blade's silhouette on the
+// strip segment whose four corners' clip positions are @p left0 / @p right0 (the row below) and @p left1 /
+// @p right1 (the row above): its two sides, and the row that ends the blade where the segment is the strip's
+// first (@p root) or last (@p tip). An edge wholly behind the camera's plane is no candidate; with none left the
+// vector is past kBladeEdgeReach, which BladeEdgeEncode holds at the reach (the blade fills its pixel).
+vec2 BladeSilhouetteOffset( const vec2 pixel, const vec4 left0, const vec4 left1, const vec4 right0,
+                            const vec4 right1, const bool root, const bool tip )
+{
+    vec2       nearest = vec2( 2.0 * kBladeEdgeReach );
+    vec2       l0, l1, r0, r1;
+    const bool left  = BladeEdgeOnScreen( left0, left1, l0, l1 );
+    const bool right = BladeEdgeOnScreen( right0, right1, r0, r1 );
+    // One side on the screen: it stands for both arguments of the contract's call.
+    if ( left || right )
+        nearest = BladeEdgeOffset( pixel, left ? l0 : r0, left ? l1 : r1, right ? r0 : l0, right ? r1 : l1 );
+    // The root and the tip close the silhouette through the same call with the row's two corners.
+    vec2 rootA = vec2( 0.0 ), rootB = vec2( 0.0 ), tipA = vec2( 0.0 ), tipB = vec2( 0.0 );
+    bool closesRoot = false, closesTip = false;
+    if ( root )
+        closesRoot = BladeEdgeOnScreen( left0, right0, rootA, rootB );
+    if ( tip )
+        closesTip = BladeEdgeOnScreen( left1, right1, tipA, tipB );
+    if ( closesRoot || closesTip )
+    {
+        const vec2 end = BladeEdgeOffset( pixel, closesRoot ? rootA : tipA, closesRoot ? rootB : tipB,
+                                          closesTip ? tipA : rootA, closesTip ? tipB : rootB );
+        if ( dot( end, end ) < dot( nearest, nearest ) )
+            nearest = end;
+    }
+    return nearest;
+}
+
 void main()
 {
     float depth;
@@ -174,11 +236,14 @@ void main()
     vec3             previous[3];
     vec4             jittered[3];
     float            hullSide[3];
+    float            opacity[3];
     for ( int k = 0; k < 3; ++k )
     {
         const BladePoint full = BladeCurvePoint( curve, width, corner[k].x, corner[k].y );
         hullSide[k] = BladeHullSideOf( cardIndex, width, full, corner[k].x, corner[k].y, rowSpan );
         point[k]    = BladeHullPointOf( width, full, corner[k].x, hullSide[k] );
+        // GRASS-ROOT: what the thin floor's width costs the row - true width / drawn width, the edge texel's b.
+        opacity[k]  = BladeFloorCoverage( full, width, corner[k].x );
         previous[k] = BladeHullPointOf( width, BladeCurvePoint( prevCurve, width, corner[k].x, corner[k].y ),
                                         corner[k].x, hullSide[k] )
                            .Position;
@@ -241,6 +306,29 @@ void main()
                         ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_CONTACT_SHADOW ) == 0u, true,
                         ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT ) != 0u,
                         ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_DECALS ) == 0u );
+
+    // GRASS-ROOT: the blade's edge at this pixel (BladeSilhouetteOffset above). The triangle holds three corners of
+    // its strip segment - both sides, both rows; the fourth takes the side and the row each held once, and is placed
+    // through the expressions that placed the three. Each corner goes to its place by its own (side, row), so the
+    // strip's index order is read nowhere here.
+    const float rowBelow  = min( corner[0].y, min( corner[1].y, corner[2].y ) );
+    const vec2  fourth    = vec2( -( corner[0].x + corner[1].x + corner[2].x ),
+                                  corner[0].y == corner[1].y
+                                       ? corner[2].y
+                                       : ( corner[0].y == corner[2].y ? corner[1].y : corner[0].y ) );
+    const BladePoint fourthFull = BladeCurvePoint( curve, width, fourth.x, fourth.y );
+    const BladePoint fourthPoint =
+         BladeHullPointOf( width, fourthFull, fourth.x,
+                           BladeHullSideOf( cardIndex, width, fourthFull, fourth.x, fourth.y, rowSpan ) );
+    const vec4 fourthClip = cameraUB.JitteredViewProjection * vec4( fourthPoint.Position, 1.0 );
+    // Left below, left above, right below, right above: the fourth's place is the one the three leave.
+    vec4 segmentClip[4] = vec4[4]( fourthClip, fourthClip, fourthClip, fourthClip );
+    for ( int k = 0; k < 3; ++k )
+        segmentClip[( corner[k].x < 0.0 ? 0 : 2 ) + ( corner[k].y > rowBelow ? 1 : 0 )] = jittered[k];
+    const uint segment = triangle >> 1u; // BladeTriangleCorners: two triangles a strip segment
+    const vec2 toEdge  = BladeSilhouetteOffset( gl_FragCoord.xy, segmentClip[0], segmentClip[1], segmentClip[2],
+                                                segmentClip[3], segment == 0u, segment + 1u >= segments );
+    oBladeEdge = BladeEdgeEncode( toEdge, b.x * opacity[0] + b.y * opacity[1] + b.z * opacity[2] );
 }
 #elif defined( DESERT_SURFACE_VIRTUAL_GEOMETRY )
 // THE VIRTUAL GEOMETRY RESOLVE (VG-SW-RASTER; UE 5 Nanite's FetchNaniteMaterialPixelParameters): a pixel the
