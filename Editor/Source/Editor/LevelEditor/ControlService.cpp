@@ -464,7 +464,8 @@ namespace Desert::Editor
         // whatever the runner's poll cost between steps. An idle frame between two requests moves neither: a
         // camera that stepped on them gave two plays of one pan different frames (GRASS-T0 D1). Inside a frame
         // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up; a
-        // Play the channel drives takes its fixed step on the same frames (DrivenFrameSeconds).
+        // Play the channel drives takes its fixed step on the same frames, and outside Play every frame of the
+        // burst, warm-up included, is one fixed step of the frame's timestep (DrivenFrameSeconds).
         m_FrameCounted  = m_FramesUntil.has_value();
         m_FrameAdvances = m_FrameCounted;
         if ( m_Burst && m_FrameCounted )
@@ -553,7 +554,9 @@ namespace Desert::Editor
         // In a Play the channel drives every pose is ONE fixed step of the world (DrivenFrameSeconds), and the
         // world's clock counts the steps it took. A step the scene held back (SceneWorkspace: Play's time stops
         // while streaming waits for the cell under the camera) leaves two images of one pose, and a frozen series
-        // reads calm in every flicker metric: refused, never handed over as consecutive steps.
+        // reads calm in every flicker metric: refused, never handed over as consecutive steps. Outside Play there
+        // is no world clock to check: every frame of the burst took the fixed step and the preview clock counts
+        // poses.
         if ( burst.PlayClockAtStart )
         {
             const double step  = static_cast<double>( ShotOptions::PlayStepSeconds );
@@ -783,12 +786,25 @@ namespace Desert::Editor
 
     std::optional<float> ControlService::DrivenFrameSeconds() const
     {
-        if ( !m_ControlSocket.IsListening() || !PlaySimulatedSeconds() )
+        if ( !m_ControlSocket.IsListening() )
             return std::nullopt;
-        // A frame burst steps Play on the frames it steps the camera drive on - ServiceChannel's one verdict, a
-        // pose's first frame (Common::FrameBurst::AdvancesOn) - so a burst's images are consecutive steps of the
-        // world. FinishBurst refuses the series whose steps the world did not take.
-        return ( m_AdvanceUntil || ( m_Burst && m_FrameAdvances ) ) ? ShotOptions::PlayStepSeconds : 0.0f;
+        if ( m_Play.InPlayMode() )
+        {
+            if ( !PlaySimulatedSeconds() )
+                return std::nullopt;
+            // A frame burst steps Play on the frames it steps the camera drive on - ServiceChannel's one verdict,
+            // a pose's first frame (Common::FrameBurst::AdvancesOn) - so a burst's images are consecutive steps of
+            // the world. FinishBurst refuses the series whose steps the world did not take.
+            return ( m_AdvanceUntil || ( m_Burst && m_FrameAdvances ) ) ? ShotOptions::PlayStepSeconds : 0.0f;
+        }
+        // Outside Play the world's clock is the preview clock (DrivenPreviewCounting), but the frame's step still
+        // drives what integrates time above it - the auto exposure adapts by it (SceneRenderer, AEAverage). Every
+        // frame of a frame burst, warm-up included, takes the one fixed step, so the exposure path of a replay is
+        // a function of its frames and never of the wall clock: two plays of one burst took two paths and stored
+        // two pictures (GRASS-FLICKER-RESIDUE D5). Without a burst the caller keeps its own step.
+        if ( m_Burst )
+            return ShotOptions::PlayStepSeconds;
+        return std::nullopt;
     }
 
     std::optional<bool> ControlService::DrivenPreviewCounting() const
