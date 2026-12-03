@@ -37,9 +37,11 @@ namespace Desert::Graphic::System
             return handle;
         }
 
-        // A layer map: the texture's image and its asset's whole-chain size (the image holds the resident levels).
+        // A layer map: the texture's handle (the slice key), its image and its asset's whole-chain size (the
+        // image holds the resident levels).
         struct LayerMap
         {
+            uint64_t       Handle     = 0;
             const Image2D* Image      = nullptr;
             uint32_t       FullWidth  = 0;
             uint32_t       FullHeight = 0;
@@ -53,7 +55,8 @@ namespace Desert::Graphic::System
             auto* tex = Runtime::ResourceRegistry::GetTextureService()->Get( Common::UUID( handle ) );
             if ( tex == nullptr )
                 return {};
-            return { .Image = dynamic_cast<const Image2D*>(
+            return { .Handle = handle,
+                     .Image  = dynamic_cast<const Image2D*>(
                           Runtime::GetImageService()->Resolve( tex->GetImageHandle() ) ),
                      .FullWidth  = tex->GetFullWidth(),
                      .FullHeight = tex->GetFullHeight() };
@@ -216,14 +219,26 @@ namespace Desert::Graphic::System
             std::vector<uint64_t>        generations;
             std::array<int32_t, kInputs> slice{};
             slice.fill( -1 );
+            // ONE SLICE PER DISTINCT TEXTURE (MEM-BUDGET D14): inputs naming the same texture share its slice,
+            // keyed by the texture's handle, so an array holds each texture once however many inputs draw it
+            // (Slices carries input k -> slice; Sources stays slice-ordered for the ray tracing hit's maps).
             for ( size_t k = 0; k < kInputs; ++k )
-                if ( maps[kind][k].Image != nullptr )
+            {
+                const LayerMap& map = maps[kind][k];
+                if ( map.Image == nullptr )
+                    continue;
+                const auto same = std::find_if( layerMaps.begin(), layerMaps.end(),
+                                                [&map]( const LayerMap& m ) { return m.Handle == map.Handle; } );
+                if ( same != layerMaps.end() )
                 {
-                    slice[k] = static_cast<int32_t>( sources.size() );
-                    sources.push_back( maps[kind][k].Image );
-                    layerMaps.push_back( maps[kind][k] );
-                    generations.push_back( maps[kind][k].Image->GetResourceGeneration() );
+                    slice[k] = static_cast<int32_t>( same - layerMaps.begin() );
+                    continue;
                 }
+                slice[k] = static_cast<int32_t>( sources.size() );
+                sources.push_back( map.Image );
+                layerMaps.push_back( map );
+                generations.push_back( map.Image->GetResourceGeneration() );
+            }
 
             // Rebuilt only when what it is copied from changes -- another texture, or a streamed mip change
             // inside one (its generation); a refused build keeps its sources too, so it is retried when a
