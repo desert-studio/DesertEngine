@@ -44,6 +44,11 @@ namespace Desert::Core
     class EditorCamera;
 }
 
+namespace Desert::Runtime
+{
+    class TextureService;
+}
+
 namespace Desert::Editor
 {
     class CommandRegistry;
@@ -78,8 +83,11 @@ namespace Desert::Editor
         // mark) and inside a frame burst (one such step on each pose's first frame, the frame its camera drive
         // steps on: Common::FrameBurst); zero on every other frame. On the wall clock a scenario's world kept
         // walking through every frame a key, a shot or a census waited for -- a 0.5 s `advance` with W held
-        // carried the pawn 11 m (GP1 p3), and no two runs agreed. Empty when not listening or not playing: the
-        // caller keeps its own step.
+        // carried the pawn 11 m (GP1 p3), and no two runs agreed. A frame burst OUTSIDE Play takes the fixed step
+        // too, on every frame of the burst, warm-up included: the world's clock is then the preview clock, but the
+        // frame's step drives what integrates time above it (the auto exposure), so a replay's exposure path is a
+        // function of its frames (GRASS-FLICKER-RESIDUE D5). Empty when not listening, or outside Play with no
+        // burst running: the caller keeps its own step.
         [[nodiscard]] std::optional<float> DrivenFrameSeconds() const;
 
         // THE PREVIEW CLOCK AND THE CAMERA DRIVE OF AN EDITED WORLD THE CHANNEL DRIVES, ONE RULE FOR BOTH, the same
@@ -339,14 +347,37 @@ namespace Desert::Editor
         // held (PendingWork::FrameCount) while the frame being built is before the last one.
         std::optional<uint64_t> m_FramesUntil;
 
-        // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first frame
-        // (the frame its request ran on, after the cut), Play's simulated seconds at that frame (empty outside a
-        // Play: the preview clock steps then), the images written and the first write that failed.
+        // A FRAME BURST'S DETERMINISTIC STREAMING (RAII; UE Movie Render Queue blocks the texture streamer on
+        // every frame it renders): constructed on the burst's cut frame, it turns Runtime::TextureService's
+        // blocking streaming on, so every frame of the burst, warm-up included, samples the mips the fit granted
+        // to the frames played and never the ones the wall clock happened to deliver; its destruction turns it
+        // off. The one owner of the pair: a finished, refused or abandoned burst - every path that ends m_Burst -
+        // destroys it, so no path leaves the streamer blocked. Move-only, and not assignable: the old burst is
+        // reset before the new one is built, so two owners never hold the streamer at once.
+        class StreamingBlock
+        {
+        public:
+            explicit StreamingBlock( Runtime::TextureService& textures );
+            StreamingBlock( StreamingBlock&& other ) noexcept;
+            StreamingBlock( const StreamingBlock& )            = delete;
+            StreamingBlock& operator=( const StreamingBlock& ) = delete;
+            StreamingBlock& operator=( StreamingBlock&& )      = delete;
+            ~StreamingBlock();
+
+        private:
+            Runtime::TextureService* m_Textures = nullptr; // null once moved from
+        };
+
+        // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first
+        // frame (the frame its request ran on, after the cut), Play's simulated seconds at that frame (empty
+        // outside a Play: the preview clock steps then), the texture streamer held blocking for the burst's
+        // length, the images written and the first write that failed.
         struct RunningBurst
         {
             Common::FrameBurst    Burst;
             uint64_t              FirstSerial = 0;
             std::optional<double> PlayClockAtStart;
+            StreamingBlock        Streaming;
             uint32_t              Written = 0;
             std::string           Error;
         };
