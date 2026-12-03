@@ -5,6 +5,13 @@ play_scenario.py calls it once per `Порог <frame> <metric> <op> <number>` l
 the printed number itself. METRIC is one of:
   mean                        mean brightness of FRAME.png, 0-255 (a black capture is under 2)
   max                         the brightest channel value of FRAME.png, 0-255
+  p5                          the 5th percentile of FRAME.png's Rec.709 luma (0.2126 R + 0.7152 G + 0.0722 B of the
+                              stored 0-255 values): the dark tail of a view (a sunlit meadow photo reads 33-43)
+  below:<v>                   the percentage of FRAME.png's pixels whose luma (as p5) is under <v>
+  sat                         the mean over pixels of (max - min) / max of the R, G, B values, 0 where max is 0
+  greenred                    the linear (sRGB-decoded) mean G over the linear mean R: the hue of a view, over 1 greener
+                              p5, below:, sat and greenred take the region suffix `#x0,y0,x1,y1` of the hdr- metrics,
+                              e.g. below:50#0,0.45,1,1 or sat#0,0.45,1,1 (the lower 55 % of the frame)
   ref:<path>                  mean |delta| (0-255) against a reference frame: a PNG, or a directory holding FRAME.png
   refmax:<path>               max |delta| against the same reference
   flicker:<frame>             mean |delta| between FRAME.png and <frame>.png of the same run (two shots of a still view)
@@ -133,6 +140,51 @@ def image_metric(run, frame, kind, arg, root):
     if d is None:
         raise Refused(f"{path} has another size than {frame}.png")
     return float(d[1] if kind.endswith("max") else d[0])
+
+
+TONE_METRICS = ("p5", "below", "sat", "greenred")
+REC709 = (0.2126, 0.7152, 0.0722)
+
+
+def tone_metric(run, frame, kind, rest):
+    """A tone number of FRAME.png over an optional region; `rest` is what follows the name: `[:<arg>][#region]`."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load, np, parse_region, crop
+
+    head, _, region_text = rest.partition("#")
+    if head and not head.startswith(":"):
+        raise Refused(f"metric «{kind}{rest}» is not {kind}[:<arg>][#x0,y0,x1,y1]")
+    arg = head[1:]
+    if kind == "below":
+        try:
+            level = float(arg)
+        except ValueError:
+            raise Refused("metric «below» needs a luma level: below:<v>[#x0,y0,x1,y1]")
+    elif arg:
+        raise Refused(f"metric «{kind}» takes no argument, only a region: {kind}[#x0,y0,x1,y1]")
+    try:
+        region = parse_region(region_text) if region_text else None
+    except ValueError as e:
+        raise Refused(str(e))
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    rgb = crop(load(path), region).astype(np.float64)
+    if kind in ("p5", "below"):
+        luma = rgb @ np.array(REC709)
+        if kind == "p5":
+            return float(np.percentile(luma, 5.0))
+        return float((luma < level).mean() * 100.0)
+    if kind == "sat":
+        hi = rgb.max(axis=2)
+        lo = rgb.min(axis=2)
+        return float(np.where(hi > 0.0, (hi - lo) / np.maximum(hi, 1.0), 0.0).mean())
+    c = rgb / 255.0
+    linear = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    red = float(linear[..., 0].mean())
+    if red == 0.0:
+        raise Refused(f"{frame}.png has no red in the region: greenred is undefined")
+    return float(linear[..., 1].mean()) / red
 
 
 def hdr_metric(run, frame, kind, arg, root):
@@ -458,6 +510,9 @@ def peak_metric(run):
 
 
 def measure(run, frame, metric, k, root):
+    name = re.split(r"[:#]", metric, maxsplit=1)[0]
+    if name in TONE_METRICS:
+        return tone_metric(run, frame, name, metric[len(name):])
     kind, _, arg = metric.partition(":")
     if kind == "peak-mb":
         if arg:
@@ -489,7 +544,7 @@ def measure(run, frame, metric, k, root):
         return image_metric(run, frame, kind, arg, root)
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickerref:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:)")
 
 
