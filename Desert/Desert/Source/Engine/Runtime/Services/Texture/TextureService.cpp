@@ -818,6 +818,16 @@ namespace Desert::Runtime
                                                                        : TextureWarmth::Arriving;
     }
 
+    void TextureService::SetStreamingBlocking( const bool blocking )
+    {
+        m_StreamingBlocking = blocking;
+    }
+
+    bool TextureService::StreamingBlocking() const
+    {
+        return m_StreamingBlocking;
+    }
+
     void TextureService::UpdateStreaming()
     {
         ++m_StreamingFrame;
@@ -833,199 +843,328 @@ namespace Desert::Runtime
              poolRow / 4u, poolRow,
              Graphic::GpuMemoryBudget::Get().TextureStreamingPool().ResidentBytes.load( std::memory_order_relaxed ) );
         const uint64_t budget = m_PoolBudget.Grant();
-        // DECIDED SHARED, COMMITTED EXCLUSIVE ONLY WHERE A ROW MOVES (CPU-ONE-SYNC step 12; UE
-        // FRenderAssetStreamingManager: residency and wanted mips are read without blocking readers, the pending
-        // changes are listed, one short commit applies them). A render worker's Require hit, Get and AwaitedBy
-        // run beside the scan, and a frame with nothing to move takes no exclusive lock. A stream-out moves the
-        // live image at the hand-off, after both sections: AfterJoin may run it at once or Join (which waits for
-        // workers that may wait for this lock).
-        struct Change
-        {
-            Assets::AssetHandle                   Handle;
-            std::shared_ptr<Graphic::Texture2D>   Built;  // the image the scan decided on; the commit re-checks it
-            std::shared_ptr<Assets::TextureAsset> Source; // re-checked too; names the log line after the lock
-            uint32_t                              From = 0, To = 0;
-            bool                                  Down      = false;
-            bool                                  Committed = false;
-        };
-        std::vector<Change> changes;
-        // THE SCAN, SHARED. The demand fields are the frame loop's own (this pass alone reads and writes them, no
-        // worker touches them), so writing them under the shared lock races no reader.
+
+        // THE FRAME'S DEMAND, ONCE PER STEP. The demand fields are the frame loop's own (this pass alone reads and
+        // writes them, no worker touches them), so writing them under the shared lock races no reader.
         // THE HELD PEAK (TEX-STREAM-THRASH): a take is not a whole frame -- it lands while the render task may
         // still note the frame before, so one take can hold only a field's far draws and the next its near ones
         // (grass flipped mip 0 <-> 2 every ~200 ms). A larger ask raises the peak at once; a smaller one replaces
         // it only once the peak went HoldFrames without being asked again.
-        std::shared_lock scan( m_TableLock );
-        for ( const auto& [asset, pixels] : demand )
         {
-            if ( const auto it = m_Entries.find( asset ); it != m_Entries.end() )
+            const std::shared_lock asked( m_TableLock );
+            for ( const auto& [asset, pixels] : demand )
             {
-                Entry& entry         = it->second;
-                entry.LastAskedFrame = m_StreamingFrame;
-                if ( pixels >= entry.AskedPixels || m_StreamingFrame - entry.HeldFrame > settings.HoldFrames )
+                if ( const auto it = m_Entries.find( asset ); it != m_Entries.end() )
                 {
-                    entry.AskedPixels = pixels;
-                    entry.HeldFrame   = m_StreamingFrame;
+                    Entry& entry         = it->second;
+                    entry.LastAskedFrame = m_StreamingFrame;
+                    if ( pixels >= entry.AskedPixels || m_StreamingFrame - entry.HeldFrame > settings.HoldFrames )
+                    {
+                        entry.AskedPixels = pixels;
+                        entry.HeldFrame   = m_StreamingFrame;
+                    }
                 }
             }
         }
 
-        // WANTED MIPS (UE FRenderAssetStreamingManager / FStreamingRenderAsset::GetWantedMips): the smallest level
-        // that still gives the screen the texels it covers; the tail for a texture no draw asked for lately.
-        struct Want
+        struct Totals
         {
-            Assets::AssetHandle Handle;
-            Entry*              Row   = nullptr;
-            uint32_t            First = 0;
-            uint32_t            Tail  = 0;
-            float               Asked = 0.0f; // the held ask, 0 for a texture unseen past UnseenFrames
+            uint64_t    Resident = 0, Full = 0, Wanted = 0;
+            std::size_t Textures  = 0;
+            uint32_t    Streaming = 0;
         };
-        std::vector<Want> wants;
-        uint64_t          resident = 0, full = 0, wanted = 0;
-        uint32_t          streaming = 0;
-        for ( auto& [handle, entry] : m_Entries )
-        {
-            if ( !entry.Built || !entry.Source || entry.LevelBytes.empty() )
-                continue;
-            if ( entry.Cooking )
-                ++streaming;
-            const uint32_t tail  = TailMipOf( entry, settings );
-            const bool     seen  = m_StreamingFrame - entry.LastAskedFrame <= settings.UnseenFrames;
-            const float    asked = seen ? entry.AskedPixels : 0.0f;
-            const uint32_t first = FirstMipFor( entry, asked, settings );
-            entry.WantedFirstMip = first;
-            resident += BytesFrom( entry.LevelBytes, entry.ResidentFirstMip );
-            full += BytesFrom( entry.LevelBytes, 0 );
-            wanted += BytesFrom( entry.LevelBytes, first );
-            wants.push_back( { handle, &entry, first, tail, asked } );
-        }
+        // The textures this step has raised. A blocked step raises each at most once: a read that failed leaves its
+        // row short of the fit (FinishCook), and listing it again would retry it for as long as the step waits.
+        // Unblocked it stays empty: the next frame's step decides again, as before.
+        std::vector<Assets::AssetHandle> raised;
 
-        // THE POOL FIT: over budget, the least asked-for textures give up a level first, one level per texture
-        // per pass, until the wanted set fits (UE drops the lowest-priority mips first).
-        const bool overBudget = wanted > budget;
-        if ( overBudget )
+        // ONE SCAN AND ITS MOVES. DECIDED SHARED, COMMITTED EXCLUSIVE ONLY WHERE A ROW MOVES (CPU-ONE-SYNC step 12;
+        // UE FRenderAssetStreamingManager: residency and wanted mips are read without blocking readers, the pending
+        // changes are listed, one short commit applies them). A render worker's Require hit, Get and AwaitedBy run
+        // beside the scan, and a frame with nothing to move takes no exclusive lock. A stream-out moves the live
+        // image at the hand-off, after both sections: AfterJoin may run it at once or Join (which waits for workers
+        // that may wait for this lock).
+        const auto scanAndMove = [this, &settings, budget, &raised]() -> Totals
         {
-            std::sort( wants.begin(), wants.end(),
-                       []( const Want& a, const Want& b ) { return a.Asked < b.Asked; } );
-            for ( bool dropped = true; wanted > budget && dropped; )
+            struct Change
             {
-                dropped = false;
-                for ( Want& want : wants )
+                Assets::AssetHandle                   Handle;
+                std::shared_ptr<Graphic::Texture2D>   Built;  // the image the scan decided on; the commit re-checks
+                std::shared_ptr<Assets::TextureAsset> Source; // re-checked too; names the log line after the lock
+                uint32_t                              From = 0, To = 0;
+                bool                                  Down      = false;
+                bool                                  Committed = false;
+            };
+            // WANTED MIPS (UE FRenderAssetStreamingManager / FStreamingRenderAsset::GetWantedMips): the smallest
+            // level that still gives the screen the texels it covers; the tail for a texture no draw asked for
+            // lately.
+            struct Want
+            {
+                Assets::AssetHandle Handle;
+                Entry*              Row   = nullptr;
+                uint32_t            First = 0;
+                uint32_t            Tail  = 0;
+                float               Asked = 0.0f; // the held ask, 0 for a texture unseen past UnseenFrames
+            };
+            Totals              totals;
+            std::vector<Change> changes;
+            std::vector<Want>   wants;
+            std::shared_lock    scan( m_TableLock );
+            for ( auto& [handle, entry] : m_Entries )
+            {
+                if ( !entry.Built || !entry.Source || entry.LevelBytes.empty() )
+                    continue;
+                if ( entry.Cooking )
+                    ++totals.Streaming;
+                const uint32_t tail  = TailMipOf( entry, settings );
+                const bool     seen  = m_StreamingFrame - entry.LastAskedFrame <= settings.UnseenFrames;
+                const float    asked = seen ? entry.AskedPixels : 0.0f;
+                const uint32_t first = FirstMipFor( entry, asked, settings );
+                entry.WantedFirstMip = first;
+                totals.Resident += BytesFrom( entry.LevelBytes, entry.ResidentFirstMip );
+                totals.Full += BytesFrom( entry.LevelBytes, 0 );
+                totals.Wanted += BytesFrom( entry.LevelBytes, first );
+                wants.push_back( { handle, &entry, first, tail, asked } );
+            }
+
+            // THE POOL FIT: over budget, the least asked-for textures give up a level first, one level per texture
+            // per pass, until the wanted set fits (UE drops the lowest-priority mips first).
+            if ( totals.Wanted > budget )
+            {
+                std::sort( wants.begin(), wants.end(),
+                           []( const Want& a, const Want& b ) { return a.Asked < b.Asked; } );
+                for ( bool dropped = true; totals.Wanted > budget && dropped; )
                 {
-                    if ( wanted <= budget )
-                        break;
-                    if ( want.First >= want.Tail )
-                        continue;
-                    wanted -= want.Row->LevelBytes[want.First];
-                    ++want.First;
-                    dropped = true;
+                    dropped = false;
+                    for ( Want& want : wants )
+                    {
+                        if ( totals.Wanted <= budget )
+                            break;
+                        if ( want.First >= want.Tail )
+                            continue;
+                        totals.Wanted -= want.Row->LevelBytes[want.First];
+                        ++want.First;
+                        dropped = true;
+                    }
                 }
             }
-        }
 
-        // What the fit granted, for the warmup's question (WarmthFor).
-        for ( const Want& want : wants )
-            want.Row->FitFirstMip = want.First;
+            // What the fit granted, for the warmup's question (WarmthFor).
+            for ( const Want& want : wants )
+                want.Row->FitFirstMip = want.First;
 
-        // LIST THE MOVES. RAISES nearest first: a texture short of its wanted level reads it. DROPS only under
-        // pool pressure (UE FRenderAssetStreamingManager keeps unwanted mips while the pool has room): when the
-        // resident set plus the raises would not fit the budget, the least asked-for textures holding more than
-        // they want give it back, until it fits. A texture no longer wanted is unwanted for the hold window first
-        // (the held peak above), and without pressure it keeps its mips, so a texture asked for on every other
-        // take is never read and dropped in turn. Nothing is moved here.
-        std::sort( wants.begin(), wants.end(), []( const Want& a, const Want& b ) { return a.Asked > b.Asked; } );
-        uint64_t projected = resident;
-        for ( const Want& want : wants )
-        {
-            const Entry& entry = *want.Row;
-            if ( entry.Cooking || want.First >= entry.ResidentFirstMip )
-                continue;
-            projected += BytesFrom( entry.LevelBytes, want.First ) -
-                         BytesFrom( entry.LevelBytes, entry.ResidentFirstMip );
-            changes.push_back(
-                 Change{ want.Handle, entry.Built, entry.Source, entry.ResidentFirstMip, want.First, false } );
-        }
-        for ( auto it = wants.rbegin(); it != wants.rend() && projected > budget; ++it )
-        {
-            const Entry& entry = *it->Row;
-            if ( entry.Cooking || it->First <= entry.ResidentFirstMip )
-                continue;
-            projected -= BytesFrom( entry.LevelBytes, entry.ResidentFirstMip ) -
-                         BytesFrom( entry.LevelBytes, it->First );
-            changes.push_back(
-                 Change{ it->Handle, entry.Built, entry.Source, entry.ResidentFirstMip, it->First, true } );
-        }
-        const std::size_t textures = wants.size();
-        wants.clear(); // its rows are the table's: not read past the shared lock
-        scan.unlock();
-
-        // THE COMMIT, EXCLUSIVE, only when a row moves. Each row is re-checked: one cleared, given another image
-        // or shell, cooking or moved since the scan is left for the next frame's pass to decide again. Lock
-        // order unchanged: a raise's BeginCook reaches only the admission and the job queue (a leaf).
-        if ( !changes.empty() )
-        {
-            const std::unique_lock commit( m_TableLock );
-            for ( Change& change : changes )
+            // LIST THE MOVES: RESIDENCY IS THE FIT (GRASS-FLICKER-CYCLE D5). A texture short of its fit reads up to
+            // it (RAISES, nearest first); a texture holding more than its fit gives the levels above it back (DROPS,
+            // least asked-for first), pool pressure or not. The GPU samples whatever is resident, so a texture that
+            // kept levels a previous take left drew a frame that was not a function of the frames played (a replayed
+            // fly sampled grass a mip sharper than the first). The held peak above is the only hysteresis: a texture
+            // asked for on every other take holds its peak for HoldFrames and is not read and dropped in turn, and
+            // an unseen one keeps its ask for UnseenFrames. Nothing is moved here.
+            std::sort( wants.begin(), wants.end(), []( const Want& a, const Want& b ) { return a.Asked > b.Asked; } );
+            for ( const Want& want : wants )
             {
-                const auto it = m_Entries.find( change.Handle );
-                if ( it == m_Entries.end() )
+                const Entry& entry = *want.Row;
+                if ( entry.Cooking || want.First >= entry.ResidentFirstMip )
                     continue;
-                Entry& entry = it->second;
-                if ( entry.Cooking || entry.Built != change.Built || entry.Source != change.Source ||
-                     entry.ResidentFirstMip != change.From )
+                if ( std::find( raised.begin(), raised.end(), want.Handle ) != raised.end() )
+                    continue; // raised once in this blocked step already: its read failed (no retry)
+                changes.push_back(
+                     Change{ want.Handle, entry.Built, entry.Source, entry.ResidentFirstMip, want.First, false } );
+            }
+            for ( auto it = wants.rbegin(); it != wants.rend(); ++it )
+            {
+                const Entry& entry = *it->Row;
+                if ( entry.Cooking || it->First <= entry.ResidentFirstMip )
                     continue;
-                change.Committed = true;
+                changes.push_back(
+                     Change{ it->Handle, entry.Built, entry.Source, entry.ResidentFirstMip, it->First, true } );
+            }
+            totals.Textures = wants.size();
+            wants.clear(); // its rows are the table's: not read past the shared lock
+            scan.unlock();
+
+            // THE COMMIT, EXCLUSIVE, only when a row moves. Each row is re-checked: one cleared, given another
+            // image or shell, cooking or moved since the scan is left for the next pass to decide again. Lock order
+            // unchanged: a raise's BeginCook reaches only the admission and the job queue (a leaf).
+            if ( !changes.empty() )
+            {
+                const std::unique_lock commit( m_TableLock );
+                for ( Change& change : changes )
+                {
+                    const auto it = m_Entries.find( change.Handle );
+                    if ( it == m_Entries.end() )
+                        continue;
+                    Entry& entry = it->second;
+                    if ( entry.Cooking || entry.Built != change.Built || entry.Source != change.Source ||
+                         entry.ResidentFirstMip != change.From )
+                        continue;
+                    change.Committed = true;
+                    if ( change.Down )
+                    {
+                        entry.ResidentFirstMip = entry.RequestedFirstMip = change.To;
+                        totals.Resident -=
+                             BytesFrom( entry.LevelBytes, change.From ) - BytesFrom( entry.LevelBytes, change.To );
+                        continue;
+                    }
+                    entry.RequestedFirstMip = change.To;
+                    BeginCook( change.Handle, entry );
+                    ++totals.Streaming;
+                    if ( m_StreamingBlocking )
+                        raised.push_back( change.Handle );
+                }
+            }
+
+            for ( const Change& change : changes )
+            {
+                if ( !change.Committed )
+                    continue;
+                const std::string name = change.Source->GetMetadata().Filepath.filename().string();
                 if ( change.Down )
                 {
-                    entry.ResidentFirstMip = entry.RequestedFirstMip = change.To;
-                    resident -=
-                         BytesFrom( entry.LevelBytes, change.From ) - BytesFrom( entry.LevelBytes, change.To );
-                    continue;
+                    // A DROP READS NOTHING (UE FTexture2DStreamOut): the kept levels are copied on the GPU into a
+                    // smaller image the same Image2D takes; the .detex is read only to raise a texture again.
+                    // It moves the live image (a layout transition and the swap), so it runs at the hand-off like
+                    // a raise's swap (OVERLAP-ON-7): at once when nothing is in flight, else after the next Join.
+                    StreamOutAtHandOff( change.Built, change.To - change.From );
+                    LOG_INFO( "[TextureStreaming] '{}' streamed out mip {} -> {} by a GPU copy (no read)", name,
+                              change.From, change.To );
                 }
-                entry.RequestedFirstMip = change.To;
-                BeginCook( change.Handle, entry );
-                ++streaming;
+                else
+                    LOG_INFO( "[TextureStreaming] '{}' reads mip {} -> {} from its asset", name, change.From,
+                              change.To );
             }
-        }
+            return totals;
+        };
 
-        for ( const Change& change : changes )
+        // ONE PASS OF THE BLOCKED WAIT (SetStreamingBlocking): deliver the reads in flight, free the upload ring
+        // when a recording waits for room, sleep on a cook a worker still runs, then pump. True when anything moved
+        // toward settled; false when nothing in flight can advance (a read the loader does not know, a cook no
+        // worker runs), which the caller reports by name instead of waiting for good.
+        const auto settleOnce = [this]() -> bool
         {
-            if ( !change.Committed )
-                continue;
-            const std::string name = change.Source->GetMetadata().Filepath.filename().string();
-            if ( change.Down )
+            struct Progress
             {
-                // A DROP READS NOTHING (UE FTexture2DStreamOut): the kept levels are copied on the GPU into a
-                // smaller image the same Image2D takes; the .detex is read only to raise a texture again.
-                // It moves the live image (a layout transition and the swap), so it runs at the hand-off like
-                // a raise's swap (OVERLAP-ON-7): at once when nothing is in flight, else after the next Join.
-                StreamOutAtHandOff( change.Built, change.To - change.From );
-                LOG_INFO( "[TextureStreaming] '{}' streamed out mip {} -> {} by a GPU copy (no read)", name,
-                          change.From, change.To );
+                std::size_t Unsettled = 0, Queued = 0, Recording = 0, Running = 0, Admitting = 0;
+                uint64_t    Owed = 0;
+
+                [[nodiscard]] bool Same( const Progress& other ) const
+                {
+                    return Unsettled == other.Unsettled && Queued == other.Queued && Recording == other.Recording &&
+                           Running == other.Running && Admitting == other.Admitting && Owed == other.Owed;
+                }
+            };
+            const auto measure = [this]()
+            {
+                Progress now;
+                {
+                    const std::shared_lock table( m_TableLock );
+                    now.Running   = m_CookAdmission.Running();
+                    now.Admitting = m_CookAdmission.Waiting();
+                }
+                now.Unsettled = InFlight();
+                now.Queued    = m_Uploads->Pending();
+                now.Recording = m_Recording.size();
+                for ( const RecordingUpload& recording : m_Recording )
+                    now.Owed += recording.Remaining;
+                return now;
+            };
+            const Progress before = measure();
+            bool           waited = false;
+
+            // THE READS: a texture asked for the first time is read on a loader worker; its completion (delivered
+            // here, the table unlocked: it takes the lock itself) starts the cook.
+            std::vector<Assets::AssetHandle> reading;
+            {
+                const std::shared_lock table( m_TableLock );
+                for ( const auto& row : m_Entries )
+                    if ( row.second.Reading && row.second.Source )
+                        reading.emplace_back( row.second.Source->GetMetadata().Handle );
             }
-            else
-                LOG_INFO( "[TextureStreaming] '{}' reads mip {} -> {} from its asset", name, change.From,
-                          change.To );
+            for ( const Assets::AssetHandle& read : reading )
+                waited = Assets::AsyncAssetLoader::Get().AwaitOne( read ) || waited;
+
+            // THE UPLOAD RING: a recording it refused room waits for the slices the submitted batches hold, which
+            // retire once the GPU has finished them (GpuBatch::Wait; the batch is then dropped, done).
+            const bool starved = std::any_of( m_Recording.begin(), m_Recording.end(),
+                                              []( const RecordingUpload& recording ) { return recording.Starved; } );
+            if ( starved && !m_UploadBatches.empty() )
+            {
+                for ( const std::unique_ptr<Graphic::GpuBatch>& batch : m_UploadBatches )
+                    batch->Wait();
+                m_UploadBatches.clear();
+                waited = true;
+            }
+
+            // THE COOKS ON WORKERS: an admission is held from the submit until the result leaves m_Recording, so
+            // the ones neither queued nor recording are still on a worker, and each owes the queue one Push.
+            const std::size_t held = m_Recording.size() + m_Uploads->Pending();
+            if ( m_Recording.empty() && m_Uploads->Pending() == 0 && before.Running > held )
+            {
+                m_Uploads->WaitForNext();
+                waited = true;
+            }
+
+            // THE PUMP, as often as the step needs: each pump is one batch within the per-pump byte budget, which
+            // bounds what one batch stages into the upload ring (a chain larger than the ring goes by levels), so
+            // the step's uploads are bounded by nothing but what it waits for.
+            PumpUploads();
+            return waited || !measure().Same( before );
+        };
+
+        Totals totals = scanAndMove();
+        // BLOCKED: every move listed is settled before the frame draws, and the step scans again (a raised texture
+        // may now be over budget, a newly built one asked for) until nothing is in flight. A scan that lists a
+        // raise leaves it in flight, so the loop ends only after a scan that listed none.
+        if ( m_StreamingBlocking && InFlight() > 0 )
+        {
+            using Clock      = std::chrono::steady_clock;
+            const auto began = Clock::now();
+            double     longestMs = 0.0;
+            uint32_t   passes    = 0;
+            while ( InFlight() > 0 )
+            {
+                const auto passBegan = Clock::now();
+                const bool advanced  = settleOnce();
+                longestMs = std::max( longestMs,
+                                      std::chrono::duration<double, std::milli>( Clock::now() - passBegan ).count() );
+                ++passes;
+                if ( !advanced )
+                {
+                    LOG_ERROR( "[TextureStreaming] the blocked step of frame {} cannot settle: {} texture(s) in "
+                               "flight and nothing advances them (no read the loader delivers, no cook a worker "
+                               "runs, no upload owed). This frame samples the mips resident now, so it is not a "
+                               "function of the frames played.",
+                               m_StreamingFrame, InFlight() );
+                    break;
+                }
+                totals = scanAndMove();
+            }
+            const double settledMs = std::chrono::duration<double, std::milli>( Clock::now() - began ).count();
+            if ( InFlight() == 0 )
+                LOG_INFO( "[TextureStreaming] blocked step of frame {}: every move settled in {:.1f} ms over {} "
+                          "pass(es), the longest wait {:.1f} ms",
+                          m_StreamingFrame, settledMs, passes, longestMs );
         }
 
         auto& pool = Graphic::GpuMemoryBudget::Get().TextureStreamingPool();
-        pool.ResidentBytes.store( resident, std::memory_order_relaxed );
-        pool.WantedBytes.store( wanted, std::memory_order_relaxed );
+        pool.ResidentBytes.store( totals.Resident, std::memory_order_relaxed );
+        pool.WantedBytes.store( totals.Wanted, std::memory_order_relaxed );
         pool.BudgetBytes.store( budget, std::memory_order_relaxed );
-        pool.FullChainBytes.store( full, std::memory_order_relaxed );
-        pool.Textures.store( static_cast<uint32_t>( textures ), std::memory_order_relaxed );
-        pool.Streaming.store( streaming, std::memory_order_relaxed );
+        pool.FullChainBytes.store( totals.Full, std::memory_order_relaxed );
+        pool.Textures.store( static_cast<uint32_t>( totals.Textures ), std::memory_order_relaxed );
+        pool.Streaming.store( totals.Streaming, std::memory_order_relaxed );
         if ( m_StreamingFrame % settings.LogEveryFrames == 0 &&
-             ( resident != m_LoggedResident || wanted != m_LoggedWanted ) )
+             ( totals.Resident != m_LoggedResident || totals.Wanted != m_LoggedWanted ) )
         {
-            m_LoggedResident    = resident;
-            m_LoggedWanted      = wanted;
+            m_LoggedResident    = totals.Resident;
+            m_LoggedWanted      = totals.Wanted;
             constexpr double MB = 1024.0 * 1024.0;
             LOG_INFO(
                  "[TextureStreaming] pool resident {:.1f} MB / budget {:.1f} MB (wanted {:.1f} MB, full chains "
                  "{:.1f} MB, {} textures, {} streaming)",
-                 static_cast<double>( resident ) / MB, static_cast<double>( budget ) / MB,
-                 static_cast<double>( wanted ) / MB, static_cast<double>( full ) / MB, textures, streaming );
+                 static_cast<double>( totals.Resident ) / MB, static_cast<double>( budget ) / MB,
+                 static_cast<double>( totals.Wanted ) / MB, static_cast<double>( totals.Full ) / MB,
+                 totals.Textures, totals.Streaming );
         }
     }
 
