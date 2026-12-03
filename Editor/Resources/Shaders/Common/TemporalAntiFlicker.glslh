@@ -186,36 +186,72 @@ vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float
 // THE LUMA ENVELOPE: the same relaxation for a resolve that holds no neighbourhood tile (TemporalAA.shader, one
 // invocation per output pixel, no shared memory for ComputeMoireError's 3x3 convolutions). UE TSRRejectShading.usf
 // :464-520 widens the rejection of a static (bIsStatic) flickering pixel to the luma range it oscillated over, and
-// :644-665 (ThinGeometryRelaxation) does it for thin geometry. One per-pixel history here: x the lowest, y the
-// highest luma of the clamp box over the flicker period (a peak hold that releases toward the current box by
-// 1 / period per frame), in the colour space of the box it widens; the resolve widens a still pixel's box only.
+// :644-665 (ThinGeometryRelaxation) does it for thin geometry. The resolve widens a still pixel's box only.
+//
+// THE CYCLE ENVELOPE (TAA-CYCLE). The range a pixel oscillates over is the range of ONE TEMPORAL CYCLE: the jitter
+// and every per-frame noise repeat together every CycleLength frames (ViewFrame::NoiseCycleLength), so a pixel at
+// rest shows its whole range once per cycle and exactly again in the next. The envelope is therefore held per cycle,
+// not released per frame: x, y the lowest / highest luma of the clamp box over the LAST CLOSED cycle, z, w over the
+// OPEN cycle so far (phase 0 moves the open range to the closed one and starts a new one), in the colour space of
+// the box it widens. A release per frame cannot serve the rest test: released by 1 / CycleLength, the envelope has
+// decayed by about JitterSequenceLength / CycleLength of its range (11 / 33 at TAAU 87 %) when a jitter phase's peak
+// recurs, so that peak lies outside it every cycle and no jittered pixel would ever be at rest.
 //
 // Which pixel is relaxed is a material class, never content: ThinGeometryCoverage (Common/ThinGeometryCoverage.glslh)
 // is 1 for the two-sided foliage shading model (grass, leaves, bushes), 0.5 for a regular surface, 0 for none.
 const float kAntiFlickerThinGeometryCoverage = 0.75; // between a regular surface (0.5) and foliage (1)
-// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the period and
+// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the cycle and
 // widens the box), from 2 x it is moving (UE bIsStatic false: the box is the frame's own, the envelope restarts).
 const float kAntiFlickerStillPixels = 0.25;
+// AT REST (the cycle accumulator): the pixel travels less than this many output pixels over a whole cycle. A pixel
+// at rest outputs its closed cycle's mean unfiltered at the one texel the reprojection lands in, so a pixel that
+// travels further would step, and its cycle mean would be smeared along its motion (still at 0.25 px / frame would
+// travel 8 px over a cycle of 32).
+const float kAntiFlickerRestTravelPixels = 0.125;
+// The box of a pixel at rest recurs with its jitter phase, but the envelope is stored in half floats while the box
+// is computed in floats: a recurring bound may stand out of its stored self by the half-float rounding (2^-11
+// relative), allowed twice over. Any larger excursion past the last cycle's range is a change of the shading.
+const float kAntiFlickerHalfEncodingError = 1.0 / 1024.0;
 
-// 1 still, 0 moving, linear between: the weight the period hold is kept and applied with.
+// 1 still, 0 moving, linear between: the weight the cycle hold is kept and applied with.
 float AntiFlickerStillness(float velocityPixels)
 {
     return clamp(2.0 - velocityPixels / kAntiFlickerStillPixels, 0.0, 1.0);
 }
 
-// The envelope this frame: @p box (x min, y max) widened by the reprojected envelope @p prevEnvelope, which
-// releases toward the box by 1 / @p periodFrames. Always contains @p box.
-vec2 AntiFlickerEnvelope(vec2 prevEnvelope, vec2 box, float periodFrames)
+// The envelope this frame from the reprojected one @p prevEnvelope (xy closed, zw open), this frame's box @p box
+// (x min, y max) and @p cyclePhase (0 .. CycleLength - 1, TemporalAAParams::CyclePhase): phase 0 closes the open
+// cycle into xy and opens a new one at the box; any other phase widens the open range by the box.
+vec4 AntiFlickerCycleEnvelope(vec4 prevEnvelope, vec2 box, float cyclePhase)
 {
-    const float release = 1.0 / max(periodFrames, 1.0);
-    return vec2(min(box.x, mix(prevEnvelope.x, box.x, release)), max(box.y, mix(prevEnvelope.y, box.y, release)));
+    if (cyclePhase < 0.5)
+        return vec4(prevEnvelope.zw, box);
+    return vec4(prevEnvelope.xy, min(prevEnvelope.z, box.x), max(prevEnvelope.w, box.y));
 }
 
-// What the envelope history keeps for the next frame: the hold over the period on a still pixel, this frame's box
-// on a moving one (a moving pixel's history lands on another surface next frame; its hold would ghost there).
-vec2 AntiFlickerEnvelopeToKeep(vec2 envelope, vec2 box, float stillness)
+// The whole range an envelope holds (the closed cycle and the open one): what a still box is widened to.
+vec2 AntiFlickerEnvelopeRange(vec4 envelope)
 {
-    return mix(box, envelope, stillness);
+    return vec2(min(envelope.x, envelope.z), max(envelope.y, envelope.w));
+}
+
+// What the envelope history keeps for the next frame: the cycle hold on a still pixel, this frame's box on a moving
+// one (a moving pixel's history lands on another surface next frame; its hold would ghost there).
+vec4 AntiFlickerEnvelopeToKeep(vec4 envelope, vec2 box, float stillness)
+{
+    return mix(box.xyxy, envelope, stillness);
+}
+
+// Whether a pixel is AT REST for the cycle accumulator (TemporalAA.shader step 7): it travels under
+// kAntiFlickerRestTravelPixels over a cycle of @p cycleLength frames at @p velocityPixels per frame, the responsive
+// mask leaves it whole (@p responsive 0), and this frame's box @p frameBox lies inside @p closedRange, the range the
+// pixel showed over its last closed cycle (AntiFlickerCycleEnvelope's xy before this frame), within the half-float
+// encoding of that range. A box outside it is a shading change, which reaches the pixel through the running path.
+bool AntiFlickerCycleRest(vec2 closedRange, vec2 frameBox, float velocityPixels, float cycleLength, float responsive)
+{
+    const float encoding = kAntiFlickerHalfEncodingError * max(abs(closedRange.x), abs(closedRange.y));
+    return velocityPixels * cycleLength < kAntiFlickerRestTravelPixels && responsive <= 0.0 &&
+           frameBox.x >= closedRange.x - encoding && frameBox.y <= closedRange.y + encoding;
 }
 
 #endif // TEMPORAL_ANTI_FLICKER_GLSLH

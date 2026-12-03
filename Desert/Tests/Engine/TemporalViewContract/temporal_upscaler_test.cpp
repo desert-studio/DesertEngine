@@ -225,9 +225,10 @@ TEST( TemporalUpscaler, ColorHistoryIsRgba16fAtTheResolveExtentBesideTheFlickerE
     const auto       native = taa.HistoryDescs( kNative, kResolvedQuality );
     const auto       super  = taa.HistoryDescs( kSuper, kResolvedQuality );
     const auto       up     = taau.HistoryDescs( kUpscale, kResolvedQuality );
-    ASSERT_EQ( native.size(), 2u );
-    ASSERT_EQ( super.size(), 2u );
-    ASSERT_EQ( up.size(), 2u );
+    ASSERT_EQ( native.size(), 3u );
+    ASSERT_EQ( super.size(), 3u );
+    ASSERT_EQ( up.size(), 3u );
+    EXPECT_EQ( up[2].Name, "TAA.CycleAccum" );
     EXPECT_EQ( native[0].Desc.Size, ( Extent3D{ 64, 32, 1 } ) );
     EXPECT_EQ( super[0].Desc.Size, ( Extent3D{ 96, 48, 1 } ) ) << "under SSAA the downsample follows at Render";
     EXPECT_EQ( up[0].Desc.Size, ( Extent3D{ 64, 32, 1 } ) ) << "TAAU's history is the OUTPUT it reconstructs";
