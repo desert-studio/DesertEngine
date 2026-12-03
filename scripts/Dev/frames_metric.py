@@ -49,8 +49,9 @@ the printed number itself. METRIC is one of:
                               (cpu-ms, gpu-ms, gpu-self, cpu-self, cpu-wait, cpu-max, cpu-p99, x = calls), <scope> the
                               row name as editor.log prints it; the first row of that name; a scope that did not run
                               has no row, and that is an error, not a zero
-  peak-mb                     the editor process's peak memory, MB: N of the run's editor.log line
-                              `[run_capped] ... peak=N MB` (the last one); a log without it is an error, not a zero
+  peak-mb                     the run's peak editor memory, MB: the largest N of the run's editor.log lines
+                              `[run_capped] ... peak=N MB` (one per editor: a mid-run `Проект` starts a second);
+                              a log without one is an error, not a zero
   log-count:<text>            the number of the run's editor.log lines holding <text> (0 when none does)
   migrate:<field>:<n>         <field> of the n-th (1 = the first) `[AssetMigrate]` line of the run's editor.log, the
                               line every migrate entry prints (Common/Content/AssetMigrate.hpp FormatMigrationReportLine):
@@ -387,12 +388,12 @@ def editor_log_lines(run):
 
 
 def peak_metric(run):
-    """N of the last `[run_capped] ... peak=N MB` line of the run's editor.log."""
+    """The largest N of the run's editor.log lines `[run_capped] ... peak=N MB` (one per editor of the run)."""
     peaks = [m.group(1) for line in editor_log_lines(run)
              for m in [re.search(r"\[run_capped\].*\bpeak=(\d+(?:\.\d+)?) MB", line)] if m]
     if not peaks:
         raise Refused("editor.log holds no `[run_capped] ... peak=N MB` line")
-    return float(peaks[-1])
+    return max(float(p) for p in peaks)
 
 
 MIGRATE_TAG = "[AssetMigrate]"  # AssetMigrate.hpp kMigrationLogTag
