@@ -21,8 +21,11 @@ Shader "TSRUpdateHistory"
         //
         // THE CYCLE (GRASS-FLICKER-SRC, not UE): after the history colour is final, a pixel at rest through a whole
         // ViewFrame::NoiseCycleLength closes it into the exact mean of its filtered frames and holds that mean until
-        // the next cycle closes (Common/TemporalAntiFlicker.glslh, the functions TemporalAA.shader step 7 calls);
-        // motion, a rejection, a reset or a shading change take the running path above.
+        // the next cycle closes (Common/TemporalAntiFlicker.glslh, the functions TemporalAA.shader step 7 calls).
+        // REST IS ONE DEFINITION (GRASS-FLICKER-RESIDUE, View/TemporalSuperResolutionLayout.hpp): a pixel is at rest
+        // exactly when AntiFlickerCycleRest says so, as in the TAA resolve; TSR's shading rejection, parallax
+        // disocclusion and resurrection drive the running blend of a pixel NOT at rest and never enter the rest test.
+        // Motion, a reset, leaving the screen or a change of the scene (it leaves the envelope) take the running path.
         //
         // TSR_UPDATE_QUALITY (r.TSR.History.UpdateQuality): 0 bilinear history and a plus-shaped clamp box; 1
         // bilinear history and the 3x3 box; 2 and 3 a 5-tap Catmull-Rom history and the 3x3 box.
@@ -68,21 +71,15 @@ Shader "TSRUpdateHistory"
         #if TSR_WRITE_OUTPUT
         layout(binding = 13, rgba16f) restrict writeonly uniform image2D OutputTexture;
         #endif
-        // THE CYCLE (GRASS-FLICKER-SRC): the three cycle histories of View/TemporalSuperResolutionLayout.hpp, all at
-        // HistoryExtent, linear and pre-exposed as the colour history, read with texelFetch at the pixel (a pixel at
-        // rest reads its own texel). Envelope: r,g the luma box over the last closed cycle, b,a over the open one.
-        // Accum: rgb the weighted sum of the open cycle's filtered frames, a the weights (a < 0 broken). Travel: r,g
-        // the box's travel over the closed / open cycle, b 1 while the colour history holds a closed cycle's mean,
-        // a the frames the pixel has stood at rest (0..CycleLength).
-        Uniform(16) texture2D PreviousCycleEnvelopeTexture;
-        #define PreviousCycleEnvelopeTexture sampler2D(PreviousCycleEnvelopeTexture, PointClampSampler)
-        layout(binding = 17, rgba16f) restrict writeonly uniform image2D CycleEnvelopeOutTexture;
-        Uniform(18) texture2D PreviousCycleAccumTexture;
-        #define PreviousCycleAccumTexture sampler2D(PreviousCycleAccumTexture, PointClampSampler)
-        layout(binding = 19, rgba16f) restrict writeonly uniform image2D CycleAccumOutTexture;
-        Uniform(20) texture2D PreviousCycleTravelTexture;
-        #define PreviousCycleTravelTexture sampler2D(PreviousCycleTravelTexture, PointClampSampler)
-        layout(binding = 21, rgba16f) restrict writeonly uniform image2D CycleTravelOutTexture;
+        // THE CYCLE (GRASS-FLICKER-SRC, GRASS-FLICKER-RESIDUE): the three cycle histories of
+        // View/TemporalSuperResolutionLayout.hpp, all at HistoryExtent, linear and pre-exposed as the colour history,
+        // each ONE persistent image: every pixel loads last frame's value at its own texel and stores this frame's
+        // into the same texel. Envelope: r,g the luma box over the last closed cycle, b,a over the open one. Accum:
+        // rgb the weighted sum of the open cycle's filtered frames, a the weights (a < 0 broken). Travel: r,g the
+        // box's travel over the closed / open cycle, b 1 while the colour history holds a closed cycle's mean, a 0.
+        layout(binding = 16, rgba16f) restrict uniform image2D CycleEnvelopeTexture;
+        layout(binding = 17, rgba16f) restrict uniform image2D CycleAccumTexture;
+        layout(binding = 18, rgba16f) restrict uniform image2D CycleTravelTexture;
 
         // 5-tap Catmull-Rom (the 4x4 kernel folded onto bilinear taps, corners dropped), as TemporalAA.shader.
         vec3 SampleHistoryCatmullRom(texture2D history, vec2 uv)
@@ -234,7 +231,6 @@ Shader "TSRUpdateHistory"
             float currentWeight;
             float currentAlignment; // the current frame's spatial alignment: currentWeight / HistoryHysteresis
             float prevWeight;
-            bool  historyRejected; // THE CYCLE's rejection term, below
             float kernelInputToHistoryFactor;
             {
                 float minRejectionBlendFactor =
@@ -269,10 +265,6 @@ Shader "TSRUpdateHistory"
                                       ComputePrevWeightMultiplier(minRejectionBlendFactor),
                                  clampedPrevValidity);
                 prevWeight = min(prevWeight, 1.0 - currentWeight);
-                // THE CYCLE: the history is REJECTED where the rejection terms (the low-frequency rejection's blend
-                // factor, the validity's weight clamping) leave the previous frame less weight than its validity
-                // alone would, by more than the validity's 8-bit quantum (the least change the history can store).
-                historyRejected = prevWeight < min(prevValidity, 1.0 - currentWeight) - 1.0 / 255.0;
             }
 
             // The filtered input and its clamp box (UE :1202-1236), pre-exposed.
@@ -349,27 +341,30 @@ Shader "TSRUpdateHistory"
             // CycleLength frames, so a running mean of them never stands still; a pixel AT REST through a whole
             // cycle closes it into the exact mean, which stands as its history and output until the next cycle
             // closes. The envelope, the travel and the rest test are in the linear, pre-exposed space of the colour
-            // history (this frame's luma box / exposure); a reset (CycleHistoryValid 0) reads none of the three
-            // histories and opens the cycle broken.
+            // history (this frame's luma box / exposure); a reset (CycleHistoryValid 0) or a pixel off screen loads
+            // none of the three histories and opens the cycle broken.
+            // REST IS ONE DEFINITION (View/TemporalSuperResolutionLayout.hpp): the cycle is kept exactly while the
+            // pixel is on screen with a valid history, and the pixel is at rest exactly when AntiFlickerCycleRest
+            // says so - the TAA resolve's expression. TSR's shading rejection, parallax disocclusion and resurrection
+            // are left out on purpose: at zero velocity they measure the jitter on thin geometry, not a change of the
+            // scene; a real change of a still pixel leaves the envelope and breaks rest through the shared test.
             const vec2  frameBox      = lumaBox / exposure;
             const float velocityPixels = length(velocity * 0.5 * OutputSize);
             // The envelope and the travel are read at the pixel, not reprojected: kept whole only where the pixel is
             // still (AntiFlickerStillness), restarted at this frame's box where it moves.
             const float hold          = AntiFlickerStillness(velocityPixels);
-            const bool  keepCycle     = CycleHistoryValid > 0.5 && !noHistory && !resurrected;
-            const vec4  prevEnvelope  = keepCycle ? texelFetch(PreviousCycleEnvelopeTexture, pixel, 0) * HistoryPreExposureCorrection
+            const bool  keepCycle     = CycleHistoryValid > 0.5 && !offScreen;
+            const vec4  prevEnvelope  = keepCycle ? imageLoad(CycleEnvelopeTexture, pixel) * HistoryPreExposureCorrection
                                                   : frameBox.xyxy;
-            const vec4  prevTravel    = keepCycle ? texelFetch(PreviousCycleTravelTexture, pixel, 0) : vec4(0.0);
+            const vec4  prevTravel    = keepCycle ? imageLoad(CycleTravelTexture, pixel) : vec4(0.0);
             const vec4  envelope      = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
             const vec2  travel        = AntiFlickerCycleTravel(prevTravel.xy * HistoryPreExposureCorrection, prevEnvelope,
                                                                frameBox, CyclePhase);
-            // AT REST: a history kept (on screen, not disoccluded, not resurrected) and not rejected (historyRejected:
-            // a rejection breaks the cycle and drops the hold the same frame), not responsive, still for a whole cycle
-            // (AntiFlickerCycleRest's travel bound, far below kAntiFlickerStillPixels) and this frame's box within the
-            // frame noise of the last closed cycle's range.
-            const bool  atRest        = keepCycle && !historyRejected &&
-                                        AntiFlickerCycleRest(envelope.xy, travel.x, frameBox, velocityPixels, CycleLength,
-                                                             responsive);
+            // AT REST: the cycle kept, not responsive, still for a whole cycle (AntiFlickerCycleRest's travel bound,
+            // far below kAntiFlickerStillPixels) and this frame's box within the frame noise of the last closed
+            // cycle's range.
+            const bool  atRest        = keepCycle && AntiFlickerCycleRest(envelope.xy, travel.x, frameBox, velocityPixels,
+                                                                          CycleLength, responsive);
             const bool  closedHistory = prevTravel.b > 0.5;
             float       closedMark    = 0.0;
             if (atRest && closedHistory)
@@ -383,7 +378,7 @@ Shader "TSRUpdateHistory"
             // frame's alignment x its tone weight; HistoryHysteresis is common to every frame and cancels). A frame
             // weighs at most 1 (both factors <= 1), inside CycleCapacity / CycleLength.
             const float cycleWeight = currentAlignment * TsrHdrWeight(filtered);
-            const vec4  prevAccum   = atRest && CyclePhase > 0.5 ? texelFetch(PreviousCycleAccumTexture, pixel, 0)
+            const vec4  prevAccum   = atRest && CyclePhase > 0.5 ? imageLoad(CycleAccumTexture, pixel)
                                                                  : kAntiFlickerCycleBroken;
             vec4 cycleAccum = AntiFlickerCycleAccumulate(atRest, prevAccum, filtered / exposure, cycleWeight, CyclePhase,
                                                          CycleHistoryValid, CycleCapacity, HistoryPreExposureCorrection);
@@ -393,15 +388,16 @@ Shader "TSRUpdateHistory"
                 linearResult = closedMean;
                 closedMark   = 1.0;
             }
-            const float restFrames = atRest ? min(prevTravel.a + 1.0, CycleLength) : 0.0;
 
             imageStore(HistoryOutTexture, pixel, vec4(linearResult, validity));
         #if TSR_WRITE_OUTPUT
             imageStore(OutputTexture, pixel, vec4(linearResult, 1.0));
         #endif
-            imageStore(CycleEnvelopeOutTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, hold));
-            imageStore(CycleAccumOutTexture, pixel, cycleAccum);
-            imageStore(CycleTravelOutTexture, pixel, vec4(AntiFlickerTravelToKeep(travel, hold), closedMark, restFrames));
+            // Every pixel stores all three every frame (after its loads above, its own texel only), so they hold the
+            // previous frame exactly when the colour history does.
+            imageStore(CycleEnvelopeTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, hold));
+            imageStore(CycleAccumTexture, pixel, cycleAccum);
+            imageStore(CycleTravelTexture, pixel, vec4(AntiFlickerTravelToKeep(travel, hold), closedMark, 0.0));
         }
     }
 }
