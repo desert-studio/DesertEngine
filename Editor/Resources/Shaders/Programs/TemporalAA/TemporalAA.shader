@@ -20,9 +20,9 @@ Shader "TemporalAA"
         //      IS the reconstruction);
         //   4. history at uv - velocity * (0.5, -0.5) (View/Velocity.hpp), rejected against K's neighbourhood
         //      (TAA_QUALITY below; under TAAU UE's sample-distance / plus+diagonal min/max clamp, Catmull-Rom
-        //      fetch at every quality); on still thin geometry (foliage) the box's luma widened to the anti-flicker
-        //      envelope (Common/TemporalAntiFlicker.glslh, a second history beside the colour); off screen or no
-        //      valid history: the filtered current alone;
+        //      fetch at every quality); on thin geometry (foliage), still or moving, the box's luma widened to the
+        //      anti-flicker envelope (Common/TemporalAntiFlicker.glslh, a second history beside the colour); off
+        //      screen or no valid history: the filtered current alone;
         //   5. blend: UE r.TemporalAA.CurrentFrameWeight 4 %, raised toward 20 % with the output-pixel motion
         //      (1/40 px) and toward UE's responsive 1/4 by the responsive-AA mask (translucency that writes no
         //      velocity of its own: glass, particles); in a tonemapped weight space so a bright sample cannot
@@ -34,7 +34,9 @@ Shader "TemporalAA"
         //   7. THE CYCLE (TAA-CYCLE): the jitter and every per-frame noise repeat together every CycleLength frames,
         //      so a pixel AT REST through a whole cycle (Common/TemporalAntiFlicker.glslh AntiFlickerCycleRest)
         //      closes it into the exact mean of one sample sequence, which stands as its history and output until
-        //      the next cycle closes; motion, a shading change or the first cycle take steps 4-6.
+        //      the next cycle closes; motion, a shading change or the first cycle take steps 4-6. Whether a
+        //      shading change left rest is judged against the box's travel over the closed cycle, stored in a
+        //      fourth history (THE STORED TRAVEL), never against this frame's box alone.
         // Writes the same value to HistoryOutTexture (next frame's history) and ResolvedColorTexture (the post chain's input; the
         // overlays draw into that one, never into the history).
         //
@@ -90,8 +92,15 @@ Shader "TemporalAA"
         Uniform(14) texture2D PreviousCycleAccumTexture;
         #define PreviousCycleAccumTexture sampler2D(PreviousCycleAccumTexture, PointClampSampler)
         layout(binding = 15, rgba16f) restrict writeonly uniform image2D CycleAccumOutTexture;
+        // GRASS-ZERO: the travel history (Common/TemporalAntiFlicker.glslh THE STORED TRAVEL: x the closed cycle's
+        // travel of the luma box, y the open cycle's so far; linear and pre-exposed as the envelope), this pass's
+        // extent: read at the reprojected texel, written for the next frame.
+        Uniform(16) texture2D PreviousCycleTravelTexture;
+        #define PreviousCycleTravelTexture sampler2D(PreviousCycleTravelTexture, PointClampSampler)
+        layout(binding = 17, rg16f) restrict writeonly uniform image2D CycleTravelOutTexture;
 
         #include <Common/TemporalAntiFlicker.glslh>
+        #include <Common/ThinGeometryCoverage.glslh>
 
 
         const float kCurrentWeight       = 0.04;  // UE r.TemporalAA.CurrentFrameWeight
@@ -381,33 +390,39 @@ Shader "TemporalAA"
             }
 
             // 4b. The anti-flicker envelope (Common/TemporalAntiFlicker.glslh THE CYCLE ENVELOPE, UE
-            // TSRRejectShading.usf :464-520, :644-665). A STILL thin-geometry pixel's luma box widens to the envelope,
-            // the range it showed over its last closed cycle and the open one (a blade's sub-pixel coverage changes
-            // with the jitter, the box of one frame holds only that frame's share and clamped the converged history
-            // to it: the meadow at rest flickered under TAA alone, GRASS-STABLE D6). A moving pixel and every pixel
-            // off foliage keep the frame's own box (the widening fades out with AntiFlickerStillness, so no velocity
-            // draws an edge in the picture). The envelope resets with the colour history (FlickerHistoryValid).
+            // TSRRejectShading.usf :464-520, :644-720). A thin-geometry pixel's luma box widens to the envelope: a
+            // blade's sub-pixel coverage changes with the jitter, the box of one frame holds only that frame's share
+            // and clamped the converged history to it (the meadow at rest flickered under TAA alone, GRASS-STABLE D6;
+            // a moving blade was rejected like an opaque surface, GRASS-ZERO D5). Still, to the range it showed over
+            // its last closed cycle and the open one; moving, to the open cycle's alone (AntiFlickerRelaxedRange,
+            // linear in the stillness, so no velocity draws an edge in the picture); scaled by UE's
+            // HistoryRelaxationWeight of K's 3x3 class (DesertThinGeometryRelaxationWeight). Every pixel off foliage
+            // keeps the frame's own box. The envelope and the travel reset with the colour history
+            // (FlickerHistoryValid).
             const vec2  frameBox     = vec2(boxLo.x, boxHi.x);
             const float stillness    = AntiFlickerStillness(velocityPixels);
+            const float relaxation   = DesertThinGeometryRelaxationWeight(thinCoverage);
+            const float hold         = AntiFlickerHold(stillness, relaxation);
             const bool  keepEnvelope = !ignoreHistory && FlickerHistoryValid > 0.5;
             const vec4  prevEnvelope =
                  keepEnvelope ? texelFetch(PreviousFlickerEnvelopeTexture, historyTexel, 0) * HistoryPreExposureCorrection
                               : frameBox.xyxy;
-            const vec2  prevRange     = AntiFlickerEnvelopeRange(prevEnvelope); // before this frame
-            const vec4  envelope      = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
-            const vec2  envelopeRange = AntiFlickerEnvelopeRange(envelope);
-            if (thinCoverage >= kAntiFlickerThinGeometryCoverage)
-            {
-                boxLo.x = mix(boxLo.x, envelopeRange.x, stillness);
-                boxHi.x = mix(boxHi.x, envelopeRange.y, stillness);
-            }
+            const vec2  prevTravel =
+                 keepEnvelope ? texelFetch(PreviousCycleTravelTexture, historyTexel, 0).xy * HistoryPreExposureCorrection
+                              : vec2(0.0);
+            const vec2  prevRange    = AntiFlickerEnvelopeRange(prevEnvelope); // before this frame
+            const vec4  envelope     = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
+            const vec2  travel       = AntiFlickerCycleTravel(prevTravel, prevEnvelope, frameBox, CyclePhase);
+            const vec2  relaxedRange = AntiFlickerRelaxedRange(envelope, stillness);
+            boxLo.x = mix(boxLo.x, relaxedRange.x, relaxation);
+            boxHi.x = mix(boxHi.x, relaxedRange.y, relaxation);
 
             // 7a. AT REST: still for a whole cycle, not responsive, a history kept, and this frame's box within the
             // frame noise of the range of the last closed cycle (envelope.xy: the cycle that closed before this
-            // frame; kAntiFlickerRestExcursion).
+            // frame), half that cycle's stored travel (travel.x; kAntiFlickerRestExcursion).
             const float responsive = clamp(texelFetch(ResponsiveAaTexture, renderPixel, 0).r, 0.0, 1.0);
-            const bool  atRest =
-                 !ignoreHistory && AntiFlickerCycleRest(envelope.xy, frameBox, velocityPixels, CycleLength, responsive);
+            const bool  atRest     = !ignoreHistory && AntiFlickerCycleRest(envelope.xy, travel.x, frameBox,
+                                                                            velocityPixels, CycleLength, responsive);
             const bool  closedHistory = abs(historyAtTexel.a) > kClosedCycle + 0.5;
 
             vec3  result       = filtered;
@@ -496,7 +511,8 @@ Shader "TemporalAA"
 
             imageStore(HistoryOutTexture, pixel, vec4(result, historySign * historyCount));
             imageStore(ResolvedColorTexture, pixel, vec4(result, 1.0));
-            imageStore(FlickerEnvelopeOutTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, stillness));
+            imageStore(FlickerEnvelopeOutTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, hold));
+            imageStore(CycleTravelOutTexture, pixel, vec4(AntiFlickerTravelToKeep(travel, hold), 0.0, 0.0));
             imageStore(CycleAccumOutTexture, pixel, cycleAccum);
         }
     }

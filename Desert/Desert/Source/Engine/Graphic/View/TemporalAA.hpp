@@ -25,9 +25,13 @@ namespace Desert::Graphic
     // frame: next frame reprojects exactly what was resolved) and, at the same extent and with the same pixels,
     // the post chain's input — a graph transient "TAA.Output" returned in TemporalUpscalerOutputs::SceneColor. The
     // overlays drawn after the temporal pass (Debug, UI) draw into that transient; drawn into the history they
-    // would be smeared into the following frames.
+    // would be smeared into the following frames, and their blend would overwrite the history's alpha (the
+    // anti-ghost sign, the still-frame count, the CLOSED mark). The two writes are therefore not a duplicate: the
+    // post input is a graph transient the RDG aliases, the history is the one target that persists. GRASS-ZERO D8
+    // (return the history as the post input) waits for SceneRenderer AddFrameTemporal to give the overlays their
+    // own target where nothing after the resolve made one (overlay.Color = resolvedColor).
     //
-    // THREE HISTORIES (HistoryDescs, one TemporalHistory set: made and reset together), all at the resolve extent:
+    // FOUR HISTORIES (HistoryDescs, one TemporalHistory set: made and reset together), all at the resolve extent:
     //   - the colour ("TAA.History", RGBA16F; alpha the anti-ghost flag as its sign, the still-frame count or the
     //     CLOSED-cycle mark as its magnitude);
     //   - the anti-flicker envelope ("TAA.FlickerEnvelope", RGBA16F: the luma box's min / max over the last closed
@@ -39,9 +43,13 @@ namespace Desert::Graphic
     //     cycle and the sum of the weights). The jitter and every per-frame noise repeat together every CycleLength
     //     frames (ViewFrame::NoiseCycleLength), so a pixel at rest through a whole cycle closes it into the exact
     //     mean of one sample sequence, which then stands as its history and output until the next cycle closes
-    //     (TAA-CYCLE D1: no running mean of a jittered frame stands still).
-    // Cost: three RGBA16F image pairs, 2 x 29.5 MB each at 2560x1440; per pixel two more 8-byte fetches and stores
-    // than the colour alone, and nine R8 fetches.
+    //     (TAA-CYCLE D1: no running mean of a jittered frame stands still);
+    //   - the travel ("TAA.CycleTravel", RG16F: the luma box's travel over the closed cycle and over the open one,
+    //     Common/TemporalAntiFlicker.glslh THE STORED TRAVEL): the unit the rest test of the accumulator judges a
+    //     box against, measured over the history alone, never from the frame it judges (GRASS-ZERO D1). Two
+    //     values: the closed cycle's stands for the whole next cycle while the open one runs.
+    // Cost: three RGBA16F image pairs, 2 x 29.5 MB each at 2560x1440, and one RG16F pair, 2 x 14.7 MB; per pixel
+    // two more 8-byte and one 4-byte fetch and store than the colour alone, and nine R8 fetches.
     //
     // TAA QUALITY is a shader variant (TAA_QUALITY=0/1/2, ShaderVariant defines): one pipeline per level, made on
     // first use; a quality change switches pipeline and keeps the history (ViewFrame.hpp, TemporalAAQuality).

@@ -23,4 +23,17 @@ float DesertThinGeometryCoverage( const int shadingModel )
     return shadingModel == SHADING_MODEL_INDEX_TWO_SIDED_FOLIAGE ? kThinGeometryCoverageFoliage
                                                                   : kThinGeometryCoverageSurface;
 }
+
+// How far a temporal resolve relaxes its history rejection on a pixel of @p coverage (the class above, or the max
+// over a neighbourhood of it): UE's HistoryRelaxationWeight (TSRRejectShading.usf FetchThinGeometryEdge :123-137,
+// 0..1 in 127 steps), cut below one step as UE's MeasureRejection does (TSRShadingAnalysis.ush :534). The class
+// gives 1 for foliage and 0 for a regular surface or none; a resolve reads only this weight, never the class
+// values, so the encoding stays here.
+float DesertThinGeometryRelaxationWeight(const float coverage)
+{
+    const float weight = clamp((coverage - kThinGeometryCoverageSurface) /
+                                    (kThinGeometryCoverageFoliage - kThinGeometryCoverageSurface),
+                               0.0, 1.0);
+    return weight > 1.0 / 127.0 ? weight : 0.0;
+}
 #endif
