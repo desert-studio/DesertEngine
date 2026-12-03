@@ -18,7 +18,8 @@
 #                        masked depth prepass + G-buffer path (SceneRenderer.cpp:1245), where no pass writes
 #                        Grass.BladeEdge and the composite adds no node. CONFOUND: the raster path changes with it.
 # THE `Порог` LINES ARE THE SWITCHES' PROOF, NOT ACCEPTANCE: a switch that fails its line was void and its bursts say
-# nothing. Their bounds (0.5 at rest, 1 in wind) are NOT MEASURED; the rest noise between two shots is 0.17 (design D9).
+# nothing. Their bounds (0.5 at rest in the Shadow Factor view, 1 in wind) are NOT MEASURED. The Lit rest bound is 1.5:
+# two Lit rest shots of run scn-1203-125518 differ by 0.82 (the first bound, 0.5, sat inside that noise).
 # Read the bursts with scripts/Dev/frames_metric.py RUN <series>_7 sparkle:<series> (and flickerblock:<series>_0):
 #   w w2 | wc | w5 wm wk | wg | wr        Lit, in wind: base twice (the noise), contact off, casters, G-buffer path, 200 %
 #   ws ws2 | wsc | ws5 wsm wsk            the same seconds in the Shadow Factor view, the term FIX1 saw flip on whole blades
@@ -712,11 +713,11 @@
 # The switches' proof (the head of the file says what each line proves).
 Порог w_7 flickerblock:w_0 > 1
 Порог pl_b profile:x:Grass: Edge Composite >= 1
-Порог pl_b2 flicker:pl_b < 0.5
+Порог pl_b2 flicker:pl_b < 1.5
 Порог ps_b2 flicker:ps_b < 0.5
 Порог ws2_7 flicker:ws_7 < 1
 Порог ps_c flicker:ps_b > 0.5
 Порог ws5_7 flicker:wsm_7 > 1
 Порог wsk_7 flicker:ws_7 > 1
-Порог pl_g flicker:pl_b > 0.5
+Порог pl_g flicker:pl_b > 1.5
 Порог pl_g log-count:grass path: masked depth prepass + G-buffer >= 1
