@@ -60,27 +60,15 @@
 Когда frames 1
 Тогда-вид k2_filter0_3 следующий кадр той же конфигурации (filter0)
 Когда run Quality "Quality: GlobalIllumination.ScreenProbeSpatialFilter Level"
-Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter 0"
-Когда frames 512
-Тогда-вид k2_rcjit0_0 Lit, луч пробы радианс-кэша в центр текселя: wallL b16 ниже 0.2 = D5 назван, иначе оправдан
-Когда frames 1
-Тогда-вид k2_rcjit0_1 следующий кадр той же конфигурации (rcjit0)
-Когда frames 1
-Тогда-вид k2_rcjit0_2 следующий кадр той же конфигурации (rcjit0)
-Когда frames 1
-Тогда-вид k2_rcjit0_3 следующий кадр той же конфигурации (rcjit0)
-Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter Level"
 Когда run Quality "Quality: GlobalIllumination.ScreenProbeSparseStableRays 0"
-Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter 0"
 Когда frames 512
-Тогда-вид k2_ssr0_rcjit0_0 Lit, без шахматных лучей и без джиттера текселя кэша: дрейф wallL остаётся нулём (|s| не выше 0.05, как ssr в «До»), b16 показывает, что осталось от пятен без обоих носителей
+Тогда-вид k2_ssr0_0 Lit, без шахматных лучей (луч пробы кэша всегда в центр текселя): дрейф wallL остаётся нулём (|s| не выше 0.05, как ssr в «До»), b16 показывает, что осталось от пятен без шахматных лучей
 Когда frames 1
-Тогда-вид k2_ssr0_rcjit0_1 следующий кадр той же конфигурации (ssr0_rcjit0)
+Тогда-вид k2_ssr0_1 следующий кадр той же конфигурации (ssr0)
 Когда frames 1
-Тогда-вид k2_ssr0_rcjit0_2 следующий кадр той же конфигурации (ssr0_rcjit0)
+Тогда-вид k2_ssr0_2 следующий кадр той же конфигурации (ssr0)
 Когда frames 1
-Тогда-вид k2_ssr0_rcjit0_3 следующий кадр той же конфигурации (ssr0_rcjit0)
-Когда run Quality "Quality: GlobalIllumination.RadianceCacheTexelJitter Level"
+Тогда-вид k2_ssr0_3 следующий кадр той же конфигурации (ssr0)
 Когда run Quality "Quality: GlobalIllumination.ScreenProbeSparseStableRays Level"
 Когда run Quality "Quality: GlobalIllumination.FinalGather ReSTIR"
 Когда run Quality "Quality: Translucency.Refraction Level"

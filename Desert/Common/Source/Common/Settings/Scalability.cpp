@@ -416,12 +416,6 @@ namespace Common::Scalability
                "SceneRenderer -> GlobalIllumination::ScreenProbeGather "
                "(ScreenProbeGatherInputs::SpatialFilter: the probes' spatial filter passes)",
                1, Vis::Advanced },
-             { P::RadianceCacheTexelJitter, G::GlobalIllumination, "GlobalIllumination.RadianceCacheTexelJitter",
-               0, 1, CL::None,
-               "SceneRenderer::BeginScene -> RadianceCache::MakeRadianceCacheInputs "
-               "(RadianceCacheParams.sampling.w: "
-               "a probe texel's ray jittered inside the texel, else its centre)",
-               1, Vis::Advanced },
              { P::ScreenProbeGatherMethod, G::GlobalIllumination, "GlobalIllumination.FinalGather", 0,
                LastOf( kScreenProbeGatherMethodNames.size() ), CL::None,
                "SceneRenderer::BeginScene -> GlobalIllumination::ScreenProbeGather "

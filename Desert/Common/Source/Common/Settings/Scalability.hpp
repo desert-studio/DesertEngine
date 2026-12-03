@@ -329,9 +329,6 @@ namespace Common::Scalability
         // r.Lumen.RadianceCache.SpatialFilterProbes); 0 = the filter reads the traced atlas as it is, and no
         // probe traces sparsely
         ScreenProbeSpatialFilter,
-        // 0/1: a radiance cache probe texel's ray is jittered inside the texel each trace; 0 = the texel's
-        // centre (UE LumenRadianceCache.usf traces the centre), read by RadianceCache::MakeRadianceCacheInputs
-        RadianceCacheTexelJitter,
         ScreenProbeGatherMethod,       // the traced GI's final gather: ScreenProbeGatherMethod
                                        // (CapabilityCatalog.hpp) - ScreenProbes, or ReSTIR on the hardware
                                        // tracer (UE r.Lumen.ScreenProbeGather.ReSTIR)

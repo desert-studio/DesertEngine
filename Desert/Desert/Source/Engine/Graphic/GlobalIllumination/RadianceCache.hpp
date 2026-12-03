@@ -85,9 +85,6 @@ namespace Desert::Graphic::RadianceCache
         uint32_t IrradianceProbeResolution    = kIrradianceProbeResolution;
         uint32_t ProbeResolution              = 0; // traced octahedral texels per side (Scalability)
         uint32_t ProbesPerFrame               = 0; // probes traced per frame (Scalability)
-        // A probe texel's ray is jittered inside the texel each trace; false = the texel's centre, as UE
-        // (Scalability GlobalIllumination.RadianceCacheTexelJitter -> RadianceCacheParamsPayload::Sampling.w).
-        bool TexelJitter = true;
 
         // Texels per side of a probe as SAMPLED: the traced resolution plus the border (UE FinalProbeResolution).
         [[nodiscard]] uint32_t FinalProbeResolution() const
@@ -115,7 +112,6 @@ namespace Desert::Graphic::RadianceCache
         if ( method == Common::Scalability::GIMethod::ProbeVolume )
             budget = P::IrradianceFieldProbesPerFrame;
         inputs.ProbesPerFrame = quality.As<uint32_t>( budget );
-        inputs.TexelJitter    = quality.As<int>( P::RadianceCacheTexelJitter ) != 0;
         return inputs;
     }
 
@@ -212,10 +208,11 @@ namespace Desert::Graphic::RadianceCache
              glm::uvec4( count, inputs.GridResolution, inputs.ProbeResolution, inputs.FinalProbeResolution() );
         params.Atlas    = glm::uvec4( inputs.ProbeAtlasResolutionInProbes, inputs.IrradianceProbeResolution,
                                       inputs.ProbesPerFrame, kDepthProbeResolution );
+        // w is the vector's std430 padding (GILayout.hpp): a probe texel's ray is its centre, never jittered.
         params.Sampling = glm::vec4(
              inputs.ReprojectionRadiusScale, 1.0f / kClipmapFadeCells,
              1.0f / static_cast<float>( inputs.ProbeAtlasResolutionInProbes * inputs.FinalProbeResolution() ),
-             inputs.TexelJitter ? 1.0f : 0.0f );
+             0.0f );
         return params;
     }
 } // namespace Desert::Graphic::RadianceCache
