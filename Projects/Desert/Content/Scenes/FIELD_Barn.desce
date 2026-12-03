@@ -44,7 +44,7 @@
                 "ShadowSlopeBias": 2.0,
                 "ShadowCascadeBiasDistribution": 1.0,
                 "CascadeSplitLambda": 0.6000000238418579,
-                "ContactShadowLength": 18.0,
+                "ContactShadowLength": 16.0,
                 "ContactShadowLengthInWorldSpace": true,
                 "ContactShadowCastingIntensity": 1.0,
                 "ContactShadowNonCastingIntensity": 0.0,
