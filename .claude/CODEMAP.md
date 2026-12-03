@@ -77,7 +77,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Graphic/DistanceField` — 8 files, 3,124 lines: BrickAllocator, DistanceFieldSceneData, DistanceFieldStreamingStats, FieldSlot, FrameField, FrameUpdate, GlobalDistanceField, GlobalDistanceFieldCompositeShaderParameters, GlobalDistanceFieldHeightfield, GlobalDistanceFieldObject, GlobalDistanceFieldObjectSet, GlobalDistanceFieldView, … (+12)
 - `Graphic/Environment` — 7 files, 1,030 lines: Environment, EnvironmentCacheEntry, EnvironmentCacheWriter, EnvironmentConvolution, EnvironmentManager, OwnedEnvironment, SampledCube, SkyLook, Write
 - `Graphic/Fog` — 4 files, 458 lines: HeterogeneousVolumeInstance, VolumetricFogQuality
-- `Graphic/GlobalIllumination` — 21 files, 9,291 lines: AtlasRect, Bin, CaptureTextures, Card, CardCapture, CardMip, CardPageCopy, Clipmap, DirectLightingInputs, Frame, FrameBuffers, FrameUpdate, … (+43)
+- `Graphic/GlobalIllumination` — 21 files, 9,287 lines: AtlasRect, Bin, CaptureTextures, Card, CardCapture, CardMip, CardPageCopy, Clipmap, DirectLightingInputs, Frame, FrameBuffers, FrameUpdate, … (+43)
 - `Graphic/GpuDriven` — 17 files, 6,012 lines: CullPhaseCounts, CullPhaseSource, CullPhaseViewCount, CullViewInput, CulledDraws, CulledRowStore, DrawCommandBuffers, DrawCommandCache, EntityScratch, Entry, FieldHeld, GpuScene, … (+45)
 - `Graphic/Materials` — 23 files, 4,765 lines: ContactShadowSettings, DataDrivenMaterial, DirectionalShadowView, DrawPushFields, Entry, Material, MaterialBackend, MaterialExecutor, MaterialInstance, MaterialLayoutStamp, MaterialOverrideHandles, MaterialOverrides, … (+18)
 - `Graphic/Materials/Clouds` — 2 files, 30 lines: MaterialCloudComposite
@@ -119,7 +119,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Graphic/Systems/Scene/Weather` — 3 files, 215 lines: RainStreakRenderer, RainStreaksFrameInputs, RainStreaksShaderParameters
 - `Graphic/Upscalers/DLSS` — 2 files, 828 lines: DLSSUpscaler, Guides
 - `Graphic/Upscalers/FSR` — 2 files, 494 lines: Fsr3Upscaler
-- `Graphic/View` — 29 files, 6,811 lines: BladeEdgeComposite, DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, … (+26)
+- `Graphic/View` — 29 files, 6,919 lines: BladeEdgeComposite, DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, … (+26)
 - `Graphic/VirtualGeometry` — 9 files, 2,878 lines: ClusterCandidates, ClusterCullResult, ClusterCullView, ClusterCutCount, ClusterCutCounts, ClusterLodMeasure, ClusterView, ClusterViewDraw, Entry, GpuVirtualMesh, GrassVisibilitySections, RasterBins, … (+10)
 - `Input` — 11 files, 1,481 lines: ActionRuntime, ActiveContext, EnhancedInputPlayerComponent, EnhancedInputPlayerData, EnhancedInputSubsystem, InputKey, KeyState, LocalPlayerInput, MappingRuntime, RawInputFrame, TriggerEvents, TriggerRuntime, … (+2)
 - `Libraries` — 34 files, 3,871 lines: AnimatorLibrary, AudioLibrary, CharacterLibrary, DebugDrawLibrary, DeformCall, EntityLibrary, GameModeLibrary, GameplayDebuggerLibrary, HitResult, InputLibrary, LanguageInfo, LevelLibrary, … (+15)
@@ -179,7 +179,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Platform` — 3 files, 132 lines: ThreadCpuClock
 - `Platform/MacOS` — 1 files, 20 lines
 - `Project` — 2 files, 23 lines
-- `Settings` — 16 files, 5,908 lines: AntiAliasingPreset, ApplyReport, BenchmarkCacheKey, BenchmarkPass, BenchmarkReference, BenchmarkResult, CapabilityCatalog, DisplaySettings, Fallback, GroupLevel, GroupLevels, MachineSettings, … (+14)
+- `Settings` — 16 files, 5,899 lines: AntiAliasingPreset, ApplyReport, BenchmarkCacheKey, BenchmarkPass, BenchmarkReference, BenchmarkResult, CapabilityCatalog, DisplaySettings, Fallback, GroupLevel, GroupLevels, MachineSettings, … (+14)
 - `Utilities` — 28 files, 6,033 lines: AssetRegistry, AssetRegistryEntry, CameraCapture, ContentDiff, ContentManifest, ContentManifestEntry, ContentUpdatePlan, ContentUpdateReport, ContentUpdateStep, Entry, FileSystem, FootprintBreakdown, … (+13)
 
 ## Audio — `Desert/Audio/Source`
@@ -314,7 +314,7 @@ Per directory: files, lines, the classes its headers declare.
 - `.` — 8 files, 3,064 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, RuntimeLayer, RuntimeShot
 
 ## Shaders — `Editor/Resources/Shaders`
-- `Common` — 166 files, 26,223 lines
+- `Common` — 166 files, 26,277 lines
 - `Deformation` — 4 files, 164 lines
 - `Editor` — 1 files, 135 lines
 - `Generated` — 3 files, 205 lines
@@ -336,7 +336,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Programs/EmissiveLights` — 1 files, 544 lines
 - `Programs/FXAA` — 1 files, 80 lines
 - `Programs/Fog` — 4 files, 465 lines
-- `Programs/GlobalIllumination` — 20 files, 6,385 lines
+- `Programs/GlobalIllumination` — 20 files, 6,382 lines
 - `Programs/GpuDriven` — 2 files, 771 lines
 - `Programs/Graph` — 4 files, 146 lines
 - `Programs/Grass` — 5 files, 3,169 lines
@@ -362,8 +362,8 @@ Per directory: files, lines, the classes its headers declare.
 - `Programs/Subsurface` — 2 files, 306 lines
 - `Programs/Surface` — 12 files, 1,219 lines
 - `Programs/SurfaceCache` — 12 files, 818 lines
-- `Programs/TemporalAA` — 7 files, 1,068 lines
-- `Programs/TemporalSuperResolution` — 10 files, 2,440 lines
+- `Programs/TemporalAA` — 7 files, 1,057 lines
+- `Programs/TemporalSuperResolution` — 10 files, 2,525 lines
 - `Programs/Terrain` — 18 files, 2,827 lines
 - `Programs/Text` — 3 files, 141 lines
 - `Programs/Toon` — 2 files, 177 lines
