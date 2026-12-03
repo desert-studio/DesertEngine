@@ -9,29 +9,41 @@
 // ClipToResurrectionClip is this frame's unjittered clip -> the resurrection frame's clip (UE
 // ClipToResurrectionClip). Layout only: MakeTsrParams (TemporalSuperResolution.hpp) fills it.
 //
-// THE TEMPORAL CYCLE (GRASS-FLICKER-SRC): TSR.UpdateHistory closes ViewFrame::NoiseCycleLength as the TAA resolve
-// does, through the same functions of Common/TemporalAntiFlicker.glslh. Cycle* below are filled by MakeTsrParams
-// from ViewFrame (NoiseCycleLength, NoiseIndex) exactly as TemporalAA.cpp fills TemporalAAParams. The cycle keeps
-// three more histories, declared by TemporalSuperResolution::HistoryDescs right after the moire history (indices
-// 3, 4, 5; the persistent and coverage histories follow them), all Frame lifetime, all at TsrHistoryExtent:
-//   TSR.History.CycleEnvelope (+ .Previous)  RGBA16F  r,g: luma box min / max over the last closed cycle,
-//                                                     b,a: over the open one (AntiFlickerCycleEnvelope)
-//   TSR.History.CycleAccum    (+ .Previous)  RGBA16F  rgb: weighted sum of the open cycle's filtered frames,
-//                                                     a: the sum of the weights; a < 0: the cycle is broken
-//   TSR.History.CycleTravel   (+ .Previous)  RGBA16F  r,g: the luma box's travel over the closed / the open
-//                                                     cycle (AntiFlickerCycleTravel); b: 1 while the colour
-//                                                     history holds a closed cycle's mean, else 0; a: the
-//                                                     frames the pixel has stood at rest, 0..CycleLength
+// THE TEMPORAL CYCLE (GRASS-FLICKER-SRC, GRASS-FLICKER-RESIDUE): TSR.UpdateHistory closes
+// ViewFrame::NoiseCycleLength as the TAA resolve does, through the same functions of
+// Common/TemporalAntiFlicker.glslh. Cycle* below are filled by MakeTsrParams from ViewFrame (NoiseCycleLength,
+// NoiseIndex) exactly as TemporalAA.cpp fills TemporalAAParams.
+// REST IS ONE DEFINITION: a TSR pixel is at rest exactly when a TAA pixel is - AntiFlickerCycleRest on its luma
+// envelope, travel, velocity and responsive mark - and its cycle is kept exactly while the pixel is on screen and
+// CycleHistoryValid is 1. No TSR heuristic (shading rejection, parallax disocclusion, resurrection, validity
+// clamping) enters the rest test or restarts the cycle: at zero velocity they measure the jitter, not a change of
+// the scene, and a change of the scene leaves the envelope.
+// The cycle keeps three more histories, declared by TemporalSuperResolution::HistoryDescs right after the moire
+// history (indices 3, 4, 5; the persistent and coverage histories follow them), all at TsrHistoryExtent, all
+// HistoryLifetime::Persistent - ONE image each, never swapped, no .Previous side: every pixel reads and writes
+// only its own texel, so the pass loads last frame's value and stores this frame's into the same image:
+//   TSR.History.CycleEnvelope  RGBA16F  r,g: luma box min / max over the last closed cycle,
+//                                       b,a: over the open one (AntiFlickerCycleEnvelope)
+//   TSR.History.CycleAccum     RGBA16F  rgb: weighted sum of the open cycle's filtered frames,
+//                                       a: the sum of the weights; a < 0: the cycle is broken
+//   TSR.History.CycleTravel    RGBA16F  r,g: the luma box's travel over the closed / the open cycle
+//                                       (AntiFlickerCycleTravel); b: 1 while the colour history holds a closed
+//                                       cycle's mean, else 0; a: always 0 (no reader)
 // TSR.History.Color's alpha stays UE's validity (0..1): the closed mark lives in CycleTravel.b, so no TSR pass
 // that reads the validity changes.
 // THEIR SLOTS in TsrUpdateHistoryLayout and in TSRUpdateHistory.shader: OutputTexture keeps binding 13 and the
-// samplers 14 and 15, so the six take the numbers after the samplers, in both variants (with and without
-// OutputTexture), in this order and under these names:
-//   16 PreviousCycleEnvelopeTexture (Texture)   17 CycleEnvelopeOutTexture (StorageTexture, rgba16f)
-//   18 PreviousCycleAccumTexture    (Texture)   19 CycleAccumOutTexture    (StorageTexture, rgba16f)
-//   20 PreviousCycleTravelTexture   (Texture)   21 CycleTravelOutTexture   (StorageTexture, rgba16f)
-// The three Previous textures are read with texelFetch at the pixel (a pixel at rest reads its own texel).
-// On a history reset (HistoryValid 0) CycleHistoryValid is 0, none of them is read and the cycle opens broken.
+// samplers 14 and 15, so the three take the numbers after the samplers, in both variants (with and without
+// OutputTexture), in this order and under these names, each a read-write storage image:
+//   16 CycleEnvelopeTexture (StorageTexture, rgba16f, imageLoad + imageStore at the pixel)
+//   17 CycleAccumTexture    (StorageTexture, rgba16f, imageLoad + imageStore at the pixel)
+//   18 CycleTravelTexture   (StorageTexture, rgba16f, imageLoad + imageStore at the pixel)
+// Bindings 19, 20, 21 and the names Previous*Texture / *OutTexture of the cycle are gone.
+// Every pixel of the history extent is stored every frame, so the three hold the previous frame exactly when the
+// colour history does. On a history reset (HistoryValid 0) CycleHistoryValid is 0, none of them is loaded and the
+// cycle opens broken.
+// PRE-EXPOSURE: ViewFrame::PreExposure is a power of two (ViewFrame.hpp ScenePreExposure), so
+// HistoryPreExposureCorrection is exactly 1 on a frame that keeps it and an exact power of two on a frame that
+// changes it: rescaling a half-float history by it loses no bit.
 #include <Engine/Graphic/ShaderProtocols/ShaderLayout.hpp>
 #include <Engine/Graphic/ShaderProtocols/ShaderProtocol.hpp>
 
