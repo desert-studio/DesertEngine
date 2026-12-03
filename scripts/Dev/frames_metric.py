@@ -434,6 +434,8 @@ def moved_window(path):
     if ww == 0 or hh == 0:
         raise Refused(f"{path} is {w}x{h}: its centre half holds no {MOVED_BLOCK} px block")
     m = MOVED_MARGIN
+    if x0 < m or y0 < m:
+        raise Refused(f"{path} is {w}x{h}: the motion search would reach {m} px past its centre half, outside the frame")
     return img.crop((x0 - m, y0 - m, x0 + ww + m, y0 + hh + m)), (ww, hh), (w, h)
 
 
