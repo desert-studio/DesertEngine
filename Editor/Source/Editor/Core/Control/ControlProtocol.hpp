@@ -91,6 +91,8 @@ namespace Desert::Editor::Control
                ///< own drop body (one undo step), under the UUID the caller names (UE Remote Control SpawnActor)
         Measure, ///< the measuring mode on/off: frozen per-frame sequences, the world and the camera step only on
                  ///< counted frames (`frames N`), GPU timing on, every viewport shot also writes its linear PFM
+        Migrate, ///< migrate an asset of the open project and its dependency closure into another project
+                 ///< (UE Asset Actions -> Migrate), through the Content Browser's one path (MigrateDialog.hpp)
     };
 
     /**
@@ -154,6 +156,7 @@ namespace Desert::Editor::Control
          { "lua", Op::Lua, RequiresReady::Yes },
          { "spawn", Op::Spawn, RequiresReady::Yes },
          { "measure", Op::Measure, RequiresReady::Yes },
+         { "migrate", Op::Migrate, RequiresReady::Yes },
     };
 
     /// The longest `advance`. Its reply waits behind the settle gate (ControlPipeline.hpp
@@ -287,6 +290,12 @@ namespace Desert::Editor::Control
 
         /// Op::SaveAs — the scene's new name; the file is <scene dir>/<name with spaces as _>.desce.
         std::string SceneName;
+
+        /// Op::Migrate — the asset, by its key under the open project's assets root
+        /// ("Materials/FieldBarn/M_X.demat"), and the target project's .deproj: absolute, else relative to the
+        /// engine directory, then to its parent (MigrateDialog.hpp ResolveMigrationTarget).
+        std::string MigrateAsset;
+        std::string MigrateTarget;
 
         /// Op::ShotWindow / Op::ShotViewport — where the PNG goes. Op::Spawn — the asset placed, as the Content
         /// Browser names it (Content/... or a path under the project); Value holds the world point (x, y, z, cm).
@@ -659,6 +668,16 @@ namespace Desert::Editor::Control
                          "'save-as' needs the scene's new 'name'. A Save As with no name would be File -> Save "
                          "under another word." );
                 }
+                break;
+            }
+            case Op::Migrate:
+            {
+                request.MigrateAsset  = ReadString( fields, "asset" );
+                request.MigrateTarget = ReadString( fields, "target" );
+                if ( request.MigrateAsset.empty() || request.MigrateTarget.empty() )
+                    return Common::MakeError<Request>(
+                         "'migrate' needs 'asset' (its key under the open project's assets root) and 'target' (the "
+                         "other project's .deproj)." );
                 break;
             }
             case Op::Lua:

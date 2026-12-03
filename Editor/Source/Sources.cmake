@@ -441,6 +441,8 @@ set(DESERT_SOURCES
     "Editor/Panels/FileExplorer/FileExplorerPanel.hpp"
     "Editor/Panels/FileExplorer/FileTypeInfo.cpp"
     "Editor/Panels/FileExplorer/FileTypeInfo.hpp"
+    "Editor/Panels/FileExplorer/MigrateDialog.cpp"
+    "Editor/Panels/FileExplorer/MigrateDialog.hpp"
     "Editor/Panels/FileExplorer/NewAssetMenu.cpp"
     "Editor/Panels/FileExplorer/NewAssetMenu.hpp"
     "Editor/Panels/FileExplorer/NewCloudAsset.cpp"

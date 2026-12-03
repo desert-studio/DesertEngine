@@ -143,6 +143,11 @@ namespace
              "                                sandbox; World.* reaches the scene)\n"
              "  save-as <name>                save the open scene as a NEW level <name> (File ->\n"
              "                                Save's path; refused if that file already exists)\n"
+             "  migrate <assetKey> <target.deproj>\n"
+             "                                migrate an asset (its key under the assets root) and its\n"
+             "                                dependency closure into another project; the target is\n"
+             "                                absolute, else read against the engine directory, then\n"
+             "                                its parent. Refused on any conflict, nothing written\n"
              "\n"
              "  --wait <seconds>  wait for the socket to appear before connecting; an editor\n"
              "                    takes a few seconds to boot, and a client that raced it used\n"
@@ -678,6 +683,16 @@ static int RunTool( int argc, char** argv )
             return kNoEditor;
         }
         request = R"({"id":1,"op":"save-as","name":")" + Escape( rest[1] ) + R"("})";
+    }
+    else if ( operation == "migrate" )
+    {
+        if ( rest.size() != 3 )
+        {
+            std::fprintf( stderr, "desertctl: migrate needs <assetKey> <target.deproj>.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"migrate","asset":")" + Escape( rest[1] ) + R"(","target":")" +
+                  Escape( rest[2] ) + R"("})";
     }
     else if ( operation == "add-component" )
     {
