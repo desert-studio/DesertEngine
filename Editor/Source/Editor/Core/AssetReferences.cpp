@@ -110,28 +110,6 @@ namespace Desert::Editor
         return out;
     }
 
-    std::vector<std::string> AssetReferenceIndex::ClosureFrom( const std::string& path ) const
-    {
-        std::vector<std::string> reached;
-        if ( !Find( path ) )
-            return reached;
-
-        // Breadth-first over the reference edges. `reached` doubles as the visited set and as the
-        // frontier, which is why the index into it is the loop variable rather than a queue: a cycle
-        // (two prefabs naming each other) then costs one extra membership test instead of hanging.
-        reached.push_back( path );
-        for ( std::size_t i = 0; i < reached.size(); ++i )
-        {
-            for ( const auto& next : ReferencedBy( reached[i] ) )
-            {
-                if ( std::find( reached.begin(), reached.end(), next ) == reached.end() )
-                    reached.push_back( next );
-            }
-        }
-        std::sort( reached.begin(), reached.end() );
-        return reached;
-    }
-
     std::vector<std::string> AssetReferenceIndex::Orphans( const std::vector<std::string>& leafExts ) const
     {
         std::vector<std::string> out;
