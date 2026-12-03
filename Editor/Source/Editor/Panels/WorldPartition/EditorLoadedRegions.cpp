@@ -4,7 +4,6 @@
 #include <Common/Json/Json.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 
-#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -50,15 +49,9 @@ namespace Desert::Editor::EditorLoadedRegions
             std::vector<WorldRegions> Worlds;
         };
 
-        // The file of the project whose folder is @p projectDir (the open one, or a migrate target).
-        std::filesystem::path FileOf( const std::filesystem::path& projectDir )
-        {
-            return projectDir / "Saved" / "Config" / "WorldPartitionEditor.json";
-        }
-
         std::filesystem::path FilePath()
         {
-            return FileOf( Common::Constants::Path::ProjectDir() );
+            return Common::Constants::Path::ProjectDir() / "Saved" / "Config" / "WorldPartitionEditor.json";
         }
 
         // The scene path as the project names it: relative to the project folder when inside it (forward slashes,
@@ -73,9 +66,9 @@ namespace Desert::Editor::EditorLoadedRegions
             return ( inside ? relative : full ).generic_string();
         }
 
-        Common::ResultStr<RegionsFile> ReadAll( const std::filesystem::path& file )
+        Common::ResultStr<RegionsFile> ReadAll()
         {
-            const auto raw = Common::Utils::FileSystem::ReadFileContentIfExists( file );
+            const auto raw = Common::Utils::FileSystem::ReadFileContentIfExists( FilePath() );
             if ( !raw )
                 return Common::MakeError<RegionsFile>( raw.GetError() );
             if ( !raw.GetValue().has_value() )
@@ -83,25 +76,15 @@ namespace Desert::Editor::EditorLoadedRegions
             auto parsed = Common::Json::Read<RegionsFile>( *raw.GetValue() );
             if ( !parsed )
                 return Common::MakeError<RegionsFile>(
-                     std::format( "'{}': {}", file.string(), parsed.GetError() ) );
+                     std::format( "'{}': {}", FilePath().string(), parsed.GetError() ) );
             return parsed;
-        }
-
-        Common::BoolResultStr WriteAll( const std::filesystem::path& file, const RegionsFile& regions )
-        {
-            std::error_code dirError;
-            std::filesystem::create_directories( file.parent_path(), dirError );
-            if ( dirError )
-                return Common::MakeError<bool>( std::format( "the folder of '{}' could not be created: {}",
-                                                             file.string(), dirError.message() ) );
-            return Common::Json::WriteFileAtomic( file, regions );
         }
     } // namespace
 
     Common::ResultStr<::Desert::Core::EditorRegions::HeldRegions> Remembered( const std::filesystem::path& scene )
     {
         using Result     = ::Desert::Core::EditorRegions::HeldRegions;
-        const auto saved = ReadAll( FilePath() );
+        const auto saved = ReadAll();
         if ( !saved )
             return Common::MakeError<Result>( saved.GetError() );
         const std::string key = KeyOf( scene );
@@ -134,7 +117,7 @@ namespace Desert::Editor::EditorLoadedRegions
     Common::BoolResultStr Remember( const std::filesystem::path&                      scene,
                                     const ::Desert::Core::EditorRegions::HeldRegions& held )
     {
-        auto saved = ReadAll( FilePath() );
+        auto saved = ReadAll();
         if ( !saved )
             return Common::MakeError<bool>( saved.GetError() );
         RegionsFile       file = saved.ExtractValue();
@@ -167,40 +150,12 @@ namespace Desert::Editor::EditorLoadedRegions
         world.LoadedDataLayers    = listed( held.DataLayers.Loaded );
         world.NotLoadedDataLayers = listed( held.DataLayers.NotLoaded );
         file.Worlds.push_back( std::move( world ) );
-        return WriteAll( FilePath(), file );
-    }
 
-    Common::ResultStr<bool> CarryTo( const std::filesystem::path& scene, const std::filesystem::path& targetScene,
-                                     const std::filesystem::path& targetProjectDir )
-    {
-        const auto saved = ReadAll( FilePath() );
-        if ( !saved )
-            return Common::MakeError<bool>( saved.GetError() );
-        const std::string key  = KeyOf( scene );
-        const auto        held = std::find_if( saved.GetValue().Worlds.begin(), saved.GetValue().Worlds.end(),
-                                               [&key]( const WorldRegions& world ) { return world.World == key; } );
-        if ( held == saved.GetValue().Worlds.end() )
-            return Common::MakeSuccess( false );
-
-        const std::filesystem::path targetFile = FileOf( targetProjectDir );
-        auto                        there      = ReadAll( targetFile );
-        if ( !there )
-            return Common::MakeError<bool>( there.GetError() );
-        // The target's own key spelling (KeyOf against its folder): its assets root may be named otherwise.
-        const std::filesystem::path targetRoot = std::filesystem::absolute( targetProjectDir ).lexically_normal();
-        const std::string           targetKey  = std::filesystem::absolute( targetScene )
-                                           .lexically_normal()
-                                           .lexically_relative( targetRoot )
-                                           .generic_string();
-        RegionsFile file = there.ExtractValue();
-        if ( std::any_of( file.Worlds.begin(), file.Worlds.end(),
-                          [&targetKey]( const WorldRegions& world ) { return world.World == targetKey; } ) )
-            return Common::MakeSuccess( false );
-        WorldRegions carried = *held;
-        carried.World        = targetKey;
-        file.Worlds.push_back( std::move( carried ) );
-        if ( const auto written = WriteAll( targetFile, file ); !written )
-            return Common::MakeError<bool>( written.GetError() );
-        return Common::MakeSuccess( true );
+        std::error_code dirError;
+        std::filesystem::create_directories( FilePath().parent_path(), dirError );
+        if ( dirError )
+            return Common::MakeError<bool>( std::format( "the folder of '{}' could not be created: {}",
+                                                         FilePath().string(), dirError.message() ) );
+        return Common::Json::WriteFileAtomic( FilePath(), file );
     }
 } // namespace Desert::Editor::EditorLoadedRegions

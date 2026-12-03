@@ -5,7 +5,11 @@
 # Every migrate prints one line "[AssetMigrate] root=... closure=N written=W identical=I rewritten=R missing=M
 # guid-mismatch=G bytes=B"; the Порог lines read the n-th such line through frames_metric.py migrate:<field>:<n>.
 # A second Проект line quits the editor and reopens it on the target project in the same run folder.
+# Both opens Load All: which World Partition regions the editor reads is the user's per-project state
+# (Saved/Config/WorldPartitionEditor.json, not content, never migrated - UE MigratePackages copies packages only),
+# so each view states it here; without it a fresh tree draws only the always-loaded part and the HLODs on both sides.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/WP_Protocol.desce
+Дано run Scene "World Partition: Load All"
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Spin 0
 Дано --subject viewport set Camera.Glide 0
@@ -20,6 +24,7 @@
 Когда migrate Scenes/WP_Protocol.desce ../CityGame/CityGame.deproj
 Когда migrate Materials/FieldBarn/M_FieldBarn_Landscape.demat ../CityGame/CityGame.deproj
 Проект ../CityGame/CityGame.deproj --scene Content/Scenes/WP_Protocol.desce
+Дано run Scene "World Partition: Load All"
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.Spin 0
 Дано --subject viewport set Camera.Glide 0

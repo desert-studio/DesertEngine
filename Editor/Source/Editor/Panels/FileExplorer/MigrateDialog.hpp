@@ -35,9 +35,8 @@ namespace Desert::Editor
 
     // Plans @p rootKey into the project @p target spells (ResolveMigrationTarget), executes a plan with no
     // refusal, and logs the one `[AssetMigrate]` line (FormatMigrationReportLine) for an executed and for a
-    // refused plan alike. Every scene the plan copied gets the user's World Partition loaders of it in the target
-    // (EditorLoadedRegions::CarryTo), so the migrated world opens as the source showed it. The value is that line;
-    // a refused plan, a failed write or a failed carry is the error, carrying the line or the reason.
+    // refused plan alike. The value is that line; a refused plan or a failed write is the error, carrying the line
+    // or the reason.
     [[nodiscard]] Common::ResultStr<std::string> MigrateAsset( std::string_view rootKey, std::string_view target );
 
     // The projects offered as targets: every `.deproj` directly inside a folder beside the engine directory or
