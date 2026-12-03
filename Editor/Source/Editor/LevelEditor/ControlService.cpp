@@ -577,6 +577,21 @@ namespace Desert::Editor
         return Control::Response::Success( reply.Id(), std::move( payload ) );
     }
 
+    namespace
+    {
+        // The renderer of every view of the active scene @p camera feeds: the one rule CutViewsOf and
+        // SettleExposureOf reach their views by.
+        template <typename Apply>
+        void ForEachRendererOf( SceneWorkspace& workspace, const ::Desert::Core::EditorCamera& camera, Apply&& apply )
+        {
+            if ( const auto& scene = workspace.ActiveScene() )
+                for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                    if ( scene->GetViewCamera( view ).get() == &camera )
+                        if ( auto* renderer = scene->GetViewRenderer( view ) )
+                            apply( *renderer );
+        }
+    } // namespace
+
     void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
     {
         // A PLACED POSE IS A TELEPORT, so it is a camera cut for every view this camera feeds (UE
@@ -584,22 +599,14 @@ namespace Desert::Editor
         // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
         // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
         // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == &camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->ResetTemporalHistory();
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
     }
 
     void ControlService::SettleExposureOf( const ::Desert::Core::EditorCamera& camera )
     {
         // THE WARM-UP'S LAST FRAME of a frame burst (Common::FrameBurst::SettlesExposureOn): every view this camera
         // feeds lands its eye adaptation on what this frame measures, as CutViewsOf finds them; nothing else resets.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == &camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->SettleExposure();
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.SettleExposure(); } );
     }
 
     void ControlService::ServiceRequest()
