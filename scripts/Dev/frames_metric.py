@@ -9,7 +9,7 @@ the printed number itself. METRIC is one of:
                               stored 0-255 values): the dark tail of a view (a sunlit meadow photo reads 33-43)
   below:<v>                   the percentage of FRAME.png's pixels whose luma (as p5) is under <v>
   sat                         the mean over pixels of (max - min) / max of the R, G, B values, 0 where max is 0
-  greenred                    the linear (sRGB-decoded) mean G over the linear mean R: the hue of a view, over 1 greener
+  greenred                    the mean G over the mean R, each mean decoded from sRGB to linear: the hue, over 1 greener
                               p5, below:, sat and greenred take the region suffix `#x0,y0,x1,y1` of the hdr- metrics,
                               e.g. below:50#0,0.45,1,1 or sat#0,0.45,1,1 (the lower 55 % of the frame)
   ref:<path>                  mean |delta| (0-255) against a reference frame: a PNG, or a directory holding FRAME.png
@@ -179,12 +179,14 @@ def tone_metric(run, frame, kind, rest):
         hi = rgb.max(axis=2)
         lo = rgb.min(axis=2)
         return float(np.where(hi > 0.0, (hi - lo) / np.maximum(hi, 1.0), 0.0).mean())
-    c = rgb / 255.0
-    linear = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-    red = float(linear[..., 0].mean())
+    def linear(mean):  # the sRGB transfer decoded, of a channel's mean over the region
+        c = mean / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    red = linear(float(rgb[..., 0].mean()))
     if red == 0.0:
         raise Refused(f"{frame}.png has no red in the region: greenred is undefined")
-    return float(linear[..., 1].mean()) / red
+    return linear(float(rgb[..., 1].mean())) / red
 
 
 def hdr_metric(run, frame, kind, arg, root):
