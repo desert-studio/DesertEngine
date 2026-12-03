@@ -190,7 +190,8 @@ vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float
 //
 // THE CYCLE ENVELOPE (TAA-CYCLE). The range a pixel oscillates over is the range of ONE TEMPORAL CYCLE: the jitter
 // and every per-frame noise repeat together every CycleLength frames (ViewFrame::NoiseCycleLength), so a pixel at
-// rest shows its whole range once per cycle and exactly again in the next. The envelope is therefore held per cycle,
+// rest shows its whole range once per cycle and again in the next, up to the frame noise that does not recur
+// (kAntiFlickerRestExcursion below). The envelope is therefore held per cycle,
 // not released per frame: x, y the lowest / highest luma of the clamp box over the LAST CLOSED cycle, z, w over the
 // OPEN cycle so far (phase 0 moves the open range to the closed one and starts a new one), in the colour space of
 // the box it widens. A release per frame cannot serve the rest test: released by 1 / CycleLength, the envelope has
@@ -210,8 +211,25 @@ const float kAntiFlickerStillPixels = 0.25;
 const float kAntiFlickerRestTravelPixels = 0.125;
 // The box of a pixel at rest recurs with its jitter phase, but the envelope is stored in half floats while the box
 // is computed in floats: a recurring bound may stand out of its stored self by the half-float rounding (2^-11
-// relative), allowed twice over. Any larger excursion past the last cycle's range is a change of the shading.
+// relative), allowed twice over.
 const float kAntiFlickerHalfEncodingError = 1.0 / 1024.0;
+// The frame noise of a pixel at rest does NOT recur with the cycle: the jitter and the noise seeds do, the GI's
+// accumulators run past it, so the extremes of one cycle wander against the last one's. Held to the exact range,
+// pixels left it every frame and each lost the rest of its cycle and the whole next one to the running path: the
+// meadow at rest kept 0.171 / 255 of flicker, and WHICH pixels held differed from play to play, so a replayed pan
+// differed by more than 8 / 255 at 2 % of its pixels (TAA-CYCLE scn-1202-202404).
+//
+// The unit of that noise is the box's TRAVEL over the closed cycle: the closed range's width less this frame's box's
+// width. The range's width itself is no unit - it is mostly the contrast of the neighbourhood, and a share of it would
+// hold a blade over a dark gap through any darkening. A box within this share of the travel past either end of the
+// closed range is the noise (for a box that moves whole, the 33 values of a Gaussian noise span about 4.2 sigma, so
+// half the travel is about 2 sigma past the cycle's extreme, 4 from its mean); a larger excursion is a change of the
+// shading. The travel includes the box's recurring motion with the jitter phase, so a change of the shading under
+// half of it reaches the pixel when the cycle closes, not the same frame. A box that moves at one end only (a blade
+// over a black gap) shows no travel on the frame it sets a record, and leaves rest on it: with this share the meadow
+// at rest keeps 0.038 / 255 and the replayed pan differs by more than 8 / 255 at 0.5 % of its pixels (TAA-CYCLE
+// scn-1202-212429); telling that record from a brightening takes a travel measured over the history alone.
+const float kAntiFlickerRestExcursion = 0.5;
 
 // 1 still, 0 moving, linear between: the weight the cycle hold is kept and applied with.
 float AntiFlickerStillness(float velocityPixels)
@@ -245,13 +263,26 @@ vec4 AntiFlickerEnvelopeToKeep(vec4 envelope, vec2 box, float stillness)
 // Whether a pixel is AT REST for the cycle accumulator (TemporalAA.shader step 7): it travels under
 // kAntiFlickerRestTravelPixels over a cycle of @p cycleLength frames at @p velocityPixels per frame, the responsive
 // mask leaves it whole (@p responsive 0), and this frame's box @p frameBox lies inside @p closedRange, the range the
-// pixel showed over its last closed cycle (AntiFlickerCycleEnvelope's xy before this frame), within the half-float
-// encoding of that range. A box outside it is a shading change, which reaches the pixel through the running path.
+// pixel showed over its last closed cycle (AntiFlickerCycleEnvelope's xy before this frame), within
+// kAntiFlickerRestExcursion of the box's travel over that cycle and the range's half-float encoding. A box further
+// out is a shading change, which reaches the pixel through the running path the same frame; a change inside reaches
+// it when the cycle closes.
+//
+// The travel is the closed range's width less the frame box's, the box taken at its own level and at the closed
+// range's (scaled by the ratio of the two ranges' means), the wider of the two: a darkening narrows the box with the
+// light, and read at its own level alone that narrowing would count as travel and pass the darkening that made it.
 bool AntiFlickerCycleRest(vec2 closedRange, vec2 frameBox, float velocityPixels, float cycleLength, float responsive)
 {
-    const float encoding = kAntiFlickerHalfEncodingError * max(abs(closedRange.x), abs(closedRange.y));
+    const float closedLevel = closedRange.x + closedRange.y;
+    const float frameLevel  = frameBox.x + frameBox.y;
+    const float toClosedLevel =
+        closedLevel > 0.0 ? max(closedLevel / max(frameLevel, kAntiFlickerHalfEncodingError * closedLevel), 1.0) : 1.0;
+    const float travel =
+        max((closedRange.y - closedRange.x) - (frameBox.y - frameBox.x) * toClosedLevel, 0.0);
+    const float excursion = kAntiFlickerRestExcursion * travel +
+                            kAntiFlickerHalfEncodingError * max(abs(closedRange.x), abs(closedRange.y));
     return velocityPixels * cycleLength < kAntiFlickerRestTravelPixels && responsive <= 0.0 &&
-           frameBox.x >= closedRange.x - encoding && frameBox.y <= closedRange.y + encoding;
+           frameBox.x >= closedRange.x - excursion && frameBox.y <= closedRange.y + excursion;
 }
 
 #endif // TEMPORAL_ANTI_FLICKER_GLSLH
