@@ -10,6 +10,10 @@
 // before every anti-aliasing method ("Grass: Edge Composite") turns it into the blade's exact area of the pixel.
 // Nothing in this file reads a frame index, a jitter or a noise: the same pose gives the same texel.
 //
+// THE ORDER. The texel says where a blade's edge runs, not what stands in front of the blade: a nearer blade, a
+// fence or a character beside it covers the same edge. The reader holds the scene depth of both pixels of every
+// share below and applies BladeEdgeInFront: a blade's area shows only over a surface behind the blade.
+//
 // The texel (the target "Grass.BladeEdge", R8G8B8A8_UNORM at the render size, cleared to kBladeEdgeNone):
 //   rg  the vector from the pixel centre to the nearest point of the owning blade's silhouette, in render pixels,
 //       each axis in [-kBladeEdgeReach, kBladeEdgeReach]; the centre is inside the blade, so the vector points OUT
@@ -17,7 +21,7 @@
 //   b   the blade's opacity: true width / drawn width (1 where the blade stands at or above the view's thin floor,
 //       Mesh/Surface/GrassBladeHull.glslh BladeFloorCoverage);
 //   a   1 where a blade owns the pixel, 0 everywhere else (the composite leaves such a pixel as it is unless a
-//       neighbour's blade reaches into it).
+//       neighbour's blade in front of it reaches into it).
 //
 // The target is the LAST colour attachment of the pass "Grass: Visibility Resolve": output location 6, right after
 // oThinGeometryCoverage (location 5, Mesh/Surface/GBufferOutputs.glslh). No other pass binds it as an attachment;
@@ -84,8 +88,16 @@ float BladeEdgeAxisDistance( const vec2 offsetPixels )
     return dot( offsetPixels, offsetPixels ) / max( major, 1.0e-6 );
 }
 
+// A blade at the scene depth @p bladeDepth stands in front of the surface at @p otherDepth (reversed-Z device
+// depth: the nearer surface has the greater value). Equal depths are no order: neither covers the other.
+bool BladeEdgeInFront( const float bladeDepth, const float otherDepth )
+{
+    return bladeDepth > otherDepth;
+}
+
 // The share of ITS OWN pixel a blade covers: half a pixel plus the distance to the edge, times the opacity.
-// The rest of the pixel shows what lies across the edge (the neighbour's colour).
+// The rest of the pixel shows what lies BEHIND the blade: the neighbour across the edge when the blade is in front
+// of it; when that neighbour is the nearer one, the reader takes the farther of it and the pixel opposite.
 float BladeEdgeOwnShare( const BladeEdge edge )
 {
     return edge.Owned ? min( 1.0, 0.5 + BladeEdgeAxisDistance( edge.Offset ) ) * edge.Opacity : 0.0;
@@ -98,7 +110,8 @@ float BladeEdgeOwnShare( const BladeEdge edge )
 // neighbour owns the blade itself (and takes its own share) or belongs to a nearer surface the blade is behind.
 // That is also the texel of a blade with no edge within the reach - the writer's vector past the reach, which
 // BladeEdgeEncode holds at it: such a blade fills its own pixel and touches no other. Read by the neighbour: it
-// asks each of its four neighbours and takes what they hand it.
+// asks each of its four neighbours and takes what the ones in front of it hand over (BladeEdgeInFront), whether a
+// blade owns the neighbour's pixel or not - a blade behind this one is covered by it like any other surface.
 float BladeEdgeNeighbourShare( const BladeEdge edge )
 {
     const float toEdge = BladeEdgeAxisDistance( edge.Offset );
