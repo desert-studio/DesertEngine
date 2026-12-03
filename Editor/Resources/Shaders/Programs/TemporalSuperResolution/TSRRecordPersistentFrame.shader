@@ -9,9 +9,9 @@ Shader "TSRRecordPersistentFrame"
         // r.TSR.Resurrection.PersistentFrameInterval frames). Adapted: the colour and guide histories stay the
         // engine's swapped pairs, and on a recording frame this pass copies the frame just written into one of the
         // persistent textures (HistoryLifetime::Persistent), so no pass ever reads and writes one array. The guide
-        // is stored LINEAR (its guide colour space divided by this frame's exposure: the scene colour at this frame's
-        // pre-exposure, TsrPersistentFrame::PreExposure), so TSR.DecimateHistory corrects it by
-        // ResurrectionPreExposureCorrection and re-exposes it with the resurrecting frame's exposure.
+        // is stored LINEAR (its guide colour space divided by the constant TsrExposure: the scene colour at this
+        // frame's pre-exposure, TsrPersistentFrame::PreExposure), so TSR.DecimateHistory corrects it by
+        // ResurrectionPreExposureCorrection and re-exposes it with TsrExposure.
         //
         // TSR_RECORD_GUIDE: 0 copies the colour history (HistoryExtent, linear already), 1 the guide (RenderExtent).
         #ifndef TSR_RECORD_GUIDE
@@ -25,7 +25,6 @@ Shader "TSRRecordPersistentFrame"
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
         Uniform(4) sampler PointClampSampler;
-        Uniform(1) texture2D ExposureTexture; // 1x1 previous adapted luminance (the guide's exposure this frame)
         Uniform(2) texture2D PersistentSourceTexture;   // this frame's TSR.History.Color / TSR.History.Guide
         #define PersistentSourceTexture sampler2D(PersistentSourceTexture, PointClampSampler)
         layout(binding = 3, rgba16f) restrict writeonly uniform image2D DestinationColorTexture;
@@ -37,7 +36,7 @@ Shader "TSRRecordPersistentFrame"
             if (any(greaterThanEqual(pixel, ivec2(RenderSize))))
                 return;
             const vec4 guide = texelFetch(PersistentSourceTexture, pixel, 0);
-            imageStore(DestinationColorTexture, pixel, vec4(GCSToLinear(guide.rgb) / TsrExposure(ExposureTexture, PointClampSampler), guide.a));
+            imageStore(DestinationColorTexture, pixel, vec4(GCSToLinear(guide.rgb) / TsrExposure(), guide.a));
         #else
             if (any(greaterThanEqual(pixel, ivec2(HistorySize))))
                 return;

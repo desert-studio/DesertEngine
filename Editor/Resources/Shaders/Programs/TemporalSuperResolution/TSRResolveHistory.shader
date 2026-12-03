@@ -15,8 +15,6 @@ Shader "TSRResolveHistory"
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
         Uniform(4) sampler LinearClampSampler;
-        Uniform(5) sampler PointClampSampler;
-        Uniform(1) texture2D ExposureTexture; // 1x1 previous adapted luminance
         Uniform(2) texture2D CurrentHistoryTexture;  // this frame's TSR.History.Color, HistoryExtent
         #define CurrentHistoryTexture sampler2D(CurrentHistoryTexture, LinearClampSampler)
         layout(binding = 3, rgba16f) restrict writeonly uniform image2D OutputTexture;
@@ -27,7 +25,7 @@ Shader "TSRResolveHistory"
             if (any(greaterThanEqual(pixel, ivec2(OutputSize))))
                 return;
 
-            const float exposure      = TsrExposure(ExposureTexture, PointClampSampler);
+            const float exposure      = TsrExposure();
             const vec2  historyPos    = (vec2(pixel) + 0.5) / OutputSize * HistorySize;
             const ivec2 base          = ivec2(floor(historyPos - 0.5)) - 1;
             const vec2  historyToOutput = OutputSize / HistorySize;

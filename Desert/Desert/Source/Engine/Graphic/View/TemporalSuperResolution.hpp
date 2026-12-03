@@ -75,14 +75,14 @@ namespace Desert::Graphic
     //
     // SIX HISTORIES (HistoryDescs): the colour history at the HISTORY extent (Output x
     // TsrHistoryScreenPercentage), the guide and moire histories at the RENDER extent, then the temporal cycle's
-    // three at the HISTORY extent, RGBA16F, per frame (TemporalSuperResolutionLayout.hpp, GRASS-FLICKER-SRC):
-    // TSR.History.CycleEnvelope, TSR.History.CycleAccum, TSR.History.CycleTravel, read and written by
-    // TSR.UpdateHistory alone. They cost 3 x 2 x 8 bytes per history pixel: 177 MB at 2560x1440 with
-    // TsrHistoryScreenPercentage 100, 708 MB at 200. With r.TSR.Resurrection
-    // also kTsrPersistentFrameCount persistent colour frames and as many persistent (linear) guide frames
-    // (HistoryLifetime::Persistent); with the project's r.TSR.ThinGeometryDetection last the coverage history at
-    // the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage formats Vulkan
-    // guarantees without shaderStorageImageExtendedFormats are used.
+    // three at the HISTORY extent, RGBA16F, each ONE persistent image (HistoryLifetime::Persistent, never swapped;
+    // TemporalSuperResolutionLayout.hpp, GRASS-FLICKER-RESIDUE): TSR.History.CycleEnvelope,
+    // TSR.History.CycleAccum, TSR.History.CycleTravel, read and written by TSR.UpdateHistory alone. They cost 3 x
+    // 8 bytes per history pixel: 88.5 MB at 2560x1440 with TsrHistoryScreenPercentage 100, 354 MB at 200. With
+    // r.TSR.Resurrection also kTsrPersistentFrameCount persistent colour frames and as many persistent (linear)
+    // guide frames (HistoryLifetime::Persistent); with the project's r.TSR.ThinGeometryDetection last the coverage
+    // history at the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage
+    // formats Vulkan guarantees without shaderStorageImageExtendedFormats are used.
     //
     // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage and TsrResurrection change the
     // history descs (recreated and reset); TsrHistoryUpdateQuality and TsrRejectionAntiAliasing select shader
