@@ -207,6 +207,6 @@
 # The rest series (still, tsr) are shot for the eye and carry no number here: D9 and D6 of the design are unproven, their numbers come from its experiments E9 and E6.
 # Rest stays gated where it already is: GRASS-ZERO.scn (still_15) and TSR-REST.scn (tsr100_15).
 Порог pan_7 flickerexcess:pan_0,rpan < 0
-Порог fpan_7 sparkle:fpan < 242.5
+Порог fpan_7 sparkle:fpan < 28
 Порог w_7 sparkle:w < 1
 Порог w_7 flickerexcess:w_0,wr < 0
