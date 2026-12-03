@@ -329,8 +329,10 @@ namespace Desert::Editor
         ImGui::Text( "Asset: %s", m_RootKey.c_str() );
         ImGui::TextUnformatted( "Target project (.deproj):" );
         ImGui::SetNextItemWidth( 560.0f );
-        if ( ImGui::InputText( "##migrateTarget", m_TargetBuf.data(), m_TargetBuf.size(),
-                               ImGuiInputTextFlags_EnterReturnsTrue ) )
+        // Applied on Enter and on leaving the field; until then the typed text is not the target (Migrate waits).
+        const bool entered = ImGui::InputText( "##migrateTarget", m_TargetBuf.data(), m_TargetBuf.size(),
+                                               ImGuiInputTextFlags_EnterReturnsTrue );
+        if ( entered || ImGui::IsItemDeactivatedAfterEdit() )
             ChooseTarget( std::string( m_TargetBuf.data() ) ); // a refusal is m_Error, drawn below
         ImGui::SameLine();
         if ( ImGui::Button( "Browse..." ) )
@@ -369,7 +371,8 @@ namespace Desert::Editor
             ImGui::TextUnformatted( m_ReportLine.c_str() );
 
         ImGui::Separator();
-        const bool canMigrate = m_Plan.has_value() && !m_Target.empty() && !m_Plan->Refused();
+        const bool canMigrate = m_Plan.has_value() && !m_Target.empty() && !m_Plan->Refused() &&
+                                m_Target == std::string_view( m_TargetBuf.data() );
         ImGui::BeginDisabled( !canMigrate );
         if ( ImGui::Button( "Migrate", ImVec2( 120.0f, 0.0f ) ) )
             RunMigrate();
