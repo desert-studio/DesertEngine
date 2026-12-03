@@ -119,7 +119,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Graphic/Systems/Scene/Weather` — 3 files, 215 lines: RainStreakRenderer, RainStreaksFrameInputs, RainStreaksShaderParameters
 - `Graphic/Upscalers/DLSS` — 2 files, 828 lines: DLSSUpscaler, Guides
 - `Graphic/Upscalers/FSR` — 2 files, 494 lines: Fsr3Upscaler
-- `Graphic/View` — 29 files, 6,919 lines: BladeEdgeComposite, DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, … (+26)
+- `Graphic/View` — 29 files, 6,943 lines: BladeEdgeComposite, DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, … (+26)
 - `Graphic/VirtualGeometry` — 9 files, 2,878 lines: ClusterCandidates, ClusterCullResult, ClusterCullView, ClusterCutCount, ClusterCutCounts, ClusterLodMeasure, ClusterView, ClusterViewDraw, Entry, GpuVirtualMesh, GrassVisibilitySections, RasterBins, … (+10)
 - `Input` — 11 files, 1,481 lines: ActionRuntime, ActiveContext, EnhancedInputPlayerComponent, EnhancedInputPlayerData, EnhancedInputSubsystem, InputKey, KeyState, LocalPlayerInput, MappingRuntime, RawInputFrame, TriggerEvents, TriggerRuntime, … (+2)
 - `Libraries` — 34 files, 3,871 lines: AnimatorLibrary, AudioLibrary, CharacterLibrary, DebugDrawLibrary, DeformCall, EntityLibrary, GameModeLibrary, GameplayDebuggerLibrary, HitResult, InputLibrary, LanguageInfo, LevelLibrary, … (+15)
@@ -248,7 +248,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Import` — 52 files, 11,081 lines: AsyncMeshLoader, DdsBlockChain, DdsSourceImage, Done, IAssetImporter, ImportManager, ImportOutcome, ImportResult, ImportSettingsEdit, ImportTemplate, ImportedLight, ImportedMaterial, … (+17)
 - `Import/Assimp` — 12 files, 2,251 lines: AssimpImporter, SceneVertexStreams, SourceAlpha, SourceMaterialRead, SourceTextureFile
 - `Import/Blend` — 2 files, 238 lines: BlendImporter
-- `LevelEditor` — 57 files, 19,307 lines: AssetCompiling, BuiltFrame, ControlService, DockLayout, DocumentHost, EditorImGuiHost, EditorPanelHandles, EditorStartup, EntityCommands, FrameCensus, FrameCensusSources, FrameCopy, … (+33)
+- `LevelEditor` — 57 files, 19,323 lines: AssetCompiling, BuiltFrame, ControlService, DockLayout, DocumentHost, EditorImGuiHost, EditorPanelHandles, EditorStartup, EntityCommands, FrameCensus, FrameCensusSources, FrameCopy, … (+33)
 - `LiveCoding` — 7 files, 1,014 lines: BuildIndex, ILiveCodingBackend, IPreparedPatch, ImageRecord, LiveCodingSession, PatchReport, SourceRecord
 - `Packaging` — 8 files, 2,967 lines: CookStats, PackageOptions, PackageResult, PackagedTree, TargetPlatformInfo
 - `Panels` — 1 files, 42 lines
@@ -363,7 +363,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Programs/Surface` — 12 files, 1,219 lines
 - `Programs/SurfaceCache` — 12 files, 818 lines
 - `Programs/TemporalAA` — 7 files, 1,057 lines
-- `Programs/TemporalSuperResolution` — 10 files, 2,525 lines
+- `Programs/TemporalSuperResolution` — 10 files, 2,521 lines
 - `Programs/Terrain` — 18 files, 2,827 lines
 - `Programs/Text` — 3 files, 141 lines
 - `Programs/Toon` — 2 files, 177 lines
