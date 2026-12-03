@@ -7,6 +7,8 @@ set(DESERT_SOURCES
     "Content/AssetEnvelope.cpp"
     "Content/AssetEnvelope.hpp"
     "Content/AssetGuid.hpp"
+    "Content/AssetMigrate.cpp"
+    "Content/AssetMigrate.hpp"
     "Content/AssetMove.cpp"
     "Content/AssetMove.hpp"
     "Content/AssetRedirector.cpp"
