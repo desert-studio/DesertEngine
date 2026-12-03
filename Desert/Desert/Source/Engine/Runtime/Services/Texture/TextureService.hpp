@@ -174,6 +174,19 @@ namespace Desert::Runtime
         /// takes no exclusive lock.
         void UpdateStreaming();
 
+        /// DETERMINISTIC STREAMING (GRASS-FLICKER-CYCLE D6/D7; UE IStreamingManager::BlockTillAllRequestsFinished,
+        /// which a movie render calls on every frame). While on, UpdateStreaming returns only when every move it
+        /// listed is settled: it starts the reads, waits for their cooks (TextureUploadQueue) and for the upload
+        /// batches (Graphic::GpuBatch::Wait), pumps them itself (PumpUploads, with no per-frame byte budget) and
+        /// scans again, until a scan lists no move and InFlight() == 0. The hand-offs it queued (AdoptAtHandOff,
+        /// StreamOutAtHandOff) run before this frame's views are drawn, as any streamed move's do. The frame then
+        /// samples exactly the mips the fit granted to the demand UpdateStreaming took - a function of the frames
+        /// played, never of the wall clock. A read that fails settles as it does unblocked (FinishCook) and ends
+        /// the wait: no time-out, no retry. Off (the default) nothing waits. Main thread; the caller that owns a
+        /// run of deterministic frames (the editor's frame burst) turns it on for that run and off after it.
+        void SetStreamingBlocking( bool blocking );
+        [[nodiscard]] bool StreamingBlocking() const;
+
         /// THE WARMUP'S QUESTION (WP-HLOD-WARMUP; UE's HLOD warmup asks the streamer before a swap): is @p handle
         /// drawn right now at the mips a draw @p screenPixels across needs - or, when the last streaming step's
         /// pool fit granted an ask that large less, at what it granted (waiting would bring no more)? Starts
@@ -317,6 +330,8 @@ namespace Desert::Runtime
         mutable uint64_t                m_NextCookTicket = 0;
         TextureUploadSettings           m_UploadSettings;
         TextureStreamingSettings        m_StreamingSettings;
+        // SetStreamingBlocking: UpdateStreaming settles every move it lists before it returns. Main thread only.
+        bool                            m_StreamingBlocking = false;
         uint64_t m_StreamingFrame = 0;
         // The pool's share of the video memory. Weighs twice a view's shadow histories: a texture below its size
         // blurs the whole picture, a light past its history reads its shadow map.
