@@ -53,13 +53,10 @@ namespace Desert::Graphic
         constexpr const char* kMoireHistory         = "TSR.History.Moire";
         constexpr const char* kMoireHistoryPrevious = "TSR.History.Moire.Previous";
         // THE TEMPORAL CYCLE (TemporalSuperResolutionLayout.hpp): envelope, accumulator and travel, right after
-        // moire.
-        constexpr const char* kCycleEnvelopeHistory         = "TSR.History.CycleEnvelope";
-        constexpr const char* kCycleEnvelopeHistoryPrevious = "TSR.History.CycleEnvelope.Previous";
-        constexpr const char* kCycleAccumHistory            = "TSR.History.CycleAccum";
-        constexpr const char* kCycleAccumHistoryPrevious    = "TSR.History.CycleAccum.Previous";
-        constexpr const char* kCycleTravelHistory           = "TSR.History.CycleTravel";
-        constexpr const char* kCycleTravelHistoryPrevious   = "TSR.History.CycleTravel.Previous";
+        // moire; single (Persistent) images, so one name each.
+        constexpr const char* kCycleEnvelopeHistory = "TSR.History.CycleEnvelope";
+        constexpr const char* kCycleAccumHistory    = "TSR.History.CycleAccum";
+        constexpr const char* kCycleTravelHistory   = "TSR.History.CycleTravel";
         constexpr std::size_t kColorIndex           = 0;
         constexpr std::size_t kGuideIndex           = 1;
         constexpr std::size_t kMoireIndex           = 2;
@@ -214,12 +211,9 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( Texture, ResurrectionHistoryTexture );
             DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
-            DESERT_SHADER_PARAMETER( Texture, PreviousCycleEnvelopeTexture );
-            DESERT_SHADER_PARAMETER( StorageTexture, CycleEnvelopeOutTexture );
-            DESERT_SHADER_PARAMETER( Texture, PreviousCycleAccumTexture );
-            DESERT_SHADER_PARAMETER( StorageTexture, CycleAccumOutTexture );
-            DESERT_SHADER_PARAMETER( Texture, PreviousCycleTravelTexture );
-            DESERT_SHADER_PARAMETER( StorageTexture, CycleTravelOutTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, CycleEnvelopeTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, CycleAccumTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, CycleTravelTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, HistoryOutTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, OutputTexture );
         };
@@ -416,14 +410,12 @@ namespace Desert::Graphic
                                                { "ResurrectionHistoryTexture", Kind::Texture },
                                                { "LinearClampSampler", Kind::Sampler },
                                                { "PointClampSampler", Kind::Sampler },
-                                               // The temporal cycle's six (TemporalSuperResolutionLayout.hpp:
-                                               // shader bindings 16-21 in both variants).
-                                               { "PreviousCycleEnvelopeTexture", Kind::Texture },
-                                               { "CycleEnvelopeOutTexture", Kind::StorageTexture },
-                                               { "PreviousCycleAccumTexture", Kind::Texture },
-                                               { "CycleAccumOutTexture", Kind::StorageTexture },
-                                               { "PreviousCycleTravelTexture", Kind::Texture },
-                                               { "CycleTravelOutTexture", Kind::StorageTexture },
+                                               // The temporal cycle's three read-write images
+                                               // (TemporalSuperResolutionLayout.hpp: shader bindings 16, 17, 18
+                                               // in both variants).
+                                               { "CycleEnvelopeTexture", Kind::StorageTexture },
+                                               { "CycleAccumTexture", Kind::StorageTexture },
+                                               { "CycleTravelTexture", Kind::StorageTexture },
                                                { "HistoryOutTexture", Kind::StorageTexture } };
             if ( withOutput )
                 list.push_back( { "OutputTexture", Kind::StorageTexture } );
@@ -645,7 +637,8 @@ namespace Desert::Graphic
         params.CycleLength         = static_cast<float>( cycleLength );
         params.CyclePhase          = static_cast<float>( frame.NoiseIndex % cycleLength );
         // The three cycle histories belong to the same TemporalHistory set as the colour history, recreated and
-        // reset with it: they hold this view's previous frame exactly when the colour history does.
+        // reset with it, and TSR.UpdateHistory stores every pixel of all three every frame (single images, loaded
+        // and stored at the pixel): they hold this view's previous frame exactly when the colour history does.
         params.CycleHistoryValid = params.HistoryValid;
         // One cycle at a history pixel gathers InputToHistoryFactor^2 render samples per frame when the history is
         // finer than the render (TemporalAA.shader's cycleCapacity at its output / render ratio), one when it is
@@ -688,21 +681,21 @@ namespace Desert::Graphic
         moire.Name               = kMoireHistory;
         moire.PreviousName       = kMoireHistoryPrevious;
 
-        // THE TEMPORAL CYCLE (TemporalSuperResolutionLayout.hpp): three per-frame (Pair) histories beside the
-        // colour history, at its extent, in the layout's order (envelope, accumulator, travel).
+        // THE TEMPORAL CYCLE (TemporalSuperResolutionLayout.hpp): three single images beside the colour history,
+        // at its extent, in the layout's order (envelope, accumulator, travel). Persistent, never swapped: every
+        // pixel reads and writes only its own texel, so TSR.UpdateHistory loads last frame's value and stores this
+        // frame's into the same image, and no .Previous side exists.
         HistoryTextureDesc cycleEnvelope = color;
         cycleEnvelope.Desc.Format        = kColorFormat;
-        cycleEnvelope.Lifetime           = HistoryLifetime::Pair;
+        cycleEnvelope.Lifetime           = HistoryLifetime::Persistent;
         cycleEnvelope.Name               = kCycleEnvelopeHistory;
-        cycleEnvelope.PreviousName       = kCycleEnvelopeHistoryPrevious;
+        cycleEnvelope.PreviousName       = "";
 
         HistoryTextureDesc cycleAccum = cycleEnvelope;
         cycleAccum.Name               = kCycleAccumHistory;
-        cycleAccum.PreviousName       = kCycleAccumHistoryPrevious;
 
         HistoryTextureDesc cycleTravel = cycleEnvelope;
         cycleTravel.Name               = kCycleTravelHistory;
-        cycleTravel.PreviousName       = kCycleTravelHistoryPrevious;
 
         std::vector<HistoryTextureDesc> descs{ color, guide, moire, cycleEnvelope, cycleAccum, cycleTravel };
         // r.TSR.Resurrection: the persistent frames (UE: the persistent slices of the history arrays).
@@ -1103,17 +1096,13 @@ namespace Desert::Graphic
                                 sampled, all )
                       .Sampler( TSRUpdateHistoryShaderParameters::LinearClampSampler, linear )
                       .Sampler( TSRUpdateHistoryShaderParameters::PointClampSampler, point )
-                      .Texture( TSRUpdateHistoryShaderParameters::PreviousCycleEnvelopeTexture,
-                                cycleEnvelope.Previous, sampled, all )
-                      .Storage( TSRUpdateHistoryShaderParameters::CycleEnvelopeOutTexture, cycleEnvelope.Current,
+                      // The cycle's single images (Previous == Current): loaded and stored at the pixel, and
+                      // StorageWrite is the read-modify-write access.
+                      .Storage( TSRUpdateHistoryShaderParameters::CycleEnvelopeTexture, cycleEnvelope.Current,
                                 RDG::Access::StorageWrite, 0 )
-                      .Texture( TSRUpdateHistoryShaderParameters::PreviousCycleAccumTexture, cycleAccum.Previous,
-                                sampled, all )
-                      .Storage( TSRUpdateHistoryShaderParameters::CycleAccumOutTexture, cycleAccum.Current,
+                      .Storage( TSRUpdateHistoryShaderParameters::CycleAccumTexture, cycleAccum.Current,
                                 RDG::Access::StorageWrite, 0 )
-                      .Texture( TSRUpdateHistoryShaderParameters::PreviousCycleTravelTexture, cycleTravel.Previous,
-                                sampled, all )
-                      .Storage( TSRUpdateHistoryShaderParameters::CycleTravelOutTexture, cycleTravel.Current,
+                      .Storage( TSRUpdateHistoryShaderParameters::CycleTravelTexture, cycleTravel.Current,
                                 RDG::Access::StorageWrite, 0 )
                       .Storage( TSRUpdateHistoryShaderParameters::HistoryOutTexture, color.Current,
                                 RDG::Access::StorageWrite, 0 );
