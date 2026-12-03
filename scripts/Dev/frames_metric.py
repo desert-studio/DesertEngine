@@ -294,9 +294,14 @@ def sparkle_compensated(cur, other):
     so what stays brighter than both compensated neighbours flashed, it did not travel (GRASS-SPARKLE try 2: a rigid
     shift of one still frame by 4 px/frame counts 677-765 uncompensated, a real fly 340 -> 5 compensated)."""
     import numpy as np
-    h, w = cur.shape
+    h0, w0 = cur.shape
     bs, r = SPARKLE_BLOCK, SPARKLE_REACH
-    hb, wb = h // bs, w // bs
+    # Every pixel belongs to a block: the rows and columns past the last whole block (168 % 16 = 8 rows) were never
+    # compensated and counted every travelling blade as a flash (GRASS-ROOT-FIX1: 251 of fpan's 280).
+    hb, wb = -(-h0 // bs), -(-w0 // bs)
+    h, w = hb * bs, wb * bs
+    cur = np.pad(cur, ((0, h - h0), (0, w - w0)), mode="edge")
+    other = np.pad(other, ((0, h - h0), (0, w - w0)), mode="edge")
     padded = np.pad(other, r, mode="edge")
     best = np.full((hb, wb), np.inf, dtype=np.float32)
     out = other.copy()
@@ -311,7 +316,7 @@ def sparkle_compensated(cur, other):
             mask = np.repeat(np.repeat(better, bs, 0), bs, 1)
             region = out[:hb * bs, :wb * bs]
             region[mask] = moved[:hb * bs, :wb * bs][mask]
-    return out
+    return out[:h0, :w0]
 
 
 def sparkle_counts(frames):
