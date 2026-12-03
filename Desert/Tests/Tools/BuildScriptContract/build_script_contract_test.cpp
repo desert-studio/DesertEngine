@@ -22,15 +22,17 @@
 //      instead of silently shipping a package without it. Both packagers are checked, because a
 //      one-platform fix is how the two drifted in the first place.
 //
-//   4. The base scene's asset closure must contain every asset the scene names in plain text, and
-//      every file in it must exist. This is the guard on the packaging change that took the drop from
+//   4. The base scene's asset closure (Common::Content::PlanMigration, the one closure AssetClosure
+//      prints) must contain every material the scene names as `assets:<key>`, and every file in it must
+//      exist. This is the guard on the packaging change that took the drop from
 //      133 MB to under 4 MB: the failure mode of a too-small package is not a crash, it is a game
 //      that starts and shows nothing.
 
 #include "TestSupport/source_roots.hpp"
 #include <gtest/gtest.h>
 
-#include <Editor/Core/AssetReferences.hpp>
+#include <Common/Content/AssetMigrate.hpp>
+#include <Common/Core/Constants.hpp>
 
 #include <algorithm>
 #include <array>
@@ -42,6 +44,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../../TestSupport/engine_dir.hpp"
@@ -322,39 +325,55 @@ TEST( BuildScriptContract, BaseSceneClosureCoversWhatTheSceneNames )
 {
     const fs::path root = Desert::TestSupport::RepositoryRoot();
 
-    const fs::path assetsRoot = ( root / "Projects/Desert/Content" ).lexically_normal();
-    const fs::path projectDir = ( root / "Editor" ).lexically_normal();
-    ASSERT_TRUE( fs::is_directory( assetsRoot ) );
+    // The packagers' own project and the same descriptor join Tools/AssetClosure makes.
+    const auto assetsRoot = Common::Content::AssetsRootOfProject( root / "Projects/Desert/Desert.deproj" );
+    ASSERT_TRUE( assetsRoot ) << assetsRoot.GetError();
 
     const std::string sceneKey  = "Scenes/Starter.desce";
-    const std::string sceneText = ReadFile( assetsRoot / sceneKey );
+    const std::string sceneText = ReadFile( assetsRoot.GetValue() / sceneKey );
     ASSERT_FALSE( sceneText.empty() ) << "the drop's base scene is unreadable";
 
-    Desert::Editor::AssetReferenceIndex index;
-    Desert::Editor::BuildAssetReferenceIndex( index, assetsRoot, projectDir );
-    ASSERT_FALSE( index.Entries().empty() );
+    // THE CLOSURE THE PACKAGERS SHIP: a closure-only plan (empty target root), exactly what
+    // `AssetClosure <project> --out <list>` prints. `engine:` edges resolve under the root the tool uses,
+    // RESOURCE_PATH of the engine directory this suite's host step installed.
+    Common::Content::MigrationRoots roots;
+    roots.SourceAssets = assetsRoot.GetValue();
+    roots.EngineRoot   = Common::Constants::Path::RESOURCE_PATH;
+    const auto planned = Common::Content::PlanMigration( roots, sceneKey );
+    ASSERT_TRUE( planned ) << planned.GetError();
+    const Common::Content::MigrationPlan& plan = planned.GetValue();
+    ASSERT_FALSE( plan.Refused() ) << "the base scene's closure refuses: "
+                                   << Common::Content::FormatMigrationReportLine(
+                                           Common::Content::ReportRefusedPlan( plan ) );
+    ASSERT_FALSE( plan.Files.empty() );
+    EXPECT_EQ( plan.Files.front().Key, sceneKey ) << "the plan does not start at the root it was asked for";
 
-    const std::vector<std::string> closure = index.ClosureFrom( sceneKey );
-    ASSERT_FALSE( closure.empty() ) << "the base scene is not in an index built from its own tree";
+    std::vector<std::string> closure;
+    for ( const auto& file : plan.Files )
+        closure.push_back( file.Key );
 
     // Every file the closure names really is a file. A name that is not one would be copied by the
     // packagers' `cp`, which fails loudly there — but only on the platform that runs it, and only at
     // package time.
     for ( const auto& rel : closure )
-        EXPECT_TRUE( fs::is_regular_file( assetsRoot / rel ) ) << rel << " is in the closure and is not a file";
+        EXPECT_TRUE( fs::is_regular_file( assetsRoot.GetValue() / rel ) )
+             << rel << " is in the closure and is not a file";
 
-    // THE RELATION THAT MATTERS: everything the scene names in PLAIN TEXT must be in the graph-derived
-    // closure. The graph also finds references the text does not spell out (Starter_Glass_Inst.demat
-    // is reached by handle and by nothing else), so this is a lower bound on the closure and not a
-    // definition of it — if the token rule ever regresses, the closure shrinks below this bound.
-    std::set<std::string> spelledOut;
-    for ( std::size_t pos = sceneText.find( ".demat" ); pos != std::string::npos;
-          pos             = sceneText.find( ".demat", pos + 1 ) )
+    // THE RELATION THAT MATTERS: every material the scene spells as `assets:<key>` must be in the
+    // header-graph closure. The header also carries edges the text does not spell out, so this is a lower
+    // bound on the closure and not a definition of it — if the walk ever regresses, the closure shrinks
+    // below this bound.
+    constexpr std::string_view kAssetsTag = "assets:";
+    std::set<std::string>      spelledOut;
+    for ( std::size_t pos = sceneText.find( ".demat\"" ); pos != std::string::npos;
+          pos             = sceneText.find( ".demat\"", pos + 1 ) )
     {
         std::size_t start = pos;
         while ( start > 0 && sceneText[start - 1] != '"' )
             --start;
-        spelledOut.insert( sceneText.substr( start, pos + 6 - start ) );
+        std::string named = sceneText.substr( start, pos + 6 - start );
+        if ( named.rfind( kAssetsTag, 0 ) == 0 )
+            spelledOut.insert( named.substr( kAssetsTag.size() ) );
     }
     ASSERT_FALSE( spelledOut.empty() ) << "the base scene names no material at all — is this still the scene?";
 

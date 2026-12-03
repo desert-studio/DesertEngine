@@ -23,9 +23,10 @@ REM   1. the ENGINE resource trees — Engine (the engine's content mount, ENGIN
 REM      built-in humanoid's skeleton, mesh and clips), Shaders, Fonts, Icons. Whole, because the engine's
 REM      own services SCAN them (Engine/Runtime/Services/ServiceScanRoots.hpp) rather than naming files.
 REM   2. the sandbox descriptor, Desert.deproj.
-REM   3. the CLOSURE of its DefaultScene, from Tools\AssetClosure, which walks the editor's own asset
-REM      reference graph. Not a list in this file: content moves every week, and a stale list fails in
-REM      the direction where the package still starts and shows an empty world.
+REM   3. the CLOSURE of its DefaultScene, from Tools\AssetClosure, which walks the header GUID graph
+REM      (AssetMigrate, the closure the editor's Migrate copies). Not a list in this file: content
+REM      moves every week, and a stale list fails in the direction
+REM      where the package still starts and shows an empty world.
 REM
 REM WHY Content.dpak AND Content.manifest ARE NOT WRITTEN HERE. Measured on the macOS twin of this
 REM script, 2026-09-08; the reasoning is about call sites rather than about the shell. `VFS::MountPak`
