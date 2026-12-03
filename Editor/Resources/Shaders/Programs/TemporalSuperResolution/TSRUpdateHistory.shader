@@ -234,6 +234,7 @@ Shader "TSRUpdateHistory"
             float currentWeight;
             float currentAlignment; // the current frame's spatial alignment: currentWeight / HistoryHysteresis
             float prevWeight;
+            bool  historyRejected; // THE CYCLE's rejection term, below
             float kernelInputToHistoryFactor;
             {
                 float minRejectionBlendFactor =
@@ -268,6 +269,10 @@ Shader "TSRUpdateHistory"
                                       ComputePrevWeightMultiplier(minRejectionBlendFactor),
                                  clampedPrevValidity);
                 prevWeight = min(prevWeight, 1.0 - currentWeight);
+                // THE CYCLE: the history is REJECTED where the rejection terms (the low-frequency rejection's blend
+                // factor, the validity's weight clamping) leave the previous frame less weight than its validity
+                // alone would, by more than the validity's 8-bit quantum (the least change the history can store).
+                historyRejected = prevWeight < min(prevValidity, 1.0 - currentWeight) - 1.0 / 255.0;
             }
 
             // The filtered input and its clamp box (UE :1202-1236), pre-exposed.
@@ -358,11 +363,13 @@ Shader "TSRUpdateHistory"
             const vec4  envelope      = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
             const vec2  travel        = AntiFlickerCycleTravel(prevTravel.xy * HistoryPreExposureCorrection, prevEnvelope,
                                                                frameBox, CyclePhase);
-            // AT REST: a history kept (on screen, not disoccluded, not resurrected), not responsive, still for a whole
-            // cycle (AntiFlickerCycleRest's travel bound, far below kAntiFlickerStillPixels) and this frame's box
-            // within the frame noise of the last closed cycle's range.
-            const bool  atRest        = keepCycle && AntiFlickerCycleRest(envelope.xy, travel.x, frameBox, velocityPixels,
-                                                                          CycleLength, responsive);
+            // AT REST: a history kept (on screen, not disoccluded, not resurrected) and not rejected (historyRejected:
+            // a rejection breaks the cycle and drops the hold the same frame), not responsive, still for a whole cycle
+            // (AntiFlickerCycleRest's travel bound, far below kAntiFlickerStillPixels) and this frame's box within the
+            // frame noise of the last closed cycle's range.
+            const bool  atRest        = keepCycle && !historyRejected &&
+                                        AntiFlickerCycleRest(envelope.xy, travel.x, frameBox, velocityPixels, CycleLength,
+                                                             responsive);
             const bool  closedHistory = prevTravel.b > 0.5;
             float       closedMark    = 0.0;
             if (atRest && closedHistory)
