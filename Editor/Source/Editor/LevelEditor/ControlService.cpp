@@ -24,6 +24,7 @@
 #include "Editor/Core/Selection/ModelingState.hpp"
 #include "Editor/Core/Selection/ModelingStateProperties.hpp"
 #include "Editor/Panels/Foliage/FoliageToolProperties.hpp"
+#include "Editor/Panels/FileExplorer/MigrateDialog.hpp"
 #include "Editor/Core/Selection/ViewportMode.hpp"
 #include "Editor/Core/Selection/SelectionManager.hpp"
 #include "Editor/Core/Selection/UIPreview.hpp"
@@ -1816,6 +1817,17 @@ namespace Desert::Editor
                 if ( const auto saved = m_SceneFiles.SaveOpenSceneAs( request.SceneName ); !saved )
                     return Control::Response::Failure( request.Id, saved.GetError() );
                 return Control::Response::Success( request.Id );
+            }
+            case Control::Op::Migrate:
+            {
+                // The Content Browser's one migrate path (MigrateDialog.hpp MigrateAsset): plan, execute a plan with
+                // no refusal, one [AssetMigrate] line in the log; a refusal answers with that line as the error.
+                const auto migrated = MigrateAsset( request.MigrateAsset, request.MigrateTarget );
+                if ( !migrated )
+                    return Control::Response::Failure( request.Id, migrated.GetError() );
+                Common::Json::Object payload;
+                payload["report"] = Common::Json::Value( migrated.GetValue() );
+                return Control::Response::Success( request.Id, std::move( payload ) );
             }
 
             case Control::Op::NnCheck:

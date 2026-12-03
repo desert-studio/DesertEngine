@@ -130,6 +130,13 @@ namespace Desert::Editor
         ImGui::Separator();
         // UE: Size Map... on an asset or a folder (what it drags in, by size).
         CommandMenuItem( ContentBrowserCommand::SizeMap, folder );
+        // UE: Asset Actions > Migrate... on ONE asset: it and its dependency closure into another project (the
+        // «Migrate» window, MigrateDialog.hpp; the palette's "Migrate…" opens the same window).
+        if ( entry.IsFile && m_Selection.Paths().size() == 1 && ImGui::MenuItem( "Migrate\xE2\x80\xA6" ) )
+        {
+            if ( const auto opened = m_Migrate.Open( entry.AssetPath ); !opened )
+                m_On.OnStatus( opened.GetError() );
+        }
         ImGui::Separator();
         if ( ImGui::MenuItem( "Copy Path" ) )
             ImGui::SetClipboardText(
@@ -200,6 +207,8 @@ namespace Desert::Editor
 
     void AssetContextMenu::DrawPopups()
     {
+        m_Migrate.Draw();
+
         // ---- Rename ----
         if ( m_ShowRenamePopup )
         {
