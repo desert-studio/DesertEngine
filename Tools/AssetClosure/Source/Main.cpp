@@ -15,7 +15,9 @@
 // plans against the target's assets root and executes the plan; --dry-run prints the classified plan
 // instead of writing it.
 //
-// Every run ends with the one `[AssetMigrate]` report line (FormatMigrationReportLine) on stdout. The exit
+// Every run ends with the one `[AssetMigrate]` report line (FormatMigrationReportLine) on stdout, so with
+// no --out stdout is the key list followed by that line: a reader of the list stops at the line starting
+// with `[AssetMigrate]` (no assets-relative key starts with '['), or passes --out. The exit
 // code is 0 only when the plan has no refused row and, after a write, the target resolves every edge
 // (missing = 0) and states every GUID it was given (guid-mismatch = 0).
 //
@@ -59,7 +61,8 @@ namespace
                               "graph, `assets:` paths, scene companion folders), the asset first, one per\n"
                               "line. With --migrate-to, copies that closure into the target project's assets\n"
                               "root at the same keys (--dry-run: prints the plan, writes nothing). Ends with\n"
-                              "one [AssetMigrate] report line. Exit 0 only with no refusal, missing = 0 and\n"
+                              "one [AssetMigrate] report line on stdout, after the keys when no --out is\n"
+                              "given. Exit 0 only with no refusal, missing = 0 and\n"
                               "guid-mismatch = 0.\n" );
         return 2;
     }
