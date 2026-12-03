@@ -34,7 +34,7 @@ namespace Desert::Graphic
         constexpr const char* kCompositeShaderName = "GrassEdgeComposite";
         constexpr const char* kCompositePassName   = "Grass: Edge Composite";
 
-        uint32_t Groups( const uint32_t size )
+        uint32_t CompositeGroups( const uint32_t size )
         {
             return ( size + kCompositeGroupSize - 1 ) / kCompositeGroupSize;
         }
@@ -146,8 +146,8 @@ namespace Desert::Graphic
                  if ( !pipeline )
                      return Common::MakeFormattedError( "{}: {}", kCompositePassName, error );
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
-                 return Renderer::DispatchCompute( bindings, *pipeline, Groups( extent.Width ),
-                                                   Groups( extent.Height ), 1 );
+                 return Renderer::DispatchCompute( bindings, *pipeline, CompositeGroups( extent.Width ),
+                                                   CompositeGroups( extent.Height ), 1 );
              } );
         return Common::MakeSuccess( output );
     }
