@@ -93,12 +93,16 @@ float BladeEdgeOwnShare( const BladeEdge edge )
 
 // The share of the NEIGHBOUR's pixel the same blade covers. The edge lies d pixels from this centre toward the
 // neighbour, whose own half starts 0.5 away: with d <= 0.5 the blade ends inside this pixel and the neighbour gets
-// nothing; with d > 0.5 it covers d - 0.5 of the neighbour, whose centre the raster missed (d < 1, or the
-// neighbour would own the blade itself). Read by the neighbour: it asks each of its four neighbours and takes
-// what they hand it.
+// nothing; with 0.5 < d < kBladeEdgeReach it covers d - 0.5 of the neighbour, whose centre the raster missed.
+// With d >= kBladeEdgeReach the blade hands over NOTHING: the edge runs at or past the neighbour's centre, so the
+// neighbour owns the blade itself (and takes its own share) or belongs to a nearer surface the blade is behind.
+// That is also the texel of a blade with no edge within the reach - the writer's vector past the reach, which
+// BladeEdgeEncode holds at it: such a blade fills its own pixel and touches no other. Read by the neighbour: it
+// asks each of its four neighbours and takes what they hand it.
 float BladeEdgeNeighbourShare( const BladeEdge edge )
 {
-    return edge.Owned ? clamp( BladeEdgeAxisDistance( edge.Offset ) - 0.5, 0.0, 0.5 ) * edge.Opacity : 0.0;
+    const float toEdge = BladeEdgeAxisDistance( edge.Offset );
+    return edge.Owned && toEdge < kBladeEdgeReach ? clamp( toEdge - 0.5, 0.0, 0.5 ) * edge.Opacity : 0.0;
 }
 
 #endif // BLADE_EDGE_COVERAGE_GLSLH

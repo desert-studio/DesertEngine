@@ -58,6 +58,7 @@
 #include <Engine/Graphic/GpuDriven/GpuSceneRegistry.hpp>
 #include <Engine/Graphic/GpuDriven/InstanceCulling.hpp>
 #include <Engine/Graphic/GpuDriven/InstanceCullValidation.hpp>
+#include <Engine/Graphic/View/BladeEdgeComposite.hpp>
 #include <Engine/Graphic/View/DepthOfField.hpp>
 #include <Engine/Graphic/View/MotionBlur.hpp>
 #include <Engine/Graphic/View/SpatialUpscale.hpp>
@@ -621,6 +622,9 @@ namespace Desert::Graphic
         // sharpen after any resolve (View/SpatialUpscale.hpp). Each owns its compute pipeline, like the above.
         SpatialUpscale m_SpatialUpscale;
         Sharpen        m_Sharpen;
+        // GRASS-ROOT: the blade edge composite before every method above and below (View/BladeEdgeComposite.hpp
+        // WHERE IT RUNS). Owns its compute pipeline, like them; no state between frames.
+        BladeEdgeComposite m_BladeEdgeComposite;
         // MR2: the view's motion blur (View/MotionBlur.hpp) and this frame's settings (BeginScene).
         std::unique_ptr<MotionBlur> m_MotionBlur = std::make_unique<MotionBlur>();
         MotionBlurSettings          m_MotionBlurSettings;
