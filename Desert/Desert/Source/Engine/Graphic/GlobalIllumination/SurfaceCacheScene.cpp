@@ -1,6 +1,8 @@
 #include <Engine/Graphic/GlobalIllumination/SurfaceCacheScene.hpp>
 
+#include <Common/Core/Logger.hpp>
 #include <Engine/Core/Projection.hpp>
+#include <Engine/Graphic/View/ViewFrame.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -154,6 +156,14 @@ namespace Desert::Graphic::SurfaceCache
                                        const uint32_t maxCapturesPerFrame )
     {
         const bool atlasChanged = budget.AtlasSize != m_Budget.AtlasSize || captureAtlasSize != m_CaptureAtlasSize;
+        // The relight rotation runs on the view's temporal cycle (Update), which is at least kTemporalCycleMinFrames
+        // long: a factor above it would leave the pages of the phases the cycle never reaches unlit for ever.
+        if ( budget.DirectLightingUpdateFactor > kTemporalCycleMinFrames &&
+             budget.DirectLightingUpdateFactor != m_Budget.DirectLightingUpdateFactor )
+            LOG_WARN( "surface cache: DirectLightingUpdateFactor {} exceeds the temporal cycle's {} frames; the "
+                      "pages are relit one in {} per frame (set GlobalIllumination.DirectLightingUpdateFactor <= {})",
+                      budget.DirectLightingUpdateFactor, kTemporalCycleMinFrames, kTemporalCycleMinFrames,
+                      kTemporalCycleMinFrames );
         m_Budget                = budget;
         m_CaptureAtlasSize      = captureAtlasSize;
         m_MaxCapturesPerFrame   = maxCapturesPerFrame;
@@ -489,7 +499,7 @@ namespace Desert::Graphic::SurfaceCache
     }
 
     SceneFrame SurfaceCacheScene::Update( const std::span<const SceneGroup> groups,
-                                          const std::span<const glm::vec3>  viewers )
+                                          const std::span<const glm::vec3>  viewers, const uint32_t schedulePhase )
     {
         ++m_Frame;
         SceneFrame frame;
@@ -669,13 +679,18 @@ namespace Desert::Graphic::SurfaceCache
 
         // THE GPU RECORDS, made again only when one of them changed (THE KEPT RECORDS, SurfaceCacheScene.hpp).
         // Every visible page is relit in the frame after InvalidateLighting.
-        const uint64_t lightingFactor = m_RelightAll ? 1u : std::max( m_Budget.DirectLightingUpdateFactor, 1u );
+        // The rotation is on the view's temporal cycle (schedulePhase), not on m_Frame: the pages relit in a frame
+        // repeat with the jitter and restart with it at a history reset. The cycle is at least
+        // kTemporalCycleMinFrames long, so a factor up to it visits every phase in one cycle (Configure warns above).
+        const uint64_t lightingFactor =
+             m_RelightAll ? 1u : std::clamp( m_Budget.DirectLightingUpdateFactor, 1u, kTemporalCycleMinFrames );
+        const uint64_t lightingPhase  = schedulePhase % lightingFactor;
         m_RelightAll                  = false;
         frame.Frame                   = m_Frame;
         if ( !m_Records || m_RecordsTransient || m_RecordsSerial != m_RecordSerial ||
              m_RecordsAtlas != m_AtlasSerial || m_RecordsPlacement != m_PlacementRevision )
         {
-            BuildRecords( captured, lightingFactor, frame );
+            BuildRecords( captured, lightingFactor, lightingPhase, frame );
             m_RecordsSerial    = m_RecordSerial;
             m_RecordsAtlas     = m_AtlasSerial;
             m_RecordsPlacement = m_PlacementRevision;
@@ -688,7 +703,7 @@ namespace Desert::Graphic::SurfaceCache
         frame.Records = m_Records;
         frame.LightingPages.reserve( m_VisiblePages.size() / lightingFactor + 1u );
         for ( const VisiblePage& visible : m_VisiblePages )
-            if ( visible.PhysicalPage % lightingFactor == m_Frame % lightingFactor ||
+            if ( visible.PhysicalPage % lightingFactor == lightingPhase ||
                  InRelightRegion( visible.CardBounds ) )
                 frame.LightingPages.push_back( visible.Page );
         m_RelightRegions.clear();
@@ -704,7 +719,8 @@ namespace Desert::Graphic::SurfaceCache
     }
 
     void SurfaceCacheScene::BuildRecords( const std::map<const CardMip*, uint32_t>& captured,
-                                          const uint64_t lightingFactor, SceneFrame& frame )
+                                          const uint64_t lightingFactor, const uint64_t lightingPhase,
+                                          SceneFrame& frame )
     {
         // THE GPU RECORDS (compact, this frame's order) and the page copies of this frame's captures.
         const float atlas = static_cast<float>( m_Budget.AtlasSize );
@@ -806,8 +822,7 @@ namespace Desert::Graphic::SurfaceCache
                              rect.X / kPhysicalPageSize +
                              rect.Y / kPhysicalPageSize * AtlasPagesPerSide( m_Budget.AtlasSize );
                         // A page of a card a changed local light reaches (InvalidateLightingIn) is lit in it too.
-                        if ( visible && ( relight || physicalPage % lightingFactor == m_Frame % lightingFactor ||
-                                          relightRegion ) )
+                        if ( visible && ( relight || physicalPage % lightingFactor == lightingPhase || relightRegion ) )
                             frame.LightingPages.push_back( static_cast<uint32_t>( records.Pages.size() ) );
                         if ( visible )
                             m_VisiblePages.push_back(

@@ -450,7 +450,7 @@ namespace Desert::Graphic::SurfaceCache
                                                         m_LocalRelightRegions );
         m_LocalLitBy.swap( m_LocalLitByNext );
         m_Scene.InvalidateLightingIn( m_LocalRelightRegions );
-        SceneFrame scene = m_Scene.Update( groups, views->Origins );
+        SceneFrame scene = m_Scene.Update( groups, views->Origins, noiseIndex );
         m_FrameUpdate    = FrameUpdate{ .Frame = engineFrame, .NoiseIndex = noiseIndex, .Scene = scene };
         return Common::MakeSuccess( SceneUpdate{ .Scene = std::move( scene ), .Updated = true } );
     }

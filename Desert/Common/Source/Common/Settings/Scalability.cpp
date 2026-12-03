@@ -311,7 +311,7 @@ namespace Common::Scalability
                2048, CL::None, "surface cache scene + atlas (Graphic::SurfaceCache::SurfaceCacheScene)", 512,
                Vis::Advanced },
              { P::SurfaceCacheDirectLightingUpdateFactor, G::GlobalIllumination,
-               "GlobalIllumination.DirectLightingUpdateFactor", 1, 1024, CL::None,
+               "GlobalIllumination.DirectLightingUpdateFactor", 1, 32, CL::None,
                "surface cache direct lighting (Graphic::SurfaceCache::SurfaceCacheScene)", 32, Vis::Advanced },
              { P::SurfaceCacheRadiosityUpdateFactor, G::GlobalIllumination,
                "GlobalIllumination.RadiosityUpdateFactor", 1, 1024, CL::None,
