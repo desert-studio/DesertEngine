@@ -469,7 +469,16 @@ namespace Desert::Editor
         m_FrameAdvances = m_FrameCounted;
         if ( m_Burst && m_FrameCounted )
             if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
+            {
                 m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
+                if ( m_Burst->Burst.SettlesExposureOn( *frame ) )
+                {
+                    if ( const ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
+                        SettleExposureOf( *camera );
+                    else if ( m_Burst->Error.empty() )
+                        m_Burst->Error = NoEditorCameraReason();
+                }
+            }
         if ( m_FrameAdvances )
             if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
                 m_CameraDrive.Step( *camera );
@@ -580,6 +589,17 @@ namespace Desert::Editor
                 if ( scene->GetViewCamera( view ).get() == &camera )
                     if ( auto* renderer = scene->GetViewRenderer( view ) )
                         renderer->ResetTemporalHistory();
+    }
+
+    void ControlService::SettleExposureOf( const ::Desert::Core::EditorCamera& camera )
+    {
+        // THE WARM-UP'S LAST FRAME of a frame burst (Common::FrameBurst::SettlesExposureOn): every view this camera
+        // feeds lands its eye adaptation on what this frame measures, as CutViewsOf finds them; nothing else resets.
+        if ( const auto& scene = m_Workspace.ActiveScene() )
+            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                if ( scene->GetViewCamera( view ).get() == &camera )
+                    if ( auto* renderer = scene->GetViewRenderer( view ) )
+                        renderer->SettleExposure();
     }
 
     void ControlService::ServiceRequest()
