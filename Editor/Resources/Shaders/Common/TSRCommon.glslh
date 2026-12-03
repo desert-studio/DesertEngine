@@ -30,14 +30,14 @@ float TsrLuma(vec3 c)
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-// The exposure the history was resolved under: AutoExposure's previous adapted luminance (as TemporalAA.shader),
-// divided by this frame's pre-exposure because the scene colour (and every TSR "linear" texture written this frame)
-// already carries it — so the TSR working space (scene colour x exposure) is the same whatever the pre-exposure.
-// The texture comes in separate with the pass's point sampler: a constructed sampler2D only at a lookup, never as a
-// function argument.
-float TsrExposure(texture2D exposureTexture, sampler pointSampler)
+// The constant exposure of the TSR working space: the PRE-EXPOSED scene colour (and every TSR "linear" texture
+// written this frame) times WeightExposure = 1 / kExposureMiddleGrey, as UE HdrWeightY weights the pre-exposed
+// colour with Exposure = 1 (TSRColorSpace.ush :191-195). No pass reads the adapted luminance: the weights, the
+// held mean and the cycle accumulator depend on it only through the power-of-two pre-exposure, whose history
+// rescale (HistoryPreExposureCorrection) is exact, so a cycle at rest closes on a function of its inputs alone.
+float TsrExposure()
 {
-    return 1.0 / (max(texelFetch(sampler2D(exposureTexture, pointSampler), ivec2(0), 0).r, 1e-4) * PreExposure);
+    return WeightExposure;
 }
 
 // UE's guide colour space: the pre-exposed linear colour compressed as c / (c + 0.17).

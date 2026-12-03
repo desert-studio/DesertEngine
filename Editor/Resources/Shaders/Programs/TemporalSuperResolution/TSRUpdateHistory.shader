@@ -50,7 +50,6 @@ Shader "TSRUpdateHistory"
         Uniform(15) sampler PointClampSampler;
         Uniform(1) texture2D SceneColorTexture;            // linear HDR, RenderExtent, jittered
         #define SceneColorTexture sampler2D(SceneColorTexture, LinearClampSampler)
-        Uniform(2) texture2D ExposureTexture;              // 1x1 previous adapted luminance
         Uniform(3) texture2D ResponsiveAaTexture;          // R8 coverage of responsive translucency, RenderExtent
         #define ResponsiveAaTexture sampler2D(ResponsiveAaTexture, PointClampSampler)
         Uniform(4) texture2D DilatedVelocityTexture;       // TSR.DilateVelocity: the reprojection vector (NDC)
@@ -130,7 +129,7 @@ Shader "TSRUpdateHistory"
             if (any(greaterThanEqual(pixel, ivec2(HistorySize))))
                 return;
 
-            const float exposure = TsrExposure(ExposureTexture, PointClampSampler);
+            const float exposure = TsrExposure();
             const vec2  uv       = (vec2(pixel) + 0.5) / HistorySize;
             // The history pixel's centre in the JITTERED input (UE ViewportUVToInputPPCo = uv * size + jitter).
             vec2  inputPPCo  = (uv + JitterUv) * RenderSize;
