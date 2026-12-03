@@ -421,7 +421,8 @@ namespace Desert::Graphic::SurfaceCache
     SurfaceCacheRenderer::UpdateScene( const std::span<const SceneGroup> groups, const uint64_t engineFrame,
                                        const uint32_t                                     noiseIndex,
                                        const GlobalIllumination::LightingHistoryKey&      lighting,
-                                       std::span<const GlobalIllumination::LocalLighting> localLighting )
+                                       std::span<const GlobalIllumination::LocalLighting> localLighting,
+                                       const bool                                         cameraCut )
     {
         // The frame's update already ran (another view of the scene, earlier this frame): this graph reads the
         // same cache - the records that view's graph wrote the atlases from - and nothing is updated. Its own
@@ -435,7 +436,10 @@ namespace Desert::Graphic::SurfaceCache
                  "surface cache: no view origins stated for frame {} (BeginFrame must run before the frame's views)",
                  engineFrame );
 
-        if ( !m_LitBy || GlobalIllumination::InvalidatesLightingHistory( *m_LitBy, lighting ) )
+        // A camera cut of the updating view restarts the cache's lighting history as a lighting change does: the
+        // frames after a cut then follow from the cut alone, so a replay from the same pose is the same picture
+        // (GRASS-ZERO D2, UE: a camera cut discards the view's temporal state).
+        if ( !m_LitBy || cameraCut || GlobalIllumination::InvalidatesLightingHistory( *m_LitBy, lighting ) )
         {
             if ( m_LitBy )
                 m_Scene.InvalidateLighting();
