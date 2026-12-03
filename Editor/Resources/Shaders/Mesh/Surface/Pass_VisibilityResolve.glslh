@@ -146,63 +146,100 @@ vec3 VisibilityUnitTurn( const vec3 v0, const vec3 v1, const vec3 v2, const vec3
 #ifdef DESERT_SURFACE_PATH_GrassBlade
 // THE BLADE'S EDGE AT THE PIXEL (GRASS-ROOT; Common/BladeEdgeCoverage.glslh, E. Persson's GBAA: the edge is
 // antialiased from the distance the geometry itself knows). The blade resolve is the one stage that holds the blade
-// a pixel shows, so it is the one writer of the blade's coverage: where the two sides of the strip segment under
-// the pixel run on the screen, and how much wider than the blade the thin floor drew the strip (GrassBladeHull.glslh
-// BladeFloorCoverage). Both go into the texel oBladeEdge (GBufferOutputs.glslh); "Grass: Edge Composite" turns
-// them into the blade's area of the pixel before any anti-aliasing. The corners are the raster's own (the same
-// BladeCurvePoint / BladeHullSideOf / BladeHullPointOf under the same JitteredViewProjection), so the pixel centre
-// the raster covered lies between the two sides.
+// a pixel shows, so it is the one writer of the blade's coverage: where the blade's outline runs nearest the pixel
+// - the sides of the strip segment under it, the row that ends the strip, the line the near plane cuts it on and,
+// on a Masked template, the line the card's opacity cuts inside the strip - and how much wider than the blade the
+// thin floor drew the strip (GrassBladeHull.glslh BladeFloorCoverage). Both go into the texel oBladeEdge
+// (GBufferOutputs.glslh); "Grass: Edge Composite" turns them into the blade's area of the pixel before any
+// anti-aliasing. The corners are the raster's own (the same BladeCurvePoint / BladeHullSideOf / BladeHullPointOf
+// under the same JitteredViewProjection), so the pixel centre the raster covered lies inside the outline.
+
+// The nearer of two vectors from the pixel centre to an edge.
+vec2 BladeNearerOffset( const vec2 a, const vec2 b )
+{
+    return dot( a, a ) <= dot( b, b ) ? a : b;
+}
 
 // The edge a-b of the strip (two clip positions under the raster's projection) on the screen, in render pixels
-// (gl_FragCoord's: the inverse of DesertPixelToJitteredNdc). The part behind the camera's plane has no place on the
-// screen and is cut off first, as the raster's clipper cut the triangle; false: the whole edge stands behind it.
-bool BladeEdgeOnScreen( vec4 a, vec4 b, out vec2 screenA, out vec2 screenB )
+// (gl_FragCoord's: the inverse of DesertPixelToJitteredNdc). The raster's clipper cut the triangle at the near plane
+// (reversed z, Core/Projection.hpp: the plane is clip z = w, in front of it w - z >= 0), so the part of the edge
+// behind the plane is cut off the same way; false: the whole edge stands behind it. @p cut: one end was cut off, and
+// @p cutPoint is where - a point of the line the plane ends the blade on.
+bool BladeEdgeOnScreen( vec4 a, vec4 b, out vec2 screenA, out vec2 screenB, out bool cut, out vec2 cutPoint )
 {
-    const float kPlane = 1.0e-4; // clip w, as GrassBladeHull.glslh BladeHullScreenPixels
-    screenA            = vec2( 0.0 );
-    screenB            = vec2( 0.0 );
-    if ( a.w < kPlane && b.w < kPlane )
+    screenA           = vec2( 0.0 );
+    screenB           = vec2( 0.0 );
+    cut               = false;
+    cutPoint          = vec2( 0.0 );
+    const float nearA = a.w - a.z;
+    const float nearB = b.w - b.z;
+    if ( nearA < 0.0 && nearB < 0.0 )
         return false;
-    if ( a.w < kPlane )
-        a = mix( a, b, ( kPlane - a.w ) / ( b.w - a.w ) );
-    else if ( b.w < kPlane )
-        b = mix( b, a, ( kPlane - b.w ) / ( a.w - b.w ) );
-    screenA = ( a.xy / a.w - cameraUB.PixelToNdc.zw ) / cameraUB.PixelToNdc.xy;
-    screenB = ( b.xy / b.w - cameraUB.PixelToNdc.zw ) / cameraUB.PixelToNdc.xy;
+    cut = nearA < 0.0 || nearB < 0.0;
+    if ( nearA < 0.0 )
+        a = mix( a, b, nearA / ( nearA - nearB ) );
+    else if ( nearB < 0.0 )
+        b = mix( b, a, nearB / ( nearB - nearA ) );
+    screenA  = ( a.xy / a.w - cameraUB.PixelToNdc.zw ) / cameraUB.PixelToNdc.xy;
+    screenB  = ( b.xy / b.w - cameraUB.PixelToNdc.zw ) / cameraUB.PixelToNdc.xy;
+    cutPoint = nearA < 0.0 ? screenA : screenB;
     return true;
 }
 
 // The vector from @p pixel (a pixel centre, render pixels) to the nearest point of the blade's silhouette on the
 // strip segment whose four corners' clip positions are @p left0 / @p right0 (the row below) and @p left1 /
-// @p right1 (the row above): its two sides, and the row that ends the blade where the segment is the strip's
-// first (@p root) or last (@p tip). An edge wholly behind the camera's plane is no candidate; with none left the
-// vector is past kBladeEdgeReach, which BladeEdgeEncode holds at the reach (the blade fills its pixel).
+// @p right1 (the row above). Of the segment's outline the two sides always bound the blade; a row does where the
+// segment is the strip's first (@p root) or last (@p tip). Where the near plane crosses the segment it cuts two
+// edges of the outline, and the line between the two cut points bounds the blade as well (the raster drew nothing
+// past it). An edge wholly behind the plane is no candidate; with none left the vector is past kBladeEdgeReach,
+// which BladeEdgeEncode holds at the reach (the blade fills its pixel).
 vec2 BladeSilhouetteOffset( const vec2 pixel, const vec4 left0, const vec4 left1, const vec4 right0,
                             const vec4 right1, const bool root, const bool tip )
 {
-    vec2       nearest = vec2( 2.0 * kBladeEdgeReach );
-    vec2       l0, l1, r0, r1;
-    const bool left  = BladeEdgeOnScreen( left0, left1, l0, l1 );
-    const bool right = BladeEdgeOnScreen( right0, right1, r0, r1 );
-    // One side on the screen: it stands for both arguments of the contract's call.
-    if ( left || right )
-        nearest = BladeEdgeOffset( pixel, left ? l0 : r0, left ? l1 : r1, right ? r0 : l0, right ? r1 : l1 );
-    // The root and the tip close the silhouette through the same call with the row's two corners.
-    vec2 rootA = vec2( 0.0 ), rootB = vec2( 0.0 ), tipA = vec2( 0.0 ), tipB = vec2( 0.0 );
-    bool closesRoot = false, closesTip = false;
-    if ( root )
-        closesRoot = BladeEdgeOnScreen( left0, right0, rootA, rootB );
-    if ( tip )
-        closesTip = BladeEdgeOnScreen( left1, right1, tipA, tipB );
-    if ( closesRoot || closesTip )
+    // The outline: the left side, the right side, the row below, the row above.
+    vec4 from[4]   = vec4[4]( left0, right0, left0, left1 );
+    vec4 to[4]     = vec4[4]( left1, right1, right0, right1 );
+    bool bounds[4] = bool[4]( true, true, root, tip );
+    vec2 nearest   = vec2( 2.0 * kBladeEdgeReach );
+    vec2 cutAt[2]  = vec2[2]( vec2( 0.0 ), vec2( 0.0 ) );
+    int  cuts      = 0;
+    for ( int e = 0; e < 4; ++e )
     {
-        const vec2 end = BladeEdgeOffset( pixel, closesRoot ? rootA : tipA, closesRoot ? rootB : tipB,
-                                          closesTip ? tipA : rootA, closesTip ? tipB : rootB );
-        if ( dot( end, end ) < dot( nearest, nearest ) )
-            nearest = end;
+        vec2 a, b, cutPoint;
+        bool cut;
+        if ( !BladeEdgeOnScreen( from[e], to[e], a, b, cut, cutPoint ) )
+            continue;
+        if ( cut && cuts < 2 )
+            cutAt[cuts++] = cutPoint;
+        if ( bounds[e] )
+            nearest = BladeNearerOffset( nearest, BladeEdgeToSegment( pixel, a, b ) );
     }
+    if ( cuts == 2 )
+        nearest = BladeNearerOffset( nearest, BladeEdgeToSegment( pixel, cutAt[0], cutAt[1] ) );
     return nearest;
 }
+
+#ifdef DESERT_SURFACE_MASKED
+// THE MASK'S CUT AT THE PIXEL. The strip stands on the card's hull, which holds every texel the mask can keep and
+// so is wider than the blade the card's opacity draws (GrassBladeHull.glslh): inside the strip the blade ends where
+// the mask falls under the clip value, and that line, not the strip's side, is the outline the eye sees. The vector
+// from the pixel centre to it, in render pixels, by the mask's first order (GBAA's distance to an alpha-tested
+// edge, ( mask - clip ) / |grad mask| against the gradient): the mask at the pixel (@p i) and at the surface's
+// input one pixel over in x (@p ix) and y (@p iy), each fetched as the surface's own maps are (SurfaceTypes.glslh
+// SurfaceSampleMaterial: the pixel's analytic footprint) through the one generated DesertSurfaceOpacityMask - the
+// textured and the computed form alike. The clip value is the dither's mean draw (DESERT_SURFACE_CLIP_THRESHOLD_AT):
+// a dithering material's cut wanders around it with the frame phase, and the edge must stand. A mask flat across
+// the pixel has no cut within reach.
+vec2 BladeMaskEdgeOffset( const SurfaceInput i, const SurfaceInput ix, const SurfaceInput iy )
+{
+    const float mask  = DesertSurfaceOpacityMask( i );
+    const vec2  slope = vec2( DesertSurfaceOpacityMask( ix ), DesertSurfaceOpacityMask( iy ) ) - vec2( mask );
+    const float steep = dot( slope, slope );
+    if ( steep < 1.0e-8 )
+        return vec2( 2.0 * kBladeEdgeReach );
+    return -slope * ( max( mask - DESERT_SURFACE_CLIP_THRESHOLD_AT( 0.5 ), 0.0 ) / steep );
+}
+#endif
 
 void main()
 {
@@ -326,8 +363,20 @@ void main()
     for ( int k = 0; k < 3; ++k )
         segmentClip[( corner[k].x < 0.0 ? 0 : 2 ) + ( corner[k].y > rowBelow ? 1 : 0 )] = jittered[k];
     const uint segment = triangle >> 1u; // BladeTriangleCorners: two triangles a strip segment
-    const vec2 toEdge  = BladeSilhouetteOffset( gl_FragCoord.xy, segmentClip[0], segmentClip[1], segmentClip[2],
-                                                segmentClip[3], segment == 0u, segment + 1u >= segments );
+    vec2 toEdge = BladeSilhouetteOffset( gl_FragCoord.xy, segmentClip[0], segmentClip[1], segmentClip[2],
+                                         segmentClip[3], segment == 0u, segment + 1u >= segments );
+#ifdef DESERT_SURFACE_MASKED
+    // The card's opacity cuts the blade out of the strip (BladeMaskEdgeOffset above): the surface's input one pixel
+    // over in x and in y - what the triangle interpolates, moved by the barycentrics' change across the pixel.
+    SurfaceInput ix = i, iy = i;
+    ix.WorldPosition += dbdx.x * point[0].Position + dbdx.y * point[1].Position + dbdx.z * point[2].Position;
+    iy.WorldPosition += dbdy.x * point[0].Position + dbdy.y * point[1].Position + dbdy.z * point[2].Position;
+    ix.UV0   += g_DesertVisibilityUVdx;
+    iy.UV0   += g_DesertVisibilityUVdy;
+    ix.UV1.y += dbdx.x * corner[0].y + dbdx.y * corner[1].y + dbdx.z * corner[2].y;
+    iy.UV1.y += dbdy.x * corner[0].y + dbdy.y * corner[1].y + dbdy.z * corner[2].y;
+    toEdge = BladeNearerOffset( toEdge, BladeMaskEdgeOffset( i, ix, iy ) );
+#endif
     oBladeEdge = BladeEdgeEncode( toEdge, b.x * opacity[0] + b.y * opacity[1] + b.z * opacity[2] );
 }
 #elif defined( DESERT_SURFACE_VIRTUAL_GEOMETRY )
