@@ -234,6 +234,7 @@ namespace Desert::Graphic
         void                                   Resize( const uint32_t width, const uint32_t height ) override;
         void                                   ResizeRenderTargets( ViewExtent render ) override;
         void                                   ResetTemporalHistory() override;
+        void                                   SettleExposure() override;
         void                                   ReleaseWorldResources() override;
         [[nodiscard]] const ViewExtent&        GetViewExtent() const override
         {

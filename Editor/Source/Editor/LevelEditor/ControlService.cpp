@@ -469,7 +469,18 @@ namespace Desert::Editor
         m_FrameAdvances = m_FrameCounted;
         if ( m_Burst && m_FrameCounted )
             if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
+            {
                 m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
+                // The pre-exposure follows the adapted luminance one frames-in-flight read-back later
+                // (SceneRenderer: ScenePreExposure's source).
+                if ( m_Burst->Burst.SettlesExposureOn( *frame, EngineContext::GetInstance().GetMaxFramesInFlight() ) )
+                {
+                    if ( const ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
+                        SettleExposureOf( *camera );
+                    else if ( m_Burst->Error.empty() )
+                        m_Burst->Error = NoEditorCameraReason();
+                }
+            }
         if ( m_FrameAdvances )
             if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
                 m_CameraDrive.Step( *camera );
@@ -568,6 +579,21 @@ namespace Desert::Editor
         return Control::Response::Success( reply.Id(), std::move( payload ) );
     }
 
+    namespace
+    {
+        // The renderer of every view of the active scene @p camera feeds: the one rule CutViewsOf and
+        // SettleExposureOf reach their views by.
+        template <typename Apply>
+        void ForEachRendererOf( SceneWorkspace& workspace, const ::Desert::Core::EditorCamera& camera, Apply&& apply )
+        {
+            if ( const auto& scene = workspace.ActiveScene() )
+                for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                    if ( scene->GetViewCamera( view ).get() == &camera )
+                        if ( auto* renderer = scene->GetViewRenderer( view ) )
+                            apply( *renderer );
+        }
+    } // namespace
+
     void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
     {
         // A PLACED POSE IS A TELEPORT, so it is a camera cut for every view this camera feeds (UE
@@ -575,11 +601,14 @@ namespace Desert::Editor
         // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
         // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
         // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == &camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->ResetTemporalHistory();
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
+    }
+
+    void ControlService::SettleExposureOf( const ::Desert::Core::EditorCamera& camera )
+    {
+        // A FRAME BURST'S WARM-UP ENDS (Common::FrameBurst::SettlesExposureOn): every view this camera
+        // feeds lands its eye adaptation on what this frame measures, as CutViewsOf finds them; nothing else resets.
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.SettleExposure(); } );
     }
 
     void ControlService::ServiceRequest()

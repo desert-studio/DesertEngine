@@ -133,6 +133,18 @@ namespace Desert::Graphic
         return output;
     }
 
+    void SceneRendererImpl::SettleExposure()
+    {
+        BetweenRecordings(
+             [this]
+             {
+                 CheckWriteBetweenRecordings( "SceneRendererImpl::SettleExposure" );
+                 // A view still building its systems has no adaptation yet to settle.
+                 if ( auto* autoExposure = m_Systems.AutoExposure.get() )
+                     autoExposure->SettleAdaptation();
+             } );
+    }
+
     RDG::TextureRef SceneRendererImpl::PrepareFrameAutoExposure( FrameTextures& textures )
     {
         auto* autoExp = m_Systems.AutoExposure.get();
