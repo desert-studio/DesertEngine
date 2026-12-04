@@ -351,13 +351,14 @@ namespace Desert::Editor
         // every frame it renders): constructed on the burst's cut frame, it turns Runtime::TextureService's
         // blocking streaming on, so every frame of the burst, warm-up included, samples the mips the fit granted
         // to the frames played and never the ones the wall clock happened to deliver; its destruction turns it
-        // off. The one owner of the pair: a finished, refused or abandoned burst - every path that ends m_Burst -
-        // destroys it, so no path leaves the streamer blocked. Move-only, and not assignable: the old burst is
-        // reset before the new one is built, so two owners never hold the streamer at once.
+        // off. Counted holders (MEM-BUDGET2 D2): a burst and `measure on` each hold one, the first holder turns
+        // blocking on and the last one released turns it off, so ending a burst inside a measured stretch does not
+        // let the streamer go under the measure. Every path that ends m_Burst or m_MeasureStreaming destroys its
+        // block, so no path leaves the streamer blocked. Move-only, and not assignable.
         class StreamingBlock
         {
         public:
-            explicit StreamingBlock( Runtime::TextureService& textures );
+            StreamingBlock( Runtime::TextureService& textures, uint32_t& holders );
             StreamingBlock( StreamingBlock&& other ) noexcept;
             StreamingBlock( const StreamingBlock& )            = delete;
             StreamingBlock& operator=( const StreamingBlock& ) = delete;
@@ -366,7 +367,11 @@ namespace Desert::Editor
 
         private:
             Runtime::TextureService* m_Textures = nullptr; // null once moved from
+            uint32_t*                m_Holders  = nullptr; // ControlService::m_StreamingHolders
         };
+        // The holders of the texture streamer's blocking (StreamingBlock); declared before both holders, so it
+        // outlives them.
+        uint32_t m_StreamingHolders = 0;
 
         // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first
         // frame (the frame its request ran on, after the cut), Play's simulated seconds at that frame (empty
@@ -382,6 +387,12 @@ namespace Desert::Editor
             std::string           Error;
         };
         std::optional<RunningBurst> m_Burst;
+        // `measure on` to `measure off`: the streamer settles every move before a frame is drawn, so the textures
+        // ReleaseWorldResources dropped are back, whole, before a counted frame or a dump reads them (MEM-BUDGET2 D2).
+        std::optional<StreamingBlock> m_MeasureStreaming;
+        // MEM-BUDGET2 D1: the `frames` step's last counted frame was built on the last update; the next update's
+        // ServiceChannel closes the memory window first, before any request can read it.
+        bool m_MemoryWindowClosing = false;
 
         // Decided in ServiceChannel after this frame's request. m_FrameCounted: this frame is inside `frames N` (a
         // burst's frames included). m_FrameAdvances: the preview clock and the camera drive step on it (a counted

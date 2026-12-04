@@ -1261,6 +1261,7 @@ set(DESERT_SOURCES
     "Engine/Graphic/MemoryReadout.cpp"
     "Engine/Graphic/MemoryReadout.hpp"
     "Engine/Graphic/MemoryReadoutSource.cpp"
+    "Engine/Graphic/MemoryWindow.hpp"
     "Engine/Graphic/MeshDrawArguments.cpp"
     "Engine/Graphic/MeshDrawArguments.hpp"
     "Engine/Graphic/MeshGeometry.hpp"
