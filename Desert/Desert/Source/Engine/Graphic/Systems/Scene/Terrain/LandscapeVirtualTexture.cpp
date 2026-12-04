@@ -1,6 +1,5 @@
 #include "LandscapeVirtualTexture.hpp"
 
-#include <Engine/Core/EngineContext.hpp>
 #include <Engine/Graphic/FrameGraphRefs.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
@@ -17,7 +16,6 @@
 #include <bit>
 #include <cfloat>
 #include <cmath>
-#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
@@ -43,6 +41,19 @@ namespace
     // The tile grid's largest side in cells (the page render's texel -> tile lookup).
     constexpr uint32_t kMaxTileGrid    = 1024u;
     constexpr uint32_t kTileGridHeader = 4u;
+    // The quality's range of the virtual square's mip0 side (log2 texels); a page is 2^7 texels.
+    constexpr uint32_t kMinSizeLog2 = 12u;
+    constexpr uint32_t kMaxSizeLog2 = 17u;
+    // The page table header (Common/LandscapeVirtualTexture.glslh reads the same words): 8 + mip = the mip's first
+    // entry, so the eye (3 words) and the level bias sit after the most mips the quality allows.
+    constexpr uint32_t kHeaderMipFirst  = 8u;
+    constexpr uint32_t kHeaderEye       = 19u;
+    constexpr uint32_t kHeaderLevelBias = 22u;
+    static_assert( kHeaderMipFirst + ( kMaxSizeLog2 - 7u + 1u ) <= kHeaderEye );
+    // Per entry: which list of the frame's selection holds the page.
+    constexpr uint8_t kSelectedNone    = 0u;
+    constexpr uint8_t kSelectedVisible = 1u;
+    constexpr uint8_t kSelectedGuard   = 2u;
 
     template <typename T>
     std::span<const std::byte> Bytes( const std::vector<T>& values ) noexcept
@@ -72,7 +83,7 @@ namespace Desert::Graphic::System
     void LandscapeVirtualTexture::SetQuality( const LandscapeVirtualTextureQuality& quality ) noexcept
     {
         LandscapeVirtualTextureQuality clamped;
-        clamped.SizeLog2        = std::clamp( quality.SizeLog2, 12u, 17u );
+        clamped.SizeLog2        = std::clamp( quality.SizeLog2, kMinSizeLog2, kMaxSizeLog2 );
         clamped.PoolPages       = std::clamp( quality.PoolPages, 8u, 64u );
         clamped.UpdatesPerFrame = std::clamp( quality.UpdatesPerFrame, 8u, 256u );
         if ( clamped == m_Quality )
@@ -85,28 +96,24 @@ namespace Desert::Graphic::System
     void LandscapeVirtualTexture::ReleaseWorld() noexcept
     {
         m_LayoutValid = false;
-        ++m_Generation; // a feedback slot still in flight read the old world's pages: dropped
-        m_Origin = glm::vec2( 0.0f );
-        m_Extent = 0.0f;
+        m_Origin      = glm::vec2( 0.0f );
+        m_Extent      = 0.0f;
         m_Entries.clear();
         m_ChangedEntries.clear();
         m_UploadAll = true;
         m_Slots.clear();
-        m_Requests.clear();
+        m_Selected.clear();
         m_TileKeys.clear();
         m_DistanceKey = INT32_MIN;
     }
 
     void LandscapeVirtualTexture::DeclareDisabled( RDG::Builder& graph, FrameTextures& textures )
     {
-        // A zero header (word 7 = 0: disabled), the system black texture for the atlases and one feedback word:
-        // TerrainGBuffer then blends the layers per pixel.
+        // A zero header (word 7 = 0: disabled) and the system black texture for the atlases: TerrainGBuffer then
+        // blends the layers per pixel.
         m_Bindings.PageTable = graph.CreateBuffer( RDG::BufferDesc{ kHeaderWords * sizeof( uint32_t ) },
                                                    "Landscape.VirtualTexture.Disabled" );
         graph.QueueBufferClear( m_Bindings.PageTable, 0u );
-        m_Bindings.Feedback =
-             graph.CreateBuffer( RDG::BufferDesc{ sizeof( uint32_t ) }, "Landscape.VirtualTexture.NoFeedback" );
-        graph.QueueBufferClear( m_Bindings.Feedback, 0u );
         const RDG::TextureRef black = textures.GraphRefs().System.Black;
         m_Bindings.Color            = black;
         m_Bindings.Normal           = black;
@@ -131,13 +138,11 @@ namespace Desert::Graphic::System
             const uint32_t side = m_Mip0Pages >> mip;
             words += side * side;
         }
-        m_TopEntry = m_MipFirst[m_Mips - 1u];
         m_Entries.assign( words, 0u );
+        m_Selected.assign( words, kSelectedNone );
         m_ChangedEntries.clear();
         m_UploadAll = true;
         m_Slots.assign( static_cast<std::size_t>( m_PoolPages ) * m_PoolPages, Slot{} );
-        m_Requests.clear();
-        m_Requests.push_back( m_TopEntry ); // the top mip (one page) is pinned
         m_TileKeys.clear();
         m_DistanceKey = INT32_MIN;
         LOG_INFO( "[LandscapeVirtualTexture] layout {}: origin ({:.0f}, {:.0f}) cm, extent {:.0f} cm, {:.3f} cm per "
@@ -165,6 +170,12 @@ namespace Desert::Graphic::System
         return { x0, z0, x0 + page, z0 + page };
     }
 
+    uint32_t LandscapeVirtualTexture::EntryOf( const LandscapeVirtualPageId& page ) const noexcept
+    {
+        const uint32_t side = std::max( m_Mip0Pages >> page.Mip, 1u );
+        return m_MipFirst[page.Mip] + page.Y * side + page.X;
+    }
+
     void LandscapeVirtualTexture::SetEntry( const uint32_t entry, const uint32_t value ) noexcept
     {
         if ( entry >= m_Entries.size() || m_Entries[entry] == value )
@@ -187,52 +198,6 @@ namespace Desert::Graphic::System
             if ( Overlaps( rect, page + glm::vec4( -border, -border, border, border ) ) )
                 slot.Dirty = true;
         }
-    }
-
-    void LandscapeVirtualTexture::ReadFeedback( const uint64_t frameIndex )
-    {
-        // The slot's frame has completed (the frame start waited its fence), as the dice cull's census reads.
-        FeedbackSlot& slot = m_Feedback[static_cast<std::size_t>( frameIndex % m_Feedback.size() )];
-        if ( slot.Buffer.Physical && slot.Generation == m_Generation && slot.Words > 0u )
-        {
-            const std::span<const std::byte> bytes = slot.Buffer.Physical->ReadForHost();
-            const std::size_t words = std::min<std::size_t>( slot.Words, bytes.size() / sizeof( uint32_t ) );
-            for ( std::size_t w = 0; w < words; ++w )
-            {
-                uint32_t bits = 0u;
-                std::memcpy( &bits, bytes.data() + w * sizeof( uint32_t ), sizeof( uint32_t ) );
-                while ( bits != 0u )
-                {
-                    const uint32_t bit = static_cast<uint32_t>( std::countr_zero( bits ) );
-                    bits &= bits - 1u;
-                    const auto entry = static_cast<uint32_t>( w * 32u + bit );
-                    if ( entry >= m_Entries.size() )
-                        continue;
-                    // The page and its parents up to the pinned top: a missing page falls back to the first
-                    // resident parent, so the chain is requested coarse first.
-                    uint32_t mip   = MipOf( entry );
-                    uint32_t local = entry - m_MipFirst[mip];
-                    uint32_t side  = m_Mip0Pages >> mip;
-                    uint32_t x     = local % side;
-                    uint32_t y     = local / side;
-                    while ( true )
-                    {
-                        const uint32_t e = m_MipFirst[mip] + y * side + x;
-                        if ( m_Entries[e] != 0u )
-                            m_Slots[m_Entries[e] - 1u].LastUsed = frameIndex;
-                        else
-                            m_Requests.push_back( e );
-                        if ( mip + 1u >= m_Mips )
-                            break;
-                        ++mip;
-                        x >>= 1u;
-                        y >>= 1u;
-                        side >>= 1u;
-                    }
-                }
-            }
-        }
-        slot = FeedbackSlot{};
     }
 
     Common::BoolResultStr LandscapeVirtualTexture::EnsurePipeline()
@@ -258,13 +223,7 @@ namespace Desert::Graphic::System
                                                               std::span<const LandscapeVirtualTextureTile> tiles,
                                                               const bool enabled )
     {
-        m_Bindings           = {};
-        const uint32_t slots = std::max( 1u, EngineContext::GetInstance().GetMaxFramesInFlight() );
-        if ( m_Feedback.size() != slots )
-        {
-            m_Feedback.clear();
-            m_Feedback.resize( slots );
-        }
+        m_Bindings = {};
         if ( !enabled || tiles.empty() )
         {
             DeclareDisabled( graph, textures );
@@ -313,8 +272,6 @@ namespace Desert::Graphic::System
             ResetLayout( newLo, std::max( newHi.x - newLo.x, newHi.y - newLo.y ) );
         }
 
-        ReadFeedback( frame.FrameIndex );
-
         // ── Invalidation: tiles whose key changed or that entered the queue; the far tiling's distance key. ──
         std::unordered_map<uint64_t, uint64_t> keys;
         keys.reserve( tiles.size() );
@@ -353,7 +310,44 @@ namespace Desert::Graphic::System
                 slot.Dirty = slot.Virtual >= 0;
         }
 
-        // ── The frame's page renders: dirty resident pages first, then the requests coarse mip first. ──
+        // ── The view's page set (LandscapeVirtualPageSet.hpp): a function of this view and the ground alone. ──
+        m_Ground.clear();
+        m_Ground.reserve( tiles.size() );
+        for ( const LandscapeVirtualTextureTile& tile : tiles )
+            m_Ground.push_back( { .Rect      = { tile.Origin.x, tile.Origin.y, tile.Origin.x + tile.Side,
+                                                 tile.Origin.y + tile.Side },
+                                  .HeightMin = tile.HeightMin,
+                                  .HeightMax = tile.HeightMax } );
+        const LandscapeVirtualPageLayout pageLayout{ .Origin     = m_Origin,
+                                                     .Extent     = m_Extent,
+                                                     .Mips       = m_Mips,
+                                                     .Mip0Pages  = m_Mip0Pages,
+                                                     .PageTexels = kPageTexels,
+                                                     .Capacity   = static_cast<uint32_t>( m_Slots.size() ) };
+        const LandscapeVirtualPageView   pageView{ .ViewProjection = frame.ViewProjection,
+                                                   .Eye            = frame.CameraPosition,
+                                                   .PixelAngle     = pixelAngle,
+                                                   .MipBias        = frame.MaterialMipBias };
+        SelectLandscapeVirtualPages( pageLayout, pageView, m_Ground, m_Set );
+        if ( m_Set.Visible.empty() || m_Set.Visible.size() > m_Slots.size() )
+        {
+            DeclareDisabled( graph, textures );
+            return Common::MakeFormattedError<bool>( "{}: the view selected {} visible pages for a pool of {}",
+                                                     kPagePass, m_Set.Visible.size(), m_Slots.size() );
+        }
+        if ( m_Set.LevelBias != m_LoggedBias )
+        {
+            m_LoggedBias = m_Set.LevelBias;
+            LOG_INFO( "[LandscapeVirtualTexture] visible {}, guard {}, bias {:.2f} (pool {})", m_Set.Visible.size(),
+                      m_Set.Guard.size(), m_Set.LevelBias, m_Slots.size() );
+        }
+        for ( const LandscapeVirtualPageId& page : m_Set.Visible )
+            m_Selected[EntryOf( page )] = kSelectedVisible;
+        for ( const LandscapeVirtualPageId& page : m_Set.Guard )
+            m_Selected[EntryOf( page )] = kSelectedGuard;
+
+        // ── The frame's page renders. A dirty resident page is re-rendered when visible, released otherwise; every
+        // resident selected page is marked used this frame (the eviction order). ──
         std::vector<glm::uvec4> jobs;
         const auto              pushJob = [&]( const uint32_t entry, const uint32_t slot )
         {
@@ -362,61 +356,95 @@ namespace Desert::Graphic::System
             const uint32_t local = entry - m_MipFirst[mip];
             jobs.emplace_back( local % side, local / side, mip, slot );
         };
-        const uint32_t budget = m_Quality.UpdatesPerFrame;
-        for ( uint32_t s = 0; s < m_Slots.size() && jobs.size() < budget; ++s )
+        for ( uint32_t s = 0; s < m_Slots.size(); ++s )
         {
-            if ( m_Slots[s].Virtual >= 0 && m_Slots[s].Dirty )
+            Slot& slot = m_Slots[s];
+            if ( slot.Virtual < 0 )
+                continue;
+            const auto    entry    = static_cast<uint32_t>( slot.Virtual );
+            const uint8_t selected = m_Selected[entry];
+            if ( selected != kSelectedNone )
+                slot.LastUsed = frame.FrameIndex;
+            if ( !slot.Dirty )
+                continue;
+            if ( selected == kSelectedVisible )
             {
-                m_Slots[s].Dirty = false;
-                pushJob( static_cast<uint32_t>( m_Slots[s].Virtual ), s );
+                slot.Dirty = false;
+                pushJob( entry, s );
+            }
+            else
+            {
+                SetEntry( entry, 0u );
+                slot = Slot{};
             }
         }
-        std::sort( m_Requests.begin(), m_Requests.end(),
-                   [&]( const uint32_t a, const uint32_t b )
-                   {
-                       const uint32_t ma = MipOf( a );
-                       const uint32_t mb = MipOf( b );
-                       return ma != mb ? ma > mb : a < b;
-                   } );
-        m_Requests.erase( std::unique( m_Requests.begin(), m_Requests.end() ), m_Requests.end() );
-        // The LRU: slots not used in the last two frames, oldest first; the pinned top page never.
+        // The slots a missing page may take: free first, then pages in neither list, then (for a visible page only)
+        // guard pages; oldest first within each class. A visible page is never a victim, and the visible set fits the
+        // pool (checked above), so every visible page finds a slot.
+        const auto victimClass = [&]( const uint32_t s ) -> uint32_t
+        {
+            if ( m_Slots[s].Virtual < 0 )
+                return 0u;
+            return m_Selected[static_cast<uint32_t>( m_Slots[s].Virtual )] == kSelectedNone ? 1u : 2u;
+        };
         std::vector<uint32_t> victims;
         bool                  victimsBuilt = false;
         std::size_t           nextVictim   = 0;
-        uint32_t              nextFree     = 0;
-        for ( const uint32_t entry : m_Requests )
+        const auto            place        = [&]( const uint32_t entry, const uint32_t maxClass ) -> bool
         {
-            if ( jobs.size() >= budget )
-                break;
-            if ( m_Entries[entry] != 0u )
-                continue;
-            while ( nextFree < m_Slots.size() && m_Slots[nextFree].Virtual >= 0 )
-                ++nextFree;
-            uint32_t slot = 0u;
-            if ( nextFree < m_Slots.size() )
-                slot = nextFree;
-            else
+            if ( !victimsBuilt )
             {
-                if ( !victimsBuilt )
-                {
-                    victimsBuilt = true;
-                    for ( uint32_t s = 0; s < m_Slots.size(); ++s )
-                        if ( m_Slots[s].Virtual >= 0 && m_Slots[s].Virtual != static_cast<int64_t>( m_TopEntry ) &&
-                             m_Slots[s].LastUsed + 2u <= frame.FrameIndex )
-                            victims.push_back( s );
-                    std::sort( victims.begin(), victims.end(), [&]( const uint32_t a, const uint32_t b )
-                               { return m_Slots[a].LastUsed < m_Slots[b].LastUsed; } );
-                }
-                if ( nextVictim >= victims.size() )
-                    break; // the pool is full of pages in use: the rest fall back to their parents
-                slot = victims[nextVictim++];
-                SetEntry( static_cast<uint32_t>( m_Slots[slot].Virtual ), 0u );
+                victimsBuilt = true;
+                victims.reserve( m_Slots.size() );
+                for ( uint32_t s = 0; s < m_Slots.size(); ++s )
+                    if ( m_Slots[s].Virtual < 0 ||
+                         m_Selected[static_cast<uint32_t>( m_Slots[s].Virtual )] != kSelectedVisible )
+                        victims.push_back( s );
+                std::sort( victims.begin(), victims.end(),
+                           [&]( const uint32_t a, const uint32_t b )
+                           {
+                               const uint32_t ca = victimClass( a );
+                               const uint32_t cb = victimClass( b );
+                               if ( ca != cb )
+                                   return ca < cb;
+                               if ( m_Slots[a].LastUsed != m_Slots[b].LastUsed )
+                                   return m_Slots[a].LastUsed < m_Slots[b].LastUsed;
+                               return a < b;
+                           } );
             }
+            // Each victim is taken once, in order; the classes of the ones not yet taken are those of the sort.
+            if ( nextVictim >= victims.size() || victimClass( victims[nextVictim] ) > maxClass )
+                return false;
+            const uint32_t slot = victims[nextVictim++];
+            if ( m_Slots[slot].Virtual >= 0 )
+                SetEntry( static_cast<uint32_t>( m_Slots[slot].Virtual ), 0u );
             m_Slots[slot] = Slot{ .Virtual = entry, .LastUsed = frame.FrameIndex, .Dirty = false };
             SetEntry( entry, slot + 1u );
             pushJob( entry, slot );
+            return true;
+        };
+        for ( const LandscapeVirtualPageId& page : m_Set.Visible )
+        {
+            const uint32_t entry = EntryOf( page );
+            if ( m_Entries[entry] == 0u )
+                place( entry, 2u ); // cannot fail: every slot but the resident visible ones is a victim
         }
-        m_Requests.clear();
+        uint32_t guardJobs = 0u;
+        for ( const LandscapeVirtualPageId& page : m_Set.Guard )
+        {
+            if ( guardJobs >= m_Quality.UpdatesPerFrame )
+                break;
+            const uint32_t entry = EntryOf( page );
+            if ( m_Entries[entry] != 0u )
+                continue;
+            if ( !place( entry, 1u ) )
+                break; // the pool holds the visible set and the resident guard: the rest waits for a slot
+            ++guardJobs;
+        }
+        for ( const LandscapeVirtualPageId& page : m_Set.Visible )
+            m_Selected[EntryOf( page )] = kSelectedNone;
+        for ( const LandscapeVirtualPageId& page : m_Set.Guard )
+            m_Selected[EntryOf( page )] = kSelectedNone;
 
         // ── The persistent page table and atlases. ──
         RDG::BufferRef  table;
@@ -457,23 +485,25 @@ namespace Desert::Graphic::System
             height    = graph.RegisterExternal( m_Height, "Landscape.VirtualTexture.Height" );
         }
 
-        // The header, every frame (the feedback phase moves), then the changed entry runs.
-        const auto            feedbackWords = static_cast<uint32_t>( ( m_Entries.size() + 31u ) / 32u );
+        // The header, every frame (the eye moves), then the changed entry runs.
         std::vector<uint32_t> header( kHeaderWords, 0u );
         header[0] = std::bit_cast<uint32_t>( m_Origin.x );
         header[1] = std::bit_cast<uint32_t>( m_Origin.y );
         header[2] = std::bit_cast<uint32_t>( m_Extent );
-        header[3] = static_cast<uint32_t>( frame.NoiseIndex & 15u ); // the feedback phase walks the noise frame
         header[4] = m_Mips;
         header[5] = m_Mip0Pages;
         header[6] = m_PoolPages;
         header[7] = 1u;
         for ( uint32_t mip = 0; mip < m_Mips; ++mip )
-            header[8u + mip] = m_MipFirst[mip];
+            header[kHeaderMipFirst + mip] = m_MipFirst[mip];
+        // The view level's inputs (LandscapeVirtualViewLevel): the eye the selection measured from, its level bias.
+        header[kHeaderEye + 0u]  = std::bit_cast<uint32_t>( frame.CameraPosition.x );
+        header[kHeaderEye + 1u]  = std::bit_cast<uint32_t>( frame.CameraPosition.y );
+        header[kHeaderEye + 2u]  = std::bit_cast<uint32_t>( frame.CameraPosition.z );
+        header[kHeaderLevelBias] = std::bit_cast<uint32_t>( m_Set.LevelBias );
         header[24] = m_Quality.SizeLog2;
         header[25] = std::bit_cast<uint32_t>( pixelAngle );
         header[26] = static_cast<uint32_t>( m_Entries.size() );
-        header[27] = feedbackWords;
         header[28] = std::bit_cast<uint32_t>( m_HeightRange.x );
         header[29] = std::bit_cast<uint32_t>( m_HeightRange.y );
         graph.QueueBufferUpload( table, 0u, Bytes( header ) );
@@ -504,21 +534,8 @@ namespace Desert::Graphic::System
         }
         m_ChangedEntries.clear();
 
-        // The G-buffer's feedback of this frame, read back when its slot comes round.
-        const RDG::BufferRef feedback = graph.CreateBuffer( RDG::BufferDesc{ uint64_t{ feedbackWords } * 4u },
-                                                            "Landscape.VirtualTexture.Feedback" );
-        graph.QueueBufferClear( feedback, 0u );
-        FeedbackSlot& slot = m_Feedback[static_cast<std::size_t>( frame.FrameIndex % m_Feedback.size() )];
-        graph.Extract( feedback, slot.Buffer, RDG::Access::HostRead );
-        slot.Generation = m_Generation;
-        slot.Words      = feedbackWords;
-
-        m_Bindings = { .PageTable = table,
-                       .Color     = color,
-                       .Normal    = normal,
-                       .Occlusion = occlusion,
-                       .Height    = height,
-                       .Feedback  = feedback };
+        m_Bindings = {
+             .PageTable = table, .Color = color, .Normal = normal, .Occlusion = occlusion, .Height = height };
         if ( jobs.empty() )
             return BOOLSUCCESS;
 

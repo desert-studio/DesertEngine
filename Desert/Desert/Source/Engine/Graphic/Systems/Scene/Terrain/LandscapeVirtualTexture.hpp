@@ -3,6 +3,7 @@
 #include <Engine/Graphic/RDG/RDGResources.hpp>
 #include <Engine/Graphic/FrameGraphRefs.hpp>
 #include <Engine/Graphic/ShaderBindingLayoutCache.hpp>
+#include <Engine/Graphic/Systems/Scene/Terrain/LandscapeVirtualPageSet.hpp>
 #include <Engine/Core/Formats/MaterialParamRow.hpp>
 #include <Common/Core/ResultStr.hpp>
 
@@ -35,7 +36,7 @@ namespace Desert::Graphic::System
     {
         uint32_t SizeLog2        = 16; // mip0 side of the virtual square, log2 texels (12..17)
         uint32_t PoolPages       = 32; // the atlases' side in pages (8..64)
-        uint32_t UpdatesPerFrame = 64; // pages rendered per frame (8..256)
+        uint32_t UpdatesPerFrame = 64; // guard-band pages prefetched per frame (8..256); the visible set is never budgeted
 
         bool operator==( const LandscapeVirtualTextureQuality& ) const = default;
     };
@@ -67,9 +68,10 @@ namespace Desert::Graphic::System
     // RVT, which a sculpt stroke re-renders through the tile's key) rendered once into 128-texel pages (+4 border)
     // of a virtual square over the queued tiles, kept in four persistent atlases and sampled through one page
     // table by the G-buffer and by every mesh that blends into the ground
-    // (Mesh/Surface/SurfaceLandscapeBlend.glslh). A reader marks the pages it wants in a feedback bit field, read
-    // back frames later; the CPU keeps the mirror, the LRU and the invalidation. Owned by TerrainRenderer, one per
-    // view.
+    // (Mesh/Surface/SurfaceLandscapeBlend.glslh). The resident set is a function of the view alone
+    // (SelectLandscapeVirtualPages, LandscapeVirtualPageSet.hpp): every page the frame's pixels read is rendered
+    // before the G-buffer, and a reader reads exactly the level of its view - no feedback, no history. The CPU keeps
+    // the mirror, the eviction order and the invalidation. Owned by TerrainRenderer, one per view.
     class LandscapeVirtualTexture
     {
     public:
@@ -88,14 +90,14 @@ namespace Desert::Graphic::System
         void SetQuality( const LandscapeVirtualTextureQuality& quality ) noexcept;
 
         // THE WORLD WAS TORN DOWN (TerrainRenderer::ReleaseWorldCaches; UE: the RVT volume belongs to UWorld): the
-        // grow-only square, the tile keys, the requests and the resident pages describe the old world's ground.
+        // grow-only square, the tile keys and the resident pages describe the old world's ground.
         // The layout goes invalid, so the new world's first frame lays out its own square over its own tiles;
         // the atlases and the page table are kept (their size is the quality's, not the world's).
         void ReleaseWorld() noexcept;
 
-        // Before the G-buffer pass is declared: reads back the feedback of the frame whose slot comes round,
-        // places the virtual square over @p tiles, invalidates, requests, evicts, uploads the changed page table
-        // words and renders up to UpdatesPerFrame pages ("Landscape: Virtual Texture Pages"). @p enabled false
+        // Before the G-buffer pass is declared: places the virtual square over @p tiles, invalidates, selects the
+        // view's page set, evicts outside it, uploads the changed page table words and renders every visible page
+        // not resident plus up to UpdatesPerFrame guard pages ("Landscape: Virtual Texture Pages"). @p enabled false
         // (forward path, scene capture, no tile) declares the disabled bindings. On an error the bindings are the
         // disabled ones and the G-buffer blends per pixel.
         [[nodiscard]] Common::BoolResultStr AddPasses( RDG::Builder& graph, FrameTextures& textures,
@@ -112,21 +114,15 @@ namespace Desert::Graphic::System
         struct Slot
         {
             int64_t  Virtual  = -1; // the virtual page (mip's first word + y x side + x), -1 = free
-            uint64_t LastUsed = 0u;
+            uint64_t LastUsed = 0u; // the last frame its page was selected: the eviction order, oldest first
             bool     Dirty    = false;
-        };
-        struct FeedbackSlot
-        {
-            RDG::ExternalBuffer Buffer;
-            uint64_t            Generation = 0u;
-            uint32_t            Words      = 0u;
         };
 
     void                                DeclareDisabled( RDG::Builder& graph, FrameTextures& textures );
     void                                ResetLayout( glm::vec2 origin, float extent ) noexcept;
     [[nodiscard]] uint32_t              MipOf( uint32_t entry ) const noexcept;
     [[nodiscard]] glm::vec4             PageRect( uint32_t entry ) const noexcept; // x0, z0, x1, z1 (cm)
-    void                                ReadFeedback( uint64_t frameIndex );
+    [[nodiscard]] uint32_t              EntryOf( const LandscapeVirtualPageId& page ) const noexcept;
     void                                InvalidateRect( glm::vec4 rect ) noexcept;
     void                                SetEntry( uint32_t entry, uint32_t value ) noexcept;
     [[nodiscard]] Common::BoolResultStr EnsurePipeline();
@@ -134,7 +130,7 @@ namespace Desert::Graphic::System
     LandscapeVirtualTextureQuality  m_Quality;
     LandscapeVirtualTextureBindings m_Bindings;
 
-    // The layout of the virtual square. Generation counts layouts: a feedback slot of an older one is dropped.
+    // The layout of the virtual square. Generation counts layouts (the log names it).
     bool                           m_LayoutValid = false;
     uint64_t                       m_Generation  = 0u;
     glm::vec2                      m_Origin{ 0.0f };
@@ -143,14 +139,18 @@ namespace Desert::Graphic::System
     uint32_t                       m_Mip0Pages   = 0u;
     uint32_t                       m_PoolPages   = 0u;
     int32_t                        m_DistanceKey = INT32_MIN;
-    uint32_t                       m_TopEntry    = 0u;
     std::array<uint32_t, kMaxMips> m_MipFirst{};
     std::vector<uint32_t>          m_Entries; // the CPU mirror of the page table's entries (slot + 1, 0 = none)
     std::vector<uint32_t>          m_ChangedEntries;
     bool                           m_UploadAll = true;
     std::vector<Slot>              m_Slots;
-    std::vector<uint32_t>          m_Requests;         // virtual pages asked for by the feedback, not resident
     std::unordered_map<uint64_t, uint64_t> m_TileKeys; // last frame's tiles (TileId) and their keys
+
+    // The view's selection and its scratch, reused across frames (SelectLandscapeVirtualPages).
+    LandscapeVirtualPageSet                 m_Set;
+    std::vector<LandscapeVirtualPageGround> m_Ground;
+    std::vector<uint8_t>                    m_Selected; // per entry: 0 none, 1 Visible, 2 Guard
+    float                                   m_LoggedBias = -1.0f;
 
     // Persistent resources (UE: the RVT's physical space and page table, pooled across frames).
     bool                      m_ResourcesValid = false;
@@ -160,7 +160,6 @@ namespace Desert::Graphic::System
     RDG::ExternalTexture      m_Occlusion;
     RDG::ExternalTexture      m_Height;
     glm::vec2                 m_HeightRange{ 0.0f }; // cm: the height atlas' 0 and 1 (header words 28, 29)
-    std::vector<FeedbackSlot> m_Feedback;
 
     std::shared_ptr<ComputePipeline> m_PagePipeline;
     ShaderBindingLayoutCache         m_PageLayout;
