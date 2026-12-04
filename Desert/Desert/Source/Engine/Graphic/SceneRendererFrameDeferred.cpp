@@ -1,6 +1,7 @@
 #include <Engine/Graphic/Systems/RayTracing/EmissiveLightsRenderer.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Engine/Core/FrameManager.hpp>
+#include <Engine/Core/RenderTask.hpp>
 #include <Engine/Graphic/ViewTargetFormats.hpp>
 #include <Engine/Graphic/Environment/SkyLook.hpp>
 #include <Engine/Graphic/ReflectionCaptures/ReflectionCaptureRenderer.hpp>
@@ -98,6 +99,34 @@ namespace Desert::Graphic
         bool TracedGatherAnswersRoughSpecular( const Common::Scalability::GIMethod gi, const bool tracedGather )
         {
             return gi != Common::Scalability::GIMethod::ScreenSpace && tracedGather;
+        }
+
+        // THE VIEW'S GI CACHES LIVE WHILE ITS RESOLVED PIPELINE READS THEM (MEM-BUDGET2 D17; UE: Lumen's view
+        // state is dropped when the view stops running Lumen). The frame the resolved pipeline stops reading one -
+        // the GI left the traced cache, the gather switched between screen probes and the irradiance field, the
+        // view went path-traced - it is reset: its images and buffers go through the deferred deletion queue
+        // (frames in flight keep them), and the next frame that reads it makes it again. The game thread's
+        // readers of these caches (the dev counters) are fenced first.
+        void ReleaseUnreadGICaches( std::unique_ptr<GlobalIllumination::WorldRadianceCache>&    radianceCache,
+                                    std::unique_ptr<GlobalIllumination::ScreenProbeGather>&     screenProbes,
+                                    std::unique_ptr<GlobalIllumination::IrradianceFieldGather>& irradianceField,
+                                    const bool readsCache, const bool readsScreenProbes,
+                                    const bool readsIrradianceField )
+        {
+            const bool dropCache           = !readsCache && radianceCache != nullptr;
+            const bool dropScreenProbes    = !readsScreenProbes && screenProbes != nullptr;
+            const bool dropIrradianceField = !readsIrradianceField && irradianceField != nullptr;
+            if ( !dropCache && !dropScreenProbes && !dropIrradianceField )
+                return;
+            ::Desert::Engine::RenderTask::Get().JoinOnGameThread();
+            if ( dropCache )
+                radianceCache.reset();
+            if ( dropScreenProbes )
+                screenProbes.reset();
+            if ( dropIrradianceField )
+                irradianceField.reset();
+            LOG_INFO( "[SceneRenderer] GI caches released, no longer read:{}{}{}", dropCache ? " radiance cache" : "",
+                      dropScreenProbes ? " screen probes" : "", dropIrradianceField ? " irradiance field" : "" );
         }
     } // namespace
 
@@ -517,7 +546,10 @@ namespace Desert::Graphic
          const glm::vec4& lightDir, const glm::vec4& lightColor, const ViewFrame& frame )
     {
         const RDG::GpuStatScope gpuStat( RDG::GpuStat::GlobalIllumination );
-        if ( !RadianceCacheRuns() )
+        const bool              cacheRuns = RadianceCacheRuns();
+        ReleaseUnreadGICaches( m_RadianceCache, m_ScreenProbeGather, m_IrradianceFieldGather, cacheRuns,
+                               cacheRuns && m_GIPipeline.ScreenProbes, cacheRuns && !m_GIPipeline.ScreenProbes );
+        if ( !cacheRuns )
             return std::nullopt;
         // A frame whose GI could not be recorded (an input missing, a pass refused) says so once per distinct
         // reason, not every frame; a frame that records it again forgets the reason, so a later failure is said.
@@ -2115,6 +2147,8 @@ namespace Desert::Graphic
                                                                   const ViewFrame& frame )
     {
         const RDG::GpuStatScope gpuStat( RDG::GpuStat::PathTracing );
+        // A path-traced view reads none of the traced GI's caches (SceneRenderer: AddFrameTracedGIUpdate does not run).
+        ReleaseUnreadGICaches( m_RadianceCache, m_ScreenProbeGather, m_IrradianceFieldGather, false, false, false );
         auto* const pathTracer = m_Systems.PathTracer.get();
         if ( pathTracer == nullptr )
             return Common::MakeError( "the view has no path tracer (EnsurePathTracerResources)" );
