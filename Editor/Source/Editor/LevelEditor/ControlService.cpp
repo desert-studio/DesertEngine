@@ -103,9 +103,14 @@ namespace Desert::Editor
 {
     namespace
     {
-        // The census entries only the frame itself decides, written when it is announced (OnFramePresented's
-        // noteAfterFrame): a frame being built cannot know them, so the window capture's expectation leaves them
-        // out (RecordWindowCaptureIfDue).
+        // The census entries only the frame itself decides. THEIR OWNER IS THE LAST BUILT FRAME and their one
+        // writer is its announcement (OnFramePresented's noteAfterFrame); SampleFrameQuiescence carries them over
+        // into each fresh census unchanged and never writes them. A frame being built cannot know them, so the
+        // window capture's expectation leaves them out (RecordWindowCaptureIfDue).
+        // THE GUARANTEE: a raised entry keeps the census unsettled, so MeasureHoldsFrame is false and the next
+        // frame IS built (off the count, clock held) - the only frame that can lower it. A census that erased them
+        // before the frame read as settled, held every frame, and the entry raised again on each interface-only
+        // present: the measure never settled after a camera cut (GRASS-CUT-SETTLE D1, D2).
         constexpr Control::PendingWork kDecidedByTheFrame[] = {
              Control::PendingWork::Displacement, Control::PendingWork::SubsurfaceHistory,
              Control::PendingWork::MaterialPipelines, Control::PendingWork::GrassInstances };
@@ -520,7 +525,9 @@ namespace Desert::Editor
         if ( !m_Measure )
             return;
         // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
-        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for.
+        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for. An
+        // unsettled census never holds the frame (MeasureHoldsFrame), so every update counted here builds one
+        // scene frame: the N of "settled after N" IS the number of uncounted frames built.
         const bool settling = !m_FrameCounted && !m_FrameQuiescence.Settled();
         if ( settling && !m_MeasureSettling )
             LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
@@ -868,6 +875,8 @@ namespace Desert::Editor
 
     bool ControlService::MeasureHoldsFrame() const
     {
+        // Held only on a settled census, and the census carries the last built frame's own verdict on the entries
+        // it decides (kDecidedByTheFrame): a frame that left any of them raised is followed by a built frame.
         return m_Measure && !m_FrameCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
     }
 
@@ -1004,6 +1013,10 @@ namespace Desert::Editor
         // after it.
         quiescence.Set( Control::BackgroundWork::HLODBuild, hlodBuild );
         quiescence.Set( Control::BackgroundWork::LiveCoding, liveCoding );
+        // The entries the frame decides are not this sampler's to write (kDecidedByTheFrame): the last built
+        // frame's announcement owns them, so they cross into the fresh census as that frame left them.
+        for ( const Control::PendingWork work : kDecidedByTheFrame )
+            quiescence.Set( work, m_FrameQuiescence.Get( work ) );
         m_FrameQuiescence = quiescence;
     }
 
@@ -1068,8 +1081,9 @@ namespace Desert::Editor
         }
         // The clock is not advanced here: ServiceChannel advances it when the next update begins its frame.
         // THE FRAME IS JUDGED BY ITS OWN CENSUS (@p built, OVERLAP-ON-3) plus the four entries the frame itself
-        // decides, below. The channel's live census takes those four as well, as it always has (`state`,
-        // RecordWindowCaptureIfDue): in the serial loop the two are one value.
+        // decides, below. This is their ONLY writer (kDecidedByTheFrame): the channel's live census takes them
+        // here and keeps them through every SampleFrameQuiescence until the next built frame is announced
+        // (`state`, RecordWindowCaptureIfDue, MeasureHoldsFrame read them there).
         Control::EditorQuiescence judged = built.Quiescence;
         // The world behind the loading overlay is still arriving (SampleFrameQuiescence): its after-the-frame
         // entries describe what the dim hides.
