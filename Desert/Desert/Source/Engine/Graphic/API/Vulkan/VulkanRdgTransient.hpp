@@ -182,4 +182,15 @@ namespace Desert::Graphic::API::Vulkan
         bool     m_Recorded   = false; // a graph reserved since the last BeginFrameSlot
         int32_t  m_Current    = -1;    // the open graph's index in the slot's Graphs, -1 between graphs
     };
+
+    // THE TRANSIENT SET'S INVARIANT (MEM-BUDGET2 D8; THE ORDERING PROOF above, its (2)): the work of
+    // every async piece is complete before the graph's last graphics submission, so the next graph's reuse
+    // barrier on the graphics queue follows it (RDGCompileResult.hpp:170). A piece is covered by a later async
+    // piece of the same graph (one queue; a semaphore signal waits for everything submitted before it on its
+    // queue), or, the last piece, by a join of its own that the graphics queue waits later in this graph: a
+    // pass of a later graphics segment, or the graph's tail (kJoinAtGraphEnd).
+    // Called by VulkanRdgBackend::EndPipeSegment for every async segment of the graph @p graph.
+    [[nodiscard]] Common::BoolResultStr CheckAsyncPieceJoined( const RDG::CompileResult& result,
+                                                               const RDG::PipeSegment&   piece,
+                                                               std::string_view          graph );
 } // namespace Desert::Graphic::API::Vulkan

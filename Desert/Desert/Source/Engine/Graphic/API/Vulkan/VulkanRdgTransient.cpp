@@ -482,4 +482,41 @@ namespace Desert::Graphic::API::Vulkan
         }
         return stats;
     }
+
+    Common::BoolResultStr CheckAsyncPieceJoined( const RDG::CompileResult& result, const RDG::PipeSegment& piece,
+                                                 std::string_view graph )
+    {
+        const std::vector<RDG::PipeSegment>& segments = result.Segments;
+        size_t                               at       = segments.size();
+        for ( size_t i = 0; i < segments.size(); ++i )
+            if ( segments[i].OnPipe == piece.OnPipe && segments[i].FirstPosition == piece.FirstPosition &&
+                 segments[i].LastPosition == piece.LastPosition )
+                at = i;
+        if ( at == segments.size() )
+            return Common::MakeFormattedError( "graph '{}': the async segment of positions {}..{} is not one of "
+                                               "its compiled segments",
+                                               graph, piece.FirstPosition, piece.LastPosition );
+        for ( size_t i = at + 1; i < segments.size(); ++i )
+            if ( segments[i].OnPipe == RDG::Pipe::AsyncCompute )
+                return Common::MakeSuccess( true ); // the later piece's join orders this one too
+        for ( const uint32_t sync : piece.SignalSyncs )
+        {
+            if ( sync >= result.Syncs.size() )
+                continue;
+            const RDG::CrossPipeSync& join = result.Syncs[sync];
+            if ( join.IsFork || join.WaitPipe != RDG::Pipe::Graphics )
+                continue;
+            if ( join.WaitPosition == RDG::CrossPipeSync::kJoinAtGraphEnd )
+                return Common::MakeSuccess( true );
+            for ( size_t i = at + 1; i < segments.size(); ++i )
+                if ( segments[i].OnPipe == RDG::Pipe::Graphics &&
+                     std::find( segments[i].WaitSyncs.begin(), segments[i].WaitSyncs.end(), sync ) !=
+                          segments[i].WaitSyncs.end() )
+                    return Common::MakeSuccess( true );
+        }
+        return Common::MakeFormattedError( "graph '{}': its last async segment (positions {}..{}) signals no join "
+                                           "the graphics queue waits later in the graph, so the next graph's "
+                                           "transient-set barrier would not follow its work",
+                                           graph, piece.FirstPosition, piece.LastPosition );
+    }
 } // namespace Desert::Graphic::API::Vulkan
