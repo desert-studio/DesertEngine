@@ -81,8 +81,9 @@ the printed number itself. METRIC is one of:
                               `[run_capped] ... peak=N MB` (the last one); a log without it is an error, not a zero
   log-count:<text>            the number of the run's editor.log lines holding <text> (0 when none does)
   settle:after-cut            the uncounted frames a measured editor rendered before it settled after the run's last
-                              camera cut: the largest N of the editor.log lines `[Control] measure: settled after N
-                              uncounted frame(s)` after the last `temporal history reset over` line; 0 when no
+                              camera cut: the SUM of N over the editor.log lines `[Control] measure: settled after N
+                              uncounted frame(s)` after the last `temporal history reset over` line (a settle that
+                              flickers settled / not settled is one wait, never its longest stretch); 0 when no
                               `[Control] measure: the editor is not settled` follows that cut (it never waited). Refused
                               without a cut, and when a «not settled» after it has no «settled after» (it never settled)
 A relative <path> is taken from --root (default: the current directory). --dump K names the K-th `profile-dump` of
@@ -601,7 +602,7 @@ SETTLED_AFTER = re.compile(r"\[Control\] measure: settled after (\d+) uncounted 
 
 
 def settle_metric(run, arg):
-    """settle:after-cut: the longest settling stretch after the last view reset, in uncounted frames."""
+    """settle:after-cut: every settling stretch after the last view reset, summed, in uncounted frames."""
     if arg != "after-cut":
         raise Refused(f"metric «settle:{arg}» is not settle:after-cut")
     lines = editor_log_lines(run)
@@ -620,7 +621,7 @@ def settle_metric(run, arg):
     if open_stretch:
         raise Refused("the editor is not settled after the last camera cut: a `not settled` line has no "
                       "`settled after N uncounted frame(s)` after it")
-    return float(max(stretches, default=0))
+    return float(sum(stretches))
 
 
 def measure(run, frame, metric, k, root):
