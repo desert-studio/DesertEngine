@@ -408,6 +408,8 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     prompt = str(tin.get("prompt") or "")
     if "sonnet" in str(tin.get("model") or "").lower():
         return "sonnet не запускать (владелец 09-29: на задачу он дороже основной модели). Разведка — haiku Explore."
+    if kind == "architect" and "fable" not in str(tin.get("model") or "").lower():
+        return 'архитектор — только Fable (владелец 12-04: план и дизайн пишет Fable): model: "fable".'
     if str(tin.get("effort") or "").lower() in ("xhigh", "max") and not P.ROOT_LINE.search(prompt):
         return ("effort xhigh/max — только поиск исходной причины (строка «Корень:», владелец 12-04): аудит, дизайн, "
                 "починка идут на обычном уровне; глубже проверяется лишь то, что они не доказали.")
@@ -954,6 +956,8 @@ def self_check():
             failed.append("a residue fix after two landings")
         if lead_launch_refusal(dict(residue, model="fable", effort="xhigh", prompt=residue["prompt"] + "\nКорень: x"), landed):
             failed.append("REFUSED a legal call: root hunt by Fable xhigh")
+        if "Fable" not in (lead_launch_refusal(dict(residue, model="opus"), s) or ""):
+            failed.append("architect not on Fable")
         if not lead_launch_refusal(dict(residue, model="fable", effort="xhigh"), s):
             failed.append("xhigh without a root hunt")
         globals()["unlanded_refusal"] = lambda prompt: None if prompt.startswith("ПОСАДКА:") else "above .claude/unlanded_baseline"
@@ -961,7 +965,7 @@ def self_check():
             over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
             if "unlanded_baseline" not in (lead_launch_refusal(over, s) or ""):
                 failed.append("launch above the unlanded baseline")
-            redesign = {"subagent_type": "architect", "prompt": "You are agent ARCHY-DR3. Redesign.\nЦель: x\nСцена: a.scn\nЧисло: d < 1\nНе входит: y"}
+            redesign = {"subagent_type": "architect", "model": "fable", "prompt": "You are agent ARCHY-DR3. Redesign.\nЦель: x\nСцена: a.scn\nЧисло: d < 1\nНе входит: y"}
             if "unlanded_baseline" not in (lead_launch_refusal(redesign, s) or ""):
                 failed.append("architect above the unlanded baseline")
             if lead_launch_refusal(dict(over, prompt="ПОСАДКА: merge fixes\n" + over["prompt"]), s):
@@ -988,7 +992,7 @@ def self_check():
     return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
                         "agent while a build runs", "second try without a measurement", "second try judged on noise","try at limits.TOPIC_TRIES",
                         "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan",
-                        "a residue fix after two landings", "xhigh without a root hunt"], failed
+                        "a residue fix after two landings", "xhigh without a root hunt", "architect not on Fable"], failed
 
 
 def main():
