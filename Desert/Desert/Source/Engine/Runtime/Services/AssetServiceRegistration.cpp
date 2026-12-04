@@ -1,7 +1,6 @@
 #include "AssetServiceRegistration.hpp"
 
 #include <Engine/Assets/AssetManager.hpp>
-#include <Engine/Assets/AssetRootSet.hpp>
 #include <Engine/Assets/AsyncAssetLoader.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/MaterialAsset.hpp>
@@ -15,8 +14,6 @@
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
 #include <Engine/Runtime/Services/Texture/TextureService.hpp>
 
-#include <Common/Content/AssetGuid.hpp>
-#include <Engine/Core/ModuleHooks.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Geometry/MeshLOD.hpp>
 #include <Engine/Graphic/GeometryPool.hpp>
@@ -167,38 +164,7 @@ namespace Desert::Runtime
         scene.view<const ECS::VolumetricCloudComponent>().each(
              [&note]( const ECS::VolumetricCloudComponent& cloud )
              { note( cloud.Data.Material, ContentKind::Material ); } );
-        std::vector<Assets::ContentRegistry::ClosureRow> closure = Assets::ContentRegistry::Closure( roots );
-
-        // THE FEATURE MODULES' ASSETS ARE THE SCENE'S TOO (MEM-BUDGET4 D5): the roots each module marks for its
-        // components (ModuleHooks AssetRoots, the walk Core/SceneAssetRoots.cpp makes for eviction) - a
-        // landscape's paint layers, whose rows name the grass types they grow, whose rows name the varieties'
-        // meshes and materials. Their closure joins the scene's, so those meshes are read on the workers, counted
-        // in the geometry reservation and built at open, not read in a frame and given a page of their own. A
-        // module root is resolved by its row (ClosureOfGuids states each row's kind); one no row answers for is
-        // no file anyone could read and is dropped, as Closure drops such an edge.
-        // The walkers take the registry mutable because a view of a missing pool creates it; the scene they
-        // walk is the one being opened on this thread, before its first update, so no reader sees that pool
-        // appear (ModuleHooks.hpp states the walker's signature; a reader-only signature is the module hooks'
-        // to give).
-        Assets::AssetRootSet moduleRoots;
-        auto&                walked = const_cast<entt::registry&>( scene );
-        for ( const Core::AssetRootWalker walk : Core::ModuleHooks().AssetRoots )
-            walk( walked, moduleRoots );
-        std::vector<std::string> guids;
-        for ( const auto& handle : moduleRoots.Handles() )
-            if ( const auto guid = Assets::ContentRegistry::GuidForHandle( static_cast<uint64_t>( handle ) ) )
-                guids.push_back( Common::Content::AssetGuidToText( *guid ) );
-        if ( guids.empty() )
-            return closure;
-        std::vector<uint64_t> known;
-        known.reserve( closure.size() );
-        for ( const auto& row : closure )
-            known.push_back( static_cast<uint64_t>( row.Handle ) );
-        std::sort( known.begin(), known.end() );
-        for ( auto& row : Assets::ContentRegistry::ClosureOfGuids( guids ) )
-            if ( !std::binary_search( known.begin(), known.end(), static_cast<uint64_t>( row.Handle ) ) )
-                closure.push_back( std::move( row ) );
-        return closure;
+        return Assets::ContentRegistry::Closure( roots );
     }
 
     namespace

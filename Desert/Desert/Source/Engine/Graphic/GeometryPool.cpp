@@ -35,10 +35,10 @@ namespace Desert::Graphic
         }
 
         // A PAGE ADDED AT LOAD IS EXACTLY THE SPAN IT IS ADDED FOR (MEM-BUDGET4 D5). The scene reservation is the
-        // sum of the scene closure's meshes (AssetServiceRegistration.cpp ReserveClosureGeometry, which counts the
-        // meshes the modules' assets name - a landscape's grass varieties among them), so a mesh that reaches
-        // this point is outside every closure: an editor drop, a thumbnail. A 64 MiB floor for it was 141.7 MB
-        // of vertex and index pages under grass meshes of a few MiB (editor.log:890-891 of scn-1204-110905).
+        // sum of the scene closure's meshes (AssetServiceRegistration.cpp ReserveClosureGeometry), so a mesh that
+        // reaches this point is outside it: a grass variety a landscape layer names, an editor drop, a thumbnail.
+        // A 64 MiB floor for it was 141.7 MB of vertex and index pages under grass meshes of a few MiB
+        // (editor.log:890-891 of scn-1204-110905).
         // @p count is already a span (rounded to the granule), so the page holds it and nothing else.
         uint64_t LoadPageElements( const uint64_t count, const uint64_t granule )
         {
