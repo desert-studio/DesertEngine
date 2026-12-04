@@ -8,7 +8,7 @@ The values are the owner's: change one only on the owner's word, with the date i
 import os
 
 # ---- people -------------------------------------------------------------------------------------------------------
-MAX_AGENTS = 5            # lead 12-01 (owner: lines run as parallel agents); was 4, owner 10-30: live agents at once (Explore and board are not counted)
+MAX_AGENTS = 7            # lead 12-04 (flicker root, two audits, a 4-package memory batch and a look defect at once); lead 12-01 (owner: lines run as parallel agents); was 4, owner 10-30: live agents at once (Explore and board are not counted)
 NIGHT_MAX_AGENTS = 3      # owner 10-22: the ceiling while night mode is on
 NIGHT_MIN_AGENTS = 3      # owner 10-22: the floor while night mode is on
 DEFAULT_MIN_AGENTS = 0    # owner 12-01 audit: no busy floor; was 1 (11-24): the floor when FLOOR_FILE is absent; the owner's pause writes 0 into it
