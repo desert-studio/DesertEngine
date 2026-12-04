@@ -6,6 +6,10 @@
 rm -f "$2.rc"
 # The architecture ratchet (skill desert-engine-architecture) before the batch spends an hour of compile time.
 python3 "$1/scripts/Dev/arch_census.py" || { echo "build_land: the architecture census rose"; exit 2; }
+# The source lists are written from git, never by hand (12-04: a package added a .cpp, the list missed it, the link
+# failed after 20 minutes). Rewrite them before the configure and commit the change in the land tree.
+(cd "$1" && python3 scripts/Dev/sources_sync.py && { git diff --quiet -- "*Sources.cmake" || git commit -q -m "build: source lists follow the tree (sources_sync)" -- "*Sources.cmake"; }) \
+  || { echo "build_land: sources_sync failed"; exit 2; }
 export DESERT_NINJA_ARGS="-k 0"   # one build shows every compile error of the batch, not the first one
 # BUILDPOOL-WIN 11-28: every tree builds through the machine's ONE pool home (one daemon, one memory budget, one ccache);
 # the configure takes the environment's home over a tree's cached private one.
