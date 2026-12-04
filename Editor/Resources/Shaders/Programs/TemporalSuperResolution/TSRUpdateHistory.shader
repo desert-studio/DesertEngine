@@ -123,6 +123,49 @@ Shader "TSRUpdateHistory"
             return screenPos - resurrectionClip.xy / resurrectionClip.w;
         }
 
+        // THE INPUT FILTER (UE :1202-1236), one function for both samples of a history pixel (the running path's and
+        // the cycle's): the 3x3 render neighbourhood of @p p, each sample weighed by the kernel of @p factor about the
+        // sample position @p dKO (input pixels from p's centre) and by its tone weight, pre-exposed by @p exposure.
+        // Returns the filtered colour; @p boxMin / @p boxMax are the clamp box of the same samples and @p lumaBox their
+        // luma box (x min, y max).
+        vec3 TsrFilterInput(ivec2 p, vec2 dKO, float factor, float exposure, out vec3 boxMin, out vec3 boxMax,
+                            out vec2 lumaBox)
+        {
+            vec3  filtered       = vec3(0.0);
+            float filteredWeight = 0.0;
+            const vec3 center    = max(texelFetch(SceneColorTexture, p, 0).rgb, vec3(0.0)) * exposure;
+            boxMin               = center;
+            boxMax               = center;
+            lumaBox              = vec2(TsrLuma(center));
+            for (int y = -1; y <= 1; ++y)
+            {
+                for (int x = -1; x <= 1; ++x)
+                {
+                    const ivec2 offset = ivec2(x, y);
+                    const ivec2 q      = p + offset;
+                    // An edge sample is clamped to the border: a duplicate of a sample already counted.
+                    const bool duplicated = any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(RenderSize)));
+                    const vec3 c          = max(texelFetch(SceneColorTexture, TsrClampRender(q), 0).rgb, vec3(0.0)) * exposure;
+                    const float spatial   = duplicated ? 0.0 : TsrSampleWeight(factor, vec2(offset) - dKO, 0.005);
+                    filtered += c * (spatial * TsrHdrWeight(c));
+                    filteredWeight += spatial * TsrHdrWeight(c);
+                #if TSR_UPDATE_QUALITY == 0
+                    const bool inBox = !duplicated && (x == 0 || y == 0);
+                #else
+                    const bool inBox = !duplicated;
+                #endif
+                    if (inBox)
+                    {
+                        boxMin = min(boxMin, c);
+                        boxMax = max(boxMax, c);
+                        const float l = TsrLuma(c);
+                        lumaBox       = vec2(min(lumaBox.x, l), max(lumaBox.y, l));
+                    }
+                }
+            }
+            return filteredWeight > 0.0 ? filtered / filteredWeight : center;
+        }
+
         void main()
         {
             const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -205,6 +248,11 @@ Shader "TSRUpdateHistory"
                                    any(greaterThan(prevUv, vec2(1.0)));
             const bool noHistory = offScreen || (parallaxRejected && !resurrected);
 
+            // THE CYCLE's sample position: the jitter's alone (:135-137), taken before the spatial anti-aliasing offset
+            // below moves the running path's position by the history's rejection.
+            const ivec2 cyclePixel = inputPixel;
+            const vec2  dCycleKO   = dInputKOFetch;
+
             // The spatial anti-aliasing offset, the more the history is rejected (UE :866-874, :1093-1100).
             const uint  encodedAntiAliasing     = texelFetch(AntiAliasingTexture, inputPixel, 0).r;
             const float noiseFiltering          = float((encodedAntiAliasing >> 8u) & 0xFFu) / 255.0;
@@ -228,7 +276,6 @@ Shader "TSRUpdateHistory"
 
             // The kernel and the weights (UE :1102-1170).
             float currentWeight;
-            float currentAlignment; // the current frame's spatial alignment: currentWeight / HistoryHysteresis
             float prevWeight;
             float kernelInputToHistoryFactor;
             {
@@ -258,7 +305,6 @@ Shader "TSRUpdateHistory"
                 const float alignmentFactor = mix(1.0, InputToHistoryFactor, kernelLerp);
 
                 const float alignment = TsrSampleWeight(alignmentFactor, dInputKO, 0.0);
-                currentAlignment      = alignment;
                 currentWeight         = alignment * HistoryHysteresis;
                 prevWeight = min((currentWeight > 0.0 ? currentWeight : coarseCurrent) *
                                       ComputePrevWeightMultiplier(minRejectionBlendFactor),
@@ -266,41 +312,28 @@ Shader "TSRUpdateHistory"
                 prevWeight = min(prevWeight, 1.0 - currentWeight);
             }
 
-            // The filtered input and its clamp box (UE :1202-1236), pre-exposed.
-            vec3  filtered       = vec3(0.0);
-            float filteredWeight = 0.0;
-            const vec3 center    = max(texelFetch(SceneColorTexture, inputPixel, 0).rgb, vec3(0.0)) * exposure;
-            vec3  boxMin         = center;
-            vec3  boxMax         = center;
-            vec2  lumaBox        = vec2(TsrLuma(center)); // THE CYCLE's luma box (x min, y max) of the same samples
-            for (int y = -1; y <= 1; ++y)
+            // The filtered input and its clamp box (UE :1202-1236), pre-exposed: the running path's sample, at the
+            // shifted pixel with the rejection-driven kernel.
+            vec3       boxMin;
+            vec3       boxMax;
+            vec2       lumaBox;
+            const vec3 filtered = TsrFilterInput(inputPixel, dInputKO, kernelInputToHistoryFactor, exposure, boxMin, boxMax,
+                                                 lumaBox);
+
+            // THE CYCLE SAMPLE (GRASS-FLICKER-TSR50 D1, D2): UE's fully accepted ("refining") history sample - the
+            // input about the jitter's own pixel, no spatial anti-aliasing offset, the kernel of InputToHistoryFactor
+            // (TSRUpdateHistory.usf :1093-1097, :1160-1164) - and its luma box. Nothing of it reads the history, so
+            // the mean a cycle closes on is a mean of the input. Where the running path took the same position and
+            // kernel (accepted history: no offset, kernelLerp 1) its result is that sample, bit for bit, and is reused.
+            vec3 cycleFiltered = filtered;
+            vec2 cycleLumaBox  = lumaBox;
+            if (cyclePixel != inputPixel || dCycleKO != dInputKO || kernelInputToHistoryFactor != InputToHistoryFactor)
             {
-                for (int x = -1; x <= 1; ++x)
-                {
-                    const ivec2 offset = ivec2(x, y);
-                    const ivec2 q      = inputPixel + offset;
-                    // An edge sample is clamped to the border: a duplicate of a sample already counted.
-                    const bool duplicated = any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(RenderSize)));
-                    const vec3 c          = max(texelFetch(SceneColorTexture, TsrClampRender(q), 0).rgb, vec3(0.0)) * exposure;
-                    const float spatial   = duplicated ? 0.0
-                                                       : TsrSampleWeight(kernelInputToHistoryFactor, vec2(offset) - dInputKO, 0.005);
-                    filtered += c * (spatial * TsrHdrWeight(c));
-                    filteredWeight += spatial * TsrHdrWeight(c);
-                #if TSR_UPDATE_QUALITY == 0
-                    const bool inBox = !duplicated && (x == 0 || y == 0);
-                #else
-                    const bool inBox = !duplicated;
-                #endif
-                    if (inBox)
-                    {
-                        boxMin = min(boxMin, c);
-                        boxMax = max(boxMax, c);
-                        const float l = TsrLuma(c);
-                        lumaBox       = vec2(min(lumaBox.x, l), max(lumaBox.y, l));
-                    }
-                }
+                vec3 cycleBoxMin;
+                vec3 cycleBoxMax;
+                cycleFiltered = TsrFilterInput(cyclePixel, dCycleKO, InputToHistoryFactor, exposure, cycleBoxMin, cycleBoxMax,
+                                               cycleLumaBox);
             }
-            filtered = filteredWeight > 0.0 ? filtered / filteredWeight : center;
 
             // The history clamped into the box, as much as the rejection allows (UE :1250-1256).
             const vec3 prevExposed  = prevColor * exposure;
@@ -340,14 +373,17 @@ Shader "TSRUpdateHistory"
             // CycleLength frames, so a running mean of them never stands still; a pixel AT REST through a whole
             // cycle closes it into the exact mean, which stands as its history and output until the next cycle
             // closes. The envelope, the travel and the rest test are in the linear, pre-exposed space of the colour
-            // history (this frame's luma box / exposure); a reset (CycleHistoryValid 0) or a pixel off screen loads
-            // none of the three histories and opens the cycle broken.
+            // history (the cycle sample's luma box / exposure); a reset (CycleHistoryValid 0) or a pixel off screen
+            // loads none of the three histories and opens the cycle broken.
+            // THE CYCLE'S INPUTS ARE HISTORY-FREE (GRASS-FLICKER-TSR50): the box, the sample and its weight are the
+            // cycle sample's above, a function of this frame's input and jitter alone; the running path's filtered
+            // colour, alignment and shifted box are not read here.
             // REST IS ONE DEFINITION (View/TemporalSuperResolutionLayout.hpp): the cycle is kept exactly while the
             // pixel is on screen with a valid history, and the pixel is at rest exactly when AntiFlickerCycleRest
             // says so - the TAA resolve's expression. TSR's shading rejection, parallax disocclusion and resurrection
             // are left out on purpose: at zero velocity they measure the jitter on thin geometry, not a change of the
             // scene; a real change of a still pixel leaves the envelope and breaks rest through the shared test.
-            const vec2  frameBox      = lumaBox / exposure;
+            const vec2  frameBox      = cycleLumaBox / exposure;
             const float velocityPixels = length(velocity * 0.5 * OutputSize);
             // The envelope and the travel are read at the pixel, not reprojected: kept whole only where the pixel is
             // still (AntiFlickerStillness), restarted at this frame's box where it moves.
@@ -373,13 +409,16 @@ Shader "TSRUpdateHistory"
                                                     HistoryPreExposureCorrection);
                 closedMark   = 1.0;
             }
-            // The accumulator takes the filtered input with the weight the running mean gives it (the current
-            // frame's alignment x its tone weight; HistoryHysteresis is common to every frame and cancels). A frame
-            // weighs at most 1 (both factors <= 1), inside CycleCapacity / CycleLength.
-            const float cycleWeight = currentAlignment * TsrHdrWeight(filtered);
+            // The accumulator takes the cycle sample with the weight UE's refining history gives the frame
+            // (ComputeSampleWeigth(InputToHistoryFactor, dInputKO, 0) x the tone weight, TSRUpdateHistory.usf :1187;
+            // HistoryHysteresis is common to every frame and cancels). Not the running path's alignment and filtered
+            // colour: their kernel and offset follow the rejection against the history, so a mean of them is a
+            // function of the mean it replaces (m(N+1) = F(m(N), rejection)) and never closes once the factor is
+            // above 1. A frame weighs at most 1 (both factors <= 1), inside CycleCapacity / CycleLength.
+            const float cycleWeight = TsrSampleWeight(InputToHistoryFactor, dCycleKO, 0.0) * TsrHdrWeight(cycleFiltered);
             const vec4  prevAccum   = atRest && CyclePhase > 0.5 ? imageLoad(CycleAccumTexture, pixel)
                                                                  : kAntiFlickerCycleBroken;
-            vec4 cycleAccum = AntiFlickerCycleAccumulate(atRest, prevAccum, filtered / exposure, cycleWeight, CyclePhase,
+            vec4 cycleAccum = AntiFlickerCycleAccumulate(atRest, prevAccum, cycleFiltered / exposure, cycleWeight, CyclePhase,
                                                          CycleHistoryValid, CycleCapacity, HistoryPreExposureCorrection);
             vec3 closedMean;
             if (AntiFlickerCycleClose(cycleAccum, CyclePhase, CycleLength, closedMean))
