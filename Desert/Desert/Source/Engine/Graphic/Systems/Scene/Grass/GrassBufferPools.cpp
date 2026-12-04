@@ -58,24 +58,35 @@ namespace Desert::Graphic::System
 
     bool GrassRenderer::BufferPool::Allocate( PoolRange& range, const uint64_t bytes )
     {
-        Release( range );
-        ReclaimRetired();
         const uint64_t size =
              ( std::max( bytes, uint64_t{ 1u } ) + m_Alignment - 1u ) & ~( m_Alignment - 1u );
+        // MEM-BUDGET2 D12: a range of the size asked is kept - parking it and appending its successor held both
+        // for MaxFramesInFlight frames, which a remake sized the pool by.
+        if ( range.Bytes == size )
+            return true;
+        Release( range );
+        ReclaimRetired();
+        const auto hold = [this, &range]( const PoolRange taken )
+        {
+            range = taken;
+            m_Held.push_back( HeldRange{ &range, taken } );
+            m_LiveBytes += taken.Bytes;
+        };
         for ( auto run = m_Free.begin(); run != m_Free.end(); ++run )
         {
             if ( run->Bytes < size )
                 continue;
-            range = PoolRange{ run->Offset, size };
+            const PoolRange taken{ run->Offset, size };
             run->Offset += size;
             run->Bytes -= size;
             if ( run->Bytes == 0u )
                 m_Free.erase( run );
+            hold( taken );
             return true;
         }
         if ( size > kPoolMaxBytes - m_End )
             return false;
-        range = PoolRange{ m_End, size };
+        hold( PoolRange{ m_End, size } );
         m_End += size;
         return true;
     }
@@ -84,8 +95,55 @@ namespace Desert::Graphic::System
     {
         if ( range.Bytes == 0u )
             return;
+        const auto held = std::find_if( m_Held.begin(), m_Held.end(),
+                                        [&range]( const HeldRange& h ) noexcept { return h.Holder == &range; } );
+        if ( held == m_Held.end() || held->Range.Offset != range.Offset || held->Range.Bytes != range.Bytes )
+        {
+            // Not the range this pool handed to this holder (a copy of one): parking it would free bytes their
+            // holder still reads.
+            LOG_ERROR(
+                 "[Grass] the {} pool was given back a range ({} bytes at {}) it did not hand to that holder; "
+                 "it stays held",
+                 m_Name, range.Bytes, range.Offset );
+            range = PoolRange{};
+            return;
+        }
+        m_LiveBytes -= held->Range.Bytes;
+        *held = m_Held.back();
+        m_Held.pop_back();
         m_Retired.Park( range, ::Desert::Engine::FrameManager::GetInstance().GetAbsoluteFrameCount() );
         range = PoolRange{};
+    }
+
+    void GrassRenderer::BufferPool::Repack()
+    {
+        if ( !m_RepackDue || m_PackOwed || m_Memory == PoolMemory::Readback || !m_Buffer )
+            return;
+        m_RepackDue = false;
+        // Every live range in offset order from 0: its holder's Offset moves now (the frame start, before any
+        // Allocate or Offset read), the next Commit's copies carry its bytes (adjacent moves merged into one
+        // copy). The parked ranges and the free runs were the old buffer's, which that Commit retires whole once
+        // no frame in flight names it.
+        std::sort( m_Held.begin(), m_Held.end(), []( const HeldRange& a, const HeldRange& b ) noexcept
+                   { return a.Range.Offset < b.Range.Offset; } );
+        m_Moves.clear();
+        uint64_t end = 0u;
+        for ( HeldRange& held : m_Held )
+        {
+            const PoolRange from = held.Range;
+            if ( !m_Moves.empty() && m_Moves.back().From + m_Moves.back().Bytes == from.Offset &&
+                 m_Moves.back().To + m_Moves.back().Bytes == end )
+                m_Moves.back().Bytes += from.Bytes;
+            else
+                m_Moves.push_back( RangeMove{ from.Offset, end, from.Bytes } );
+            held.Range.Offset   = end;
+            held.Holder->Offset = end;
+            end += from.Bytes;
+        }
+        m_Free.clear();
+        m_Retired.Clear();
+        m_End      = end;
+        m_PackOwed = true;
     }
 
     void GrassRenderer::BufferPool::ReclaimRetired()
@@ -139,18 +197,30 @@ namespace Desert::Graphic::System
         } retire{ &previous };
         const uint64_t need    = std::max( m_End, kPoolAlignment );
         uint64_t       carried = 0u; // the predecessor's bytes this frame's graph copies into the new buffer
-        if ( !m_Buffer || m_Room < need )
+        const bool     packed  = m_PackOwed;
+        m_PackOwed             = false;
+        m_Repacked             = false;
+        if ( !m_Buffer || m_Room < need || packed )
         {
-            // Half again over what is asked, so a variety's growth rarely remakes the pool. UE's GPU Scene
-            // (AddCopyBufferPass on resize): the old buffer's bytes are copied into the new one, so every range
-            // keeps its offset AND its contents; only its address moves.
-            const uint64_t room = std::min( need + need / 2u, kPoolMaxBytes );
+            // MEM-BUDGET2 D12: exactly what the ranges span (no reserve: a growth remakes the pool, and a pool its
+            // ranges left packs back, Repack). UE's GPU Scene (AddCopyBufferPass on resize): the old buffer's
+            // bytes are copied into the new one, so every range keeps its contents - a grown pool's at their
+            // offsets, a packed pool's at their new ones (m_Moves); only the address moves.
+            const uint64_t room = std::min( need, kPoolMaxBytes );
             // CPU-GRASS-POOL-7: a readback pool's copies are the frames in flight's GPU writes, which a copy
             // of this frame's cannot carry: a remade one starts empty (Epoch).
             const bool readback = m_Memory == PoolMemory::Readback;
             previous            = std::move( m_Buffer );
-            if ( !readback && previous )
+            if ( !packed )
+                m_Moves.clear();
+            // A pack (a device-local pool with a buffer, Repack) carries only the ranges it moved; a growth the
+            // whole predecessor.
+            if ( packed )
+                for ( const RangeMove& move : m_Moves )
+                    carried += move.Bytes;
+            else if ( !readback && previous )
                 carried = m_Room;
+            m_Repacked = packed;
             m_Address  = 0u;
             m_Room     = 0u;
             const auto size = static_cast<uint32_t>( room );
@@ -177,7 +247,10 @@ namespace Desert::Graphic::System
             // REGR-CPU13: a growth moves the pool's address; every cache keyed on the Epoch (rows, args, the
             // cull's keys) is a new generation, so nothing keeps the retired buffer's address.
             ++m_Epoch;
-            if ( carried != 0u )
+            if ( packed )
+                LOG_INFO( "[Grass] the {} pool was packed to its live {} bytes (epoch {})", m_Name, room,
+                          m_Epoch );
+            else if ( carried != 0u )
                 LOG_WARN( "[Grass] the {} pool grew to {} bytes (epoch {})", m_Name, room, m_Epoch );
         }
         if ( const Common::BoolResultStr imported = Renderer::ImportBuffer( m_Buffer, m_Import ); !imported )
@@ -205,8 +278,25 @@ namespace Desert::Graphic::System
                 return imported;
             }
             const RDG::BufferRef source = graph.RegisterExternal( m_PreviousImport, m_Name );
-            graph.AddCopyBufferPass( source, 0u, m_Ref, 0u, carried );
+            if ( !packed )
+                graph.AddCopyBufferPass( source, 0u, m_Ref, 0u, carried );
+            for ( const RangeMove& move : m_Moves )
+                graph.AddCopyBufferPass( source, move.From, m_Ref, move.To, move.Bytes );
         }
+        m_Moves.clear();
+        // MEM-BUDGET2 D12: live bytes under 3/4 of the room for MaxFramesInFlight Commits in a row (by then the
+        // ranges a smaller Foliage tier or a rebuilt variety left are given back) pack the pool at the next
+        // frame's start (Repack).
+        if ( m_Memory == PoolMemory::DeviceLocal && m_Room != 0u && m_LiveBytes * 4u < m_Room * 3u )
+        {
+            if ( ++m_SlackFrames >= ::Desert::Engine::FrameManager::GetInstance().GetMaxFramesInFlight() )
+            {
+                m_RepackDue   = true;
+                m_SlackFrames = 0u;
+            }
+        }
+        else
+            m_SlackFrames = 0u;
         return BOOLSUCCESS;
     }
 
@@ -216,14 +306,14 @@ namespace Desert::Graphic::System
             return BOOLSUCCESS; // nothing reads the pools this frame
         // GRASS-STABLE (UE Nanite: the visible-cluster buffers are made once per view and its settings): the rows
         // are one range handed out once per (view, Foliage tier) (AssignRowBudgets, m_ViewRows), so the instances
-        // pool is (re)made only on the frame that handed it out; any other frame's remake is a defect, said as
-        // one.
+        // pool is (re)made only on the frame that handed it out or on a pack (MEM-BUDGET2 D12, the ranges' bytes
+        // carried); any other frame's remake is a defect, said as one.
         const uint64_t instancesBefore = m_InstancesPool.Epoch();
         for ( BufferPool* pool :
               { &m_InstancesPool, &m_IdsPool, &m_ArgsPool, &m_CandidatesPool } )
             if ( const Common::BoolResultStr committed = pool->Commit( graph ); !committed )
                 return committed;
-        if ( m_InstancesPool.Epoch() != instancesBefore && !m_ViewRowsHanded )
+        if ( m_InstancesPool.Epoch() != instancesBefore && !m_ViewRowsHanded && !m_InstancesPool.Repacked() )
             LOG_ERROR( "[Grass] the instances pool was remade (epoch {}) on a frame that handed out no view rows "
                        "(the Foliage tier as before): the rows are fixed per view and tier",
                        m_InstancesPool.Epoch() );

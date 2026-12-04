@@ -65,7 +65,9 @@ namespace Desert::Graphic::System
         inline constexpr uint32_t kGrassTileClusters =
              ( kGrassTileCells / kGrassGroupSize ) * ( kGrassTileCells / kGrassGroupSize );
         inline constexpr uint32_t kGrassTileHeaderWords   = 32u + kGrassTileClusters * 8u;
-        inline constexpr uint32_t kGrassTileRecordBytes   = 3u * sizeof( glm::uvec4 );
+        // MEM-BUDGET2 D11: two uvec4 (Common/GrassTileRecord.glslh GrassPackRecord: the root as unorm16 of its
+        // cluster's root box, halves, unorm16 and snorm16 draws).
+        inline constexpr uint32_t kGrassTileRecordBytes   = 2u * sizeof( glm::uvec4 );
         inline constexpr uint32_t kGrassTileFeedbackWords = 4u;
         inline constexpr uint32_t kGrassTileModeInit      = 0u;
         inline constexpr uint32_t kGrassTileModeFree      = 1u;
@@ -87,9 +89,6 @@ namespace Desert::Graphic::System
         inline constexpr uint64_t kGrassTilePageBytes    = uint64_t{ kGrassTilePageRecords } * kGrassTileRecordBytes;
         inline constexpr uint64_t kGrassTileSegmentBytes = kGrassTilePageBytes * kGrassTileSegmentPages;
         static_assert( kGrassTileSegmentBytes <= UINT32_MAX );
-        // UE r.Streaming.PoolSize, a pool's ceiling inside the device's budget: the share of the device-local budget
-        // every variety's tile pools together may hold.
-        inline constexpr double kGrassTilePoolBudgetShare = 0.1;
         // @p pages rounded up to whole segments.
         inline constexpr uint32_t SegmentPages( const uint32_t pages )
         {
@@ -372,6 +371,40 @@ namespace Desert::Graphic::System
                                                               uint64_t{ UINT32_MAX } / sizeof( glm::mat4 ) ) );
         }
         static_assert( kGrassRowsAtAuthoredQuality * 4u / 5u == 4'194'304u, "High holds 4 194 304 rows" );
+
+        // MEM-BUDGET2 D10, THE TILE POOLS' CEILING (UE grass.MaxInstancesPerComponent x the components a view
+        // holds: a count of the content at the Foliage tier, never a share of the card): the records every
+        // variety's tile pool together may hold, by Foliage tier, keyed by the tier's view rows (ViewRowBudget's
+        // four tiers). Low holds the 64 segments' worth it builds (measured, 4 194 304 records); Medium, High and
+        // Cinematic the 238 segments' worth High sat on (15 597 568 records), the ceiling every tier above Low had -
+        // no measurement sets Medium or Cinematic apart from it. A quality between the tiers takes the next
+        // tier's. The pools ask the video memory for it (GrassRenderer::m_TilePoolBudget, GpuMemoryBudget).
+        struct GrassTilePoolTier
+        {
+            uint64_t ViewRows; // ViewRowBudget at the tier
+            uint64_t Records;  // the tile pools' ceiling there
+        };
+        inline constexpr uint64_t kGrassSegmentRecords = uint64_t{ kGrassTileSegmentPages } * kGrassTilePageRecords;
+        inline constexpr std::array<GrassTilePoolTier, 4> kGrassTilePoolCeilings{ {
+             { kGrassRowsAtAuthoredQuality * 3u / 10u / 4u, 64u * kGrassSegmentRecords },        // Low (30 %, 50 %)
+             { kGrassRowsAtAuthoredQuality * 6u / 10u * 9u / 16u, 238u * kGrassSegmentRecords }, // Medium (60 %, 75 %)
+             { kGrassRowsAtAuthoredQuality * 4u / 5u, 238u * kGrassSegmentRecords },            // High (80 %, 100 %)
+             { kGrassRowsAtAuthoredQuality * 9u / 4u, 238u * kGrassSegmentRecords } } }; // Cinematic
+        static_assert( kGrassTilePoolCeilings[0].ViewRows == 393'216u &&
+                            kGrassTilePoolCeilings[1].ViewRows == 1'769'472u &&
+                            kGrassTilePoolCeilings[3].ViewRows == 11'796'480u,
+                       "the tiers' rows are ViewRowBudget's" );
+        static_assert( kGrassTilePoolCeilings[2].Records == 15'597'568u &&
+                            kGrassTilePoolCeilings[0].Records == 4'194'304u,
+                       "High: 238 segments of records, Low: 64" );
+        inline uint64_t TilePoolCeilingRecords( const GrassQuality& quality )
+        {
+            const uint64_t rows = ViewRowBudget( quality );
+            for ( const GrassTilePoolTier& tier : kGrassTilePoolCeilings )
+                if ( rows <= tier.ViewRows )
+                    return tier.Records;
+            return kGrassTilePoolCeilings.back().Records;
+        }
 
         // GRASS-MEM, THE VIEW'S TRACED ROWS (UE r.RayTracing.Culling.Radius, RayTracingInstanceCulling: the
         // instances that enter the TLAS are culled by a ray-tracing radius of its own and the TLAS is sized by
