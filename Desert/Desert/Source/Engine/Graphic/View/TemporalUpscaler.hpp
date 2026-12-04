@@ -65,9 +65,11 @@ namespace Desert::Graphic
         // How much of each pixel responsive translucency covers (ViewTargetFormats::kResponsiveAA, RenderExtent):
         // the current frame's weight rises to UE's 1/4 by it.
         RDG::TextureRef ResponsiveAA;
-        // Last frame's exposure (AutoExposure's 1x1 output, read in the shader): the resolve weights samples in a
-        // tonemapped space (UE: HdrWeight), and the exposure must be the one the history was resolved under.
-        RDG::TextureRef Exposure; // AutoExposureRenderer previous adapted luminance, 1x1 (AutoExposure.Previous)
+        // Last frame's adapted luminance (AutoExposure.Previous, 1x1): the exposure input of the vendor upscalers
+        // alone (DLSSUpscaler, Fsr3Upscaler: their exposure pass). The engine's own resolves never read it: TAA and
+        // TSR weigh their samples by a constant, 1 / middle grey (TemporalSuperResolution.cpp MakeTsrParams,
+        // WeightExposure), so no history is weighed by a number the picture feeds back.
+        RDG::TextureRef Exposure;
         // What the base passes say about each pixel's material (ViewTargetFormats::kThinGeometryCoverage,
         // RenderExtent, ViewRasterTargets.hpp CreateViewThinGeometryCoverage): 0 nothing / unlit, 0.5 a regular
         // surface, 1 two-sided foliage (UE TSRMeasureCoverage.usf EncodeThinGeometryMaterial). TSR's thin-geometry
@@ -113,7 +115,6 @@ namespace Desert::Graphic
     struct TemporalUpscalerOpaqueInputs
     {
         RDG::TextureRef SceneColor; // linear HDR, RenderExtent, jittered: the lit opaque scene, no translucency yet
-        RDG::TextureRef Exposure;   // as TemporalUpscalerInputs::Exposure
         const Common::Scalability::ResolvedQuality* Quality = nullptr; // as TemporalUpscalerInputs::Quality
     };
 
