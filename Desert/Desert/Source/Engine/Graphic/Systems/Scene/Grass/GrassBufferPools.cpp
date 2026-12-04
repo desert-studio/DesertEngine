@@ -211,11 +211,16 @@ namespace Desert::Graphic::System
             // of this frame's cannot carry: a remade one starts empty (Epoch).
             const bool readback = m_Memory == PoolMemory::Readback;
             previous            = std::move( m_Buffer );
-            if ( !readback && previous )
-                carried = packed ? m_LiveBytes : m_Room;
             if ( !packed )
                 m_Moves.clear();
-            m_Repacked      = packed;
+            // A pack (a device-local pool with a buffer, Repack) carries only the ranges it moved; a growth the
+            // whole predecessor.
+            if ( packed )
+                for ( const RangeMove& move : m_Moves )
+                    carried += move.Bytes;
+            else if ( !readback && previous )
+                carried = m_Room;
+            m_Repacked = packed;
             m_Address  = 0u;
             m_Room     = 0u;
             const auto size = static_cast<uint32_t>( room );
@@ -273,7 +278,7 @@ namespace Desert::Graphic::System
                 return imported;
             }
             const RDG::BufferRef source = graph.RegisterExternal( m_PreviousImport, m_Name );
-            if ( m_Moves.empty() )
+            if ( !packed )
                 graph.AddCopyBufferPass( source, 0u, m_Ref, 0u, carried );
             for ( const RangeMove& move : m_Moves )
                 graph.AddCopyBufferPass( source, move.From, m_Ref, move.To, move.Bytes );
