@@ -105,8 +105,9 @@ namespace Desert::Graphic
         // state is dropped when the view stops running Lumen). The frame the resolved pipeline stops reading one -
         // the GI left the traced cache, the gather switched between screen probes and the irradiance field, the
         // view went path-traced - it is reset: its images and buffers go through the deferred deletion queue
-        // (frames in flight keep them), and the next frame that reads it makes it again. The game thread's
-        // readers of these caches (the dev counters) are fenced first.
+        // (frames in flight keep them), and the next frame that reads it makes it again. Recorded on the
+        // game thread, the join fences its readers of these caches (the counters); on a view task it returns at
+        // once, as for the creation of these caches below.
         void ReleaseUnreadGICaches( std::unique_ptr<GlobalIllumination::WorldRadianceCache>&    radianceCache,
                                     std::unique_ptr<GlobalIllumination::ScreenProbeGather>&     screenProbes,
                                     std::unique_ptr<GlobalIllumination::IrradianceFieldGather>& irradianceField,
