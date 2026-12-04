@@ -115,8 +115,10 @@ namespace Desert::Graphic::API::Vulkan
         }
         const uint64_t minimum = *std::max_element( m_PlacedBytes.begin(), m_PlacedBytes.end() );
         m_Budget.Declare( minimum, minimum, GetStats().ReservedBytes );
-        m_Pressure = m_Budget.OthersWait() || m_Budget.Grant() < minimum;
-        m_Latency  = m_Pressure ? kPressureLatency : kGarbageCollectLatency;
+        // Below its grant the set gives up what the plans leave unused at once, idle frames included; while only
+        // another client waits, it gives it up faster on recorded frames, and an idle frame still keeps the set.
+        m_GrantBelow = m_Budget.Grant() < minimum;
+        m_Latency    = m_GrantBelow || m_Budget.OthersWait() ? kPressureLatency : kGarbageCollectLatency;
     }
 
     void VulkanRdgTransientAllocator::BeginFrameSlot( uint32_t slot )
@@ -189,8 +191,9 @@ namespace Desert::Graphic::API::Vulkan
         current.Recorded = false;
         // A heap whose key the previous frame's graphs wanted at most half of (or not at all) for m_Latency
         // counted frames leaves the set (the next want allocates one of its size). A frame counts when a graph
-        // was recorded in it, or while the budget presses: an idle editor frame keeps the set as it is (D9).
-        const bool counted = m_Recorded || m_Pressure;
+        // was recorded in it, or while the budget grants less than the set needs: an idle editor frame keeps the
+        // set as it is (D9).
+        const bool counted = m_Recorded || m_GrantBelow;
         for ( uint32_t index = 0; index < m_Shared.size(); ++index )
         {
             SharedHeap& shared = m_Shared[index];

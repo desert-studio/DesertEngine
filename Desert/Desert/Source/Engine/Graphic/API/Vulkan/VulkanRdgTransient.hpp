@@ -33,8 +33,9 @@ namespace Desert::Graphic::API::Vulkan
     // in a graph's first graphics piece orders it after every earlier holder of the bytes, this frame's or a frame
     // still in flight: (1) a graph's first piece is on the graphics queue - an async run forks from a graphics
     // producer of the same graph, or from the graphics prologue segment (RDGCompile.cpp:1700-1712, the backend
-    // refuses a graph whose first piece is async); every later async piece waits on such a fork, so it is ordered
-    // after the barrier by the fork's semaphore; (2) every graph ends with both pipes idle relative to the
+    // refuses a graph whose first piece is async); every async piece waits on such a fork, or follows on the
+    // compute queue a piece that waits on one (the backend refuses an unforked piece, BeginPipeSegment), so it is
+    // ordered after the barrier by the fork's semaphore; (2) every graph ends with both pipes idle relative to the
     // graphics queue - each async piece's work is joined before the graph's last graphics submission
     // (RDGCompileResult.hpp:170, checked as an error value at VulkanRdgBackend::EndPipeSegment); the graphics
     // queue executes in submission order, so a later graph's barrier comes after all of an earlier graph's work.
@@ -43,7 +44,8 @@ namespace Desert::Graphic::API::Vulkan
     // Idle frames (no graph recorded) keep the set as it is. A heap leaves the set, or is traded for one of the
     // plan's size, only when the largest want of its key stayed at most half of it (zero: no plan asked for the
     // key) for kGarbageCollectLatency frames in which a graph WAS recorded - or for kPressureLatency frames while
-    // the GpuMemoryBudget grants less than the set needs or another client waits for memory.
+    // the GpuMemoryBudget grants less than the set needs (idle frames counted too), and kPressureLatency
+    // recorded frames while only another client waits for memory.
     // THE BUDGET (RT-WIN-PROOF-MEM): the set is ONE GpuMemoryBudget client; minimum = desired = the bytes one
     // frame's plans want of the set (the largest over the last kPlacedFrames recorded frames), held = allocated.
     // Who calls it: VulkanRdgBackend::BeginGraph / EndGraph / AbandonGraph, and the renderer's frame loop
@@ -175,7 +177,7 @@ namespace Desert::Graphic::API::Vulkan
         uint32_t                            m_PlacedFrame = 0;
         // How long unwanted bytes are kept: kPressureLatency or kGarbageCollectLatency.
         uint32_t m_Latency    = kGarbageCollectLatency;
-        bool     m_Pressure   = false; // the budget grants less than the set needs, or another client waits
+        bool     m_GrantBelow = false; // the budget grants less than the set needs: idle frames count too
         bool     m_SharedUsed = false; // a graph held the set: the next one needs the barrier
         bool     m_Recorded   = false; // a graph reserved since the last BeginFrameSlot
         int32_t  m_Current    = -1;    // the open graph's index in the slot's Graphs, -1 between graphs
