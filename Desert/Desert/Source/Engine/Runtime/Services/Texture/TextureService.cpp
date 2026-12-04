@@ -830,9 +830,16 @@ namespace Desert::Runtime
 
     void TextureService::UpdateStreaming()
     {
-        ++m_StreamingFrame;
-        const TextureStreamingSettings& settings = m_StreamingSettings;
-        const auto&                     demand   = Graphic::TextureStreamingDemand::Get().TakeFrame();
+        const TextureStreamingSettings&   settings = m_StreamingSettings;
+        const Graphic::TextureDemandFrame demand   = Graphic::TextureStreamingDemand::Get().TakeFrame();
+        // THE STREAMING CLOCK COUNTS VIEW FRAMES (UE FStreamingRenderAsset::LastRenderTime: a texture ages from the
+        // last time a view rendered it). A loop iteration in which no view opened a frame steps nothing, so every
+        // window (UnseenFrames, HoldFrames, LogEveryFrames) is a number of rendered view frames, not of loop turns:
+        // an idle loop at 0.6 ms a turn no longer ages the pool to its tails between two control steps. The grant,
+        // the fit and the moves below still run on every call - the budget can shrink with no view.
+        const bool stepped = demand.ViewDrew;
+        if ( stepped )
+            ++m_StreamingFrame;
         // THE POOL (r.Streaming.PoolSize), read before the table lock: the scalability state is not the table's.
         // The row is the most the pool may take; what it gets of it is the video memory's answer (GpuMemoryBudget),
         // never under a quarter of it - one mip less of everything the row would hold.
@@ -849,10 +856,11 @@ namespace Desert::Runtime
         // THE HELD PEAK (TEX-STREAM-THRASH): a take is not a whole frame -- it lands while the render task may
         // still note the frame before, so one take can hold only a field's far draws and the next its near ones
         // (grass flipped mip 0 <-> 2 every ~200 ms). A larger ask raises the peak at once; a smaller one replaces
-        // it only once the peak went HoldFrames without being asked again.
+        // it only once the peak went HoldFrames without being asked again. Late notes of a view's last frame that
+        // land in a take no view opened are stamped with the standing clock, which is their frame.
         {
             const std::shared_lock asked( m_TableLock );
-            for ( const auto& [asset, pixels] : demand )
+            for ( const auto& [asset, pixels] : demand.Pixels )
             {
                 if ( const auto it = m_Entries.find( asset ); it != m_Entries.end() )
                 {
@@ -959,7 +967,9 @@ namespace Desert::Runtime
             // kept levels a previous take left drew a frame that was not a function of the frames played (a replayed
             // fly sampled grass a mip sharper than the first). The held peak above is the only hysteresis: a texture
             // asked for on every other take holds its peak for HoldFrames and is not read and dropped in turn, and
-            // an unseen one keeps its ask for UnseenFrames. Nothing is moved here.
+            // an unseen one keeps its ask for UnseenFrames - both counted in view frames (takes a view opened a
+            // frame in), so a loop turning with no view drops nothing it would not drop at its next view frame.
+            // Nothing is moved here.
             std::sort( wants.begin(), wants.end(), []( const Want& a, const Want& b ) { return a.Asked > b.Asked; } );
             for ( const Want& want : wants )
             {
@@ -1153,7 +1163,8 @@ namespace Desert::Runtime
         pool.FullChainBytes.store( totals.Full, std::memory_order_relaxed );
         pool.Textures.store( static_cast<uint32_t>( totals.Textures ), std::memory_order_relaxed );
         pool.Streaming.store( totals.Streaming, std::memory_order_relaxed );
-        if ( m_StreamingFrame % settings.LogEveryFrames == 0 &&
+        // Only on a step that moved the clock: a standing clock would print the line on every loop iteration.
+        if ( stepped && m_StreamingFrame % settings.LogEveryFrames == 0 &&
              ( totals.Resident != m_LoggedResident || totals.Wanted != m_LoggedWanted ) )
         {
             m_LoggedResident    = totals.Resident;
