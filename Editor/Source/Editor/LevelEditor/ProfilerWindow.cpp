@@ -254,9 +254,11 @@ namespace Desert::Editor
                       MB );
             const Graphic::MemoryWindow window = Graphic::MemoryWatch::LastWindow();
             if ( !window.Closed )
+            {
                 LOG_ERROR( "[Profiler] memory: vma unknown (no counted frame closed a memory window: run `frames N` "
                            "before the dump), {}, {}",
                            peak, hostTagged );
+            }
             else
             {
                 LOG_INFO( "[Profiler] memory: vma {:.0f} MB (blocks {:.0f} MB) over {} counted frame(s), last {:.0f} MB, "

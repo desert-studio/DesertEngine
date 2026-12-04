@@ -111,6 +111,9 @@ namespace Desert::Graphic::API::Vulkan
     class DeletionRing
     {
     public:
+        /// Bytes of the buffers and images queued for deferred destruction (the census's "owed" row); the
+        /// memory readout reads it each frame. Lock-free: a relaxed load of m_OwedBytes.
+        [[nodiscard]] std::size_t OwedBytes() const;
         static constexpr std::size_t kBuckets = 8;
 
         void push_back( Entry&& entry )
@@ -442,9 +445,6 @@ namespace Desert::Graphic::API::Vulkan
         // taken at most one step below the kill.
         uint64_t m_CensusPeakReported = 0;
 
-        /// Bytes of the buffers and images queued for deferred destruction (the census's "owed" row).
-        /// Takes m_DeletionMutex.
-        [[nodiscard]] std::size_t OwedBytes() const;
         /// QueuedCount's body. Caller holds m_DeletionMutex.
         [[nodiscard]] std::size_t QueuedCountLocked() const;
         void                      LogSceneOpenPeak( std::string_view when ) const;

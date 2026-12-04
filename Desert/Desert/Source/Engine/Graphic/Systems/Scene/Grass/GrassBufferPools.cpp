@@ -248,10 +248,14 @@ namespace Desert::Graphic::System
             // cull's keys) is a new generation, so nothing keeps the retired buffer's address.
             ++m_Epoch;
             if ( packed )
+            {
                 LOG_INFO( "[Grass] the {} pool was packed to its live {} bytes (epoch {})", m_Name, room,
                           m_Epoch );
+            }
             else if ( carried != 0u )
+            {
                 LOG_WARN( "[Grass] the {} pool grew to {} bytes (epoch {})", m_Name, room, m_Epoch );
+            }
         }
         if ( const Common::BoolResultStr imported = Renderer::ImportBuffer( m_Buffer, m_Import ); !imported )
         {
