@@ -9,6 +9,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanUtils/VulkanHelper.hpp>
 #include <Engine/Graphic/AllocationLedger.hpp>
 #include <Engine/Graphic/MappedMemory.hpp>
+#include <Engine/Graphic/UnreadRelease.hpp>
 
 #include <VulkanAllocator/vk_mem_alloc.h>
 
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace Desert::Graphic::API::Vulkan
 {
@@ -302,6 +304,13 @@ namespace Desert::Graphic::API::Vulkan
         /// For teardown only — see the argument at the definition. The caller must have idled the device.
         std::size_t DrainDeletionQueue();
 
+        /// THE TRANSITION'S DRAIN (Graphic::ReleaseUnreadNow, UnreadRelease.hpp has the caller's contract). Idles
+        /// the device, runs @p release with every entry this thread queues tagged as queued by the frame before
+        /// the current one, then destroys on the submit thread every entry with q <= current - 1 until a pass
+        /// finds nothing. Entries other threads queue during the current frame keep their frame: a recording of
+        /// it not yet submitted may read them. Game thread, render task joined.
+        [[nodiscard]] Graphic::UnreadRelease ReleaseUnreadNow( const std::function<void()>& release );
+
         /// How many deferred destructions are still owed. Nonzero after the last frame means leaked.
         [[nodiscard]] std::size_t QueuedCount() const;
 
@@ -447,6 +456,13 @@ namespace Desert::Graphic::API::Vulkan
 
         /// QueuedCount's body. Caller holds m_DeletionMutex.
         [[nodiscard]] std::size_t QueuedCountLocked() const;
+        /// The frame an entry queued now is tagged with: FrameManager's absolute count, or m_UnreadReleaseFrame
+        /// for the thread inside ReleaseUnreadNow's release (and its drain on the submit thread). Caller holds
+        /// m_DeletionMutex.
+        [[nodiscard]] uint64_t QueuedFrameLocked() const;
+        // Set by ReleaseUnreadNow under m_DeletionMutex for the span of its release and drain; default id = none.
+        std::thread::id           m_UnreadReleaseThread{};
+        uint64_t                  m_UnreadReleaseFrame = 0;
         void                      LogSceneOpenPeak( std::string_view when ) const;
         uint32_t                  m_SceneOpenIndex = 0; // 0 = no open yet
         std::string               m_SceneOpenName;

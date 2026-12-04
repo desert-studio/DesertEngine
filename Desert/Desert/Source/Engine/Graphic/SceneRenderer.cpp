@@ -731,17 +731,17 @@ namespace Desert::Graphic
         const ResourceAttributionScope ledger = OpenViewLedgerScope();
         // A lent distance field is its lender's (a reflection capture's), released with it; the view's surface
         // cache is its scene's (Graphic::SceneRenderState::GetSurfaceCache), released with the scene's world.
-        m_RadianceCache.reset();
-        m_ScreenProbeGather.reset();
-        m_IrradianceFieldGather.reset();
-        m_GlobalDistanceFieldView.reset();
-        m_OwnGlobalDistanceField.reset();
-        if ( const auto& it = m_Systems.Terrain )
-            it->ReleaseWorldCaches();
+        const UnreadRelease released = ReleaseUnreadNow( [this] {
+            m_RadianceCache.reset();
+            m_ScreenProbeGather.reset();
+            m_IrradianceFieldGather.reset();
+            m_GlobalDistanceFieldView.reset();
+            m_OwnGlobalDistanceField.reset();
+            if ( const auto& it = m_Systems.Terrain )
+                it->ReleaseWorldCaches(); } );
         ResetTemporalHistory();
-        LOG_INFO( "[SceneRenderer] {}: the old world's view resources released (surface cache, radiance cache, "
-                  "probe gathers, global distance field, terrain materials, landscape virtual texture).",
-                  m_ViewResources.GetName() );
+        TrimAndLogRelease( "the old world's view resources (radiance cache, probe gathers, global distance field, "
+                           "terrain materials, landscape virtual texture)", released );
     }
 
     namespace
@@ -1071,7 +1071,6 @@ namespace Desert::Graphic
         // last view of a frame lands in this view's copies.
         const ActiveViewScope viewScope( m_ViewResources );
         const ResourceAttributionScope ledger = OpenViewLedgerScope();
-        ReleaseUnreadGICaches();
 
         // The LOD preview lease (SetLODPreview) lapses unless the tool renewed it since the last frame.
         if ( m_LODPreview.FramesLeft > 0 )
@@ -1299,6 +1298,7 @@ namespace Desert::Graphic
         m_GIPipeline    = GlobalIllumination::PipelineFor( m_RenderMethods.GlobalIllumination.Effective, quality,
                                                            Common::Scalability::QualityState::Catalog() );
         ReportRenderMethods( m_RenderMethods );
+        ReleaseUnread();
         // A PATH-TRACED VIEW renders its own anti-aliasing: each path starts at a random point of its pixel and
         // the accumulation averages them (UE RenderPathTracing bypasses TAA/TSR the same way). No temporal method,
         // no FXAA/SMAA after it, no jitter; the view resolution is native (OnUpdate). The sample count stays the

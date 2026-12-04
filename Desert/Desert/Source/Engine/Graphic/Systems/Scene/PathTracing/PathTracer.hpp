@@ -1054,6 +1054,23 @@ namespace Desert::Graphic::System
         {
             return m_RadianceCache ? &m_RadianceCache->GetStats() : nullptr;
         }
+        // THE TRANSITION'S RELEASE (MEM-BUDGET4 D1): a view whose lighting is no longer PathTraced gives the
+        // accumulation (with its guide), the denoiser's history and OIDN's result back; the first PathTraced frame
+        // after makes them again and restarts the sum (Built false, nothing summed). Game thread, render task
+        // joined, through Graphic::ReleaseUnreadNow: no frame in flight reads what the retire queue held.
+        void ReleaseTargets()
+        {
+            ReleaseOidn();
+            m_Accumulation = AccumulationTarget{};
+            m_History      = HistoryTarget{};
+            m_HistoryValid = false;
+            m_RetiringAccumulation.Clear();
+            Restart();
+        }
+        [[nodiscard]] bool HoldsTargets() const
+        {
+            return m_Accumulation.Built || m_History.Built || m_RetiringAccumulation.Size() > 0;
+        }
 
     private:
         // The passes' push blocks are the shaders' own (Engine/Generated/ShaderPushConstants.gen.hpp):

@@ -1615,6 +1615,9 @@ namespace Desert::Graphic::System
         // budget changed creates it, and every fitted cascade is then rebuilt into it. Invalid when this renderer
         // has no cascades.
         [[nodiscard]] RDG::TextureRef AcquireCascadeMaps( RDG::Builder& graph );
+        // MEM-BUDGET4 D4: a PathTraced view gives the array back (Graphic::ReleaseUnreadNow); AcquireCascadeMaps remakes it.
+        void               ReleaseCascadeMaps();
+        [[nodiscard]] bool HoldsCascadeMaps() const;
         // One depth-only pass per local shadow view whose cached depth is stale this frame, each into its own
         // tile of the atlas (it clears the tile, never the atlas), its mesh casters and then the non-mesh ones
         // (IShadowCaster: the terrain). SceneRenderer::AddFrameShadowDepths adds them after the cascades, LOADING
