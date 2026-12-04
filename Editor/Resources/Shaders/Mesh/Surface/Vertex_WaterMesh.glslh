@@ -60,10 +60,15 @@ void WaterFallVertex( WaterTileRow t, int tileRow, ivec2 q )
     v_Surface.VertexColor   = vec4( 0.0, worldPos.y, t.Body.y, float( tileRow + 1 ) );
     v_Surface.ObjectScaleUp = 1.0;
     v_Surface.TBN           = mat3( T, Bt, N );
-#ifndef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // The sheet stands still; its water flows.
+#ifdef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // A G-buffer cell's clip position is its pixel's (SurfaceTypes.glslh): its velocity travels as ONE interpolant,
+    // the unjittered motion of both ends formed by one route (Common/Velocity.glslh DesertClipMotion).
+    v_Surface.ClipMotion  = DesertClipMotion( cameraUB.ViewProjection, cameraUB.PrevViewProjection, worldPos, worldPos );
+#else
     v_Surface.Clip        = cameraUB.ViewProjection * worldPos;
+    v_Surface.PrevClip    = cameraUB.PrevViewProjection * worldPos;
 #endif
-    v_Surface.PrevClip    = cameraUB.PrevViewProjection * worldPos; // the sheet stands still; its water flows
     v_Surface.ObjectMoved = 0.0;
     gl_Position           = cameraUB.JitteredViewProjection * worldPos;
 }
@@ -186,10 +191,14 @@ void main()
     // Velocity's two clip positions, both UNJITTERED (Common/Velocity.glslh): the particle's place last frame is the
     // same sum one frame earlier (UE's water writes velocity from the previous frame's waves).
     const vec4 prevPos    = vec4( restPos.xyz + before, 1.0 );
-#ifndef DESERT_SURFACE_CLIP_FROM_PIXEL // a G-buffer cell takes its clip position from the pixel (SurfaceTypes.glslh)
+#ifdef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // A G-buffer cell's clip position is its pixel's (SurfaceTypes.glslh): its velocity travels as ONE interpolant,
+    // the unjittered motion of both ends formed by one route (Common/Velocity.glslh DesertClipMotion).
+    v_Surface.ClipMotion  = DesertClipMotion( cameraUB.ViewProjection, cameraUB.PrevViewProjection, worldPos, prevPos );
+#else
     v_Surface.Clip        = cameraUB.ViewProjection * worldPos;
-#endif
     v_Surface.PrevClip    = cameraUB.PrevViewProjection * prevPos;
+#endif
     v_Surface.ObjectMoved = 0.0;
     gl_Position           = cameraUB.JitteredViewProjection * worldPos;
 }

@@ -327,10 +327,15 @@ void main()
     // The blade is world-static but for the wind, evaluated again at the wind clock's previous step (WindB.z,
     // Graphic::InstanceWindPush), as Vertex_Instanced.glslh.
     const BladePoint previous = GRASS_BLADE_PREVIOUS();
-#ifndef DESERT_SURFACE_CLIP_FROM_PIXEL // a G-buffer cell takes its clip position from the pixel (SurfaceTypes.glslh)
+#ifdef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // A G-buffer cell's clip position is its pixel's (SurfaceTypes.glslh): its velocity travels as ONE interpolant,
+    // the unjittered motion of both ends formed by one route (Common/Velocity.glslh DesertClipMotion).
+    v_Surface.ClipMotion = DesertClipMotion( cameraUB.ViewProjection, cameraUB.PrevViewProjection,
+                                             vec4( blade.Position, 1.0 ), vec4( previous.Position, 1.0 ) );
+#else
     v_Surface.Clip     = cameraUB.ViewProjection * vec4( blade.Position, 1.0 );
-#endif
     v_Surface.PrevClip = cameraUB.PrevViewProjection * vec4( previous.Position, 1.0 );
+#endif
     // The object-motion flag (Common/Velocity.glslh DesertVelocity w): a blade never moves, only the wind bends it.
     v_Surface.ObjectMoved = 0.0;
 #elif defined( DESERT_SURFACE_HAS_VARYINGS )
