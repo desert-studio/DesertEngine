@@ -526,8 +526,10 @@ namespace Desert::Editor
             return;
         // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
         // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for. An
-        // unsettled census never holds the frame (MeasureHoldsFrame), so every update counted here builds one
-        // scene frame: the N of "settled after N" IS the number of uncounted frames built.
+        // unsettled census never holds the frame (MeasureHoldsFrame), but this count reads the census of the
+        // update before, while the hold reads the one sampled during this update: the stretch's last update may
+        // find the fresh census settled and be held. So the N of "settled after N" is the number of uncounted
+        // frames built, or that number plus one.
         const bool settling = !m_FrameCounted && !m_FrameQuiescence.Settled();
         if ( settling && !m_MeasureSettling )
             LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
