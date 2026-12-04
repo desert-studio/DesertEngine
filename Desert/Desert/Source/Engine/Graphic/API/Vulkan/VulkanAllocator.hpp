@@ -111,9 +111,6 @@ namespace Desert::Graphic::API::Vulkan
     class DeletionRing
     {
     public:
-        /// Bytes of the buffers and images queued for deferred destruction (the census's "owed" row); the
-        /// memory readout reads it each frame. Lock-free: a relaxed load of m_OwedBytes.
-        [[nodiscard]] std::size_t OwedBytes() const;
         static constexpr std::size_t kBuckets = 8;
 
         void push_back( Entry&& entry )
@@ -191,6 +188,9 @@ namespace Desert::Graphic::API::Vulkan
     class VulkanAllocator
     {
     public:
+        /// Bytes of the buffers and images queued for deferred destruction (the census's "owed" row); the
+        /// memory readout reads it each frame. Lock-free: a relaxed load of m_OwedBytes.
+        [[nodiscard]] std::size_t OwedBytes() const;
         ~VulkanAllocator();
 
         Common::ResultStr<VmaAllocation> RT_AllocateImage( const std::string&       tag,
