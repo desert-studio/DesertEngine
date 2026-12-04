@@ -1,6 +1,7 @@
 #include "LandscapeVirtualPageSet.hpp"
 
 #include <algorithm>
+#include <array>
 
 namespace Desert::Graphic::System
 {
@@ -16,6 +17,18 @@ namespace Desert::Graphic::System
             float                                       LevelBias = 0.0f;
             bool                                        WithGuard = false; // descend the guard band too
         };
+
+        // The ground rectangles a page may overlap: indices into Descent::Ground, or every rectangle when Indices
+        // is null. A page's overlapping set is a subset of its parent's, so the descent narrows it level by level.
+        struct Candidates
+        {
+            const uint32_t* Indices = nullptr;
+            uint32_t        Count   = 0u;
+        };
+
+        // The overlapping rectangles a page hands to its children on the stack (bytes per recursion level: 4 x
+        // this).
+        inline constexpr uint32_t kCandidatesPerPage = 64u;
 
         // The side of a level's page grid.
         [[nodiscard]] uint32_t LevelSide( const LandscapeVirtualPageLayout& layout, const uint32_t mip ) noexcept
@@ -43,8 +56,8 @@ namespace Desert::Graphic::System
         // The page's level and below: Visible always, Guard only when d.WithGuard. A page outside the volume, over
         // no ground or finer than its box's view level is skipped with its children (their boxes lie inside its
         // box, so they fail the same test).
-        void Descend( const Descent& d, const uint32_t mip, const uint32_t x, const uint32_t y, const bool top,
-                      bool inVisible, LandscapeVirtualPageSet& out ) noexcept
+        void Descend( const Descent& d, const Candidates candidates, const uint32_t mip, const uint32_t x,
+                      const uint32_t y, const bool top, bool inVisible, LandscapeVirtualPageSet& out ) noexcept
         {
             const LandscapeVirtualPageLayout& layout = d.Layout;
             const uint32_t                    side   = LevelSide( layout, mip );
@@ -54,20 +67,32 @@ namespace Desert::Graphic::System
             const float                       x1     = x0 + page;
             const float                       z1     = z0 + page;
 
-            // The box: the page's rectangle x the heights of every ground rectangle it overlaps.
-            float heightMin  = 0.0f;
-            float heightMax  = 0.0f;
-            bool  overGround = false;
-            for ( const LandscapeVirtualPageGround& g : d.Ground )
+            // The box: the page's rectangle x the heights of every ground rectangle it overlaps. Only the parent's
+            // candidates can overlap (the page lies inside its parent); the ones that do are this page's
+            // children's candidates when they fit the stack list, else the children scan the parent's candidates
+            // again.
+            std::array<uint32_t, kCandidatesPerPage> overlapping;
+            uint32_t                                 overlapCount = 0u;
+            float                                    heightMin    = 0.0f;
+            float                                    heightMax    = 0.0f;
+            const uint32_t                           candidateCount =
+                 candidates.Indices ? candidates.Count : static_cast<uint32_t>( d.Ground.size() );
+            for ( uint32_t c = 0u; c < candidateCount; ++c )
             {
+                const uint32_t                    index = candidates.Indices ? candidates.Indices[c] : c;
+                const LandscapeVirtualPageGround& g     = d.Ground[index];
                 if ( !( g.Rect.x < x1 && x0 < g.Rect.z && g.Rect.y < z1 && z0 < g.Rect.w ) )
                     continue;
-                heightMin  = overGround ? std::min( heightMin, g.HeightMin ) : g.HeightMin;
-                heightMax  = overGround ? std::max( heightMax, g.HeightMax ) : g.HeightMax;
-                overGround = true;
+                heightMin = overlapCount > 0u ? std::min( heightMin, g.HeightMin ) : g.HeightMin;
+                heightMax = overlapCount > 0u ? std::max( heightMax, g.HeightMax ) : g.HeightMax;
+                if ( overlapCount < kCandidatesPerPage )
+                    overlapping[overlapCount] = index;
+                ++overlapCount;
             }
-            if ( !overGround )
+            if ( overlapCount == 0u )
                 return;
+            const Candidates childCandidates =
+                 overlapCount <= kCandidatesPerPage ? Candidates{ overlapping.data(), overlapCount } : candidates;
 
             const glm::vec3 boxMin( x0, heightMin, z0 );
             const glm::vec3 boxMax( x1, heightMax, z1 );
@@ -108,12 +133,12 @@ namespace Desert::Graphic::System
             const uint32_t childSide = LevelSide( layout, child );
             if ( childSide == side )
             {
-                Descend( d, child, x, y, false, inVisible, out );
+                Descend( d, childCandidates, child, x, y, false, inVisible, out );
                 return;
             }
             for ( uint32_t cy = 0u; cy < 2u; ++cy )
                 for ( uint32_t cx = 0u; cx < 2u; ++cx )
-                    Descend( d, child, x * 2u + cx, y * 2u + cy, false, inVisible, out );
+                    Descend( d, childCandidates, child, x * 2u + cx, y * 2u + cy, false, inVisible, out );
         }
 
         // One descent of every top-level page at the descent's bias.
@@ -125,7 +150,7 @@ namespace Desert::Graphic::System
             const uint32_t side   = LevelSide( d.Layout, topMip );
             for ( uint32_t y = 0u; y < side; ++y )
                 for ( uint32_t x = 0u; x < side; ++x )
-                    Descend( d, topMip, x, y, true, true, out );
+                    Descend( d, Candidates{}, topMip, x, y, true, true, out );
         }
 
         // Coarse level first, then Y, then X.
