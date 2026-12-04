@@ -75,10 +75,17 @@ namespace Desert::Graphic::System
         inline constexpr uint32_t kGrassTileModeAllocate  = 3u;
         inline constexpr uint32_t kGrassTileModeWrite     = 4u;
         static_assert( kGrassTileCells % kGrassGroupSize == 0u, "a tile is whole thread groups of cells" );
-        // UE grass.MaxCreatePerFrame: the tiles a variety builds in one frame, nearest first (the rest wait, a
-        // tile with no slot to take is dropped, GrassRenderer::UpdateTiles). A build is two passes of one thread
-        // per cell; the view settles within N / 64 frames of the N tiles it can hold.
+        // UE grass.MaxCreatePerFrame: THE WALKING QUOTA - the tiles a variety builds in one frame while the eye
+        // moves without a jump, nearest first (the rest wait, a tile with no slot to take is dropped,
+        // GrassRenderer::UpdateTiles). A build is two passes of one thread per cell. It bounds a frame's work, not
+        // how long the view takes to settle: that bound is kGrassSettleFrames.
         inline constexpr uint32_t kGrassTileBuildsPerFrame = 64u;
+        // GRASS-CUT-SETTLE D3: THE SETTLE BOUND - the frames a variety takes to build every tile that draws short
+        // after the eye's last jump (a cut, a teleport), whatever the content and the cull radius. UpdateTiles
+        // latches a quota of ceil(short tiles / kGrassSettleFrames), at least kGrassTileBuildsPerFrame, and holds
+        // it until no short tile is left (VarietyGpu::TileBuildQuota).
+        inline constexpr uint32_t kGrassSettleFrames = 8u;
+        static_assert( kGrassSettleFrames > 0u, "the settle bound divides the short tiles" );
         // GRASS-STABLE (UE grass.MaxInstancesPerComponent: a fixed ceiling per component): a tile keeps at most
         // one record per cell, so its kept count (GrassTileRecord.glslh Kept) never passes this.
         inline constexpr uint32_t kGrassTileMaxRecords = kGrassTileCells * kGrassTileCells;

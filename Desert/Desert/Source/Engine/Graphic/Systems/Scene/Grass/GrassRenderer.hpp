@@ -319,12 +319,14 @@ namespace Desert::Graphic::System
         }
 
         // THE CONTROL GATE'S QUESTION (PendingWork::GrassInstances, GRASS-SETTLE p14; GRASS-STABLE): the last
-        // AddFrame drew a variety with a tile still to build that a coming frame CAN build - a slot of its pool is
-        // free for it and the builds per frame (kGrassTileBuildsPerFrame) reach it. A tile with no slot, or whose
-        // records pass the view's fixed row budget (GrassCull drops it, the far edge), never waits: it is dropped
-        // and counted, so the gate clears within ceil(tiles to build / kGrassTileBuildsPerFrame) frames of a cut
-        // and never on a read-back. UE's automated screenshot waits for the grass builds the same way (the async
-        // grass tasks must finish).
+        // AddFrame drew a variety with a tile that draws short (missing, stale, approached) still to build that a
+        // coming frame CAN build - a slot of its pool is free for it. A tile with no slot, or whose records pass
+        // the view's fixed row budget (GrassCull drops it, the far edge), never waits: it is dropped and counted.
+        // GRASS-CUT-SETTLE D3: the short tiles are built first, at a quota latched to ceil(short tiles /
+        // kGrassSettleFrames) (at least kGrassTileBuildsPerFrame, VarietyGpu::TileBuildQuota), so the gate clears
+        // within kGrassSettleFrames walked frames of the eye's last jump - a constant, not the content's tile
+        // count - and never on a read-back. UE's automated screenshot waits for the grass builds the same way (the
+        // async grass tasks must finish).
         [[nodiscard]] bool InstancesSettling() const noexcept
         {
             return m_Settling;
@@ -781,6 +783,13 @@ namespace Desert::Graphic::System
             uint32_t                TileFrees  = 0;
             uint32_t                TileBuilds = 0;
             uint32_t                TileCulls  = 0;
+            // GRASS-CUT-SETTLE D3, THE LATCHED BUILD QUOTA (UpdateTiles): 0 while no tile draws short; otherwise
+            // the most ceil(short tiles / kGrassSettleFrames) any walk since the last frame with none asked for.
+            // It grows on a jump of the eye and holds until no short tile is left, so a frame builds
+            // max(kGrassTileBuildsPerFrame, TileBuildQuota) tiles and the short ones are gone within
+            // kGrassSettleFrames frames of the last jump (an unlatched ceil(short / kGrassSettleFrames) would
+            // shrink with them and bound the settle by a logarithm of the content).
+            uint32_t TileBuildQuota = 0;
             // Counts the frames whose tiles changed (built, freed): the tile cull's input (FrameKey).
             uint32_t TileVersion = 0;
             // TURN-CPU-SETUP-1, THE WALK IS KEPT WHILE ITS INPUTS ARE (UE FScene: what does not change between
@@ -856,8 +865,10 @@ namespace Desert::Graphic::System
         // The world's SnowDepth (PrepareFrame reads it: the scene renderer is not a task's to touch).
         float m_FrameSnowDepth = 0.0f;
         // GRASS-TILE-1: @p gpu's tiles for this frame's eye - the pool (re)made when the placement or the pool's
-        // room asks for it, tiles past the radius freed, missing / stale ones built nearest first, at most
-        // kGrassTileBuildsPerFrame - and its tile table (VarietyGpu::TileEntries). @p placement / @p thin: the
+        // room asks for it, tiles past the radius freed, the tiles that draw short (missing / stale / approached)
+        // built first and nearest first, then the rest, at most max(kGrassTileBuildsPerFrame, the latched
+        // VarietyGpu::TileBuildQuota): every short tile is built within kGrassSettleFrames frames of the eye's
+        // last jump - and its tile table (VarietyGpu::TileEntries). @p placement / @p thin: the
         // build's inputs (VarietyGpu::PlacementKey / ThinKey); @p cell the grid cell, @p radius the cull radius,
         // @p stray how far an instance lies from its cell (cm). False when a buffer was not made.
         // GRASS-VRAM-BUDGET-1: the bytes every variety's tile pool segments hold but @p except's, and the tile
@@ -955,6 +966,8 @@ namespace Desert::Graphic::System
         {
             float   Nearest = 0.0f;
             int32_t X = 0, Z = 0;
+            // The tile draws short of what the view keeps (missing, stale, approached): built before the rest.
+            bool Short = false;
         };
         std::vector<TileWant>                   m_TileWants;
         std::vector<glm::uvec4>                 m_TileBuildScratch;
