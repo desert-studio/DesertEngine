@@ -28,6 +28,7 @@ namespace Desert::Graphic
     // before it records, or between frames). What other code queued in the current frame stays for the per-frame
     // drain: another view of this frame may have recorded with it. Game thread, the render task joined
     // (RenderTask::JoinOnGameThread); never inside a job. Defined by the device's allocator
-    // (API/Vulkan/VulkanAllocator.cpp), the one place that sees it - the seam MemoryReadout.hpp uses.
+    // (API/Vulkan/VulkanAllocator.cpp), the one place that sees it - the seam MemoryReadout.hpp uses; it lives in
+    // the RHI (RenderCore), which the allocator may include.
     [[nodiscard]] UnreadRelease ReleaseUnreadNow( const std::function<void()>& release );
 } // namespace Desert::Graphic
