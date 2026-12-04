@@ -397,6 +397,12 @@ def gate_refusal(s, prompt, text=""):
     return why or unlanded_refusal(prompt)
 
 
+def root_gate(s, tin, kind, prompt, text=""):
+    """Lead 12-04: after limits.ROOT_AFTER_LANDINGS landings on one subject, the root, not the next residue."""
+    scn = P.scenario_of(prompt) or P.scenario_of(text)
+    return P.root_refusal(s, scn, kind, str(tin.get("model") or ""), str(tin.get("effort") or ""), prompt + "\n" + text)
+
+
 def lead_launch_refusal(tin, s, disk_gb=None):
     kind = (tin.get("subagent_type") or "general-purpose").lower()
     prompt = str(tin.get("prompt") or "")
@@ -439,7 +445,7 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     if twin:
         return f"заход {code} ещё идёт ({twin[0]}): второй агент с тем же кодом правит то же дерево. Параллельная работа — другой пакет."
     if kind == "architect":
-        why = gate_refusal(s, prompt)
+        why = gate_refusal(s, prompt) or root_gate(s, tin, kind, prompt)
         if why:
             return why
     if kind in READ_ONLY_AGENTS:
@@ -458,7 +464,7 @@ def lead_launch_refusal(tin, s, disk_gb=None):
         return (f"{code}: {stall} сдачи без продвижения — тем же путём не запускать: впиши в бриф «## Пересмотр» "
                 "(причина застоя и новый подход).")
     if kind in GATED_AGENTS:
-        why = gate_refusal(s, prompt, text)
+        why = gate_refusal(s, prompt, text) or root_gate(s, tin, kind, prompt, text)
         if why:
             return why
     why = feature_brief_refusal(found.group(0), text, code, s) if kind == "engineer" else fix_brief_refusal(found.group(0), text)
@@ -937,6 +943,14 @@ def self_check():
             failed.append("try at limits.TOPIC_TRIES")
         if lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES - 1)):
             failed.append("REFUSED a legal call: try below limits.TOPIC_TRIES")
+        landed = (lambda st: ([P.topic_record(st, f"Scenarios/T/T-R-{k}.scn", f"T-R-{k}", "", "landed")
+                                for k in range(limits.ROOT_AFTER_LANDINGS)], st)[1])(dict(s, topics={}))
+        residue = {"subagent_type": "architect", "prompt": "You are agent T-R-9.\nЦель: x\nСцена: Scenarios/T/T-R-SKY.scn\n"
+                                                           "Число: d < 1\nНе входит: y"}
+        if not lead_launch_refusal(residue, landed):
+            failed.append("a residue fix after two landings")
+        if lead_launch_refusal(dict(residue, model="fable", effort="xhigh", prompt=residue["prompt"] + "\nКорень: x"), landed):
+            failed.append("REFUSED a legal call: root hunt by Fable xhigh")
         globals()["unlanded_refusal"] = lambda prompt: None if prompt.startswith("ПОСАДКА:") else "above .claude/unlanded_baseline"
         try:
             over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
@@ -968,7 +982,8 @@ def self_check():
         DRY = False
     return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
                         "agent while a build runs", "second try without a measurement", "second try judged on noise","try at limits.TOPIC_TRIES",
-                        "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan"], failed
+                        "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan",
+                        "a residue fix after two landings"], failed
 
 
 def main():

@@ -496,6 +496,35 @@ def topic_refusal(state, scn, text):
     return None
 
 
+def subject_family(scn):
+    """Scenarios/Foliage/GRASS-FLICKER-SRC.scn -> Scenarios/Foliage/GRASS-FLICKER: the subject behind its residues."""
+    head, name = os.path.split(scn.replace("\\", "/"))
+    return head + "/" + "-".join(os.path.splitext(name)[0].split("-")[:2])
+
+
+_ROOT = re.compile(r"(?m)^\s*Корень:\s*\S")
+
+
+def root_refusal(state, scn, kind, model, effort, text):
+    """Lead 12-04: a subject that landed limits.ROOT_AFTER_LANDINGS fixes within limits.ROOT_WINDOW_DAYS is fixed by
+    its residues no more. The next architect is Fable at effort xhigh hunting the root over the whole path; a fix
+    brief names the root design it carries out («Корень:»)."""
+    if not scn or kind not in ("architect", "fixer"):
+        return None
+    family, since = subject_family(scn), time.time() - limits.ROOT_WINDOW_DAYS * 86400
+    landed = sorted({e["code"] for k, t in (state.get("topics") or {}).items() if subject_family(k) == family
+                     for e in t.get("log", []) if e.get("outcome") == "landed" and e.get("t", 0) >= since})
+    if len(landed) < limits.ROOT_AFTER_LANDINGS:
+        return None
+    lacks = [n for n, ok in (("«Корень:» (исходная причина по всему тракту, не следующий остаток)", _ROOT.search(text)),
+                             ('model: "fable"', kind != "architect" or "fable" in (model or "").lower()),
+                             ('effort: "xhigh"', kind != "architect" or (effort or "") in ("xhigh", "max"))) if not ok]
+    if not lacks:
+        return None
+    return (f"тема {family}: за {limits.ROOT_WINDOW_DAYS} дн. уже сели {len(landed)} починки ({', '.join(landed)}) — "
+            f"остатки больше не чинятся по одному (лид 12-04). Нужно: {'; '.join(lacks)}.")
+
+
 def topic_record(state, scn, code, cause, outcome):
     """open: @p code starts a try on the subject; failed: its acceptance was red (a try is counted, the cause kept);
     dropped: counted unless its failure already was; landed: closed. Written by studio.py only."""
