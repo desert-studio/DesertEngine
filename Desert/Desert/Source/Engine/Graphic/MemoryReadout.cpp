@@ -8,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Desert::Graphic
 {
@@ -52,6 +53,10 @@ namespace Desert::Graphic
             bool         WindowIsOpen = false;
             MemoryWindow Window;     // the open window (meaningful while WindowIsOpen)
             MemoryWindow LastWindow; // the last window closed or discarded
+            // LastWindow's largest Other names (ReadAllocatorLargest), or why they were not read; both empty
+            // while LastWindow is not Closed.
+            std::vector<AllocationNameBytes> LastWindowOther;
+            std::string                      LastWindowOtherUnknown;
         };
         WatchState g_Watch;
 
@@ -240,12 +245,27 @@ namespace Desert::Graphic
 
     void MemoryWatch::CloseWindow( const std::array<uint64_t, kMemoryOwnerCount>& owners )
     {
+        if ( !WindowOpen() )
+            return;
+        // The walk outside the lock: milliseconds, and the frame sample must not wait on it. Nothing is recorded
+        // between the caller's owner walk and this one (the window closes on the update after the last counted
+        // frame), so both describe the same frame.
+        Common::ResultStr<std::vector<AllocationNameBytes>> other =
+             ReadAllocatorLargest( MemoryOwner::Other, kWindowOtherNames );
         const std::lock_guard lock( g_Watch.WindowMutex );
         if ( !g_Watch.WindowIsOpen )
             return;
+        g_Watch.LastWindowOther.clear();
+        g_Watch.LastWindowOtherUnknown.clear();
         // A window no frame sampled is not closed: its split would partition an AllocatedLast nobody read.
         if ( g_Watch.Window.Frames > 0 )
+        {
             g_Watch.Window.Close( owners );
+            if ( other.IsSuccess() )
+                g_Watch.LastWindowOther = other.ExtractValue();
+            else
+                g_Watch.LastWindowOtherUnknown = other.GetError();
+        }
         g_Watch.LastWindow   = g_Watch.Window;
         g_Watch.WindowIsOpen = false;
     }
@@ -256,6 +276,8 @@ namespace Desert::Graphic
         if ( !g_Watch.WindowIsOpen )
             return;
         g_Watch.LastWindow   = MemoryWindow{};
+        g_Watch.LastWindowOther.clear();
+        g_Watch.LastWindowOtherUnknown.clear();
         g_Watch.WindowIsOpen = false;
     }
 
@@ -263,6 +285,25 @@ namespace Desert::Graphic
     {
         const std::lock_guard lock( g_Watch.WindowMutex );
         return g_Watch.LastWindow;
+    }
+
+    std::vector<std::string> MemoryWatch::LastWindowOtherRows()
+    {
+        const std::lock_guard    lock( g_Watch.WindowMutex );
+        std::vector<std::string> rows;
+        if ( !g_Watch.LastWindow.Closed )
+            return rows;
+        if ( !g_Watch.LastWindowOtherUnknown.empty() )
+        {
+            rows.push_back( std::format( "memory window other: unknown ({})", g_Watch.LastWindowOtherUnknown ) );
+            return rows;
+        }
+        rows.reserve( g_Watch.LastWindowOther.size() );
+        for ( const AllocationNameBytes& name : g_Watch.LastWindowOther )
+            rows.push_back( std::format( "memory window other: {} x{} {:.1f} MB",
+                                         name.Name.empty() ? std::string( "(unnamed)" ) : name.Name, name.Count,
+                                         static_cast<double>( name.Bytes ) / ( 1024.0 * 1024.0 ) ) );
+        return rows;
     }
 
     void MemoryWatch::ResetForTest()
@@ -280,6 +321,8 @@ namespace Desert::Graphic
         g_Watch.WindowIsOpen = false;
         g_Watch.Window       = MemoryWindow{};
         g_Watch.LastWindow   = MemoryWindow{};
+        g_Watch.LastWindowOther.clear();
+        g_Watch.LastWindowOtherUnknown.clear();
     }
 
 } // namespace Desert::Graphic

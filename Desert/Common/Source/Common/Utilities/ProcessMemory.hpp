@@ -93,38 +93,50 @@ namespace Common::Utils
     /// Walks the whole address space: tens of milliseconds, for a census, never per frame.
     [[nodiscard]] FootprintBreakdown ReadFootprintBreakdown();
 
-    // THE HOST SIDE BY OWNER (MEM-BUDGET2 D4): the process's committed memory by the kind of region charging it,
-    // and the two heaps the engine itself feeds. Read by the profile dump (one `memory host: <key> <MB> MB` row
-    // each, frames_metric.py profile:host-<key>-mb) and at every census, the boot one included.
-    //   private        committed private regions (VirtualQuery MEM_PRIVATE): heaps, stacks, driver host memory
-    //   mapped         committed mapped views (MEM_MAPPED): file mappings, shared driver allocations
-    //   image          committed image regions (MEM_IMAGE): the executable and its DLLs
-    //   heap-committed what mimalloc has committed from the OS (mi_stats_get_json "committed" current)
-    //   new-live       operator new's live bytes, every tag (Common/Core/Memory/HostMemoryTag.hpp)
+    // THE HOST SIDE BY OWNER (MEM-BUDGET2 D4, MEM-BUDGET4 D11): the process's committed memory by the kind of region
+    // charging it, the private kind split by owner, and operator new's live bytes. Read by the profile dump (one
+    // `memory host: <key> <MB> MB` row each, frames_metric.py profile:host-<key>-mb) and at every census, the boot
+    // one included. vram + heap + other = private: the process peak (run_capped's job-object commit) is these bytes.
+    //   private   committed private regions (VirtualQuery MEM_PRIVATE): heaps, stacks, driver host memory
+    //   mapped    committed mapped views (MEM_MAPPED): file mappings, shared driver allocations
+    //   image     committed image regions (MEM_IMAGE): the executable and its DLLs
+    //   vram      the device memory's host shadow: fully committed private allocations of 16 MiB or more, one per
+    //             VkDeviceMemory (a VMA block or a dedicated allocation), committed by the driver 1:1
+    //   heap      what the process heap's arenas hold committed (Common::Memory::ReadHostHeapCommitted, a walk of
+    //             the address space, never mimalloc's per-thread statistics)
+    //   other     every other committed private byte: stacks, the NT heap's segments, driver pools
+    //   new-live  operator new's live bytes, every tag (Common/Core/Memory/HostMemoryTag.hpp)
     enum class HostRegionKind : uint8_t
     {
         Private,
         Mapped,
         Image,
-        HeapCommitted,
+        Vram,
+        Heap,
+        Other,
         NewLive,
         Count
     };
     inline constexpr std::size_t kHostRegionKindCount = static_cast<std::size_t>( HostRegionKind::Count );
     inline constexpr std::array<std::string_view, kHostRegionKindCount> kHostRegionKeys{
-         "private", "mapped", "image", "heap-committed", "new-live" };
+         "private", "mapped", "image", "vram", "heap", "other", "new-live" };
 
     struct HostRegions
     {
         /// Bytes by kind; empty where this platform or process cannot read the kind, and then Unknown says why.
         std::array<std::optional<uint64_t>, kHostRegionKindCount> Bytes{};
         std::array<std::string, kHostRegionKindCount>             Unknown{};
+        // The heap row's context, meaningful while Bytes[Heap] is set: its arenas, their address space, and the
+        // serial of the last trim (Common/Core/Memory/HostHeap.hpp; 0 = none yet) the committed bytes follow.
+        uint32_t HeapArenas   = 0;
+        uint64_t HeapReserved = 0;
+        uint64_t HeapTrim     = 0;
 
         /// One `memory host: <key> <MB> MB` (or `memory host: <key> unknown (<why>)`) line per kind, in order.
         [[nodiscard]] std::vector<std::string> Rows() const;
     };
 
-    /// A walk of the address space (Windows; no other platform has this one, and says so per kind) and two
+    /// Two walks of the address space (Windows; no other platform has them, and says so per kind) and two
     /// counters. Milliseconds: a dump's or a census's read, never a frame's.
     [[nodiscard]] HostRegions ReadHostRegions();
 
