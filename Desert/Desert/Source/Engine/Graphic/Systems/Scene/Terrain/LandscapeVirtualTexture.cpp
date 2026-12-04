@@ -348,8 +348,9 @@ namespace Desert::Graphic::System
 
         // ── The frame's page renders. A dirty resident page is re-rendered when visible, released otherwise; every
         // resident selected page is marked used this frame (the eviction order). ──
-        std::vector<glm::uvec4> jobs;
-        const auto              pushJob = [&]( const uint32_t entry, const uint32_t slot )
+        std::vector<glm::uvec4>& jobs = m_Jobs;
+        jobs.clear();
+        const auto pushJob = [&]( const uint32_t entry, const uint32_t slot )
         {
             const uint32_t mip   = MipOf( entry );
             const uint32_t side  = m_Mip0Pages >> mip;
@@ -387,15 +388,15 @@ namespace Desert::Graphic::System
                 return 0u;
             return m_Selected[static_cast<uint32_t>( m_Slots[s].Virtual )] == kSelectedNone ? 1u : 2u;
         };
-        std::vector<uint32_t> victims;
-        bool                  victimsBuilt = false;
-        std::size_t           nextVictim   = 0;
-        const auto            place        = [&]( const uint32_t entry, const uint32_t maxClass ) -> bool
+        std::vector<uint32_t>& victims = m_Victims;
+        victims.clear();
+        bool        victimsBuilt = false;
+        std::size_t nextVictim   = 0;
+        const auto  place        = [&]( const uint32_t entry, const uint32_t maxClass ) -> bool
         {
             if ( !victimsBuilt )
             {
                 victimsBuilt = true;
-                victims.reserve( m_Slots.size() );
                 for ( uint32_t s = 0; s < m_Slots.size(); ++s )
                     if ( m_Slots[s].Virtual < 0 ||
                          m_Selected[static_cast<uint32_t>( m_Slots[s].Virtual )] != kSelectedVisible )
@@ -423,15 +424,24 @@ namespace Desert::Graphic::System
             pushJob( entry, slot );
             return true;
         };
+        bool                   visibleHomeless = false;
+        LandscapeVirtualPageId homeless;
         for ( const LandscapeVirtualPageId& page : m_Set.Visible )
         {
             const uint32_t entry = EntryOf( page );
-            if ( m_Entries[entry] == 0u )
-                place( entry, 2u ); // cannot fail: every slot but the resident visible ones is a victim
+            // Every slot but the resident visible ones is a victim and the set fits the pool: a miss is a defect.
+            if ( m_Entries[entry] == 0u && !place( entry, 2u ) )
+            {
+                visibleHomeless = true;
+                homeless        = page;
+                break;
+            }
         }
         uint32_t guardJobs = 0u;
         for ( const LandscapeVirtualPageId& page : m_Set.Guard )
         {
+            if ( visibleHomeless )
+                break;
             if ( guardJobs >= m_Quality.UpdatesPerFrame )
                 break;
             const uint32_t entry = EntryOf( page );
@@ -445,6 +455,15 @@ namespace Desert::Graphic::System
             m_Selected[EntryOf( page )] = kSelectedNone;
         for ( const LandscapeVirtualPageId& page : m_Set.Guard )
             m_Selected[EntryOf( page )] = kSelectedNone;
+        if ( visibleHomeless )
+        {
+            // The slots placed this frame were never written: drop the layout, sample per pixel.
+            m_LayoutValid = false;
+            DeclareDisabled( graph, textures );
+            return Common::MakeFormattedError<bool>(
+                 "{}: visible page (mip {}, {}, {}) found no pool slot ({} visible, {} slots)", kPagePass,
+                 homeless.Mip, homeless.X, homeless.Y, m_Set.Visible.size(), m_Slots.size() );
+        }
 
         // ── The persistent page table and atlases. ──
         RDG::BufferRef  table;

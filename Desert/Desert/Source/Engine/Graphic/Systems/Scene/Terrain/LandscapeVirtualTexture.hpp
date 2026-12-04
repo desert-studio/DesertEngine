@@ -150,6 +150,8 @@ namespace Desert::Graphic::System
     LandscapeVirtualPageSet                 m_Set;
     std::vector<LandscapeVirtualPageGround> m_Ground;
     std::vector<uint8_t>                    m_Selected; // per entry: 0 none, 1 Visible, 2 Guard
+    std::vector<glm::uvec4>                 m_Jobs;     // the frame's page renders: x, y, mip, slot
+    std::vector<uint32_t>                   m_Victims;  // the slots a missing page may take, in eviction order
     float                                   m_LoggedBias = -1.0f;
 
     // Persistent resources (UE: the RVT's physical space and page table, pooled across frames).
