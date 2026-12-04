@@ -3,9 +3,29 @@
 #include <format>
 
 #include <algorithm>
+#include <iterator>
 
 namespace Desert::Graphic::API::Vulkan
 {
+    namespace
+    {
+        // The allocation name of a heap of the set: MemoryWindow.hpp's kMemoryOwnerParts maps "RDG heap" to the
+        // RdgHeaps row; the class tells the census which kind of transient holds the bytes.
+        const char* HeapName( const RDG::MemoryClass memoryClass )
+        {
+            switch ( memoryClass )
+            {
+                case RDG::MemoryClass::Texture:
+                    return "RDG heap texture";
+                case RDG::MemoryClass::Buffer:
+                    return "RDG heap buffer";
+                case RDG::MemoryClass::Count:
+                    break;
+            }
+            return "RDG heap unknown class";
+        }
+    } // namespace
+
     VulkanRdgTransientAllocator::VulkanRdgTransientAllocator( const VulkanRdgDevice& device, uint32_t frameSlots )
          : m_Device( device ), m_Slots( std::max( 1u, frameSlots ) )
     {
@@ -13,17 +33,16 @@ namespace Desert::Graphic::API::Vulkan
 
     VulkanRdgTransientAllocator::~VulkanRdgTransientAllocator()
     {
-        // The owner destroys the allocator after the device went idle (like VulkanRdgPool).
+        // The owner destroys the allocator after the device went idle (like VulkanRdgPool). Resources before
+        // memory: nothing may stay bound to memory that is freed.
         for ( Slot& slot : m_Slots )
         {
-            for ( GraphHeaps& graph : slot.Graphs )
-                Release( slot, graph );
             slot.Graphs.clear();
-            DestroyRetired( slot );
+            slot.RetiredTextures.clear();
+            slot.RetiredBuffers.clear();
             for ( const Heap& retired : slot.RetiredHeaps )
                 vmaFreeMemory( m_Device.Allocator, retired.Memory );
             slot.RetiredHeaps.clear();
-            FreePool( slot );
         }
         for ( const SharedHeap& shared : m_Shared )
         {
@@ -33,33 +52,12 @@ namespace Desert::Graphic::API::Vulkan
         m_Shared.clear();
     }
 
-    void VulkanRdgTransientAllocator::DestroyRetired( Slot& slot )
-    {
-        slot.RetiredTextures.clear();
-        slot.RetiredBuffers.clear();
-    }
-
-    void VulkanRdgTransientAllocator::FreePool( Slot& slot ) const
-    {
-        // Resources first (DestroyRetired): nothing may stay bound to memory that is freed.
-        for ( const PooledHeap& pooled : slot.Pool )
-            vmaFreeMemory( m_Device.Allocator, pooled.Pooled.Memory );
-        slot.Pool.clear(); // closes the rows with the memory
-    }
-
     void VulkanRdgTransientAllocator::Release( Slot& slot, GraphHeaps& graph )
     {
-        if ( graph.Shared )
-        {
-            // The bytes are the slot's: only what this graph placed in them goes.
-            for ( uint32_t heap = 0; heap < graph.SharedIndex.size(); ++heap )
-                RetirePlaced( slot, graph, heap );
-            graph.SharedIndex.clear();
-            return;
-        }
-        for ( uint32_t heap = 0; heap < graph.Heaps.size(); ++heap )
-            Retire( slot, graph, heap );
-        graph.Heaps.clear();
+        // The bytes are the set's: only what this graph placed in them goes.
+        for ( uint32_t heap = 0; heap < graph.SharedIndex.size(); ++heap )
+            RetirePlaced( slot, graph, heap );
+        graph.SharedIndex.clear();
     }
 
     void VulkanRdgTransientAllocator::RetireShared( uint32_t index )
@@ -71,8 +69,6 @@ namespace Desert::Graphic::API::Vulkan
         {
             for ( GraphHeaps& graph : slot.Graphs )
             {
-                if ( !graph.Shared )
-                    continue;
                 for ( uint32_t heap = 0; heap < graph.SharedIndex.size(); ++heap )
                 {
                     if ( graph.SharedIndex[heap] == index )
@@ -83,10 +79,9 @@ namespace Desert::Graphic::API::Vulkan
         SharedHeap& shared = m_Shared[index];
         if ( shared.Held.Memory != nullptr )
             current.RetiredHeaps.push_back( std::move( shared.Held ) );
-        shared.Held.Memory          = nullptr;
-        shared.Held.Ledger          = ResourceOwnership{};
-        shared.Held.OversizedFrames = 0;
-        shared.OversizedFrames      = 0;
+        shared.Held.Memory     = nullptr;
+        shared.Held.Ledger     = ResourceOwnership{};
+        shared.OversizedFrames = 0;
     }
 
     void VulkanRdgTransientAllocator::RetirePlaced( Slot& slot, GraphHeaps& graph, uint32_t heap )
@@ -107,53 +102,21 @@ namespace Desert::Graphic::API::Vulkan
         std::erase_if( graph.Buffers, [&]( const PlacedBuffer& placed ) { return placed.Heap == heap; } );
     }
 
-    void VulkanRdgTransientAllocator::Retire( Slot& slot, GraphHeaps& graph, uint32_t heap )
-    {
-        // The heap's bytes go to the pool at once (RetirePlaced keeps its resources to the next BeginFrameSlot).
-        RetirePlaced( slot, graph, heap );
-        if ( graph.Heaps[heap].Memory != nullptr )
-        {
-            slot.Pool.push_back( PooledHeap{
-                 .Pooled = std::move( graph.Heaps[heap] ), .IdleFrames = 0, .GivenUpThisFrame = true } );
-            slot.Pool.back().Pooled.OversizedFrames = 0;
-        }
-        graph.Heaps[heap].Memory = nullptr;
-        graph.Heaps[heap].Ledger = ResourceOwnership{};
-    }
-
-    bool VulkanRdgTransientAllocator::TakePooled( Slot& slot, const RDG::TransientHeapDesc& want, Heap& out )
-    {
-        auto best = slot.Pool.end();
-        for ( auto it = slot.Pool.begin(); it != slot.Pool.end(); ++it )
-        {
-            const RDG::TransientHeapDesc& have = it->Pooled.Desc;
-            const bool                    fits = !it->GivenUpThisFrame && have.Class == want.Class &&
-                              ( want.MemoryTypeBits & ( 1u << it->Pooled.MemoryType ) ) != 0 &&
-                              have.Bytes >= want.Bytes && have.Bytes / 2 <= want.Bytes &&
-                              have.Alignment >= want.Alignment;
-            if ( fits && ( best == slot.Pool.end() || have.Bytes < best->Pooled.Desc.Bytes ) )
-                best = it;
-        }
-        if ( best == slot.Pool.end() )
-            return false;
-        out = std::move( best->Pooled );
-        slot.Pool.erase( best );
-        return true;
-    }
-
     void VulkanRdgTransientAllocator::DeclareToBudget()
     {
-        // Every slot's own heaps are live together; a shared heap serves them all in turn.
-        uint64_t placed = 0;
-        for ( const Slot& slot : m_Slots )
-            placed += slot.WantedBytes;
-        for ( const SharedHeap& shared : m_Shared )
-            placed += shared.WantThisFrame;
-        m_PlacedBytes[m_PlacedFrame++ % kPlacedFrames] = placed;
-
+        // One frame's worth: the largest want of every key, summed, over the last recorded frames. An idle frame
+        // (no graph recorded) wants nothing and is not one of them.
+        if ( m_Recorded )
+        {
+            uint64_t wanted = 0;
+            for ( const SharedHeap& shared : m_Shared )
+                wanted += shared.WantThisFrame;
+            m_PlacedBytes[m_PlacedFrame++ % kPlacedFrames] = wanted;
+        }
         const uint64_t minimum = *std::max_element( m_PlacedBytes.begin(), m_PlacedBytes.end() );
         m_Budget.Declare( minimum, minimum, GetStats().ReservedBytes );
-        m_Latency = m_Budget.OthersWait() ? kPressureLatency : kGarbageCollectLatency;
+        m_Pressure = m_Budget.OthersWait() || m_Budget.Grant() < minimum;
+        m_Latency  = m_Pressure ? kPressureLatency : kGarbageCollectLatency;
     }
 
     void VulkanRdgTransientAllocator::BeginFrameSlot( uint32_t slot )
@@ -162,13 +125,12 @@ namespace Desert::Graphic::API::Vulkan
         m_Begun       = true;
         m_Current     = -1;
         Slot& current = m_Slots[m_Slot];
-        DeclareToBudget(); // before the wants of the frames it counts are reset below
-        current.WantedBytes = 0;
+        DeclareToBudget(); // before the wants of the frame it counts are reset below
         // The caller waited for this slot's previous submission: what it retired is unused now. DESTROYED ON THE
         // SUBMIT THREAD (VK-SUBMIT-THREAD; UE: the RHI's deferred deletion queue): the render thread only moves
         // the handles into one batch, and the vkDestroy* / vmaFreeMemory calls run there, after everything
-        // handed to that thread so far. Resources before memory, as FreePool. VMA and the ledgers lock
-        // themselves; nothing in the batch is reachable from the slot any more.
+        // handed to that thread so far. Resources before memory. VMA and the ledgers lock themselves; nothing in
+        // the batch is reachable from the slot any more.
         struct SlotGarbage
         {
             std::vector<std::shared_ptr<VulkanRdgTexture>> Textures;
@@ -179,63 +141,69 @@ namespace Desert::Graphic::API::Vulkan
         garbage.Textures.swap( current.RetiredTextures );
         garbage.Buffers.swap( current.RetiredBuffers );
         garbage.Heaps.swap( current.RetiredHeaps );
-        // A shared heap the previous frame's graphs wanted at most half of (or not at all) for
-        // m_Latency frames is given up (the next want allocates one of its size).
+        // What this slot's previous frame recorded decides which of its placed resources stay; a slot whose
+        // previous frame recorded no graph keeps them for its next graphs.
+        if ( current.Recorded )
+        {
+            // A graph this slot's previous frame did not record has nothing in flight: its resources go.
+            std::erase_if( current.Graphs,
+                           [&]( GraphHeaps& graph )
+                           {
+                               if ( graph.UsedThisFrame )
+                                   return false;
+                               Release( current, graph );
+                               return true;
+                           } );
+            garbage.Textures.insert( garbage.Textures.end(),
+                                     std::make_move_iterator( current.RetiredTextures.begin() ),
+                                     std::make_move_iterator( current.RetiredTextures.end() ) );
+            garbage.Buffers.insert( garbage.Buffers.end(),
+                                    std::make_move_iterator( current.RetiredBuffers.begin() ),
+                                    std::make_move_iterator( current.RetiredBuffers.end() ) );
+            current.RetiredTextures.clear();
+            current.RetiredBuffers.clear();
+            for ( GraphHeaps& graph : current.Graphs )
+            {
+                // A placed resource the previous frame's plan did not use belongs to a changed plan: its handle
+                // goes to the batch, its entry goes.
+                for ( PlacedTexture& placed : graph.Textures )
+                {
+                    if ( !placed.UsedThisFrame )
+                        garbage.Textures.push_back( std::move( placed.Resource ) );
+                }
+                for ( PlacedBuffer& placed : graph.Buffers )
+                {
+                    if ( !placed.UsedThisFrame )
+                        garbage.Buffers.push_back( std::move( placed.Resource ) );
+                }
+                std::erase_if( graph.Textures,
+                               []( const PlacedTexture& placed ) { return !placed.UsedThisFrame; } );
+                std::erase_if( graph.Buffers, []( const PlacedBuffer& placed ) { return !placed.UsedThisFrame; } );
+                for ( PlacedTexture& placed : graph.Textures )
+                    placed.UsedThisFrame = false;
+                for ( PlacedBuffer& placed : graph.Buffers )
+                    placed.UsedThisFrame = false;
+                graph.UsedThisFrame = false;
+            }
+        }
+        current.Recorded = false;
+        // A heap whose key the previous frame's graphs wanted at most half of (or not at all) for m_Latency
+        // counted frames leaves the set (the next want allocates one of its size). A frame counts when a graph
+        // was recorded in it, or while the budget presses: an idle editor frame keeps the set as it is (D9).
+        const bool counted = m_Recorded || m_Pressure;
         for ( uint32_t index = 0; index < m_Shared.size(); ++index )
         {
             SharedHeap& shared = m_Shared[index];
-            if ( shared.Held.Memory == nullptr )
-                continue;
-            const bool oversized   = shared.WantThisFrame <= shared.Held.Desc.Bytes / 2;
-            shared.OversizedFrames = oversized ? shared.OversizedFrames + 1 : 0;
-            if ( shared.OversizedFrames > m_Latency )
-                RetireShared( index );
+            if ( counted && shared.Held.Memory != nullptr )
+            {
+                const bool oversized   = shared.WantThisFrame <= shared.Held.Desc.Bytes / 2;
+                shared.OversizedFrames = oversized ? shared.OversizedFrames + 1 : 0;
+                if ( shared.OversizedFrames > m_Latency )
+                    RetireShared( index ); // into this slot, after the batch: freed at its next BeginFrameSlot
+            }
             shared.WantThisFrame = 0;
         }
-        // A pooled heap no graph took for m_Latency frames of this slot goes back to the driver.
-        for ( PooledHeap& pooled : current.Pool )
-        {
-            if ( ++pooled.IdleFrames > m_Latency )
-            {
-                garbage.Heaps.push_back( std::move( pooled.Pooled ) );
-                pooled.Pooled.Memory = nullptr; // the entry goes below; its memory is the batch's now
-            }
-        }
-        std::erase_if( current.Pool, []( const PooledHeap& pooled ) { return pooled.Pooled.Memory == nullptr; } );
-        // A graph this slot's previous frame did not record has nothing in flight: its heaps go to the pool.
-        std::erase_if( current.Graphs,
-                       [&]( GraphHeaps& graph )
-                       {
-                           if ( graph.UsedThisFrame )
-                               return false;
-                           Release( current, graph );
-                           return true;
-                       } );
-        for ( GraphHeaps& graph : current.Graphs )
-        {
-            // A placed resource the previous frame's plan did not use belongs to a changed plan: its handle goes
-            // to the batch, its entry goes.
-            for ( PlacedTexture& placed : graph.Textures )
-            {
-                if ( !placed.UsedThisFrame )
-                    garbage.Textures.push_back( std::move( placed.Resource ) );
-            }
-            for ( PlacedBuffer& placed : graph.Buffers )
-            {
-                if ( !placed.UsedThisFrame )
-                    garbage.Buffers.push_back( std::move( placed.Resource ) );
-            }
-            std::erase_if( graph.Textures, []( const PlacedTexture& placed ) { return !placed.UsedThisFrame; } );
-            std::erase_if( graph.Buffers, []( const PlacedBuffer& placed ) { return !placed.UsedThisFrame; } );
-            for ( PlacedTexture& placed : graph.Textures )
-                placed.UsedThisFrame = false;
-            for ( PlacedBuffer& placed : graph.Buffers )
-                placed.UsedThisFrame = false;
-            graph.UsedThisFrame = false;
-        }
-        // Every heap in the pool now was last used by this slot's previous frame, which has completed.
-        for ( PooledHeap& pooled : current.Pool )
-            pooled.GivenUpThisFrame = false;
+        m_Recorded = false;
 
         if ( garbage.Textures.empty() && garbage.Buffers.empty() && garbage.Heaps.empty() )
             return; // a steady frame retires nothing and allocates nothing here
@@ -270,6 +238,8 @@ namespace Desert::Graphic::API::Vulkan
             return Common::MakeFormattedError<bool>( "transient heap of {} bytes (memory types {:#x}): "
                                                      "vmaAllocateMemory failed ({})",
                                                      desc.Bytes, desc.MemoryTypeBits, static_cast<int>( result ) );
+        // The census's detailed map (VulkanAllocator) and the memory window split the heaps by this name.
+        vmaSetAllocationName( m_Device.Allocator, heap.Memory, HeapName( desc.Class ) );
         heap.Desc       = desc;
         heap.MemoryType = info.memoryType;
         // Graph execution runs outside every attribution scope, and the heap serves every view's graph: the
@@ -285,7 +255,12 @@ namespace Desert::Graphic::API::Vulkan
     VulkanRdgTransientAllocator::ReserveHeaps( std::string_view                        graph,
                                                std::span<const RDG::TransientHeapDesc> heaps )
     {
-        const Common::ResultStr<bool> reserved = ReserveGraphHeaps( graph, heaps, false );
+        // The set's bytes held an earlier graph: only a caller told to record the reuse barrier may take them.
+        if ( m_SharedUsed )
+            return Common::MakeFormattedError( "graph '{}': the transient set was used by an earlier graph, and "
+                                               "ReserveHeaps cannot ask for the reuse barrier (ReserveGraphHeaps)",
+                                               graph );
+        const Common::ResultStr<bool> reserved = ReserveGraphHeaps( graph, heaps );
         if ( !reserved )
             return Common::MakeFormattedError( "{}", reserved.GetError() );
         return Common::MakeSuccess( true );
@@ -293,7 +268,7 @@ namespace Desert::Graphic::API::Vulkan
 
     Common::ResultStr<bool>
     VulkanRdgTransientAllocator::ReserveGraphHeaps( std::string_view                        graph,
-                                                    std::span<const RDG::TransientHeapDesc> heaps, bool share )
+                                                    std::span<const RDG::TransientHeapDesc> heaps )
     {
         if ( !m_Begun )
             return Common::MakeFormattedError<bool>( "graph '{}': BeginFrameSlot was never called", graph );
@@ -301,76 +276,27 @@ namespace Desert::Graphic::API::Vulkan
             return Common::MakeFormattedError<bool>( "graph '{}': graph '{}' did not end (EndGraph)", graph,
                                                      m_Slots[m_Slot].Graphs[m_Current].Graph );
         Slot&        slot  = m_Slots[m_Slot];
-        const auto   found =
-             std::find_if( slot.Graphs.begin(), slot.Graphs.end(), [&]( const GraphHeaps& entry )
-                           { return entry.Graph == graph && !entry.UsedThisFrame && entry.Shared == share; } );
+        const auto   found = std::find_if( slot.Graphs.begin(), slot.Graphs.end(), [&]( const GraphHeaps& entry )
+                                           { return entry.Graph == graph && !entry.UsedThisFrame; } );
         const size_t index = static_cast<size_t>( found - slot.Graphs.begin() );
         if ( found == slot.Graphs.end() )
-            slot.Graphs.push_back(
-                 GraphHeaps{ .Graph = std::string( graph ), .Heaps = {}, .Textures = {}, .Buffers = {} } );
+            slot.Graphs.push_back( GraphHeaps{ .Graph = std::string( graph ) } );
         GraphHeaps& entry   = slot.Graphs[index];
         entry.UsedThisFrame = true;
-        entry.Shared        = share;
-        if ( share )
-        {
-            const bool barrier = m_SharedUsed;
-            if ( auto reserved = ReserveShared( slot, entry, heaps ); !reserved )
-                return Common::MakeFormattedError<bool>( "{}", reserved.GetError() );
-            m_SharedUsed = true;
-            m_Current    = static_cast<int32_t>( index );
-            return Common::MakeSuccess( barrier );
-        }
-
-        // Heaps the plan no longer has are retired with everything placed in them.
-        for ( auto extra = static_cast<uint32_t>( heaps.size() ); extra < entry.Heaps.size(); ++extra )
-            Retire( slot, entry, extra );
-        entry.Heaps.resize( std::min( entry.Heaps.size(), heaps.size() ) );
-        for ( uint32_t i = 0; i < heaps.size(); ++i )
-        {
-            const RDG::TransientHeapDesc& want = heaps[i];
-            if ( want.Bytes == 0 )
-                return Common::MakeFormattedError<bool>( "graph '{}': transient heap {} is empty", graph, i );
-            slot.WantedBytes += want.Bytes;
-            if ( i < entry.Heaps.size() )
-            {
-                const Heap& have = entry.Heaps[i];
-                const bool  fits = have.Memory != nullptr && have.Desc.Class == want.Class &&
-                                  ( want.MemoryTypeBits & ( 1u << have.MemoryType ) ) != 0 &&
-                                  have.Desc.Bytes >= want.Bytes && have.Desc.Alignment >= want.Alignment;
-                // A heap the plan keeps wanting at most half of (the view shrank, a feature went off) is
-                // traded for one of the plan's size after m_Latency frames: heaps never only grow.
-                Heap& kept = entry.Heaps[i];
-                if ( fits && want.Bytes > kept.Desc.Bytes / 2 )
-                    kept.OversizedFrames = 0;
-                if ( fits && ( want.Bytes > kept.Desc.Bytes / 2 || ++kept.OversizedFrames <= m_Latency ) )
-                    continue;
-                // Grown, oversized (or of another class / type): the heap goes to the slot's pool; the resources
-                // bound to it are destroyed at the slot's next BeginFrameSlot, so none outlives its memory.
-                Retire( slot, entry, i );
-            }
-            Heap allocated;
-            if ( !TakePooled( slot, want, allocated ) )
-            {
-                if ( const Common::BoolResultStr made = AllocateHeap( want, allocated ); !made )
-                    return Common::MakeFormattedError<bool>( "graph '{}': {}", graph, made.GetError() );
-            }
-            // Named for the graph that holds it (allocated or taken from the pool): the census's detailed map
-            // (VulkanAllocator, BISTRO-MEM-2 p4) sums the heaps by the graph that wants them.
-            vmaSetAllocationName( m_Device.Allocator, allocated.Memory,
-                                  std::format( "RDG heap {}", graph ).c_str() );
-            if ( i < entry.Heaps.size() )
-                entry.Heaps[i] = std::move( allocated );
-            else
-                entry.Heaps.push_back( std::move( allocated ) );
-        }
-        m_Current = static_cast<int32_t>( index );
-        return Common::MakeSuccess( false );
+        slot.Recorded       = true;
+        m_Recorded          = true;
+        const bool barrier  = m_SharedUsed;
+        if ( auto reserved = ReserveShared( entry, heaps ); !reserved )
+            return Common::MakeFormattedError<bool>( "{}", reserved.GetError() );
+        m_SharedUsed = true;
+        m_Current    = static_cast<int32_t>( index );
+        return Common::MakeSuccess( barrier );
     }
 
     Common::BoolResultStr
-    VulkanRdgTransientAllocator::ReserveShared( Slot& slot, GraphHeaps& entry,
-                                                std::span<const RDG::TransientHeapDesc> heaps )
+    VulkanRdgTransientAllocator::ReserveShared( GraphHeaps& entry, std::span<const RDG::TransientHeapDesc> heaps )
     {
+        Slot& slot = m_Slots[m_Slot];
         // The plan has fewer heaps than last time: what was placed in the others goes.
         for ( auto extra = static_cast<uint32_t>( heaps.size() ); extra < entry.SharedIndex.size(); ++extra )
             RetirePlaced( slot, entry, extra );
@@ -407,7 +333,8 @@ namespace Desert::Graphic::API::Vulkan
             const auto  shared = static_cast<uint32_t>( found - m_Shared.begin() );
             SharedHeap& held   = m_Shared[shared];
             held.WantThisFrame = std::max( held.WantThisFrame, want.Bytes );
-            // The plan's heap i moved to another shared heap: what this graph placed for heap i is in other bytes.
+            // The plan's heap i moved to another heap of the set: what this graph placed for heap i is in other
+            // bytes.
             if ( i < entry.SharedIndex.size() && entry.SharedIndex[i] != shared )
                 RetirePlaced( slot, entry, i );
             const bool fits = held.Held.Memory != nullptr && held.Held.Desc.Bytes >= want.Bytes &&
@@ -415,7 +342,8 @@ namespace Desert::Graphic::API::Vulkan
                               ( want.MemoryTypeBits & ( 1u << held.Held.MemoryType ) ) != 0;
             if ( !fits )
             {
-                // Grown: every graph's resources in the old bytes go with them (RetireShared).
+                // Grown: every slot's resources in the old bytes go with them (RetireShared), at this slot's next
+                // BeginFrameSlot - the earlier graphs of this frame and of the frames in flight still read them.
                 if ( held.Held.Memory != nullptr )
                     RetireShared( shared );
                 RDG::TransientHeapDesc desc = want;
@@ -423,8 +351,6 @@ namespace Desert::Graphic::API::Vulkan
                 Heap allocated;
                 if ( const Common::BoolResultStr made = AllocateHeap( desc, allocated ); !made )
                     return Common::MakeFormattedError( "graph '{}': {}", entry.Graph, made.GetError() );
-                // The census's detailed map (VulkanAllocator, BISTRO-MEM-2 p4) sums the heaps by this name.
-                vmaSetAllocationName( m_Device.Allocator, allocated.Memory, "RDG heap shared" );
                 held.Held = std::move( allocated );
             }
             if ( i < entry.SharedIndex.size() )
@@ -444,12 +370,13 @@ namespace Desert::Graphic::API::Vulkan
             return Common::MakeFormattedError<Out>( "'{}': placed outside ReserveHeaps .. EndGraph", name );
         const Slot&       slot  = m_Slots[m_Slot];
         const GraphHeaps& graph = slot.Graphs[m_Current];
-        const size_t      count = graph.Shared ? graph.SharedIndex.size() : graph.Heaps.size();
-        if ( allocation.Heap >= count )
+        if ( allocation.Heap >= graph.SharedIndex.size() )
             return Common::MakeFormattedError<Out>( "'{}': heap {} of {} in graph '{}'", name, allocation.Heap,
-                                                    count, graph.Graph );
-        const Heap& heap =
-             graph.Shared ? m_Shared[graph.SharedIndex[allocation.Heap]].Held : graph.Heaps[allocation.Heap];
+                                                    graph.SharedIndex.size(), graph.Graph );
+        const Heap& heap = m_Shared[graph.SharedIndex[allocation.Heap]].Held;
+        if ( heap.Memory == nullptr )
+            return Common::MakeFormattedError<Out>( "'{}': heap {} of graph '{}' holds no memory", name,
+                                                    allocation.Heap, graph.Graph );
         if ( heap.Desc.Class != allocation.Class || allocation.Class != memoryClass )
             return Common::MakeFormattedError<Out>( "'{}': its memory class differs from heap {}'s", name,
                                                     allocation.Heap );
@@ -525,27 +452,12 @@ namespace Desert::Graphic::API::Vulkan
     RDG::TransientAllocatorStats VulkanRdgTransientAllocator::GetStats() const
     {
         RDG::TransientAllocatorStats stats;
+        // A replaced heap is reserved until its slot frees it.
         for ( const Slot& slot : m_Slots )
         {
-            for ( const GraphHeaps& graph : slot.Graphs )
-            {
-                for ( const Heap& heap : graph.Heaps )
-                {
-                    if ( heap.Memory == nullptr )
-                        continue;
-                    stats.ReservedBytes += heap.Desc.Bytes;
-                    ++stats.HeapCount;
-                }
-            }
             for ( const Heap& retired : slot.RetiredHeaps )
             {
                 stats.ReservedBytes += retired.Desc.Bytes;
-                ++stats.HeapCount;
-            }
-            // A pooled heap is reserved until the pool frees it.
-            for ( const PooledHeap& pooled : slot.Pool )
-            {
-                stats.ReservedBytes += pooled.Pooled.Desc.Bytes;
                 ++stats.HeapCount;
             }
         }
