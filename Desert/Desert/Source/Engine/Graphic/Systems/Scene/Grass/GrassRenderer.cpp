@@ -1037,6 +1037,7 @@ namespace Desert::Graphic::System
         m_FrameCut         = 0u;
         m_FrameDropped     = {};
         m_ViewRowsHanded   = false;
+        m_ViewCandidatesHanded = false;
         m_Settling         = false;
         m_FrameTested      = testsHzb;
         m_FrameNeutral   = occlusion.Neutral;
@@ -1086,10 +1087,10 @@ namespace Desert::Graphic::System
                 ReadVarietyFeedback( plan );
             }
         }
-        AssignRowBudgets( framePlan.Varieties );
+        AssignRowBudgets( framePlan.Varieties, framePlan.Volumes.List );
     }
 
-    void GrassRenderer::AssignRowBudgets( std::vector<VarietyPlan>& plans )
+    void GrassRenderer::AssignRowBudgets( std::vector<VarietyPlan>& plans, const CameraList list )
     {
         // GRASS-STABLE, THE VIEW'S ROW BUDGET (UE r.Nanite.MaxVisibleClusters: one fixed capacity per view; the
         // design's rejected alternative, sizing by the GPU's count, lagged FramesInFlight frames and cut the field
@@ -1099,17 +1100,12 @@ namespace Desert::Graphic::System
         // ViewRowBudget rows, handed out once per (view, tier): a share is a sub-range of it (RowBase, the prefix
         // of the shares before it), so a variety that joins or leaves the plan moves the shares inside it and
         // never grows the pool, and a variety out of the plan holds nothing.
-        // MEM-BUDGET4 D2 (UE Nanite MaxCandidateClusters): the camera list's candidates are the view's too, one
-        // record a row, handed out here with the rows and given back with them (Allocate of a new tier's size
-        // releases the old range first); a variety's are its rows' share (ViewCandidatesOf), so remaking a
-        // variety hands nothing out and the pool keeps its size.
         const uint32_t viewRows = ViewRowBudget( m_Quality );
-        if ( m_ViewRows.Bytes == 0u || m_ViewCandidates.Bytes == 0u || m_ViewRowsHeld != viewRows )
+        if ( m_ViewRows.Bytes == 0u || m_ViewRowsHeld != viewRows )
         {
-            m_ViewRowsHeld                = 0u;
-            const uint64_t bytes          = uint64_t{ viewRows } * sizeof( glm::mat4 );
-            const uint64_t candidateBytes = uint64_t{ viewRows } * kCandidateBytes;
-            m_ViewRowsHanded              = true; // a refusal below may still have moved a pool's end
+            m_ViewRowsHeld       = 0u;
+            const uint64_t bytes = uint64_t{ viewRows } * sizeof( glm::mat4 );
+            m_ViewRowsHanded     = true; // a refusal below may still have moved the pool's end
             if ( !m_InstancesPool.Allocate( m_ViewRows, bytes ) )
             {
                 LOG_ERROR( "[Grass] the view's {} rows ({} bytes, the Foliage tier's row budget) were not handed "
@@ -1117,16 +1113,34 @@ namespace Desert::Graphic::System
                            "next frame",
                            viewRows, bytes );
             }
-            else if ( !m_CandidatesPool.Allocate( m_ViewCandidates, candidateBytes ) )
-            {
-                LOG_ERROR( "[Grass] the view's {} camera candidates ({} bytes, one a row of the Foliage tier's row "
-                           "budget) were not handed out (the candidates pool is at a storage buffer's 4 GB): no "
-                           "grass is drawn; asked anew next frame",
-                           viewRows, candidateBytes );
-            }
             else
             {
                 m_ViewRowsHeld = viewRows;
+            }
+        }
+        // MEM-BUDGET4 D2 (UE Nanite MaxCandidateClusters): the camera list's candidates are the view's too, one
+        // record a row, handed out here the first frame the view tests the HZB and kept until its tier changes
+        // (a frame without the HZB keeps them, so a flicker of the HZB never remakes the pool); a view that has
+        // not tested it at this tier holds a 16-byte stand-in. Allocate of a new size releases the old range
+        // first; a variety's are its rows' share (ViewCandidatesOf), so remaking a variety hands nothing out.
+        const uint32_t candidateRows =
+             list == CameraList::PlanesAndHzb || m_ViewCandidateRows == viewRows ? viewRows : 0u;
+        if ( m_ViewCandidates.Bytes == 0u || m_ViewCandidateRows != candidateRows )
+        {
+            const uint64_t candidateBytes =
+                 candidateRows == 0u ? uint64_t{ 16u } : uint64_t{ candidateRows } * kCandidateBytes;
+            m_ViewCandidateRows    = 0u;
+            m_ViewCandidatesHanded = true; // a refusal below may still have moved the pool's end
+            if ( !m_CandidatesPool.Allocate( m_ViewCandidates, candidateBytes ) )
+            {
+                LOG_ERROR( "[Grass] the view's {} camera candidates ({} bytes, one a row of the Foliage tier's row "
+                           "budget, or the stand-in of a view without an HZB) were not handed out (the candidates "
+                           "pool is at a storage buffer's 4 GB): no grass is drawn; asked anew next frame",
+                           candidateRows, candidateBytes );
+            }
+            else
+            {
+                m_ViewCandidateRows = candidateRows;
             }
         }
         uint64_t weights = 0u;
@@ -1189,9 +1203,12 @@ namespace Desert::Graphic::System
     GrassRenderer::PoolRange GrassRenderer::ViewCandidatesOf( const VarietyGpu& gpu ) const noexcept
     {
         // The rows' share (AssignRowBudgets: SetupFirst = RowBase, the shares sum to at most the view's rows),
-        // at kCandidateBytes a row instead of a mat4.
+        // at kCandidateBytes a row instead of a mat4. A view without candidate rows tests no HZB this frame, so
+        // no variety's list is PlanesAndHzb and the stand-in is bound and never touched.
         if ( m_ViewCandidates.Bytes == 0u || gpu.RowBudget == 0u )
             return PoolRange{};
+        if ( m_ViewCandidateRows == 0u )
+            return m_ViewCandidates;
         return PoolRange{ m_ViewCandidates.Offset + uint64_t{ gpu.SetupFirst } * kCandidateBytes,
                           uint64_t{ gpu.RowBudget } * kCandidateBytes };
     }
