@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace Desert::Graphic
 {
@@ -76,24 +75,6 @@ namespace Desert::Graphic
     // per frame. An error when there is no allocator or it returned no map; never a row of zeros.
     [[nodiscard]] AllocatorTotals ReadAllocatorTotals();
     [[nodiscard]] Common::ResultStr<std::array<uint64_t, kMemoryOwnerCount>> ReadAllocatorOwners();
-
-    // ONE ALLOCATION NAME of an owner's row (MEM-BUDGET4 D14, experiment E3): the live allocations carrying it, summed.
-    struct AllocationNameBytes
-    {
-        std::string Name;
-        uint64_t    Bytes = 0;
-        uint32_t    Count = 0;
-    };
-
-    // How many names of the Other row the window keeps: the row is the one the split cannot attribute, so its
-    // largest names are what the next kMemoryOwnerParts entry is read from.
-    inline constexpr std::size_t kWindowOtherNames = 20;
-
-    // Implemented by the device's allocator beside ReadAllocatorOwners, the same detailed-map walk: the live
-    // allocations whose MemoryOwnerOf is @p owner, summed by name, the @p count largest first (ties by name).
-    // Milliseconds, never per frame. An error when there is no allocator or it returned no map.
-    [[nodiscard]] Common::ResultStr<std::vector<AllocationNameBytes>> ReadAllocatorLargest( MemoryOwner owner,
-                                                                                           std::size_t count );
 
     struct MemoryReadout
     {
@@ -211,18 +192,12 @@ namespace Desert::Graphic
         static void                 OpenWindow();
         [[nodiscard]] static bool   WindowOpen();
         static void                 SampleWindow( uint64_t allocated, uint64_t blocks, uint64_t owed );
-        /// Closing also takes the kWindowOtherNames largest names of the Other row (ReadAllocatorLargest) at the
-        /// same moment as @p owners - the last counted frame - for LastWindowOtherRows; a failed read is said there.
         static void                 CloseWindow( const std::array<uint64_t, kMemoryOwnerCount>& owners );
         /// Ends the open window with no split (the walk failed and said why): LastWindow is then not Closed, and the
         /// dump says that no counted frame closed a window instead of printing rows nobody measured.
         static void                 DiscardWindow();
         /// The last window CloseWindow or DiscardWindow ended; Closed false (Frames 0) before the first.
         [[nodiscard]] static MemoryWindow LastWindow();
-        /// The last closed window's largest Other names, one `memory window other: <name> x<count> <MB> MB` row each,
-        /// largest first, printed by the profile dump after the owner rows; one `memory window other: unknown
-        /// (<why>)` row when the read failed; none before the first closed window.
-        [[nodiscard]] static std::vector<std::string> LastWindowOtherRows();
 
         /// Forget everything sampled, so the next frame becomes the baseline again. For tests, and for
         /// nothing else: a caller resetting this in the editor would silently move the origin of every
