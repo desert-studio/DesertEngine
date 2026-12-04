@@ -92,9 +92,10 @@ namespace Desert::Graphic
     };
 
     // THE VIEW'S LANDSCAPE RUNTIME VIRTUAL TEXTURE (LANDSCAPE-RVT, System::LandscapeVirtualTexture; UE Runtime Virtual
-    // Texture): its page table, its four persistent atlases and this frame's feedback bit field, as every reader binds
-    // them (Common/LandscapeVirtualTexture.glslh). A disabled view (forward path, scene capture, no tile) has a zero
-    // header, System.Black atlases and a one-word feedback: every reader then answers "no page".
+    // Texture): its page table and its four persistent atlases, as every reader binds them, read only
+    // (Common/LandscapeVirtualTexture.glslh); the resident set is chosen from the view (LandscapeVirtualPageSet.hpp).
+    // A disabled view (forward path, scene capture, no tile) has a zero header and System.Black atlases: every reader
+    // then answers "no page".
     struct LandscapeVirtualTextureRefs
     {
         RDG::BufferRef  PageTable;
@@ -102,12 +103,11 @@ namespace Desert::Graphic
         RDG::TextureRef Normal;
         RDG::TextureRef Occlusion;
         RDG::TextureRef Height;   // the ground's world height (UE WorldHeight RVT), unorm over the header's range
-        RDG::BufferRef  Feedback; // written: a reader marks the pages it wants (atomicOr)
 
         [[nodiscard]] bool IsValid() const
         {
             return PageTable.IsValid() && Color.IsValid() && Normal.IsValid() && Occlusion.IsValid() &&
-                   Height.IsValid() && Feedback.IsValid();
+                   Height.IsValid();
         }
     };
 
@@ -468,15 +468,14 @@ namespace Desert::Graphic
     inline constexpr std::string_view kSceneViewDBufferSamplerName = "DBufferSampler";
     // Its own shared sampler state (SharedSamplerBinding.hpp): the G-buffer cells declare none of the others.
     inline constexpr std::string_view kSceneViewRainOcclusionSamplerName = "RainOcclusionSampler";
-    // LANDSCAPE-RVT (Common/LandscapeVirtualTexture.glslh): the page table, the four atlases (bilinear through a
-    // shared sampler state of their own) and the feedback bit field.
+    // LANDSCAPE-RVT (Common/LandscapeVirtualTexture.glslh): the page table and the four atlases (bilinear through a
+    // shared sampler state of their own).
     inline constexpr std::string_view kLandscapeVirtualPageTableName = "LandscapeVirtualPageTable";
     inline constexpr std::string_view kLandscapeVirtualColorName     = "LandscapeVirtualColorAtlas";
     inline constexpr std::string_view kLandscapeVirtualNormalName    = "LandscapeVirtualNormalAtlas";
     inline constexpr std::string_view kLandscapeVirtualOcclusionName = "LandscapeVirtualOcclusionAtlas";
     inline constexpr std::string_view kLandscapeVirtualHeightName    = "LandscapeVirtualHeightAtlas";
     inline constexpr std::string_view kLandscapeVirtualSamplerName   = "LandscapeVirtualSampler";
-    inline constexpr std::string_view kLandscapeVirtualFeedbackName  = "LandscapeVirtualFeedback";
     // DEFORM-GRASS: the deformation field as a surface reads it (Deformation/DeformationFieldRead.glslh): each level's
     // Height and Detail image, read with texelFetch through a shared sampler state of its own (the grass blade cells
     // declare none of the others), and the block that places the levels' windows.
@@ -582,7 +581,6 @@ namespace Desert::Graphic
     inline constexpr RDG::TextureParameter       kLandscapeVirtualOcclusion{ kLandscapeVirtualOcclusionName };
     inline constexpr RDG::TextureParameter       kLandscapeVirtualHeight{ kLandscapeVirtualHeightName };
     inline constexpr RDG::SamplerParameter       kLandscapeVirtualSampler{ kLandscapeVirtualSamplerName };
-    inline constexpr RDG::StorageBufferParameter kLandscapeVirtualFeedback{ kLandscapeVirtualFeedbackName };
     inline constexpr RDG::StorageBufferParameter kSceneViewRadianceCacheParams{
          kSceneViewRadianceCacheParamsName };
     inline constexpr RDG::StorageBufferParameter kSceneViewRadianceCacheIndirection{
@@ -893,14 +891,11 @@ namespace Desert::Graphic
                                              inputs.WaterCausticsFrame } } )
             if ( slots.Has( entry.Slot ) )
                 block.Storage( entry.Name, entry.Buffer, RDG::Access::StorageRead );
-        // The landscape RVT's page table (read) and feedback (each reader marks its pages: written), where the
-        // layout reads them. Invalid refs are handed on: the reader faults its pass by name.
+        // The landscape RVT's page table (read), where the layout reads it. An invalid ref is handed on: the reader
+        // faults its pass by name.
         if ( slots.Has( SceneViewSlot::LandscapeVirtualPageTable ) )
             block.Storage( kLandscapeVirtualPageTable, inputs.LandscapeVirtualTexture.PageTable,
                            RDG::Access::StorageRead );
-        if ( slots.Has( SceneViewSlot::LandscapeVirtualFeedback ) )
-            block.Storage( kLandscapeVirtualFeedback, inputs.LandscapeVirtualTexture.Feedback,
-                           RDG::Access::StorageWrite );
         // The grid's lights sample their light function tiles bindless: a grid reader declares the atlas.
         if ( slots.Has( SceneViewSlot::LightGridCells ) )
             block.BindlessRead( inputs.LightFunctionAtlas, RDG::Access::SampledGraphics );
