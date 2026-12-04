@@ -12,27 +12,42 @@
 #include <string_view>
 #include <vector>
 
-// The render graph's transient memory on Vulkan (RDG-ALIAS A1): per-frame-slot heaps that the aliasing plan
-// places images and buffers into (UE: FRDGTransientResourceAllocator over RHI transient heaps).
+// The render graph's transient memory on Vulkan (RDG-ALIAS A1): ONE set of heaps that the aliasing plan of every
+// graph places images and buffers into (UE: FRDGTransientResourceAllocator over FRHITransientHeapCache).
 namespace Desert::Graphic::API::Vulkan
 {
     // RDG-CONTRACTS A(1). The Vulkan ITransientAllocator; REPLACES VulkanRdgPool for every non-extracted
     // transient (the pool survives only for extracted transients, which need a dedicated allocation).
-    // Responsibility: per frame slot and graph, one VkDeviceMemory block per TransientHeapDesc (vmaAllocateMemory
-    // with MemoryTypeBits = the heap's intersection, size = Bytes, alignment = Alignment), and images / buffers
-    // created with the same create info VulkanRdgMemoryRequirements measured (so the plan's size is the size
-    // bound) and bound with vmaBindImageMemory2 / vmaBindBufferMemory2 at the allocation's offset. Placed
-    // resources are cached per (slot, graph, heap, offset, desc, usage) so an unchanged plan reuses its VkImage
-    // objects; a changed plan destroys the stale ones at the slot's next BeginFrameSlot.
-    // THE HEAP POOL (BISTRO-MEM-2, UE FRHITransientHeapCache): a heap a graph gives up - grown out, no longer in
-    // its plan, its graph not recorded, or kept oversized for kGarbageCollectLatency of the slot's frames - goes
-    // to the slot's pool, not to the driver; the next graph of the slot asking for that class and memory type
-    // takes the smallest pooled heap that fits without wasting more than half of it, and a heap idle in the pool
-    // for kGarbageCollectLatency frames is freed. Pooled heaps were last used by this slot's previous frame
-    // (fenced at BeginFrameSlot) and nothing of this frame used them before: reusing their bytes needs no barrier.
-    // THE BUDGET (RT-WIN-PROOF-MEM): the heaps are a GpuMemoryBudget client - it cannot work below what its last
-    // frames' plans placed, and holds what is allocated. While another client waits for memory, what the plans do
-    // not use is given up after kPressureLatency frames instead of kGarbageCollectLatency.
+    // Responsibility: one VkDeviceMemory block per heap of THE SET (vmaAllocateMemory with MemoryTypeBits = the
+    // heap's intersection, size = Bytes, alignment = Alignment), and images / buffers created with the same create
+    // info VulkanRdgMemoryRequirements measured (so the plan's size is the size bound) and bound with
+    // vmaBindImageMemory2 / vmaBindBufferMemory2 at the allocation's offset. Placed resources are cached per
+    // (slot, graph, heap, offset, desc, usage) so an unchanged plan reuses its VkImage objects; a changed plan
+    // destroys the stale ones at the slot's next BeginFrameSlot.
+    // THE SET (MEM-BUDGET2 D8, UE FRHITransientHeapCache: graphs take their heaps from one cache and hold the
+    // bytes only while they execute). Every graph of every frame slot, async-compute segments or not, maps its
+    // plan's heap i onto the set's heap keyed (class, memory types, ordinal of that key in the plan), sized for
+    // the largest graph wanting it: the graphs hold the same bytes in turn, so the transient memory is one frame's
+    // worth, not one per slot. Heaps are named "RDG heap <class>" (MemoryWindow.hpp: the RdgHeaps row).
+    // THE ORDERING PROOF. One memory barrier (ALL_COMMANDS -> ALL_COMMANDS, writes -> reads and writes) recorded
+    // in a graph's first graphics piece orders it after every earlier holder of the bytes, this frame's or a frame
+    // still in flight: (1) a graph's first piece is on the graphics queue - an async run forks from a graphics
+    // producer of the same graph, or from the graphics prologue segment (RDGCompile.cpp:1700-1712, the backend
+    // refuses a graph whose first piece is async); every async piece waits on such a fork, or follows on the
+    // compute queue a piece that waits on one (the backend refuses an unforked piece, BeginPipeSegment), so it is
+    // ordered after the barrier by the fork's semaphore; (2) every graph ends with both pipes idle relative to the
+    // graphics queue - each async piece's work is joined before the graph's last graphics submission
+    // (RDGCompileResult.hpp:170, checked as an error value at VulkanRdgBackend::EndPipeSegment); the graphics
+    // queue executes in submission order, so a later graph's barrier comes after all of an earlier graph's work.
+    // THE SET'S LIFE (D9). A heap that has to grow is replaced: the old one, and every slot's resources placed in
+    // it, are freed at the current slot's next BeginFrameSlot (every frame that used them is then complete).
+    // Idle frames (no graph recorded) keep the set as it is. A heap leaves the set, or is traded for one of the
+    // plan's size, only when the largest want of its key stayed at most half of it (zero: no plan asked for the
+    // key) for kGarbageCollectLatency frames in which a graph WAS recorded - or for kPressureLatency frames while
+    // the GpuMemoryBudget grants less than the set needs (idle frames counted too), and kPressureLatency
+    // recorded frames while only another client waits for memory.
+    // THE BUDGET (RT-WIN-PROOF-MEM): the set is ONE GpuMemoryBudget client; minimum = desired = the bytes one
+    // frame's plans want of the set (the largest over the last kPlacedFrames recorded frames), held = allocated.
     // Who calls it: VulkanRdgBackend::BeginGraph / EndGraph / AbandonGraph, and the renderer's frame loop
     // (BeginFrameSlot, right after the frames-in-flight fence wait - where VulkanRdgPool::BeginFrame is called
     // today). Never: free or rebind memory a submitted, unwaited frame may use; bind two live resources of the
@@ -46,23 +61,16 @@ namespace Desert::Graphic::API::Vulkan
         VulkanRdgTransientAllocator& operator=( const VulkanRdgTransientAllocator& ) = delete;
 
         void                                                      BeginFrameSlot( uint32_t slot ) override;
-        // A graph through this interface keeps heaps of its own (ReserveGraphHeaps with share = false).
+        // The interface cannot tell its caller to record the reuse barrier: it is refused once an earlier graph
+        // used the set (the Vulkan backend reserves through ReserveGraphHeaps).
         Common::BoolResultStr                                     ReserveHeaps( std::string_view                        graph,
                                                                                 std::span<const RDG::TransientHeapDesc> heaps ) override;
-        // THE SHARED HEAPS (BISTRO-MEM-2 p5, UE FRHITransientHeapCache: graphs take their heaps from one cache
-        // and hold the bytes only while they execute). With @p share, the graph's heap i is the shared heap keyed
-        // (class, memory types, ordinal of that key in the plan), sized for the largest graph wanting it: every
-        // graph-on-the-graphics-queue of every frame slot holds the same bytes in turn instead of each graph, in
-        // each slot, its own. Allowed only for a graph whose every segment runs on the graphics queue: one queue
-        // executes in submission order, and one memory barrier at the graph's start orders it after every earlier
-        // graph, this frame's or a frame still in flight. A graph with an async-compute segment passes share =
-        // false and keeps heaps of its own, per slot. A shared heap that grows or shrinks is freed, and what was
-        // placed in it destroyed, at the current slot's next BeginFrameSlot: every frame up to this one is then
-        // complete, and no later frame used them.
-        // Returns true when the caller must record, before the graph's first access, a full memory barrier
-        // (ALL_COMMANDS -> ALL_COMMANDS, writes -> reads and writes): an earlier graph used the bytes.
+        // Maps the graph's plan onto the set (see THE SET), growing the heaps it needs.
+        // Returns true when the caller must record, in the graph's first graphics piece and before its first
+        // access, a full memory barrier (ALL_COMMANDS -> ALL_COMMANDS, writes -> reads and writes): an earlier
+        // graph used the bytes (see THE ORDERING PROOF).
         Common::ResultStr<bool>                                   ReserveGraphHeaps( std::string_view                        graph,
-                                                                                     std::span<const RDG::TransientHeapDesc> heaps, bool share );
+                                                                                     std::span<const RDG::TransientHeapDesc> heaps );
         Common::ResultStr<std::shared_ptr<RDG::IPhysicalTexture>> PlaceTexture( const RDG::Allocation&  allocation,
                                                                                 const RDG::TextureDesc& desc,
                                                                                 uint32_t                accessMask,
@@ -81,29 +89,19 @@ namespace Desert::Graphic::API::Vulkan
             VmaAllocation          Memory     = nullptr;
             uint32_t               MemoryType = 0;
             // The heap's ledger row (TransientHeap, owner Device): opened with the memory, closed when it is
-            // freed — a heap given up carries its row into the slot's pool until the pool frees it.
+            // freed - a replaced heap carries its row into the slot's RetiredHeaps until the slot frees it.
             ResourceOwnership Ledger;
-            uint32_t          OversizedFrames = 0; // consecutive frames the plan wanted at most half of Bytes
         };
-        // UE RHI transient allocator's GarbageCollectLatency (16 there): frames of a slot a pooled heap may stay
-        // idle, and a graph's heap may stay at least twice its plan's size, before its bytes go back to the
-        // driver.
+        // UE RHI transient allocator's GarbageCollectLatency (16 there): recorded frames a heap of the set may
+        // stay at least twice the largest want of its key (or unwanted) before its bytes go back to the driver.
         static constexpr uint32_t kGarbageCollectLatency = 8;
-        // The same while another client of the GpuMemoryBudget is granted less than it wants.
+        // The same while the budget grants less than the set needs or another client waits for memory.
         static constexpr uint32_t kPressureLatency = 1;
-        // Frames whose largest plan is the client's minimum: one frame without a view does not give its bytes
-        // away.
+        // Recorded frames whose largest want is the client's minimum: one frame without a view does not give its
+        // bytes away.
         static constexpr uint32_t kPlacedFrames = 8;
-        struct PooledHeap
-        {
-            Heap     Pooled;
-            uint32_t IdleFrames = 0;
-            // Given up in this frame: an earlier graph of the frame may still be using the bytes on the GPU, so
-            // no graph of this frame takes it (no barrier would order them).
-            bool GivenUpThisFrame = true;
-        };
-        // One of the shared heaps (see ReserveGraphHeaps). Memory == nullptr: emptied (shrunk or unused),
-        // the index stays so the graphs' SharedIndex stay valid.
+        // One heap of the set. Memory == nullptr: emptied (shrunk or unwanted), the index stays so the graphs'
+        // SharedIndex stay valid.
         struct SharedHeap
         {
             RDG::MemoryClass Class          = RDG::MemoryClass::Texture;
@@ -111,7 +109,7 @@ namespace Desert::Graphic::API::Vulkan
             uint32_t         Ordinal        = 0;
             Heap             Held;
             uint64_t         WantThisFrame   = 0; // the largest Bytes a graph of this frame asked for
-            uint32_t         OversizedFrames = 0; // consecutive frames the largest want was at most half of it
+            uint32_t         OversizedFrames = 0; // counted frames the largest want was at most half of it
         };
         struct PlacedTexture
         {
@@ -131,63 +129,68 @@ namespace Desert::Graphic::API::Vulkan
             std::shared_ptr<VulkanRdgBuffer> Resource;
             bool                             UsedThisFrame = false;
         };
-        // One graph's heaps in one slot. A graph name recorded twice in one frame gets a second entry: its
-        // heaps must not be the first recording's (the second's acquire barriers cannot see the first's accesses).
+        // One graph's resources placed in the set, in one slot. A graph name recorded twice in one frame gets a
+        // second entry: its resources must not be the first recording's (the second's acquire barriers cannot see
+        // the first's accesses).
         struct GraphHeaps
         {
             std::string                Graph;
             bool                       UsedThisFrame = false;
-            bool                       Shared        = false; // heaps are the shared ones (SharedIndex), not Heaps
-            std::vector<Heap>          Heaps;
-            std::vector<uint32_t>      SharedIndex; // Shared: the plan's heap i -> m_Shared[SharedIndex[i]]
+            std::vector<uint32_t>      SharedIndex; // the plan's heap i -> m_Shared[SharedIndex[i]]
             std::vector<PlacedTexture> Textures;
             std::vector<PlacedBuffer>  Buffers;
         };
         struct Slot
         {
             std::vector<GraphHeaps> Graphs;
-            uint64_t                WantedBytes = 0; // the own heaps the slot's last frame's plans asked for
-            // Heaps no graph holds, reusable by any graph of this slot (see THE HEAP POOL above).
-            std::vector<PooledHeap> Pool;
-            // Shared heaps this slot's frame gave up (grown or shrunk): freed at its next BeginFrameSlot, after
-            // the resources placed in them (every frame that used them has then completed).
+            bool                    Recorded = false; // a graph reserved in the slot's frame
+            // Heaps of the set this slot's frame replaced (grown or shrunk): freed at its next BeginFrameSlot,
+            // after the resources placed in them (every frame that used them has then completed).
             std::vector<Heap> RetiredHeaps;
-            // Resources bound to heaps that went to the pool, destroyed at this slot's next BeginFrameSlot.
+            // Resources of changed plans or replaced heaps, destroyed at this slot's next BeginFrameSlot.
             std::vector<std::shared_ptr<VulkanRdgTexture>> RetiredTextures;
             std::vector<std::shared_ptr<VulkanRdgBuffer>>  RetiredBuffers;
         };
 
-        static void Retire( Slot& slot, GraphHeaps& graph, uint32_t heap );
-        // Retires every graph's resources placed in the slot's shared heap @p index; its bytes go to the pool.
+        // Retires every slot's resources placed in the set's heap @p index, and its bytes, into the current slot.
         void        RetireShared( uint32_t index );
         static void RetirePlaced( Slot& slot, GraphHeaps& graph, uint32_t heap );
         static void Release( Slot& slot, GraphHeaps& graph );
-        static void DestroyRetired( Slot& slot );
-        // Declares to the budget what the frames before the one beginning placed and what is held.
+        // Declares to the budget what the recorded frames want of the set and what is held; sets m_Latency.
         void        DeclareToBudget();
-        void        FreePool( Slot& slot ) const;
-        // A pooled heap fitting @p want (same class, an allowed memory type, at most twice its bytes), else none.
-        [[nodiscard]] static bool TakePooled( Slot& slot, const RDG::TransientHeapDesc& want, Heap& out );
-        // ReserveGraphHeaps with share: maps the plan's heaps onto the slot's shared heaps, growing them.
-        [[nodiscard]] Common::BoolResultStr ReserveShared( Slot& slot, GraphHeaps& entry,
+        // Maps the plan's heaps onto the set, growing it.
+        [[nodiscard]] Common::BoolResultStr ReserveShared( GraphHeaps&                             entry,
                                                            std::span<const RDG::TransientHeapDesc> heaps );
-        // Fills @p out (a heap is move-only: it holds its ledger row).
+        // Fills @p out (a heap is move-only: it holds its ledger row), named "RDG heap <class>".
         [[nodiscard]] Common::BoolResultStr AllocateHeap( const RDG::TransientHeapDesc& desc, Heap& out ) const;
         [[nodiscard]] Common::ResultStr<const Heap*>
         OpenHeap( const RDG::Allocation& allocation, RDG::MemoryClass memoryClass, std::string_view name ) const;
 
         const VulkanRdgDevice& m_Device;
         std::vector<Slot>      m_Slots;
-        uint32_t               m_Slot    = 0;
-        bool                   m_Begun   = false; // BeginFrameSlot was called at least once
-        // The shared heaps: one set for every graphics-only graph of every frame slot (see ReserveGraphHeaps).
-        std::vector<SharedHeap> m_Shared;
+        uint32_t               m_Slot  = 0;
+        bool                   m_Begun = false; // BeginFrameSlot was called at least once
+        // THE SET: the heaps of every graph of every frame slot.
+        std::vector<SharedHeap>             m_Shared;
         GpuMemoryBudget::Client             m_Budget{ "RDG transient heaps", 1.0f };
-        std::array<uint64_t, kPlacedFrames> m_PlacedBytes{}; // a ring of the last frames' placed bytes
+        std::array<uint64_t, kPlacedFrames> m_PlacedBytes{}; // a ring of the last recorded frames' wants
         uint32_t                            m_PlacedFrame = 0;
-        // How long unused bytes are kept this frame: kPressureLatency or kGarbageCollectLatency.
-        uint32_t                m_Latency    = kGarbageCollectLatency;
-        bool                    m_SharedUsed = false; // a graph held them: the next one needs the barrier
-        int32_t                m_Current = -1;    // the open graph's index in the slot's Graphs, -1 between graphs
+        // How long unwanted bytes are kept: kPressureLatency or kGarbageCollectLatency.
+        uint32_t m_Latency    = kGarbageCollectLatency;
+        bool     m_GrantBelow = false; // the budget grants less than the set needs: idle frames count too
+        bool     m_SharedUsed = false; // a graph held the set: the next one needs the barrier
+        bool     m_Recorded   = false; // a graph reserved since the last BeginFrameSlot
+        int32_t  m_Current    = -1;    // the open graph's index in the slot's Graphs, -1 between graphs
     };
+
+    // THE TRANSIENT SET'S INVARIANT (MEM-BUDGET2 D8; THE ORDERING PROOF above, its (2)): the work of
+    // every async piece is complete before the graph's last graphics submission, so the next graph's reuse
+    // barrier on the graphics queue follows it (RDGCompileResult.hpp:170). A piece is covered by a later async
+    // piece of the same graph (one queue; a semaphore signal waits for everything submitted before it on its
+    // queue), or, the last piece, by a join of its own that the graphics queue waits later in this graph: a
+    // pass of a later graphics segment, or the graph's tail (kJoinAtGraphEnd).
+    // Called by VulkanRdgBackend::EndPipeSegment for every async segment of the graph @p graph.
+    [[nodiscard]] Common::BoolResultStr CheckAsyncPieceJoined( const RDG::CompileResult& result,
+                                                               const RDG::PipeSegment&   piece,
+                                                               std::string_view          graph );
 } // namespace Desert::Graphic::API::Vulkan
