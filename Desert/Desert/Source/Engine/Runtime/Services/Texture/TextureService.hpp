@@ -232,9 +232,9 @@ namespace Desert::Runtime
             bool SettleQueued = false;
             /// Streaming: the asset's level 0 size and every level's bytes (known after the first read), the
             /// level the built image starts at, the level the running read will start at, and the last view frame
-            /// (m_StreamingFrame) a draw asked for the texture with how many screen pixels. The last two belong to the frame loop:
-            /// UpdateStreaming alone reads and writes them, under the SHARED lock (no worker touches them), so a
-            /// frame's screen demand takes no exclusive lock.
+            /// (m_StreamingFrame) a draw asked for the texture with how many screen pixels. The last two belong to
+            /// the frame loop: UpdateStreaming alone reads and writes them, under the SHARED lock (no worker
+            /// touches them), so a frame's screen demand takes no exclusive lock.
             uint32_t              FullWidth = 0, FullHeight = 0;
             std::vector<uint64_t> LevelBytes;
             uint32_t              ResidentFirstMip  = 0;
