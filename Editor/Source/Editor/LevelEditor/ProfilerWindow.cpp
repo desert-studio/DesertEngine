@@ -271,6 +271,7 @@ namespace Desert::Editor
             for ( const std::string& row : ::Common::Utils::ReadHostRegions().Rows() )
                 LOG_INFO( "[Profiler] {}", row );
         }
+    } // namespace
 
     void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, ::Desert::Core::Scene* const scene )
     {
