@@ -3305,7 +3305,7 @@ namespace Desert::Graphic
         AddExtensionPoint( graph, textures, RDG::ExtensionPoint::AfterOpaque, {} );
 
         // AutoExposure's build-time step, before the first node that reads last frame's adapted luminance: the
-        // temporal method's opaque passes below and the temporal node.
+        // temporal node (a vendor upscaler's exposure input) and the adaptation pass after it.
         DESERT_PROFILE_PHASE( addPhases, "Add passes: Exposure + post" );
         const RDG::TextureRef exposurePrevious = PrepareFrameAutoExposure( textures );
         // The temporal method's passes over the OPAQUE scene, before the translucency composites into the scene
@@ -3323,8 +3323,7 @@ namespace Desert::Graphic
                  TemporalUpscalerOpaqueInputs{
                       .SceneColor =
                            textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
-                      .Exposure = exposurePrevious.IsValid() ? exposurePrevious : textures.System.White,
-                      .Quality  = &m_Quality } );
+                      .Quality = &m_Quality } );
             if ( measured )
                 opaqueLuma = measured.GetValue();
             else
