@@ -18,10 +18,18 @@
 // CycleHistoryValid is 1. No TSR heuristic (shading rejection, parallax disocclusion, resurrection, validity
 // clamping) enters the rest test or restarts the cycle: at zero velocity they measure the jitter, not a change of
 // the scene, and a change of the scene leaves the envelope.
-// The cycle keeps three more histories, declared by TemporalSuperResolution::HistoryDescs right after the moire
-// history (indices 3, 4, 5; the persistent and coverage histories follow them), all at TsrHistoryExtent, all
-// HistoryLifetime::Persistent - ONE image each, never swapped, no .Previous side: every pixel reads and writes
-// only its own texel, so the pass loads last frame's value and stores this frame's into the same image:
+// THE CYCLE'S INPUTS ARE HISTORY-FREE (GRASS-FLICKER-TSR50): the luma box of the rest test, the sample the cycle
+// accumulates and its weight are a function of this frame's input and jitter alone - UE's fully accepted
+// ("refining") history sample: the input about the jitter's own pixel with no spatial anti-aliasing offset,
+// filtered by the kernel of InputToHistoryFactor and weighed by ComputeSampleWeigth(InputToHistoryFactor,
+// dInputKO, 0) x the tone weight (UE TSRUpdateHistory.usf :1093-1097, :1160-1164, :1187). The running path's
+// kernel, alignment and offset follow the shading rejection against the history and the history's validity; a
+// cycle mean built from them would be a function of the mean it replaces (m(N+1) = F(m(N), rejection)) and would
+// not close once InputToHistoryFactor is above 1. The cycle keeps three more histories, declared by
+// TemporalSuperResolution::HistoryDescs right after the moire history (indices 3, 4, 5; the persistent and
+// coverage histories follow them), all at TsrHistoryExtent, all HistoryLifetime::Persistent - ONE image each,
+// never swapped, no .Previous side: every pixel reads and writes only its own texel, so the pass loads last
+// frame's value and stores this frame's into the same image:
 //   TSR.History.CycleEnvelope  RGBA16F  r,g: luma box min / max over the last closed cycle,
 //                                       b,a: over the open one (AntiFlickerCycleEnvelope)
 //   TSR.History.CycleAccum     RGBA16F  rgb: weighted sum of the open cycle's filtered frames,
