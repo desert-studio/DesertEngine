@@ -430,6 +430,25 @@ namespace Desert::Editor
     //   OnFramePresented                        judge the frame; take the shot; release the reply
     // =============================================================================================
 
+    namespace
+    {
+        // MEM-BUDGET2 D1/D3: the ONE allocator walk of a `frames` step, split by owner (MemoryOwnerOf), closing the
+        // memory window the step's counted frames sampled. A failed walk ends the window with no split and says
+        // why: the dump then prints that no window closed, never rows of zeros.
+        void CloseMemoryWindow()
+        {
+            const Common::ResultStr<std::array<uint64_t, Graphic::kMemoryOwnerCount>> owners =
+                 Graphic::ReadAllocatorOwners();
+            if ( !owners.IsSuccess() )
+            {
+                LOG_ERROR( "[Control] memory window not closed: {}", owners.GetError() );
+                Graphic::MemoryWatch::DiscardWindow();
+                return;
+            }
+            Graphic::MemoryWatch::CloseWindow( owners.GetValue() );
+        }
+    } // namespace
+
     void ControlService::ServiceChannel()
     {
         // THE MEMORY WINDOW CLOSES FIRST (MEM-BUDGET2 D1), on the update after a `frames` step's last counted frame:
@@ -627,25 +646,6 @@ namespace Desert::Editor
         if ( m_Textures != nullptr && --( *m_Holders ) == 0 )
             m_Textures->SetStreamingBlocking( false );
     }
-
-    namespace
-    {
-        // MEM-BUDGET2 D1/D3: the ONE allocator walk of a `frames` step, split by owner (MemoryOwnerOf), closing the
-        // memory window the step's counted frames sampled. A failed walk ends the window with no split and says
-        // why: the dump then prints that no window closed, never rows of zeros.
-        void CloseMemoryWindow()
-        {
-            const Common::ResultStr<std::array<uint64_t, Graphic::kMemoryOwnerCount>> owners =
-                 Graphic::ReadAllocatorOwners();
-            if ( !owners.IsSuccess() )
-            {
-                LOG_ERROR( "[Control] memory window not closed: {}", owners.GetError() );
-                Graphic::MemoryWatch::DiscardWindow();
-                return;
-            }
-            Graphic::MemoryWatch::CloseWindow( owners.GetValue() );
-        }
-    } // namespace
 
     void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
     {
