@@ -417,6 +417,11 @@ namespace Desert::Graphic::API::Vulkan
         DeletionRing<FramebufferDeletionEntry>           m_FramebufferDeletionQueue;
         DeletionRing<RenderPassDeletionEntry>            m_RenderPassDeletionQueue;
         DeletionRing<QueryPoolDeletionEntry>             m_QueryPoolDeletionQueue;
+        // THE BYTES QUEUED FOR DEFERRED DESTRUCTION (MEM-BUDGET2 D1): still allocated, read by no frame. Kept as a
+        // sum beside the queues - added where RT_DestroyBuffer / RT_DestroyImage queue an allocation, taken where
+        // DestroyQueued destroys it - so the memory window's per-frame sample reads one counter instead of walking
+        // every queued entry under the deletion lock. OwedBytes() returns it; nothing else writes it.
+        std::atomic<uint64_t>                            m_OwedBytes{ 0 };
         DeletionRing<PipelineDeletionEntry>              m_PipelineDeletionQueue;
         DeletionRing<AccelerationStructureDeletionEntry> m_AccelerationStructureDeletionQueue;
         DeletionRing<DescriptorPoolDeletionEntry>        m_DescriptorPoolDeletionQueue;

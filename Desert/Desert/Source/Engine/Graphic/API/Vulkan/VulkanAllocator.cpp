@@ -35,11 +35,6 @@ namespace Desert::Graphic::API::Vulkan
     {
         static VmaAllocator s_VmaAllocator = VK_NULL_HANDLE;
 
-        // THE BYTES QUEUED FOR DEFERRED DESTRUCTION (MEM-BUDGET2 D1): still allocated, read by no frame. Kept as a
-        // sum beside the queues - added where RT_DestroyBuffer / RT_DestroyImage queue an allocation, taken where
-        // DestroyQueued destroys it - so the memory window's per-frame sample reads one counter instead of walking
-        // every queued entry under the deletion lock. OwedBytes() returns it; nothing else writes it.
-        std::atomic<uint64_t> g_OwedBytes{ 0 };
 
         // THE DETAILED MAP, ONE ALLOCATION AT A TIME. Every allocation the engine makes is named at creation (the
         // ledger tag, "RDG <resource>", "RDG heap <graph>"), so VMA's own detailed map (vmaBuildStatsString,
@@ -428,7 +423,7 @@ namespace Desert::Graphic::API::Vulkan
         const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
         m_BufferDeletionQueue.push_back( { buffer, allocation, queuedFrame } );
-        g_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
+        m_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
     }
 
     void VulkanAllocator::RT_ReleaseStaging( VkBuffer buffer, VmaAllocation allocation,
@@ -706,7 +701,7 @@ namespace Desert::Graphic::API::Vulkan
         const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
         m_ImageDeletionQueue.push_back( { image, allocation, imageView, mipImageViews, queuedFrame } );
-        g_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
+        m_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
     }
 
     void VulkanAllocator::RT_DestroyFramebuffer( VkFramebuffer framebuffer )
@@ -989,9 +984,9 @@ namespace Desert::Graphic::API::Vulkan
 
     std::size_t VulkanAllocator::OwedBytes() const
     {
-        // The sum kept beside the buffer and image queues (g_OwedBytes), not a walk of them: one source for the
+        // The sum kept beside the buffer and image queues (m_OwedBytes), not a walk of them: one source for the
         // scene-open peak, the census and the memory window.
-        return static_cast<std::size_t>( g_OwedBytes.load( std::memory_order_relaxed ) );
+        return static_cast<std::size_t>( m_OwedBytes.load( std::memory_order_relaxed ) );
     }
 
     void VulkanAllocator::LogSceneOpenPeak( std::string_view when ) const
@@ -1135,7 +1130,7 @@ namespace Desert::Graphic::API::Vulkan
 
         for ( const BufferDeletionEntry& entry : buffers )
         {
-            g_OwedBytes.fetch_sub( AllocationSize( entry.Allocation ), std::memory_order_relaxed );
+            m_OwedBytes.fetch_sub( AllocationSize( entry.Allocation ), std::memory_order_relaxed );
             m_Ledger.Release( LedgerKey( entry.Allocation ) );
             vmaDestroyBuffer( s_VmaAllocator, entry.Buffer, entry.Allocation );
             ++destroyed;
@@ -1148,7 +1143,7 @@ namespace Desert::Graphic::API::Vulkan
             for ( VkImageView view : entry.MipImageViews )
                 vkDestroyImageView( device, view, nullptr );
 
-            g_OwedBytes.fetch_sub( AllocationSize( entry.Allocation ), std::memory_order_relaxed );
+            m_OwedBytes.fetch_sub( AllocationSize( entry.Allocation ), std::memory_order_relaxed );
             m_Ledger.Release( LedgerKey( entry.Allocation ) );
             vmaDestroyImage( s_VmaAllocator, entry.Image, entry.Allocation );
             ++destroyed;
@@ -1259,7 +1254,7 @@ namespace Desert::Graphic
             totals.Allocated += budgets[heap].statistics.allocationBytes;
             totals.Blocks += budgets[heap].statistics.blockBytes;
         }
-        totals.Owed = API::Vulkan::g_OwedBytes.load( std::memory_order_relaxed );
+        totals.Owed = API::Vulkan::VulkanAllocator::Current().OwedBytes();
         return totals;
     }
 
