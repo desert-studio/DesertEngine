@@ -502,7 +502,7 @@ def subject_family(scn):
     return head + "/" + "-".join(os.path.splitext(name)[0].split("-")[:2])
 
 
-_ROOT = re.compile(r"(?m)^\s*Корень:\s*\S")
+ROOT_LINE = _ROOT = re.compile(r"(?m)^\s*Корень:\s*\S")
 
 
 def root_refusal(state, scn, kind, model, effort, text):
