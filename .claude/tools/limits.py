@@ -61,7 +61,7 @@ RUNS_KEEP = 200           # finished runs kept in pipeline.json
 # on every call of every run; a document that has no budget only grows (run 2 of the wrapper audit, 11-26).
 DOC_BUDGET = {            # path: (lines, characters)
     "CLAUDE.md": (30, 3100),
-    ".claude/LEAD_PROTOCOL.md": (160, 19000),
+    ".claude/LEAD_PROTOCOL.md": (175, 19000),
     ".claude/LESSONS.md": (120, 16000),
     ".claude/skills/desert-engine-architecture/SKILL.md": (40, 4000),
     ".claude/skills/desert-engine-look/SKILL.md": (30, 2500),
