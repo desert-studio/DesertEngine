@@ -8,8 +8,8 @@
 #include <Engine/Graphic/API/Vulkan/VulkanRenderGraph.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <format>
+#include <limits>
 #include <vector>
 
 namespace Desert::Graphic::API::Vulkan
@@ -57,6 +57,35 @@ namespace Desert::Graphic::API::Vulkan
                                                           &build, &instanceCount, &sizes );
             return sizes;
         }
+
+        // THE GROWTH RULE OF THE STORAGE AND OF THE ROWS (MEM-BUDGET2 D15): the content plus one growth step of an
+        // eighth, rounded up to a granule - a scene that adds one instance a frame does not recreate every frame,
+        // and the last rows of a power of two (125 MiB of TLAS and rows at 2^20 instances for 2^19 + a few
+        // thousand) are not paid for. A store is made again when the content passes its capacity, or when the
+        // content stayed under half of it for kShrinkFrames calls in a row and its grown size is smaller.
+        constexpr uint32_t kShrinkFrames = 8;
+        // 1024 TLAS rows: the granule of the storage's instances and, in bytes, of every row buffer.
+        constexpr uint64_t kGranuleRows  = 1024;
+        constexpr uint64_t kGranuleBytes = kGranuleRows * RayTracing::kInstanceRowBytes;
+
+        [[nodiscard]] constexpr uint64_t GrownCapacity( const uint64_t content, const uint64_t granule )
+        {
+            const uint64_t grown = content + content / 8u;
+            return std::max( granule, ( grown + granule - 1u ) / granule * granule );
+        }
+
+        // Whether a store of @p capacity holding @p content is made smaller this call; @p framesUnder counts the
+        // calls in a row whose content stayed under half of it.
+        [[nodiscard]] bool ShrinksAfterUnderHalf( const uint64_t content, const uint64_t capacity,
+                                                  const uint64_t granule, uint32_t& framesUnder )
+        {
+            if ( content >= capacity / 2u || GrownCapacity( content, granule ) >= capacity )
+            {
+                framesUnder = 0;
+                return false;
+            }
+            return ++framesUnder >= kShrinkFrames;
+        }
     } // namespace
 
     Common::ResultStr<RayTracing::TlasBuildSizes> VulkanRayTracingScene::Prepare( uint32_t   instanceCount,
@@ -73,11 +102,14 @@ namespace Desert::Graphic::API::Vulkan
         const VkDevice device = logical->GetVulkanLogicalDevice();
 
         const VkAccelerationStructureBuildSizesInfoKHR frameSizes = TlasSizes( functions, device, instanceCount );
+        const bool shrinks = m_Handle != VK_NULL_HANDLE &&
+                             ShrinksAfterUnderHalf( instanceCount, m_Capacity, kGranuleRows, m_FramesUnderHalf );
         if ( m_Handle == VK_NULL_HANDLE || instanceCount > m_Capacity ||
-             frameSizes.accelerationStructureSize > m_StorageBytes )
+             frameSizes.accelerationStructureSize > m_StorageBytes || shrinks )
         {
             Release();
-            const uint32_t capacity = std::bit_ceil( std::max( instanceCount, 16u ) );
+            const uint32_t capacity = static_cast<uint32_t>( std::min<uint64_t>(
+                 GrownCapacity( instanceCount, kGranuleRows ), std::numeric_limits<uint32_t>::max() ) );
             const VkAccelerationStructureBuildSizesInfoKHR storageSizes = TlasSizes( functions, device, capacity );
 
             const auto& allocator =
@@ -148,13 +180,13 @@ namespace Desert::Graphic::API::Vulkan
         if ( index >= kRowBufferCount )
             return Common::MakeFormattedError<bool>( "scene row buffer {} does not exist", index );
         RowBuffer& rows = m_Rows[index];
-        if ( rows.Buffer != VK_NULL_HANDLE && bytes <= rows.Bytes )
+        // The storage's rule in bytes (GrownCapacity): a new buffer when the rows pass it, or stayed under half of
+        // it for kShrinkFrames calls. No row size needs the capacity to be its multiple.
+        if ( rows.Buffer != VK_NULL_HANDLE && bytes <= rows.Bytes &&
+             !ShrinksAfterUnderHalf( bytes, rows.Bytes, kGranuleBytes, rows.FramesUnderHalf ) )
             return Common::MakeSuccess( false );
         ReleaseRows( rows );
-        // The same growth as the storage: a scene that adds one row a frame does not recreate every frame. 1 KiB
-        // at least (sixteen TLAS rows); no row size needs the capacity to be its multiple.
-        constexpr uint64_t kMinBytes = 1024u;
-        const uint64_t     capacity  = std::bit_ceil( std::max( bytes, kMinBytes ) );
+        const uint64_t capacity = GrownCapacity( bytes, kGranuleBytes );
         // Copies write every buffer and ray-query passes read it; the build reads the instance rows by address.
         VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         if ( buffer == RayTracing::SceneRowBuffer::Instances )
@@ -286,6 +318,7 @@ namespace Desert::Graphic::API::Vulkan
         m_StorageBytes  = 0;
         m_Ledger        = ResourceOwnership{};
         m_Capacity      = 0;
+        m_FramesUnderHalf = 0;
         m_BuiltInstances    = kNoBuild;
         m_RecordedInstances = kNoBuild;
         m_External          = RDG::ExternalBuffer{};
@@ -303,6 +336,7 @@ namespace Desert::Graphic::API::Vulkan
         rows.Buffer   = VK_NULL_HANDLE;
         rows.Memory   = nullptr;
         rows.Bytes    = 0;
+        rows.FramesUnderHalf = 0;
         rows.Ledger   = ResourceOwnership{};
         rows.External = RDG::ExternalBuffer{};
     }

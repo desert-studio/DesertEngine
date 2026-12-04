@@ -486,6 +486,35 @@ namespace Desert::Graphic
                m_ViewProfile.GlobalIllumination;
     }
 
+    void SceneRendererImpl::ReleaseUnreadGICaches()
+    {
+        // THE VIEW'S GI CACHES LIVE WHILE ITS FRAMES READ THEM (MEM-BUDGET2 D17; UE: Lumen's view state is dropped
+        // when the view stops running Lumen). The last frame's methods are still the members (BeginScene resolves
+        // them after this call, OnUpdate's LowerPathTracingForFrame lowered them): a path-traced frame read none of
+        // these caches (AddFrameTracedGIUpdate did not run), any other read what RadianceCacheRuns and its gather
+        // said. Called from BeginScene after JoinViews: no view job reads or makes a cache, and the profiler's
+        // getters (GetRadianceCacheUpdateCounts, the screen-probe counters) read on this same game thread. The
+        // images and buffers go through the deferred deletion queue (frames in flight keep them); the next frame
+        // that reads a cache makes it again.
+        const bool cacheRuns           = !PathTraced( m_RenderMethods ) && RadianceCacheRuns();
+        const bool probesRun           = cacheRuns && m_GIPipeline.ScreenProbes;
+        const bool fieldRuns           = cacheRuns && !m_GIPipeline.ScreenProbes;
+        const bool dropCache           = !cacheRuns && m_RadianceCache != nullptr;
+        const bool dropScreenProbes    = !probesRun && m_ScreenProbeGather != nullptr;
+        const bool dropIrradianceField = !fieldRuns && m_IrradianceFieldGather != nullptr;
+        if ( !dropCache && !dropScreenProbes && !dropIrradianceField )
+            return;
+        if ( dropCache )
+            m_RadianceCache.reset();
+        if ( dropScreenProbes )
+            m_ScreenProbeGather.reset();
+        if ( dropIrradianceField )
+            m_IrradianceFieldGather.reset();
+        LOG_INFO( "[SceneRenderer] {}: GI caches released, no longer read:{}{}{}", m_ViewResources.GetName(),
+                  dropCache ? " radiance cache" : "", dropScreenProbes ? " screen probes" : "",
+                  dropIrradianceField ? " irradiance field" : "" );
+    }
+
     void SceneRendererImpl::AddFrameReflectionCaptureUpdate( RDG::Builder& graph, FrameTextures& textures,
                                                              const bool tracedGI )
     {

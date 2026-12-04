@@ -1130,6 +1130,7 @@ set(DESERT_SOURCES
     "Engine/Graphic/Framebuffer.hpp"
     "Engine/Graphic/GeometryPool.cpp"
     "Engine/Graphic/GeometryPool.hpp"
+    "Engine/Graphic/GeometryPoolSpan.hpp"
     "Engine/Graphic/GlobalIllumination/GILayout.hpp"
     "Engine/Graphic/GlobalIllumination/GITracing.cpp"
     "Engine/Graphic/GlobalIllumination/GITracing.hpp"

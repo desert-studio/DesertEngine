@@ -1,4 +1,5 @@
 #include <Engine/Graphic/GeometryPool.hpp>
+#include <Engine/Graphic/GeometryPoolSpan.hpp>
 
 #include <Common/Core/Logger.hpp>
 
@@ -7,34 +8,14 @@
 #include <iterator>
 #include <string>
 #include <limits>
-#include <numeric>
 #include <utility>
 
 namespace Desert::Graphic
 {
     namespace
     {
-        // A span's byte offset is bound as a storage-buffer range by the compute passes that read one mesh's
-        // vertices (RDG sub-range imports: displacement, morph, skin cache, procedural BLAS); 256 is the largest
-        // minStorageBufferOffsetAlignment the spec allows, so a span starting on it binds on every device.
-        constexpr uint64_t kSpanByteAlignment = 256;
-
-        // Elements per allocation granule for an element of @p stride bytes: the smallest count whose bytes
-        // are a multiple of kSpanByteAlignment.
-        constexpr uint64_t Granule( const uint64_t stride )
-        {
-            return kSpanByteAlignment / std::gcd( stride, kSpanByteAlignment );
-        }
-        // A vertex span starts on a granule of BOTH the arena's vertex stride and the stream stride (one base
-        // vertex addresses both buffers).
-        uint64_t VertexGranule( const GeometryArena arena )
-        {
-            return std::lcm( Granule( GeometryArenaVertexStride( arena ) ), Granule( kGeometryStreamStride ) );
-        }
-        constexpr uint64_t RoundUp( const uint64_t value, const uint64_t granule )
-        {
-            return ( value + granule - 1 ) / granule * granule;
-        }
+        // The span rule (granules, rounding, a mesh's spans) is GeometryPoolSpan.hpp's, shared with the scene
+        // reservation.
 
         // The floor of a static vertex page and of an index page: large enough that a scene binds a handful of
         // pages per pipeline (the GPU-driven bins split by page), small enough that the last, partly filled page
@@ -49,16 +30,17 @@ namespace Desert::Graphic
         {
             if ( arena == GeometryArena::Skinned )
                 return 0;
-            return RoundUp( kPageBytes / GeometryArenaVertexStride( arena ), VertexGranule( arena ) );
+            return GeometrySpanRoundUp( kPageBytes / GeometryArenaVertexStride( arena ),
+                                        GeometryVertexGranule( arena ) );
         }
         // The vertices of a page added at load for a span of @p count vertices no page could hold: the floor, or
-        // the span itself; a floorless arena's page takes an eighth more, as its reservation does, so the next
+        // the span itself; a floorless arena's page takes an eighth more (its reservation is exact), so the next
         // mesh of the arena (a skinned LOD level, a second character) does not add a page of its own.
         uint64_t LoadPageVertices( const GeometryArena arena, const uint64_t count )
         {
             const uint64_t minimum = PageFloorVertices( arena );
             const uint64_t want    = minimum == 0 ? count + count / 8 : count;
-            return RoundUp( std::max( minimum, want ), VertexGranule( arena ) );
+            return GeometrySpanRoundUp( std::max( minimum, want ), GeometryVertexGranule( arena ) );
         }
     } // namespace
 
@@ -281,7 +263,8 @@ namespace Desert::Graphic
             if ( const auto first = m_IndexPages[page].Spans.Take( count ) )
                 return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
         const uint64_t capacity =
-             RoundUp( std::max( kPageBytes / kGeometryIndexStride, count ), Granule( kGeometryIndexStride ) );
+             GeometrySpanRoundUp( std::max( kPageBytes / kGeometryIndexStride, count ),
+                                  GeometrySpanGranule( kGeometryIndexStride ) );
         const auto added = RT_AddIndexPage( capacity, "load" );
         if ( !added.IsSuccess() )
             return Common::MakeError<PageSpan>( added.GetError() );
@@ -295,10 +278,11 @@ namespace Desert::Graphic
     void GeometryPool::GiveBack( const GeometryPoolRange& range )
     {
         m_Arenas[static_cast<std::size_t>( range.Arena )].Pages[range.VertexPage].Spans.Give(
-             range.BaseVertex, RoundUp( range.VertexCount, VertexGranule( range.Arena ) ) );
+             range.BaseVertex, GeometryVertexSpan( range.Arena, range.VertexCount ) );
         if ( range.IndexSpanCount() != 0 )
             m_IndexPages[range.IndexPage].Spans.Give(
-                 range.FirstIndex, RoundUp( range.IndexSpanCount(), Granule( kGeometryIndexStride ) ) );
+                 range.FirstIndex,
+                 GeometrySpanRoundUp( range.IndexSpanCount(), GeometrySpanGranule( kGeometryIndexStride ) ) );
     }
 
     Common::BoolResultStr GeometryPool::RT_Write( const GeometryPoolRange&           range,
@@ -368,7 +352,7 @@ namespace Desert::Graphic
 
         std::lock_guard lock( m_Mutex );
         Arena&          target     = m_Arenas[static_cast<std::size_t>( arena )];
-        const uint64_t  vertexSpan = RoundUp( vertexCount, VertexGranule( arena ) );
+        const uint64_t  vertexSpan = GeometryVertexSpan( arena, vertexCount );
         const auto      base       = RT_TakeVertices( target, arena, vertexSpan );
         if ( !base.IsSuccess() )
             return Common::MakeError<GeometryPoolAllocation>( base.GetError() );
@@ -380,8 +364,7 @@ namespace Desert::Graphic
         range.VertexCount = static_cast<uint32_t>( vertexCount );
         if ( !indices.empty() )
         {
-            const auto first = RT_TakeIndices(
-                 RoundUp( indices.size() + clusterWords.size(), Granule( kGeometryIndexStride ) ) );
+            const auto first = RT_TakeIndices( GeometryIndexSpan( indices.size(), clusterWords.size() ) );
             if ( !first.IsSuccess() )
             {
                 target.Pages[range.VertexPage].Spans.Give( range.BaseVertex, vertexSpan );
@@ -413,8 +396,8 @@ namespace Desert::Graphic
         for ( std::size_t i = 0; i < kGeometryArenaCount; ++i )
         {
             const auto     which   = static_cast<GeometryArena>( i );
-            const uint64_t granule = VertexGranule( which );
-            const uint64_t want    = RoundUp( vertices[i] + vertices[i] / 8, granule );
+            const uint64_t granule = GeometryVertexGranule( which );
+            const uint64_t want    = GeometrySpanRoundUp( vertices[i], granule );
             uint64_t       free    = 0;
             for ( const VertexPage& page : m_Arenas[i].Pages )
                 free += page.Spans.Capacity - page.Spans.Used;
@@ -423,7 +406,7 @@ namespace Desert::Graphic
                                      granule * granule;
             uint64_t missing = want > free ? want - free : 0;
             if ( missing != 0 )
-                missing = std::max( RoundUp( missing, granule ), PageFloorVertices( which ) );
+                missing = std::max( GeometrySpanRoundUp( missing, granule ), PageFloorVertices( which ) );
             std::format_to( std::back_inserter( summary ), "{}{} {} vertices ({:.1f} MiB, free {})",
                             summary.empty() ? "" : " + ", ArenaName( which ), vertices[i],
                             ToMiB( vertices[i] * ( stride + kGeometryStreamStride ) ), free );
@@ -439,15 +422,16 @@ namespace Desert::Graphic
             }
         }
         {
-            const uint64_t granule = Granule( kGeometryIndexStride );
-            const uint64_t want    = RoundUp( indices + indices / 8, granule );
+            const uint64_t granule = GeometrySpanGranule( kGeometryIndexStride );
+            const uint64_t want    = GeometrySpanRoundUp( indices, granule );
             uint64_t       free    = 0;
             for ( const IndexPage& page : m_IndexPages )
                 free += page.Spans.Capacity - page.Spans.Used;
             const uint64_t perPage = kMaxBufferBytes / kGeometryIndexStride / granule * granule;
             uint64_t       missing = want > free ? want - free : 0;
             if ( missing != 0 )
-                missing = std::max( RoundUp( missing, granule ), RoundUp( kPageBytes / kGeometryIndexStride, granule ) );
+                missing = std::max( GeometrySpanRoundUp( missing, granule ),
+                                    GeometrySpanRoundUp( kPageBytes / kGeometryIndexStride, granule ) );
             std::format_to( std::back_inserter( summary ), " + {} indices ({:.1f} MiB, free {})", indices,
                             ToMiB( indices * kGeometryIndexStride ), free );
             while ( missing != 0 )
@@ -461,7 +445,7 @@ namespace Desert::Graphic
                 ++added;
             }
         }
-        LOG_INFO( "[GeometryPool] RT_Reserve {}: {} = sum of meshes + 1/8, {} new page(s)", scene, summary, added );
+        LOG_INFO( "[GeometryPool] RT_Reserve {}: {} = sum of meshes, {} new page(s)", scene, summary, added );
         return Common::MakeSuccess( true );
     }
 
