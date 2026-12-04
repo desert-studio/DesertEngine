@@ -1,4 +1,4 @@
-# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md, then S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-CYCLE.md). At rest TSR closes the temporal cycle as TAA does, at 100 % and from 50 %, and with GI off a cycle closes into the picture of the previous one (frame 64 against 32) under TAA and TSR; a replayed pan is the same picture with GI off and with GI on. Every GI-off block sets its whole state; the exposure range stays the scene's (auto exposure adapting). A replayed fly (Spin 1, Glide 10, as GRASS-ZERO's gfly) starts and ends on the first fly's picture: a burst streams its textures to the fit before each frame, so the sampled mips are a function of the frames played.
+# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md, then S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-CYCLE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-TSR50.md). At rest TSR closes the temporal cycle as TAA does, at 100 % and from 50 %, and with GI off a cycle closes into the picture of the previous one (frame 64 against 32) under TAA and TSR; a replayed pan is the same picture with GI off and with GI on. Every GI-off block sets its whole state; the exposure range stays the scene's (auto exposure adapting). Series e is the gate of the factor-2 path: TSR at 100 % with the history at 200 % (the Epic default, InputToHistoryFactor 2) closes as still as series u; every block after it sets the history back to 100 % (the High level). A replayed fly (Spin 1, Glide 10, as GRASS-ZERO's gfly) starts and ends on the first fly's picture: a burst streams its textures to the fit before each frame, so the sampled mips are a function of the frames played.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -43,7 +43,7 @@
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series c --warmup 200
-Тогда-вид c_64 TAA, GI off, exposure adapting: frame 64 is the picture of frame 32, no pixel a code lighter or darker.
+Тогда-вид c_64 TAA, GI off, exposure adapting: frame 64 is the picture of frame 32, as before.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -55,7 +55,7 @@
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series u --warmup 200
-Тогда-вид u_64 TSR 100 %, GI off: frame 64 is the picture of frame 32.
+Тогда-вид u_64 TSR at 100 %, GI off: frame 64 is the picture of frame 32, as before; the meadow is as sharp as in the before run.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -68,7 +68,7 @@
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series h --warmup 200
-Тогда-вид h_64 TAA from 50 %, GI off: frame 64 is the picture of frame 32.
+Тогда-вид h_64 TAA from 50 %, GI off: frame 64 is the picture of frame 32, as before.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -82,12 +82,26 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series w --warmup 200
 Тогда-вид w_71 TSR from 50 %, GI off: the meadow at rest is a frozen picture, no crawl.
-Тогда-вид w_64 TSR from 50 %, GI off: frame 64 is the picture of frame 32.
+Тогда-вид w_64 TSR from 50 %, GI off: no patch of the meadow changes brightness at frames 23 and 55, the blobs of S:/aftmp/GRASS-TSR50/w_close.png are gone; the grass is not softer than in w_32 of the before run. Left by this design: the tree line against the sky (D3).
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 72 --series e --warmup 200
+Тогда-вид e_64 TSR at 100 % with the history at 200 %, GI off: frame 64 is the picture of frame 32, the meadow as still as in u_64.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
 Когда run Quality "Quality: GlobalIllumination.Method Off"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
@@ -107,6 +121,7 @@
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
 Когда run Quality "Quality: GlobalIllumination.Method Off"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
@@ -122,13 +137,14 @@
 Когда --subject viewport set Camera.Spin 1
 Когда --subject viewport set Camera.Glide 10
 Когда frames 16 --series fb --warmup 600
-Тогда-вид fb_0 GI off: the replayed fly starts on the first fly's picture (fa_0).
-Тогда-вид fb_15 GI off: the replayed fly ends on the first fly's picture (fa_15); the grass at the left edge is as sharp in both, no band a mip softer.
+Тогда-вид fb_0 GI off: the replayed fly starts on the first fly's picture (fa_0), as before.
+Тогда-вид fb_15 GI off: the replayed fly ends on the first fly's picture (fa_15); the pale streaks at the left edge between the fence rails are as bright in both. Open in this design (D8).
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Порог a_71 flickerblock:a_0 < 0.1
@@ -138,6 +154,7 @@
 Порог h_64 flicker:h_32 < 0.01
 Порог w_71 flickerblock:w_0 < 0.1
 Порог w_64 flicker:w_32 < 0.01
+Порог e_64 flicker:e_32 < 0.01
 Порог pb_3 flicker:pa_3 < 0.01
 Порог nb_3 flicker:na_3 < 0.2
 Порог fb_0 flicker:fa_0 < 0.01
