@@ -1292,6 +1292,8 @@ namespace Desert::Graphic
         // Whether this frame updates and reads the world radiance cache: the GI pipeline (m_GIPipeline) runs it —
         // either tracer — on the Deferred path (its reader is the deferred composite).
         [[nodiscard]] bool RadianceCacheRuns() const;
+        // Resets the GI caches the last frame did not read; BeginScene's game-thread half, after JoinViews.
+        void ReleaseUnreadGICaches();
         // The screen probe gather runs this frame with its short-range AO: its contact occlusion replaces SSAO,
         // which is then not computed at all (UE: SSAO is off under Lumen, r.Lumen.DiffuseIndirect.SSAO 0).
         [[nodiscard]] bool ScreenProbeAOReplacesSSAO() const;

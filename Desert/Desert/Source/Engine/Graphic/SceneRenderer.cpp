@@ -1071,6 +1071,7 @@ namespace Desert::Graphic
         // last view of a frame lands in this view's copies.
         const ActiveViewScope viewScope( m_ViewResources );
         const ResourceAttributionScope ledger = OpenViewLedgerScope();
+        ReleaseUnreadGICaches();
 
         // The LOD preview lease (SetLODPreview) lapses unless the tool renewed it since the last frame.
         if ( m_LODPreview.FramesLeft > 0 )
