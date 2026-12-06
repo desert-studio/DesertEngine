@@ -314,13 +314,13 @@ Per directory: files, lines, the classes its headers declare.
 - `.` — 8 files, 3,064 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, RuntimeLayer, RuntimeShot
 
 ## Shaders — `Editor/Resources/Shaders`
-- `Common` — 166 files, 26,277 lines
+- `Common` — 166 files, 26,308 lines
 - `Deformation` — 4 files, 164 lines
 - `Editor` — 1 files, 135 lines
 - `Generated` — 3 files, 205 lines
 - `Mesh` — 19 files, 2,905 lines
 - `Mesh/Generic` — 1 files, 21 lines
-- `Mesh/Surface` — 41 files, 6,595 lines
+- `Mesh/Surface` — 41 files, 6,658 lines
 - `Programs/AutoExposure` — 3 files, 302 lines
 - `Programs/Bloom` — 8 files, 426 lines
 - `Programs/Clouds` — 5 files, 3,677 lines
@@ -362,8 +362,8 @@ Per directory: files, lines, the classes its headers declare.
 - `Programs/Subsurface` — 2 files, 306 lines
 - `Programs/Surface` — 12 files, 1,219 lines
 - `Programs/SurfaceCache` — 12 files, 818 lines
-- `Programs/TemporalAA` — 7 files, 1,057 lines
-- `Programs/TemporalSuperResolution` — 10 files, 2,553 lines
+- `Programs/TemporalAA` — 7 files, 1,148 lines
+- `Programs/TemporalSuperResolution` — 10 files, 2,630 lines
 - `Programs/Terrain` — 18 files, 2,827 lines
 - `Programs/Text` — 3 files, 141 lines
 - `Programs/Toon` — 2 files, 177 lines
