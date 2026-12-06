@@ -63,4 +63,12 @@ namespace Desert::Editor::LiveCoding
         /// "patched 12 functions in 1 source (+1 inliner), 0 new data, compile 11.2 s, apply 0.4 ms"
         [[nodiscard]] std::string Summary() const;
     };
+
+    /// One variable of the build's compiler environment (LiveCoding.json "CompilerEnvironment": INCLUDE, LIB,
+    /// LIBPATH, PATH as vcvars64 set them for the configure). The editor does not run inside that environment.
+    struct CompilerVariable
+    {
+        std::string Name;
+        std::string Value;
+    };
 } // namespace Desert::Editor::LiveCoding

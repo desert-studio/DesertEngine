@@ -249,7 +249,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Import/Assimp` — 12 files, 2,251 lines: AssimpImporter, SceneVertexStreams, SourceAlpha, SourceMaterialRead, SourceTextureFile
 - `Import/Blend` — 2 files, 238 lines: BlendImporter
 - `LevelEditor` — 57 files, 19,378 lines: AssetCompiling, BuiltFrame, ControlService, DockLayout, DocumentHost, EditorImGuiHost, EditorPanelHandles, EditorStartup, EntityCommands, FrameCensus, FrameCensusSources, FrameCopy, … (+34)
-- `LiveCoding` — 7 files, 1,014 lines: BuildIndex, ILiveCodingBackend, IPreparedPatch, ImageRecord, LiveCodingSession, PatchReport, SourceRecord
+- `LiveCoding` — 7 files, 1,051 lines: BuildIndex, CompilerVariable, ILiveCodingBackend, IPreparedPatch, ImageRecord, LiveCodingSession, PatchReport, SourceRecord
 - `Packaging` — 8 files, 2,967 lines: CookStats, PackageOptions, PackageResult, PackagedTree, TargetPlatformInfo
 - `Panels` — 1 files, 42 lines
 - `Panels/Animation` — 12 files, 4,441 lines: AnimGraphCanvas, AnimGraphPanel, BlendSpaceEditResult, ControlRigPanel, PoseFieldEdit, PoseGraphCanvas, PoseGraphTarget, PosePinRef, PoseWireRef, StatePosition, TransitionRef, WarningTarget
@@ -301,7 +301,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Panels/WorldSettings` — 2 files, 147 lines: WorldSettingsPanel
 - `Platform` — 1 files, 25 lines: DesktopPlatform
 - `Platform/Windows` — 1 files, 83 lines
-- `Platform/Windows/LiveCoding` — 13 files, 3,668 lines: Carriers, CompileJob, CompileResult, Definition, Entry, ImageSymbols, LinkerMap, Object, OriginalObject, PatchHistory, PatchImage, Redirect, … (+3)
+- `Platform/Windows/LiveCoding` — 13 files, 3,711 lines: Carriers, CompileJob, CompileResult, Definition, Entry, ImageSymbols, LinkerMap, Object, OriginalObject, PatchHistory, PatchImage, Redirect, … (+3)
 - `RenderSystems` — 2 files, 112 lines: RenderRegistry
 - `RenderSystems/Passes` — 10 files, 1,467 lines: EditorColliderPass, EditorCubemapPreviewPass, EditorGridPass, EditorToolPreviewPass, EditorUIPass, GatheredSource, ToolPreview, ToolPreviewMesh
 - `Splash` — 6 files, 760 lines: ButtonTracker, DesignPoint, Layout, Rect, RevealState, SplashContent, SplashPixels, SplashScreen
