@@ -76,9 +76,12 @@ void DesertSurfaceNormalFootprint( const SurfaceInput i, const SurfaceOutput s, 
 // draw's DESERT_GPU_DRAW_EMISSION_IS_LIGHT): the shading word's EMISSION_IS_LIGHT mark.
 // @p receivesDecals: the primitive takes the frame's decals (UE bReceivesDecals; DESERT_PRIMITIVE_FLAG_NO_DECALS /
 // DESERT_GPU_PRIMITIVE_NO_DECALS clear it) - ANDed with the material's own Receive Decals.
-void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4 clip, const vec4 prevClip,
-                         const float objectMoved, const bool castsContactShadow, const bool emits,
-                         const bool emissionIsLight, const bool receivesDecals )
+// @p velocity: the surface's velocity as the pass formed it (Common/Velocity.glslh): the raster cell whose clip is its
+// pixel's from its one motion interpolant (DesertVelocityFromClipMotion), every other cell through the pair overload
+// below - one numeric route for both ends of the vector either way.
+void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4 velocity,
+                         const bool castsContactShadow, const bool emits, const bool emissionIsLight,
+                         const bool receivesDecals )
 {
     vec3  N         = DesertSurfaceWorldNormal( i, s );
     vec3  baseColor = s.BaseColor;
@@ -112,7 +115,17 @@ void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4
     oGBufferEmissive =
          vec4( emits ? s.Emissive : vec3( 0.0 ),
                PackGBufferOcclusion( ao, DesertHasBackfaceDiffuse( DESERT_SHADING_MODEL_INDEX ) ) );
-    oVelocity             = DesertVelocity( clip, prevClip, objectMoved );
+    oVelocity             = velocity;
     oThinGeometryCoverage = DesertThinGeometryCoverage( DESERT_SHADING_MODEL_INDEX );
+}
+
+// The writer of a cell that holds both ends of its motion as clip positions formed one way (the visibility resolve
+// rebuilds both from the same position, Pass_VisibilityResolve.glslh): their velocity, DesertVelocity.
+void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4 clip, const vec4 prevClip,
+                         const float objectMoved, const bool castsContactShadow, const bool emits,
+                         const bool emissionIsLight, const bool receivesDecals )
+{
+    DesertWriteGBuffer( i, s, DesertVelocity( clip, prevClip, objectMoved ), castsContactShadow, emits, emissionIsLight,
+                        receivesDecals );
 }
 #endif
