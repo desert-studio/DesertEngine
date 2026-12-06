@@ -65,11 +65,11 @@ namespace Desert::Graphic
         constexpr const char* kTravelName           = "TAA.CycleTravel";
         constexpr const char* kTravelPreviousName   = "TAA.CycleTravel.Previous";
         constexpr auto        kTravelFormat         = Core::Formats::ImageFormat::RG16F;
-        constexpr std::size_t kColorHistory         = 0; // HistoryDescs order
+        constexpr std::size_t kTaaColorHistory         = 0; // HistoryDescs order
         constexpr std::size_t kEnvelopeHistory      = 1;
         constexpr std::size_t kCycleHistory         = 2;
         constexpr std::size_t kTravelHistory        = 3;
-        constexpr std::size_t kHistoryCount         = 4;
+        constexpr std::size_t kTaaHistoryCount         = 4;
         constexpr uint32_t    kQualityVariants = 3; // TemporalAAQuality Low / Medium / High
 
         uint32_t TaaGroupCount( uint32_t size )
@@ -197,8 +197,8 @@ namespace Desert::Graphic
         travel.Name         = kTravelName;
         travel.PreviousName = kTravelPreviousName;
 
-        std::vector<HistoryTextureDesc> descs( kHistoryCount );
-        descs[kColorHistory]    = history;
+        std::vector<HistoryTextureDesc> descs( kTaaHistoryCount );
+        descs[kTaaColorHistory]    = history;
         descs[kEnvelopeHistory] = envelope;
         descs[kCycleHistory]    = cycle;
         descs[kTravelHistory]   = travel;
@@ -224,11 +224,11 @@ namespace Desert::Graphic
             return missing( "ResponsiveAA" );
         if ( !inputs.ThinGeometryCoverage.IsValid() )
             return missing( "ThinGeometryCoverage" );
-        if ( inputs.History.size() != kHistoryCount )
+        if ( inputs.History.size() != kTaaHistoryCount )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}", std::format( "{}: {} histories given, HistoryDescs declares {}", name, inputs.History.size(),
-                                    kHistoryCount ) );
-        const HistoryRefs history = inputs.History[kColorHistory];
+                                    kTaaHistoryCount ) );
+        const HistoryRefs history = inputs.History[kTaaColorHistory];
         if ( !history.Previous.IsValid() || !history.Current.IsValid() )
             return missing( !history.Previous.IsValid() ? kPreviousName : kHistoryName );
         const HistoryRefs envelope = inputs.History[kEnvelopeHistory];
