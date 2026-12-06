@@ -119,6 +119,13 @@ namespace
              "                                is on disk. A relative path is taken from DESERT_SHOT_DIR\n"
              "  profile-dump                  write the profiler's per-pass table (cpu/gpu ms per scope,\n"
              "                                averaged over the last 0.5 s) to editor.log\n"
+             "  frame-log <begin|end|summary> [segment]\n"
+             "                                during Play: open / close / summarise a named segment of\n"
+             "                                the frame log ([FrameLog] row per frame in editor.log;\n"
+             "                                begin needs the segment, end and summary default to the\n"
+             "                                open / last one)\n"
+             "  lwc-probe <entity UUID>       log how far the float render and physics paths put the\n"
+             "                                entity from its world position ([LWC] line, mm)\n"
              "  quit [code]                   end the session with that exit status\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
              "                                reference: machine.json's forced kernel path, or every\n"
@@ -883,6 +890,31 @@ static int RunTool( int argc, char** argv )
             return kNoEditor;
         }
         request = R"({"id":1,"op":"profile-dump"})";
+    }
+    else if ( operation == "frame-log" )
+    {
+        // A named segment of the Play session's frame log (UE CSV profiler's named capture); the rows go to
+        // editor.log, the reply only says the segment opened, closed or was summarised.
+        const bool known = rest.size() >= 2 && ( rest[1] == "begin" || rest[1] == "end" || rest[1] == "summary" );
+        if ( !known || rest.size() > 3 || ( rest[1] == "begin" && rest.size() != 3 ) )
+        {
+            std::fprintf( stderr, "desertctl: frame-log needs <begin|end|summary> [segment]; begin needs the "
+                                  "segment.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"frame-log","action":")" + Escape( rest[1] ) + "\"";
+        if ( rest.size() == 3 )
+            request += R"(,"segment":")" + Escape( rest[2] ) + "\"";
+        request += "}";
+    }
+    else if ( operation == "lwc-probe" )
+    {
+        if ( rest.size() != 2 )
+        {
+            std::fprintf( stderr, "desertctl: lwc-probe needs <entity UUID>.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"lwc-probe","entity":")" + Escape( rest[1] ) + R"("})";
     }
     else if ( operation == "quit" )
     {

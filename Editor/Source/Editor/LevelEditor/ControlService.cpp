@@ -79,7 +79,6 @@
 #include <glm/gtc/quaternion.hpp>
 #include <Common/Json/Json.hpp>
 #include <Engine/Core/Serialize/WorldPartitionRules.hpp>
-#include <Engine/Core/Serialize/WorldPartitionStreamingPerformance.hpp>
 #include <Engine/ECS/System/PhysicsBodyLifetime.hpp>
 #include <format>
 #include <Engine/ECS/CameraComponent.hpp>
@@ -850,27 +849,12 @@ namespace Desert::Editor
 
     std::optional<double> ControlService::PlaySimulatedSeconds() const
     {
-        if ( !m_Play.InPlayMode() )
-            return std::nullopt;
-        const auto scene = m_Workspace.ActiveScene();
-        if ( !scene )
-            return std::nullopt;
-        const auto* system = scene->FindSystem<ECS::PhysicsECSSystem>();
-        const auto* world  = system != nullptr ? system->GetPhysicsWorld() : nullptr;
-        if ( world == nullptr )
-            return std::nullopt;
-        return world->GetSimulatedSeconds();
+        return m_Play.SimulatedSeconds();
     }
 
     bool ControlService::PlayWaitsBehindOverlay() const
     {
-        if ( !m_Play.InPlayMode() )
-            return false;
-        const auto scene = m_Workspace.ActiveScene();
-        if ( !scene )
-            return false;
-        const auto* wait = scene->GetRegistry().try_ctx<::Desert::Core::WorldStreamingWait>();
-        return wait != nullptr && wait->Assessment.Blocks();
+        return m_Play.WaitsBehindStreaming();
     }
 
     void ControlService::SampleFrameQuiescence( const bool startupLoading, const bool reflectionCapturesFilling,
@@ -1784,6 +1768,19 @@ namespace Desert::Editor
                 // goes to editor.log; the reply only says it was written.
                 ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
                 return Control::Response::Success( request.Id );
+            }
+
+            case Control::Op::FrameLog:
+                // UE CSV profiler's named capture; the rows are the Play session's frame log (FrameLogRecorder).
+                return Control::Response::From( request.Id,
+                                                m_Play.FrameLog().Apply( request.LogAction, request.Segment ) );
+
+            case Control::Op::LwcProbe:
+            {
+                const auto id = ControlEntityId( request.Entity );
+                if ( !id )
+                    return Control::Response::Failure( request.Id, id.GetError() );
+                return Control::Response::From( request.Id, m_Play.ProbeLwc( id.GetValue() ) );
             }
 
             case Control::Op::Lua:

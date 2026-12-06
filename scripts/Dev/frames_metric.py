@@ -79,6 +79,9 @@ the printed number itself. METRIC is one of:
                               closure, written, identical, rewritten, missing, guid-mismatch, bytes, refused (a field the
                               line does not carry - refused on a plan that was not refused - is an error, not a zero);
                               fewer than n such lines is an error
+  fly:<value>:<segment>       a fly measure of the run's `[FrameLog]` segment, lwc:<value> the `[LWC]` probe's mm:
+                              scripts/Dev/fly_metrics.py reads them (its docstring lists the values); FRAME only
+                              names the step the threshold belongs to
 A relative <path> is taken from --root (default: the current directory). --dump K names the K-th `profile-dump` of
 the run's editor.log (1 = the first); play_scenario passes the count of dumps taken before FRAME.
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
@@ -615,6 +618,13 @@ def measure(run, frame, metric, k, root):
         return float(sum(1 for line in editor_log_lines(run) if arg in line))
     if kind == "profile":
         return profile_metric(run, arg, k)
+    if kind in ("fly", "lwc"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fly_metrics
+        try:
+            return fly_metrics.measure(run, metric)
+        except fly_metrics.Refused as e:
+            raise Refused(str(e))
     if kind in ("flickerblock", "flickerblockmin"):
         if not arg:
             raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
@@ -641,7 +651,7 @@ def measure(run, frame, metric, k, root):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
-                  "migrate:)")
+                  "migrate:, fly:, lwc:)")
 
 
 def main(argv):

@@ -156,10 +156,8 @@ namespace Desert::Editor
                     m_Workspace.ActiveScene()->PinActiveCamera( m_Workspace.ActiveScene()->GetActiveCamera() );
                 if ( shot.FlightRoute.has_value() )
                 {
-                    // A ZERO AVERAGING WINDOW makes the profiler publish every frame, so the numbers read
-                    // on frame k are exactly frame k-1's (FlightLog). The window is a display setting; a
-                    // headless flight has no panel to smooth for, and one source of timing serves both.
-                    Common::Profiling::Profiler::Get().AvgWindowSeconds() = 0.0f;
+                    // The frame log's segment opens once the warm-up is over (EndFrame); the recorder sets the
+                    // profiler's one-frame window itself for as long as it records.
                     LOG_INFO( "[Flight] '{}': {:.0f} m at {:.0f} cm/s, {} warm-up frame(s) then {} frame(s); "
                               "CSV to '{}'",
                               shot.FlightRoute->Spec, Flight::RouteLength( *shot.FlightRoute ) / 100.0,
@@ -367,7 +365,8 @@ namespace Desert::Editor
         return taken;
     }
 
-    std::optional<int32_t> ShotDirector::EndFrame( ProfilerWindow&                     profiler,
+    // The profiler window is no longer read here: the --flight rows are the play session's frame log.
+    std::optional<int32_t> ShotDirector::EndFrame( ProfilerWindow& /*profiler*/,
                                                    const std::optional<RecordedFrame>& pending )
     {
         // AFTER THE SUBMIT, FROM THE FRAME'S OWN COPY. The update only RECORDS this frame's commands; they reach
@@ -381,10 +380,18 @@ namespace Desert::Editor
         const RecordedFrame frame = *pending;
 
         const auto& shot = ShotOptions::Get();
-        if ( shot.FlightRoute && m_Workspace.ActiveScene() && !m_SceneFiles.HasPendingLoad() &&
-             !frame.StartupLoading &&
+        // --flight: the session's frame log records the route from the first frame past the warm-up (pipelines
+        // compiling and the start neighbourhood settling are not a statement about streaming), the CSV with it.
+        if ( shot.FlightRoute && !m_Play.FrameLog().Recording() && m_ShotFrame >= Flight::kWarmupFrames &&
+             m_Workspace.ActiveScene() && !m_SceneFiles.HasPendingLoad() && !frame.StartupLoading &&
              m_Workspace.ActiveScene()->GetState() == ::Desert::Core::Scene::SceneState::Play )
-            profiler.RecordFlightFrame( !frame.ContentSettling );
+            if ( const auto begun =
+                      m_Play.FrameLog().Begin( std::string( FrameLogRecorder::kFlightSegment ), shot.FlightCsv );
+                 !begun )
+            {
+                LOG_ERROR( "[Flight] {}", begun.GetError() );
+                MarkFailed();
+            }
         if ( !frame.Recorded )
             return std::nullopt;
 
@@ -422,8 +429,17 @@ namespace Desert::Editor
         }
         if ( shot.GpuProfile )
             ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
-        if ( shot.FlightRoute && !profiler.FinishFlight() )
-            MarkFailed();
+        if ( shot.FlightRoute )
+        {
+            const auto ended = m_Play.FrameLog().End( FrameLogRecorder::kFlightSegment );
+            if ( !ended )
+                LOG_ERROR( "[Flight] {}", ended.GetError() );
+            const auto summary = m_Play.FrameLog().Summary( FrameLogRecorder::kFlightSegment );
+            if ( !summary )
+                LOG_ERROR( "[Flight] {}", summary.GetError() );
+            if ( !ended || !summary )
+                MarkFailed();
+        }
         return Finish();
     }
 } // namespace Desert::Editor
