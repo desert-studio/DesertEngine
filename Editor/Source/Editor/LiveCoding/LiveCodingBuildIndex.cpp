@@ -250,6 +250,21 @@ namespace Desert::Editor::LiveCoding
                      else if ( refusal.empty() )
                          refusal = path.GetError();
                  } );
+        if ( const std::optional<Common::Json::Node> environment = root.Find( "CompilerEnvironment" ) )
+        {
+            for ( const char* name : { "INCLUDE", "LIB", "LIBPATH", "PATH" } )
+            {
+                Common::ResultStr<std::string> value = RequiredString( *environment, name );
+                if ( !value )
+                {
+                    refusal = value.GetError();
+                    break;
+                }
+                index.m_CompilerEnvironment.push_back( CompilerVariable{ .Name = name, .Value = value.GetValue() } );
+            }
+        }
+        else
+            refusal = "no CompilerEnvironment (the build predates it: reconfigure)";
         if ( const std::optional<Common::Json::Node> images = root.Find( "Images" ) )
             images->ForEachElement(
                  [&]( std::size_t, const Common::Json::Node& element )
