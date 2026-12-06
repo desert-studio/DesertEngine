@@ -192,6 +192,12 @@ namespace Desert::Editor::LiveCoding
             return file.parent_path().filename() == "Unity" && file.filename().string().starts_with( "unity_" );
         }
 
+        bool IsTranslationUnit( const fs::path& file )
+        {
+            const std::string extension = file.extension().string();
+            return extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".c";
+        }
+
         bool IsHeader( const fs::path& file )
         {
             const std::string extension = file.extension().string();
@@ -328,6 +334,10 @@ namespace Desert::Editor::LiveCoding
                       const fs::path dir    = Normal( fs::path( directory.GetValue() ) );
                       const fs::path unit   = Resolve( dir, fs::path( file.GetValue() ) );
                       const fs::path object = Resolve( dir, fs::path( output.GetValue() ) );
+                      // The database also lists the resource compiler's units (Editor.rc -> .res): data, not code
+                      // a patch recompiles. Only a C or C++ translation unit is indexed.
+                      if ( !IsTranslationUnit( unit ) )
+                          return;
                       if ( !LocateSlots( command.GetValue(), dir, unit ) )
                       {
                           refusal = std::format( "{}: the command of {} names no source or no /Fo to replace",
