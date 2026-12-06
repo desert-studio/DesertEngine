@@ -1,4 +1,4 @@
-# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md, then S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-CYCLE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-TSR50.md). At rest TSR closes the temporal cycle as TAA does, at 100 % and from 50 %, and with GI off a cycle closes into the picture of the previous one (frame 64 against 32) under TAA and TSR; a replayed pan is the same picture with GI off and with GI on. Every GI-off block sets its whole state; the exposure range stays the scene's (auto exposure adapting). Series e is the gate of the factor-2 path: TSR at 100 % with the history at 200 % (the Epic default, InputToHistoryFactor 2) closes as still as series u; every block after it sets the history back to 100 % (the High level). A replayed fly (Spin 1, Glide 10, as GRASS-ZERO's gfly) starts and ends on the first fly's picture: a burst streams its textures to the fit before each frame, so the sampled mips are a function of the frames played.
+# GRASS-FLICKER-SRC: no flicker at the source (design S:/aftmp/DESIGN-GRASS-FLICKER-SRC.md, then S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-CYCLE.md, then S:/aftmp/DESIGN-GRASS-FLICKER-TSR50.md, then S:/aftmp/DESIGN-GRASS-FLICKER-ORIGIN.md). At rest TSR closes the temporal cycle as TAA does, at 100 % and from 50 %, and with GI off a cycle closes into the picture of the previous one (frame 64 against 32) under TAA and TSR; a replayed pan is the same picture with GI off and with GI on. Every GI-off block sets its whole state; the exposure range stays the scene's (auto exposure adapting). Series e is the gate of the factor-2 path: TSR at 100 % with the history at 200 % (the Epic default, InputToHistoryFactor 2) closes as still as series u; every block after it sets the history back to 100 % (the High level). A replayed fly (Spin 1, Glide 10, as GRASS-ZERO's gfly) starts and ends on the first fly's picture: a burst streams its textures to the fit before each frame, so the sampled mips are a function of the frames played. A still point has zero motion exactly (GRASS-FLICKER-ORIGIN): the half-cycle frames (48 against 32) are gated as well, since a limit cycle of period 32 passes every gate taken a whole cycle apart; series c is their still reference (c_48 against c_32 is noise).
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -56,6 +56,7 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series u --warmup 200
 Тогда-вид u_64 TSR at 100 %, GI off: frame 64 is the picture of frame 32, as before; the meadow is as sharp as in the before run.
+Тогда-вид u_48 TSR at 100 %, GI off: the tree crowns stand still, frame 48 is the picture of frame 32.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -69,6 +70,7 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series h --warmup 200
 Тогда-вид h_64 TAA from 50 %, GI off: frame 64 is the picture of frame 32, as before.
+Тогда-вид h_48 TAA from 50 %, GI off: the tree crowns and the fence stand still, frame 48 is the picture of frame 32.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -82,7 +84,8 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series w --warmup 200
 Тогда-вид w_71 TSR from 50 %, GI off: the meadow at rest is a frozen picture, no crawl.
-Тогда-вид w_64 TSR from 50 %, GI off: no patch of the meadow changes brightness at frames 23 and 55, the blobs of S:/aftmp/GRASS-TSR50/w_close.png are gone; the grass is not softer than in w_32 of the before run. Left by this design: the tree line against the sky (D3).
+Тогда-вид w_64 TSR from 50 %, GI off: no patch of the meadow changes brightness at frames 23 and 55, the blobs of S:/aftmp/GRASS-TSR50/w_close.png are gone; the grass is not softer than in w_32 of the before run. Left by this design: the tree line against the sky (D3). Frame 64 is the picture of frame 32: no band along the top and the right edge.
+Тогда-вид w_48 TSR from 50 %, GI off: the tree crowns, the fence rails and the top rows of the frame stand still, frame 48 is the picture of frame 32, as the meadow of the same series is; beside it the reference c_48 against c_32.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -96,6 +99,7 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 72 --series e --warmup 200
 Тогда-вид e_64 TSR at 100 % with the history at 200 %, GI off: frame 64 is the picture of frame 32, the meadow as still as in u_64.
+Тогда-вид e_48 TSR at 100 % with the history at 200 %, GI off: the tree crowns stand still, frame 48 is the picture of frame 32.
 Когда run Quality "Quality: Resolution.Percent 100"
 Когда run Quality "Quality: GlobalIllumination Medium"
 Когда run Quality "Quality: GlobalIllumination.Method Level"
@@ -155,6 +159,10 @@
 Порог w_71 flickerblock:w_0 < 0.1
 Порог w_64 flicker:w_32 < 0.01
 Порог e_64 flicker:e_32 < 0.01
+Порог w_48 flicker:w_32 < 0.01
+Порог h_48 flicker:h_32 < 0.01
+Порог u_48 flicker:u_32 < 0.005
+Порог e_48 flicker:e_32 < 0.005
 Порог pb_3 flicker:pa_3 < 0.01
 Порог nb_3 flicker:na_3 < 0.2
 Порог fb_0 flicker:fa_0 < 0.01
