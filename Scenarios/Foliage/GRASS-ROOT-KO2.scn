@@ -1,0 +1,827 @@
+# GRASS-ROOT-KO2: which mechanism inside the two terms GRASS-ROOT-KO named - the non-contact Shadow Factor (wind, w) and the contact shadow (fast turn, fpan): GRASS-ROOT-KO.scn's own w and fpan bursts, replayed in Lit and in the Shadow Factor view with one switch at a time. Analysis S:/aftmp/GRASS-ROOT-FIX2-KO-ANALYSIS.md, «Next knock-out»
+# EVERY SWITCH IS A SCALABILITY OVERRIDE (`run Quality`), set in edit mode BEFORE `run Action Simulate`, cleared by
+# `... Level` (GRASS-ROOT-KO.scn's head says why). A step that fails skips every later step, so the switches run
+# from the proven one to the one that re-allocates.
+#   contact shadow off    Shadows.ContactShadowSteps 0: ContactShadow.glslh:102-104, no march (GRASS-ROOT-KO's fpc).
+#   contact march x2      Shadows.ContactShadowSteps 32 (the table's maximum, the spec default is 16, Scalability.cpp:
+#                         59-62): the same ray in finer samples (ContactShadow.glslh:132, :149-152). The fast turn falls
+#                         toward the contact-off count = the march's sampling; it stays at the base = thin blades
+#                         aliasing in the depth the march reads.
+#   filter taps           Shadows.FilterTaps 64 + Shadows.BlockerSearchTaps 32 (their maxima, spec defaults 32, 16):
+#                         CascadedShadow.glslh's PCSS disc (SceneResources::PackShadowFilter).
+#   render scale 100      Resolution.Percent 100: the base renders 1556x572 for a 1787x657 viewport (87 %), the 200 %
+#                         reference reads sparkle 0.
+#   sun shadow 10 m       Shadows.Distance 1000 (its minimum, cm; ViewMemory.hpp:97-106).
+#   shadow map 4096       Shadows.MapSize 4096 (its maximum; ViewMemory.hpp:96, :102-106).
+# WHAT THE ANALYSIS DID NOT KNOW, FOUND WRITING THIS FILE: THE SUN OF THIS VIEW IS A SCREEN MASK FROM THE VIRTUAL
+# SHADOW MAP, NOT THE CASCADES. Run scn-1203-125518 logs the passes 'VSM: Raster L0..L16', no 'Shadows: Ray Traced
+# Sun', and its editor.log:406 '2 cascade(s) ... at 1024x1024' is the screen-mask budget
+# (Shadows.RayTracedTranslucencyCascades / Shadows.RayTracedTranslucencyMapSize, ViewMemory.hpp:102-105), not
+# «2 cascades at 1024» of the sun. Under the mask DeferredLighting.shader:291 reads the sun as
+# texelFetch(ScreenShadowMaskTexture) and the sun's cascades are compiled out (:266-267). BY CODE, then, the filter
+# taps, the map size (it keeps only the local lights' atlas) and the shadow distance (the virtual map's range is
+# constant, VirtualShadowMap.hpp:63-66) do not reach the meadow's sun term; the «texel 14.6 cm» and «disc
+# rotation» sub-terms of the analysis are not on the path. The three are kept as the brief lists them and THEIR
+# REST PROOFS DECIDE: a failed `ps_f` / `ps_d` / `ps_z` line = the switch was void, its bursts are
+# further base replays and say nothing about a sub-term. The mask's own switches are NOT in this file:
+# Shadows.VirtualSMRTRayCount 0 (VirtualShadowMapProject.shader:98-102: one lookup, no per-pixel per-frame cone
+# rays of :108-120), Shadows.VirtualSMRTSamplesPerRay, Shadows.VirtualResolutionLodBias (Scalability.cpp:168-179).
+# THE `Порог` LINES ARE THE SWITCHES' PROOF, NOT ACCEPTANCE, all but `w_7` (the wind blew) from rest shots in edit
+# mode, never from a burst: two replays of one wind burst differ by 3.95. Measured in scn-1203-125518: two rest
+# shots differ by 0.035 in the Shadow Factor view and by 0.82 in Lit; contact off moved them by 10.75 and 5.25. The
+# bounds 0.2 and 1.5 sit between; they are not measured further. `ps_e` / `pl_e` re-take the base after the last
+# `... Level`: they hold = every override was cleared and the rest picture did not drift over the run, so the
+# proofs before them stand.
+# Only `flicker:` and `flickerblock:` are used: the run's own frames_metric.py (S:/DesertEngine) knows neither
+# `sparkle:` nor `log-count:`. Read by hand in editor.log:
+#   every switch          [Control] run 'Quality' / 'Quality: <key> <value>' (a refused one fails the step)
+#   render scale 100      [Clouds] Trace ... of the <W>x<H> view, <W>x<H> the shots' own size (1787x657)
+#   sun shadow 10 m       [Shadows] ... cascade(s) ... over 10 m, expected by ViewMemory.hpp:114-124, not yet seen:
+#                         the cascades' budget moved, which says nothing of the mask
+# Read the bursts with <tree>/scripts/Dev/frames_metric.py RUN <series>_7 sparkle:<series>, and by the flip
+# amplitude at the base's flash pixels (the count sits on the 0.15 threshold):
+#   w w2 | wf | wp | wd | wz              Lit, in wind: base twice (the noise), filter taps, 100 %, 10 m, 4096
+#   ws ws2 | wsf | wsp | wsd | wsz        the same seconds in the Shadow Factor view
+#   fpan fpan2 | fpc | fpm | fpf          Lit, the fast turn: base twice, contact off, contact 32 steps, filter taps
+#   fs fs2 | fsc | fsm | fsf              the same turn in the Shadow Factor view
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+# BASE: as built. Lit.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид pl_b the meadow at rest, Lit, as built
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид pl_b2 the same shot again: the noise the Lit rest proofs are read against
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpan_0 the meadow in a fast turn, as built, frame 0
+Когда frames 1
+Тогда-вид fpan_1 the meadow in a fast turn, as built, frame 1
+Когда frames 1
+Тогда-вид fpan_2 the meadow in a fast turn, as built, frame 2
+Когда frames 1
+Тогда-вид fpan_3 the meadow in a fast turn, as built, frame 3
+Когда frames 1
+Тогда-вид fpan_4 the meadow in a fast turn, as built, frame 4
+Когда frames 1
+Тогда-вид fpan_5 the meadow in a fast turn, as built, frame 5
+Когда frames 1
+Тогда-вид fpan_6 the meadow in a fast turn, as built, frame 6
+Когда frames 1
+Тогда-вид fpan_7 the meadow in a fast turn, as built, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpan2_0 the fast turn again, as built: the burst's own noise, frame 0
+Когда frames 1
+Тогда-вид fpan2_1 the fast turn again, as built: the burst's own noise, frame 1
+Когда frames 1
+Тогда-вид fpan2_2 the fast turn again, as built: the burst's own noise, frame 2
+Когда frames 1
+Тогда-вид fpan2_3 the fast turn again, as built: the burst's own noise, frame 3
+Когда frames 1
+Тогда-вид fpan2_4 the fast turn again, as built: the burst's own noise, frame 4
+Когда frames 1
+Тогда-вид fpan2_5 the fast turn again, as built: the burst's own noise, frame 5
+Когда frames 1
+Тогда-вид fpan2_6 the fast turn again, as built: the burst's own noise, frame 6
+Когда frames 1
+Тогда-вид fpan2_7 the fast turn again, as built: the burst's own noise, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид w_0 the meadow swaying in the scene's wind, as built, step 0
+Когда advance 0.0167
+Тогда-вид w_1 the meadow swaying in the scene's wind, as built, step 1
+Когда advance 0.0167
+Тогда-вид w_2 the meadow swaying in the scene's wind, as built, step 2
+Когда advance 0.0167
+Тогда-вид w_3 the meadow swaying in the scene's wind, as built, step 3
+Когда advance 0.0167
+Тогда-вид w_4 the meadow swaying in the scene's wind, as built, step 4
+Когда advance 0.0167
+Тогда-вид w_5 the meadow swaying in the scene's wind, as built, step 5
+Когда advance 0.0167
+Тогда-вид w_6 the meadow swaying in the scene's wind, as built, step 6
+Когда advance 0.0167
+Тогда-вид w_7 the meadow swaying in the scene's wind, as built, step 7
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид w2_0 the wind burst again, as built: the burst's own noise, step 0
+Когда advance 0.0167
+Тогда-вид w2_1 the wind burst again, as built: the burst's own noise, step 1
+Когда advance 0.0167
+Тогда-вид w2_2 the wind burst again, as built: the burst's own noise, step 2
+Когда advance 0.0167
+Тогда-вид w2_3 the wind burst again, as built: the burst's own noise, step 3
+Когда advance 0.0167
+Тогда-вид w2_4 the wind burst again, as built: the burst's own noise, step 4
+Когда advance 0.0167
+Тогда-вид w2_5 the wind burst again, as built: the burst's own noise, step 5
+Когда advance 0.0167
+Тогда-вид w2_6 the wind burst again, as built: the burst's own noise, step 6
+Когда advance 0.0167
+Тогда-вид w2_7 the wind burst again, as built: the burst's own noise, step 7
+Когда run Action "Stop"
+# BASE: as built. Shadow Factor view.
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_b the meadow at rest, Shadow Factor view, as built
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_b2 the same Shadow Factor shot again: the noise the rest proofs are read against
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fs_0 the shadow factor of the meadow in a fast turn, as built, frame 0
+Когда frames 1
+Тогда-вид fs_1 the shadow factor of the meadow in a fast turn, as built, frame 1
+Когда frames 1
+Тогда-вид fs_2 the shadow factor of the meadow in a fast turn, as built, frame 2
+Когда frames 1
+Тогда-вид fs_3 the shadow factor of the meadow in a fast turn, as built, frame 3
+Когда frames 1
+Тогда-вид fs_4 the shadow factor of the meadow in a fast turn, as built, frame 4
+Когда frames 1
+Тогда-вид fs_5 the shadow factor of the meadow in a fast turn, as built, frame 5
+Когда frames 1
+Тогда-вид fs_6 the shadow factor of the meadow in a fast turn, as built, frame 6
+Когда frames 1
+Тогда-вид fs_7 the shadow factor of the meadow in a fast turn, as built, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fs2_0 the shadow factor in the fast turn again, as built: its noise, frame 0
+Когда frames 1
+Тогда-вид fs2_1 the shadow factor in the fast turn again, as built: its noise, frame 1
+Когда frames 1
+Тогда-вид fs2_2 the shadow factor in the fast turn again, as built: its noise, frame 2
+Когда frames 1
+Тогда-вид fs2_3 the shadow factor in the fast turn again, as built: its noise, frame 3
+Когда frames 1
+Тогда-вид fs2_4 the shadow factor in the fast turn again, as built: its noise, frame 4
+Когда frames 1
+Тогда-вид fs2_5 the shadow factor in the fast turn again, as built: its noise, frame 5
+Когда frames 1
+Тогда-вид fs2_6 the shadow factor in the fast turn again, as built: its noise, frame 6
+Когда frames 1
+Тогда-вид fs2_7 the shadow factor in the fast turn again, as built: its noise, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид ws_0 the shadow factor of the meadow swaying in wind, as built, step 0
+Когда advance 0.0167
+Тогда-вид ws_1 the shadow factor of the meadow swaying in wind, as built, step 1
+Когда advance 0.0167
+Тогда-вид ws_2 the shadow factor of the meadow swaying in wind, as built, step 2
+Когда advance 0.0167
+Тогда-вид ws_3 the shadow factor of the meadow swaying in wind, as built, step 3
+Когда advance 0.0167
+Тогда-вид ws_4 the shadow factor of the meadow swaying in wind, as built, step 4
+Когда advance 0.0167
+Тогда-вид ws_5 the shadow factor of the meadow swaying in wind, as built, step 5
+Когда advance 0.0167
+Тогда-вид ws_6 the shadow factor of the meadow swaying in wind, as built, step 6
+Когда advance 0.0167
+Тогда-вид ws_7 the shadow factor of the meadow swaying in wind, as built, step 7
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид ws2_0 the shadow factor in wind again, as built: its noise, step 0
+Когда advance 0.0167
+Тогда-вид ws2_1 the shadow factor in wind again, as built: its noise, step 1
+Когда advance 0.0167
+Тогда-вид ws2_2 the shadow factor in wind again, as built: its noise, step 2
+Когда advance 0.0167
+Тогда-вид ws2_3 the shadow factor in wind again, as built: its noise, step 3
+Когда advance 0.0167
+Тогда-вид ws2_4 the shadow factor in wind again, as built: its noise, step 4
+Когда advance 0.0167
+Тогда-вид ws2_5 the shadow factor in wind again, as built: its noise, step 5
+Когда advance 0.0167
+Тогда-вид ws2_6 the shadow factor in wind again, as built: its noise, step 6
+Когда advance 0.0167
+Тогда-вид ws2_7 the shadow factor in wind again, as built: its noise, step 7
+Когда run Action "Stop"
+# CONTACT SHADOW OFF.
+Когда run Quality "Quality: Shadows.ContactShadowSteps 0"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_c Shadow Factor at rest with the contact shadow off: lighter between the blades than ps_b
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fsc_0 the shadow factor in the fast turn with the contact shadow off, frame 0
+Когда frames 1
+Тогда-вид fsc_1 the shadow factor in the fast turn with the contact shadow off, frame 1
+Когда frames 1
+Тогда-вид fsc_2 the shadow factor in the fast turn with the contact shadow off, frame 2
+Когда frames 1
+Тогда-вид fsc_3 the shadow factor in the fast turn with the contact shadow off, frame 3
+Когда frames 1
+Тогда-вид fsc_4 the shadow factor in the fast turn with the contact shadow off, frame 4
+Когда frames 1
+Тогда-вид fsc_5 the shadow factor in the fast turn with the contact shadow off, frame 5
+Когда frames 1
+Тогда-вид fsc_6 the shadow factor in the fast turn with the contact shadow off, frame 6
+Когда frames 1
+Тогда-вид fsc_7 the shadow factor in the fast turn with the contact shadow off, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpc_0 the fast turn with the contact shadow off, frame 0
+Когда frames 1
+Тогда-вид fpc_1 the fast turn with the contact shadow off, frame 1
+Когда frames 1
+Тогда-вид fpc_2 the fast turn with the contact shadow off, frame 2
+Когда frames 1
+Тогда-вид fpc_3 the fast turn with the contact shadow off, frame 3
+Когда frames 1
+Тогда-вид fpc_4 the fast turn with the contact shadow off, frame 4
+Когда frames 1
+Тогда-вид fpc_5 the fast turn with the contact shadow off, frame 5
+Когда frames 1
+Тогда-вид fpc_6 the fast turn with the contact shadow off, frame 6
+Когда frames 1
+Тогда-вид fpc_7 the fast turn with the contact shadow off, frame 7
+Когда --subject viewport set Camera.Spin 0
+# CONTACT MARCH IN 32 STEPS.
+Когда run Quality "Quality: Shadows.ContactShadowSteps 32"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_m Shadow Factor at rest with the contact march in 32 steps: the contact streaks differ from ps_b
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fsm_0 the shadow factor in the fast turn with the contact march in 32 steps, frame 0
+Когда frames 1
+Тогда-вид fsm_1 the shadow factor in the fast turn with the contact march in 32 steps, frame 1
+Когда frames 1
+Тогда-вид fsm_2 the shadow factor in the fast turn with the contact march in 32 steps, frame 2
+Когда frames 1
+Тогда-вид fsm_3 the shadow factor in the fast turn with the contact march in 32 steps, frame 3
+Когда frames 1
+Тогда-вид fsm_4 the shadow factor in the fast turn with the contact march in 32 steps, frame 4
+Когда frames 1
+Тогда-вид fsm_5 the shadow factor in the fast turn with the contact march in 32 steps, frame 5
+Когда frames 1
+Тогда-вид fsm_6 the shadow factor in the fast turn with the contact march in 32 steps, frame 6
+Когда frames 1
+Тогда-вид fsm_7 the shadow factor in the fast turn with the contact march in 32 steps, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpm_0 the fast turn with the contact march in 32 steps, frame 0
+Когда frames 1
+Тогда-вид fpm_1 the fast turn with the contact march in 32 steps, frame 1
+Когда frames 1
+Тогда-вид fpm_2 the fast turn with the contact march in 32 steps, frame 2
+Когда frames 1
+Тогда-вид fpm_3 the fast turn with the contact march in 32 steps, frame 3
+Когда frames 1
+Тогда-вид fpm_4 the fast turn with the contact march in 32 steps, frame 4
+Когда frames 1
+Тогда-вид fpm_5 the fast turn with the contact march in 32 steps, frame 5
+Когда frames 1
+Тогда-вид fpm_6 the fast turn with the contact march in 32 steps, frame 6
+Когда frames 1
+Тогда-вид fpm_7 the fast turn with the contact march in 32 steps, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
+# FILTER TAPS AT THEIR MAXIMUM.
+Когда run Quality "Quality: Shadows.VirtualSMRTRayCount 0"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay 1"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_f Shadow Factor at rest with 64 filter taps and 32 blocker search taps: differs from ps_b if the taps reach the sun
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fsf_0 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 0
+Когда frames 1
+Тогда-вид fsf_1 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 1
+Когда frames 1
+Тогда-вид fsf_2 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 2
+Когда frames 1
+Тогда-вид fsf_3 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 3
+Когда frames 1
+Тогда-вид fsf_4 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 4
+Когда frames 1
+Тогда-вид fsf_5 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 5
+Когда frames 1
+Тогда-вид fsf_6 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 6
+Когда frames 1
+Тогда-вид fsf_7 the shadow factor in the fast turn with 64 filter taps and 32 blocker search taps, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsf_0 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 0
+Когда advance 0.0167
+Тогда-вид wsf_1 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 1
+Когда advance 0.0167
+Тогда-вид wsf_2 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 2
+Когда advance 0.0167
+Тогда-вид wsf_3 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 3
+Когда advance 0.0167
+Тогда-вид wsf_4 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 4
+Когда advance 0.0167
+Тогда-вид wsf_5 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 5
+Когда advance 0.0167
+Тогда-вид wsf_6 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 6
+Когда advance 0.0167
+Тогда-вид wsf_7 the shadow factor in wind with 64 filter taps and 32 blocker search taps, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 1
+Тогда-вид fpf_0 the fast turn with 64 filter taps and 32 blocker search taps, frame 0
+Когда frames 1
+Тогда-вид fpf_1 the fast turn with 64 filter taps and 32 blocker search taps, frame 1
+Когда frames 1
+Тогда-вид fpf_2 the fast turn with 64 filter taps and 32 blocker search taps, frame 2
+Когда frames 1
+Тогда-вид fpf_3 the fast turn with 64 filter taps and 32 blocker search taps, frame 3
+Когда frames 1
+Тогда-вид fpf_4 the fast turn with 64 filter taps and 32 blocker search taps, frame 4
+Когда frames 1
+Тогда-вид fpf_5 the fast turn with 64 filter taps and 32 blocker search taps, frame 5
+Когда frames 1
+Тогда-вид fpf_6 the fast turn with 64 filter taps and 32 blocker search taps, frame 6
+Когда frames 1
+Тогда-вид fpf_7 the fast turn with 64 filter taps and 32 blocker search taps, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wf_0 the meadow in wind with 64 filter taps and 32 blocker search taps, step 0
+Когда advance 0.0167
+Тогда-вид wf_1 the meadow in wind with 64 filter taps and 32 blocker search taps, step 1
+Когда advance 0.0167
+Тогда-вид wf_2 the meadow in wind with 64 filter taps and 32 blocker search taps, step 2
+Когда advance 0.0167
+Тогда-вид wf_3 the meadow in wind with 64 filter taps and 32 blocker search taps, step 3
+Когда advance 0.0167
+Тогда-вид wf_4 the meadow in wind with 64 filter taps and 32 blocker search taps, step 4
+Когда advance 0.0167
+Тогда-вид wf_5 the meadow in wind with 64 filter taps and 32 blocker search taps, step 5
+Когда advance 0.0167
+Тогда-вид wf_6 the meadow in wind with 64 filter taps and 32 blocker search taps, step 6
+Когда advance 0.0167
+Тогда-вид wf_7 the meadow in wind with 64 filter taps and 32 blocker search taps, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Shadows.VirtualSMRTRayCount Level"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay Level"
+# RENDER SCALE 100 %.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_p Shadow Factor at rest rendered at 100 %: finer than ps_b's 87 %
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsp_0 the shadow factor in wind rendered at 100 %, step 0
+Когда advance 0.0167
+Тогда-вид wsp_1 the shadow factor in wind rendered at 100 %, step 1
+Когда advance 0.0167
+Тогда-вид wsp_2 the shadow factor in wind rendered at 100 %, step 2
+Когда advance 0.0167
+Тогда-вид wsp_3 the shadow factor in wind rendered at 100 %, step 3
+Когда advance 0.0167
+Тогда-вид wsp_4 the shadow factor in wind rendered at 100 %, step 4
+Когда advance 0.0167
+Тогда-вид wsp_5 the shadow factor in wind rendered at 100 %, step 5
+Когда advance 0.0167
+Тогда-вид wsp_6 the shadow factor in wind rendered at 100 %, step 6
+Когда advance 0.0167
+Тогда-вид wsp_7 the shadow factor in wind rendered at 100 %, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид pl_p the meadow at rest, Lit, rendered at 100 %: finer than pl_b's 87 %
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wp_0 the meadow in wind rendered at 100 %, step 0
+Когда advance 0.0167
+Тогда-вид wp_1 the meadow in wind rendered at 100 %, step 1
+Когда advance 0.0167
+Тогда-вид wp_2 the meadow in wind rendered at 100 %, step 2
+Когда advance 0.0167
+Тогда-вид wp_3 the meadow in wind rendered at 100 %, step 3
+Когда advance 0.0167
+Тогда-вид wp_4 the meadow in wind rendered at 100 %, step 4
+Когда advance 0.0167
+Тогда-вид wp_5 the meadow in wind rendered at 100 %, step 5
+Когда advance 0.0167
+Тогда-вид wp_6 the meadow in wind rendered at 100 %, step 6
+Когда advance 0.0167
+Тогда-вид wp_7 the meadow in wind rendered at 100 %, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Resolution.Percent Level"
+# SUN SHADOW DISTANCE 10 M.
+Когда run Quality "Quality: Shadows.VirtualResolutionLodBias -10"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_d Shadow Factor at rest with the shadow distance at 10 m: no sun shadow past it if the distance reaches the sun
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsd_0 the shadow factor in wind with the shadow distance at 10 m, step 0
+Когда advance 0.0167
+Тогда-вид wsd_1 the shadow factor in wind with the shadow distance at 10 m, step 1
+Когда advance 0.0167
+Тогда-вид wsd_2 the shadow factor in wind with the shadow distance at 10 m, step 2
+Когда advance 0.0167
+Тогда-вид wsd_3 the shadow factor in wind with the shadow distance at 10 m, step 3
+Когда advance 0.0167
+Тогда-вид wsd_4 the shadow factor in wind with the shadow distance at 10 m, step 4
+Когда advance 0.0167
+Тогда-вид wsd_5 the shadow factor in wind with the shadow distance at 10 m, step 5
+Когда advance 0.0167
+Тогда-вид wsd_6 the shadow factor in wind with the shadow distance at 10 m, step 6
+Когда advance 0.0167
+Тогда-вид wsd_7 the shadow factor in wind with the shadow distance at 10 m, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wd_0 the meadow in wind with the shadow distance at 10 m, step 0
+Когда advance 0.0167
+Тогда-вид wd_1 the meadow in wind with the shadow distance at 10 m, step 1
+Когда advance 0.0167
+Тогда-вид wd_2 the meadow in wind with the shadow distance at 10 m, step 2
+Когда advance 0.0167
+Тогда-вид wd_3 the meadow in wind with the shadow distance at 10 m, step 3
+Когда advance 0.0167
+Тогда-вид wd_4 the meadow in wind with the shadow distance at 10 m, step 4
+Когда advance 0.0167
+Тогда-вид wd_5 the meadow in wind with the shadow distance at 10 m, step 5
+Когда advance 0.0167
+Тогда-вид wd_6 the meadow in wind with the shadow distance at 10 m, step 6
+Когда advance 0.0167
+Тогда-вид wd_7 the meadow in wind with the shadow distance at 10 m, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Shadows.VirtualResolutionLodBias Level"
+# SHADOW MAP 4096. Last: it re-allocates.
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay 16"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_z Shadow Factor at rest with the shadow map at 4096: sharper blade shadows than ps_b if the size reaches the sun
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wsz_0 the shadow factor in wind with the shadow map at 4096, step 0
+Когда advance 0.0167
+Тогда-вид wsz_1 the shadow factor in wind with the shadow map at 4096, step 1
+Когда advance 0.0167
+Тогда-вид wsz_2 the shadow factor in wind with the shadow map at 4096, step 2
+Когда advance 0.0167
+Тогда-вид wsz_3 the shadow factor in wind with the shadow map at 4096, step 3
+Когда advance 0.0167
+Тогда-вид wsz_4 the shadow factor in wind with the shadow map at 4096, step 4
+Когда advance 0.0167
+Тогда-вид wsz_5 the shadow factor in wind with the shadow map at 4096, step 5
+Когда advance 0.0167
+Тогда-вид wsz_6 the shadow factor in wind with the shadow map at 4096, step 6
+Когда advance 0.0167
+Тогда-вид wsz_7 the shadow factor in wind with the shadow map at 4096, step 7
+Когда run Action "Stop"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда advance 0.0167
+Тогда-вид wz_0 the meadow in wind with the shadow map at 4096, step 0
+Когда advance 0.0167
+Тогда-вид wz_1 the meadow in wind with the shadow map at 4096, step 1
+Когда advance 0.0167
+Тогда-вид wz_2 the meadow in wind with the shadow map at 4096, step 2
+Когда advance 0.0167
+Тогда-вид wz_3 the meadow in wind with the shadow map at 4096, step 3
+Когда advance 0.0167
+Тогда-вид wz_4 the meadow in wind with the shadow map at 4096, step 4
+Когда advance 0.0167
+Тогда-вид wz_5 the meadow in wind with the shadow map at 4096, step 5
+Когда advance 0.0167
+Тогда-вид wz_6 the meadow in wind with the shadow map at 4096, step 6
+Когда advance 0.0167
+Тогда-вид wz_7 the meadow in wind with the shadow map at 4096, step 7
+Когда run Action "Stop"
+Когда run Quality "Quality: Shadows.VirtualSMRTSamplesPerRay Level"
+# THE BASE AGAIN, every override cleared: the proofs' own control.
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид ps_e the meadow at rest, Shadow Factor view, as built again: the same picture as ps_b
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид pl_e the meadow at rest, Lit, as built again: the same picture as pl_b
+# The switches' proof (the head of the file says what each line proves).
+Порог w_7 flickerblock:w_0 > 1
+Порог ps_b2 flicker:ps_b < 0.2
+Порог pl_b2 flicker:pl_b < 1.5
+Порог ps_e flicker:ps_b < 0.2
+Порог pl_e flicker:pl_b < 1.5
+Порог ps_c flicker:ps_b > 0.2
+Порог ps_m flicker:ps_b > 0.2
+Порог ps_f flicker:ps_b > 0.2
+Порог ps_p flicker:ps_b > 0.2
+Порог pl_p flicker:pl_b > 1.5
+Порог ps_d flicker:ps_b > 0.2
+Порог ps_z flicker:ps_b > 0.2

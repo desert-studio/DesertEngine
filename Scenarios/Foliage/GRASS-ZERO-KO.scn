@@ -1,0 +1,295 @@
+# GRASS-ZERO-KO: full GI restart determinism (g, a), baseline replay (n), sparkle against sample density (kf87, kf100, kfss). Design S:/aftmp/DESIGN-GRASS-ZERO.md.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series na --warmup 600
+Тогда-вид na_0 pan, no GI restart, pose 0
+Тогда-вид na_1 pan, no GI restart, pose 1
+Тогда-вид na_2 pan, no GI restart, pose 2
+Тогда-вид na_3 pan, no GI restart, pose 3
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series nb --warmup 600
+Тогда-вид nb_0 pan replayed, no GI restart, pose 0
+Тогда-вид nb_1 pan replayed, no GI restart, pose 1
+Тогда-вид nb_2 pan replayed, no GI restart, pose 2
+Тогда-вид nb_3 pan replayed, no GI restart, pose 3
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда frames 2
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series ga --warmup 600
+Тогда-вид ga_0 pan after a full GI restart, 600 warm-up, pose 0
+Тогда-вид ga_1 pan after a full GI restart, 600 warm-up, pose 1
+Тогда-вид ga_2 pan after a full GI restart, 600 warm-up, pose 2
+Тогда-вид ga_3 pan after a full GI restart, 600 warm-up, pose 3
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда frames 2
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series gb --warmup 600
+Тогда-вид gb_0 pan after a second full GI restart, pose 0
+Тогда-вид gb_1 pan after a second full GI restart, pose 1
+Тогда-вид gb_2 pan after a second full GI restart, pose 2
+Тогда-вид gb_3 pan after a second full GI restart, pose 3
+Когда run Quality "Quality: GlobalIllumination.SurfaceCacheAsyncRadiosity 0"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда frames 2
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series aa --warmup 600
+Тогда-вид aa_0 pan after a full GI restart, async radiosity off, pose 0
+Тогда-вид aa_1 pan after a full GI restart, async radiosity off, pose 1
+Тогда-вид aa_2 pan after a full GI restart, async radiosity off, pose 2
+Тогда-вид aa_3 pan after a full GI restart, async radiosity off, pose 3
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда frames 2
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 4 --series ab --warmup 600
+Тогда-вид ab_0 the same again, pose 0
+Тогда-вид ab_1 the same again, pose 1
+Тогда-вид ab_2 the same again, pose 2
+Тогда-вид ab_3 the same again, pose 3
+Когда run Quality "Quality: GlobalIllumination.SurfaceCacheAsyncRadiosity Level"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kf87 --warmup 60
+Тогда-вид kf87_0 fly forward 4 cm/frame TAAU 87 %, pose 0
+Тогда-вид kf87_1 fly forward 4 cm/frame TAAU 87 %, pose 1
+Тогда-вид kf87_2 fly forward 4 cm/frame TAAU 87 %, pose 2
+Тогда-вид kf87_3 fly forward 4 cm/frame TAAU 87 %, pose 3
+Тогда-вид kf87_4 fly forward 4 cm/frame TAAU 87 %, pose 4
+Тогда-вид kf87_5 fly forward 4 cm/frame TAAU 87 %, pose 5
+Тогда-вид kf87_6 fly forward 4 cm/frame TAAU 87 %, pose 6
+Тогда-вид kf87_7 fly forward 4 cm/frame TAAU 87 %, pose 7
+Тогда-вид kf87_8 fly forward 4 cm/frame TAAU 87 %, pose 8
+Тогда-вид kf87_9 fly forward 4 cm/frame TAAU 87 %, pose 9
+Тогда-вид kf87_10 fly forward 4 cm/frame TAAU 87 %, pose 10
+Тогда-вид kf87_11 fly forward 4 cm/frame TAAU 87 %, pose 11
+Тогда-вид kf87_12 fly forward 4 cm/frame TAAU 87 %, pose 12
+Тогда-вид kf87_13 fly forward 4 cm/frame TAAU 87 %, pose 13
+Тогда-вид kf87_14 fly forward 4 cm/frame TAAU 87 %, pose 14
+Тогда-вид kf87_15 fly forward 4 cm/frame TAAU 87 %, pose 15
+Тогда-вид kf87_16 fly forward 4 cm/frame TAAU 87 %, pose 16
+Тогда-вид kf87_17 fly forward 4 cm/frame TAAU 87 %, pose 17
+Тогда-вид kf87_18 fly forward 4 cm/frame TAAU 87 %, pose 18
+Тогда-вид kf87_19 fly forward 4 cm/frame TAAU 87 %, pose 19
+Тогда-вид kf87_20 fly forward 4 cm/frame TAAU 87 %, pose 20
+Тогда-вид kf87_21 fly forward 4 cm/frame TAAU 87 %, pose 21
+Тогда-вид kf87_22 fly forward 4 cm/frame TAAU 87 %, pose 22
+Тогда-вид kf87_23 fly forward 4 cm/frame TAAU 87 %, pose 23
+Тогда-вид kf87_24 fly forward 4 cm/frame TAAU 87 %, pose 24
+Тогда-вид kf87_25 fly forward 4 cm/frame TAAU 87 %, pose 25
+Тогда-вид kf87_26 fly forward 4 cm/frame TAAU 87 %, pose 26
+Тогда-вид kf87_27 fly forward 4 cm/frame TAAU 87 %, pose 27
+Тогда-вид kf87_28 fly forward 4 cm/frame TAAU 87 %, pose 28
+Тогда-вид kf87_29 fly forward 4 cm/frame TAAU 87 %, pose 29
+Тогда-вид kf87_30 fly forward 4 cm/frame TAAU 87 %, pose 30
+Тогда-вид kf87_31 fly forward 4 cm/frame TAAU 87 %, pose 31
+Тогда-вид kf87_32 fly forward 4 cm/frame TAAU 87 %, pose 32
+Тогда-вид kf87_33 fly forward 4 cm/frame TAAU 87 %, pose 33
+Тогда-вид kf87_34 fly forward 4 cm/frame TAAU 87 %, pose 34
+Тогда-вид kf87_35 fly forward 4 cm/frame TAAU 87 %, pose 35
+Тогда-вид kf87_36 fly forward 4 cm/frame TAAU 87 %, pose 36
+Тогда-вид kf87_37 fly forward 4 cm/frame TAAU 87 %, pose 37
+Тогда-вид kf87_38 fly forward 4 cm/frame TAAU 87 %, pose 38
+Тогда-вид kf87_39 fly forward 4 cm/frame TAAU 87 %, pose 39
+Тогда-вид kf87_40 fly forward 4 cm/frame TAAU 87 %, pose 40
+Тогда-вид kf87_41 fly forward 4 cm/frame TAAU 87 %, pose 41
+Тогда-вид kf87_42 fly forward 4 cm/frame TAAU 87 %, pose 42
+Тогда-вид kf87_43 fly forward 4 cm/frame TAAU 87 %, pose 43
+Тогда-вид kf87_44 fly forward 4 cm/frame TAAU 87 %, pose 44
+Тогда-вид kf87_45 fly forward 4 cm/frame TAAU 87 %, pose 45
+Тогда-вид kf87_46 fly forward 4 cm/frame TAAU 87 %, pose 46
+Тогда-вид kf87_47 fly forward 4 cm/frame TAAU 87 %, pose 47
+Тогда-вид kf87_48 fly forward 4 cm/frame TAAU 87 %, pose 48
+Тогда-вид kf87_49 fly forward 4 cm/frame TAAU 87 %, pose 49
+Тогда-вид kf87_50 fly forward 4 cm/frame TAAU 87 %, pose 50
+Тогда-вид kf87_51 fly forward 4 cm/frame TAAU 87 %, pose 51
+Тогда-вид kf87_52 fly forward 4 cm/frame TAAU 87 %, pose 52
+Тогда-вид kf87_53 fly forward 4 cm/frame TAAU 87 %, pose 53
+Тогда-вид kf87_54 fly forward 4 cm/frame TAAU 87 %, pose 54
+Тогда-вид kf87_55 fly forward 4 cm/frame TAAU 87 %, pose 55
+Тогда-вид kf87_56 fly forward 4 cm/frame TAAU 87 %, pose 56
+Тогда-вид kf87_57 fly forward 4 cm/frame TAAU 87 %, pose 57
+Тогда-вид kf87_58 fly forward 4 cm/frame TAAU 87 %, pose 58
+Тогда-вид kf87_59 fly forward 4 cm/frame TAAU 87 %, pose 59
+Тогда-вид kf87_60 fly forward 4 cm/frame TAAU 87 %, pose 60
+Тогда-вид kf87_61 fly forward 4 cm/frame TAAU 87 %, pose 61
+Тогда-вид kf87_62 fly forward 4 cm/frame TAAU 87 %, pose 62
+Тогда-вид kf87_63 fly forward 4 cm/frame TAAU 87 %, pose 63
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kf100 --warmup 60
+Тогда-вид kf100_0 fly forward TAA 100 %, pose 0
+Тогда-вид kf100_1 fly forward TAA 100 %, pose 1
+Тогда-вид kf100_2 fly forward TAA 100 %, pose 2
+Тогда-вид kf100_3 fly forward TAA 100 %, pose 3
+Тогда-вид kf100_4 fly forward TAA 100 %, pose 4
+Тогда-вид kf100_5 fly forward TAA 100 %, pose 5
+Тогда-вид kf100_6 fly forward TAA 100 %, pose 6
+Тогда-вид kf100_7 fly forward TAA 100 %, pose 7
+Тогда-вид kf100_8 fly forward TAA 100 %, pose 8
+Тогда-вид kf100_9 fly forward TAA 100 %, pose 9
+Тогда-вид kf100_10 fly forward TAA 100 %, pose 10
+Тогда-вид kf100_11 fly forward TAA 100 %, pose 11
+Тогда-вид kf100_12 fly forward TAA 100 %, pose 12
+Тогда-вид kf100_13 fly forward TAA 100 %, pose 13
+Тогда-вид kf100_14 fly forward TAA 100 %, pose 14
+Тогда-вид kf100_15 fly forward TAA 100 %, pose 15
+Тогда-вид kf100_16 fly forward TAA 100 %, pose 16
+Тогда-вид kf100_17 fly forward TAA 100 %, pose 17
+Тогда-вид kf100_18 fly forward TAA 100 %, pose 18
+Тогда-вид kf100_19 fly forward TAA 100 %, pose 19
+Тогда-вид kf100_20 fly forward TAA 100 %, pose 20
+Тогда-вид kf100_21 fly forward TAA 100 %, pose 21
+Тогда-вид kf100_22 fly forward TAA 100 %, pose 22
+Тогда-вид kf100_23 fly forward TAA 100 %, pose 23
+Тогда-вид kf100_24 fly forward TAA 100 %, pose 24
+Тогда-вид kf100_25 fly forward TAA 100 %, pose 25
+Тогда-вид kf100_26 fly forward TAA 100 %, pose 26
+Тогда-вид kf100_27 fly forward TAA 100 %, pose 27
+Тогда-вид kf100_28 fly forward TAA 100 %, pose 28
+Тогда-вид kf100_29 fly forward TAA 100 %, pose 29
+Тогда-вид kf100_30 fly forward TAA 100 %, pose 30
+Тогда-вид kf100_31 fly forward TAA 100 %, pose 31
+Тогда-вид kf100_32 fly forward TAA 100 %, pose 32
+Тогда-вид kf100_33 fly forward TAA 100 %, pose 33
+Тогда-вид kf100_34 fly forward TAA 100 %, pose 34
+Тогда-вид kf100_35 fly forward TAA 100 %, pose 35
+Тогда-вид kf100_36 fly forward TAA 100 %, pose 36
+Тогда-вид kf100_37 fly forward TAA 100 %, pose 37
+Тогда-вид kf100_38 fly forward TAA 100 %, pose 38
+Тогда-вид kf100_39 fly forward TAA 100 %, pose 39
+Тогда-вид kf100_40 fly forward TAA 100 %, pose 40
+Тогда-вид kf100_41 fly forward TAA 100 %, pose 41
+Тогда-вид kf100_42 fly forward TAA 100 %, pose 42
+Тогда-вид kf100_43 fly forward TAA 100 %, pose 43
+Тогда-вид kf100_44 fly forward TAA 100 %, pose 44
+Тогда-вид kf100_45 fly forward TAA 100 %, pose 45
+Тогда-вид kf100_46 fly forward TAA 100 %, pose 46
+Тогда-вид kf100_47 fly forward TAA 100 %, pose 47
+Тогда-вид kf100_48 fly forward TAA 100 %, pose 48
+Тогда-вид kf100_49 fly forward TAA 100 %, pose 49
+Тогда-вид kf100_50 fly forward TAA 100 %, pose 50
+Тогда-вид kf100_51 fly forward TAA 100 %, pose 51
+Тогда-вид kf100_52 fly forward TAA 100 %, pose 52
+Тогда-вид kf100_53 fly forward TAA 100 %, pose 53
+Тогда-вид kf100_54 fly forward TAA 100 %, pose 54
+Тогда-вид kf100_55 fly forward TAA 100 %, pose 55
+Тогда-вид kf100_56 fly forward TAA 100 %, pose 56
+Тогда-вид kf100_57 fly forward TAA 100 %, pose 57
+Тогда-вид kf100_58 fly forward TAA 100 %, pose 58
+Тогда-вид kf100_59 fly forward TAA 100 %, pose 59
+Тогда-вид kf100_60 fly forward TAA 100 %, pose 60
+Тогда-вид kf100_61 fly forward TAA 100 %, pose 61
+Тогда-вид kf100_62 fly forward TAA 100 %, pose 62
+Тогда-вид kf100_63 fly forward TAA 100 %, pose 63
+Когда run Quality "Quality: Resolution.Percent 200"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kfss --warmup 60
+Тогда-вид kfss_0 fly forward TAA 200 % (4 samples per output pixel), pose 0
+Тогда-вид kfss_1 fly forward TAA 200 % (4 samples per output pixel), pose 1
+Тогда-вид kfss_2 fly forward TAA 200 % (4 samples per output pixel), pose 2
+Тогда-вид kfss_3 fly forward TAA 200 % (4 samples per output pixel), pose 3
+Тогда-вид kfss_4 fly forward TAA 200 % (4 samples per output pixel), pose 4
+Тогда-вид kfss_5 fly forward TAA 200 % (4 samples per output pixel), pose 5
+Тогда-вид kfss_6 fly forward TAA 200 % (4 samples per output pixel), pose 6
+Тогда-вид kfss_7 fly forward TAA 200 % (4 samples per output pixel), pose 7
+Тогда-вид kfss_8 fly forward TAA 200 % (4 samples per output pixel), pose 8
+Тогда-вид kfss_9 fly forward TAA 200 % (4 samples per output pixel), pose 9
+Тогда-вид kfss_10 fly forward TAA 200 % (4 samples per output pixel), pose 10
+Тогда-вид kfss_11 fly forward TAA 200 % (4 samples per output pixel), pose 11
+Тогда-вид kfss_12 fly forward TAA 200 % (4 samples per output pixel), pose 12
+Тогда-вид kfss_13 fly forward TAA 200 % (4 samples per output pixel), pose 13
+Тогда-вид kfss_14 fly forward TAA 200 % (4 samples per output pixel), pose 14
+Тогда-вид kfss_15 fly forward TAA 200 % (4 samples per output pixel), pose 15
+Тогда-вид kfss_16 fly forward TAA 200 % (4 samples per output pixel), pose 16
+Тогда-вид kfss_17 fly forward TAA 200 % (4 samples per output pixel), pose 17
+Тогда-вид kfss_18 fly forward TAA 200 % (4 samples per output pixel), pose 18
+Тогда-вид kfss_19 fly forward TAA 200 % (4 samples per output pixel), pose 19
+Тогда-вид kfss_20 fly forward TAA 200 % (4 samples per output pixel), pose 20
+Тогда-вид kfss_21 fly forward TAA 200 % (4 samples per output pixel), pose 21
+Тогда-вид kfss_22 fly forward TAA 200 % (4 samples per output pixel), pose 22
+Тогда-вид kfss_23 fly forward TAA 200 % (4 samples per output pixel), pose 23
+Тогда-вид kfss_24 fly forward TAA 200 % (4 samples per output pixel), pose 24
+Тогда-вид kfss_25 fly forward TAA 200 % (4 samples per output pixel), pose 25
+Тогда-вид kfss_26 fly forward TAA 200 % (4 samples per output pixel), pose 26
+Тогда-вид kfss_27 fly forward TAA 200 % (4 samples per output pixel), pose 27
+Тогда-вид kfss_28 fly forward TAA 200 % (4 samples per output pixel), pose 28
+Тогда-вид kfss_29 fly forward TAA 200 % (4 samples per output pixel), pose 29
+Тогда-вид kfss_30 fly forward TAA 200 % (4 samples per output pixel), pose 30
+Тогда-вид kfss_31 fly forward TAA 200 % (4 samples per output pixel), pose 31
+Тогда-вид kfss_32 fly forward TAA 200 % (4 samples per output pixel), pose 32
+Тогда-вид kfss_33 fly forward TAA 200 % (4 samples per output pixel), pose 33
+Тогда-вид kfss_34 fly forward TAA 200 % (4 samples per output pixel), pose 34
+Тогда-вид kfss_35 fly forward TAA 200 % (4 samples per output pixel), pose 35
+Тогда-вид kfss_36 fly forward TAA 200 % (4 samples per output pixel), pose 36
+Тогда-вид kfss_37 fly forward TAA 200 % (4 samples per output pixel), pose 37
+Тогда-вид kfss_38 fly forward TAA 200 % (4 samples per output pixel), pose 38
+Тогда-вид kfss_39 fly forward TAA 200 % (4 samples per output pixel), pose 39
+Тогда-вид kfss_40 fly forward TAA 200 % (4 samples per output pixel), pose 40
+Тогда-вид kfss_41 fly forward TAA 200 % (4 samples per output pixel), pose 41
+Тогда-вид kfss_42 fly forward TAA 200 % (4 samples per output pixel), pose 42
+Тогда-вид kfss_43 fly forward TAA 200 % (4 samples per output pixel), pose 43
+Тогда-вид kfss_44 fly forward TAA 200 % (4 samples per output pixel), pose 44
+Тогда-вид kfss_45 fly forward TAA 200 % (4 samples per output pixel), pose 45
+Тогда-вид kfss_46 fly forward TAA 200 % (4 samples per output pixel), pose 46
+Тогда-вид kfss_47 fly forward TAA 200 % (4 samples per output pixel), pose 47
+Тогда-вид kfss_48 fly forward TAA 200 % (4 samples per output pixel), pose 48
+Тогда-вид kfss_49 fly forward TAA 200 % (4 samples per output pixel), pose 49
+Тогда-вид kfss_50 fly forward TAA 200 % (4 samples per output pixel), pose 50
+Тогда-вид kfss_51 fly forward TAA 200 % (4 samples per output pixel), pose 51
+Тогда-вид kfss_52 fly forward TAA 200 % (4 samples per output pixel), pose 52
+Тогда-вид kfss_53 fly forward TAA 200 % (4 samples per output pixel), pose 53
+Тогда-вид kfss_54 fly forward TAA 200 % (4 samples per output pixel), pose 54
+Тогда-вид kfss_55 fly forward TAA 200 % (4 samples per output pixel), pose 55
+Тогда-вид kfss_56 fly forward TAA 200 % (4 samples per output pixel), pose 56
+Тогда-вид kfss_57 fly forward TAA 200 % (4 samples per output pixel), pose 57
+Тогда-вид kfss_58 fly forward TAA 200 % (4 samples per output pixel), pose 58
+Тогда-вид kfss_59 fly forward TAA 200 % (4 samples per output pixel), pose 59
+Тогда-вид kfss_60 fly forward TAA 200 % (4 samples per output pixel), pose 60
+Тогда-вид kfss_61 fly forward TAA 200 % (4 samples per output pixel), pose 61
+Тогда-вид kfss_62 fly forward TAA 200 % (4 samples per output pixel), pose 62
+Тогда-вид kfss_63 fly forward TAA 200 % (4 samples per output pixel), pose 63
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда --subject viewport set Camera.Glide 0
+Порог nb_0 flicker:na_0 < 0.16

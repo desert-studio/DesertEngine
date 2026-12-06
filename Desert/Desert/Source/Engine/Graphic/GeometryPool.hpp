@@ -29,11 +29,13 @@
 // unchanged) and the GPU-driven bins (a page's buffers bound once at offset 0 for every mesh of the pipeline in
 // that page, the rows carrying FirstIndex/VertexOffset with the page base, DrawCommandCache groups by binding).
 //
-// GROWTH: an arena with no free span large enough in any page ADDS a page (kPageBytes, or the mesh's own size
-// when it is larger); nothing is copied and no buffer is ever reallocated, so the pool's device memory is the
-// sum of its pages at every moment - never an old and a new buffer at once (a resize-and-copy pool peaks at
-// three times its contents while it doubles; FIELD-MEM: 406 + 728 MB transient on FIELD_Barn). A mesh's
-// buffers and device addresses therefore never change while it is resident.
+// GROWTH: an arena with no free span large enough in any page ADDS a page (the static arena and the index pages:
+// kPageBytes, or the mesh's own size when it is larger; the skinned arena has no 64 MiB floor - its page is the
+// mesh plus an eighth, as its scene reservation is the skinned sum plus an eighth); nothing is copied and no
+// buffer is ever reallocated, so the pool's device memory is the sum of its pages at every moment - never an old
+// and a new buffer at once (a resize-and-copy pool peaks at three times its contents while it doubles;
+// FIELD-MEM: 406 + 728 MB transient on FIELD_Barn). A mesh's buffers and device addresses therefore never
+// change while it is resident.
 //
 // FREE: a released allocation's spans go back to the free list only after every frame that could still read
 // them has retired (kRetireFrames frames of BeginFrame), so an upload into a reused span never overwrites
@@ -79,9 +81,11 @@ namespace Desert::Graphic
 
         // Scene open (FIELD-MEM): one page per arena (and one index page) sized to the scene's meshes plus an
         // eighth, so the meshes the scene then streams in add no page of their own (UE: the pool is sized for
-        // the level up front). @p vertices per arena and @p indices are the sums over the scene's mesh closure;
-        // a zero sum adds nothing. Free room the pool already has counts against the sum; a page never passes
-        // 2^32 bytes (a larger sum takes several). Logs one line "[GeometryPool] RT_Reserve ...".
+        // the level up front). @p vertices per arena and @p indices are the sums over the scene's mesh closure
+        // (@p indices with the LOD chains and the virtual-mesh cluster words that share the index spans); a zero
+        // sum adds nothing. A missing static or index amount takes at least a kPageBytes page; the skinned
+        // arena's page is exactly the missing amount. Free room the pool already has counts against the sum; a
+        // page never passes 2^32 bytes (a larger sum takes several). Logs one line "[GeometryPool] RT_Reserve ...".
         [[nodiscard]] Common::BoolResultStr RT_Reserve( std::string_view                                 scene,
                                                         const std::array<uint64_t, kGeometryArenaCount>& vertices,
                                                         uint64_t                                         indices );

@@ -14,7 +14,7 @@
     "Params": [
         {
             "Name": "AlbedoColor",
-            "Value": [1.0, 1.0, 1.0, 1.0]
+            "Value": [0.45, 1.0, 0.6, 1.0]
         },
         {
             "Name": "RoughnessFactor",
@@ -34,7 +34,7 @@
         },
         {
             "Name": "ClumpTintWarm",
-            "Value": [1.15, 1.05, 0.85, 1.0]
+            "Value": [1.0, 1.05, 0.8, 1.0]
         },
         {
             "Name": "RootOcclusion",
@@ -46,7 +46,7 @@
         },
         {
             "Name": "SubsurfaceColor",
-            "Value": [1.0, 1.0, 0.6, 1.0]
+            "Value": [0.7, 1.0, 0.4, 1.0]
         }
     ],
     "Textures": [

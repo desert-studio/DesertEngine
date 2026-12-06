@@ -96,6 +96,8 @@
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
 #include <Engine/Graphic/Neural/NeuralRadianceCache.hpp>
+#include <Engine/Runtime/ResourceRegistry.hpp>
+#include <Engine/Runtime/Services/Texture/TextureService.hpp>
 
 namespace Desert::Editor
 {
@@ -464,12 +466,25 @@ namespace Desert::Editor
         // - so `frames N` is exactly N steps of the camera and of the world's clock (DrivenPreviewCounting)
         // whatever the runner's poll cost between steps. An idle frame between two requests moves neither: a
         // camera that stepped on them gave two plays of one pan different frames (GRASS-T0 D1). Inside a frame
-        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up.
+        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up; a
+        // Play the channel drives takes its fixed step on the same frames, and outside Play every frame of the
+        // burst, warm-up included, is one fixed step of the frame's timestep (DrivenFrameSeconds).
         m_FrameCounted  = m_FramesUntil.has_value();
         m_FrameAdvances = m_FrameCounted;
         if ( m_Burst && m_FrameCounted )
             if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
+            {
                 m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
+                // The pre-exposure follows the adapted luminance one frames-in-flight read-back later
+                // (SceneRenderer: ScenePreExposure's source).
+                if ( m_Burst->Burst.SettlesExposureOn( *frame, EngineContext::GetInstance().GetMaxFramesInFlight() ) )
+                {
+                    if ( const ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
+                        SettleExposureOf( *camera );
+                    else if ( m_Burst->Error.empty() )
+                        m_Burst->Error = NoEditorCameraReason();
+                }
+            }
         if ( m_FrameAdvances )
             if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
                 m_CameraDrive.Step( *camera );
@@ -539,10 +554,66 @@ namespace Desert::Editor
                  std::format( "the series '{}' ended with {} of its {} images written; the log has the "
                               "frames that had no copy.",
                               burst.Burst.Series, burst.Written, burst.Burst.Poses ) );
+        // In a Play the channel drives every pose is ONE fixed step of the world (DrivenFrameSeconds), and the
+        // world's clock counts the steps it took. A step the scene held back (SceneWorkspace: Play's time stops
+        // while streaming waits for the cell under the camera) leaves two images of one pose, and a frozen series
+        // reads calm in every flicker metric: refused, never handed over as consecutive steps. Outside Play there
+        // is no world clock to check: every frame of the burst took the fixed step and the preview clock counts
+        // poses.
+        if ( burst.PlayClockAtStart )
+        {
+            const double step  = static_cast<double>( ShotOptions::PlayStepSeconds );
+            const double asked = static_cast<double>( burst.Burst.Poses ) * step;
+            const auto   now   = PlaySimulatedSeconds();
+            if ( !now )
+                return Control::Response::Failure(
+                     reply.Id(), std::format( "the series '{}' began in Play and Play ended before its last pose; its "
+                                              "images are not {} consecutive steps of the world.",
+                                              burst.Burst.Series, burst.Burst.Poses ) );
+            const double moved = *now - *burst.PlayClockAtStart;
+            if ( moved < asked - 0.5 * step || moved > asked + 0.5 * step )
+                return Control::Response::Failure(
+                     reply.Id(),
+                     std::format( "the series '{}' moved Play's clock by {:.4f} s where its {} poses step {:.4f} s: a "
+                                  "step was held (streaming waits for the cell under the camera) or taken twice; "
+                                  "its images are not consecutive steps of the world.",
+                                  burst.Burst.Series, moved, burst.Burst.Poses, asked ) );
+        }
         rfl::Generic::Object payload;
         payload["series"] = rfl::Generic( burst.Burst.Series );
         payload["images"] = rfl::Generic( static_cast<int64_t>( burst.Written ) );
         return Control::Response::Success( reply.Id(), std::move( payload ) );
+    }
+
+    namespace
+    {
+        // The renderer of every view of the active scene @p camera feeds: the one rule CutViewsOf and
+        // SettleExposureOf reach their views by.
+        template <typename Apply>
+        void ForEachRendererOf( SceneWorkspace& workspace, const ::Desert::Core::EditorCamera& camera, Apply&& apply )
+        {
+            if ( const auto& scene = workspace.ActiveScene() )
+                for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                    if ( scene->GetViewCamera( view ).get() == &camera )
+                        if ( auto* renderer = scene->GetViewRenderer( view ) )
+                            apply( *renderer );
+        }
+    } // namespace
+
+    ControlService::StreamingBlock::StreamingBlock( Runtime::TextureService& textures ) : m_Textures( &textures )
+    {
+        m_Textures->SetStreamingBlocking( true );
+    }
+
+    ControlService::StreamingBlock::StreamingBlock( StreamingBlock&& other ) noexcept
+        : m_Textures( std::exchange( other.m_Textures, nullptr ) )
+    {
+    }
+
+    ControlService::StreamingBlock::~StreamingBlock()
+    {
+        if ( m_Textures != nullptr )
+            m_Textures->SetStreamingBlocking( false );
     }
 
     void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
@@ -552,11 +623,14 @@ namespace Desert::Editor
         // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
         // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
         // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == &camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->ResetTemporalHistory();
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
+    }
+
+    void ControlService::SettleExposureOf( const ::Desert::Core::EditorCamera& camera )
+    {
+        // A FRAME BURST'S WARM-UP ENDS (Common::FrameBurst::SettlesExposureOn): every view this camera
+        // feeds lands its eye adaptation on what this frame measures, as CutViewsOf finds them; nothing else resets.
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.SettleExposure(); } );
     }
 
     void ControlService::ServiceRequest()
@@ -731,9 +805,25 @@ namespace Desert::Editor
 
     std::optional<float> ControlService::DrivenFrameSeconds() const
     {
-        if ( !m_ControlSocket.IsListening() || !PlaySimulatedSeconds() )
+        if ( !m_ControlSocket.IsListening() )
             return std::nullopt;
-        return m_AdvanceUntil ? ShotOptions::PlayStepSeconds : 0.0f;
+        if ( m_Play.InPlayMode() )
+        {
+            if ( !PlaySimulatedSeconds() )
+                return std::nullopt;
+            // A frame burst steps Play on the frames it steps the camera drive on - ServiceChannel's one verdict,
+            // a pose's first frame (Common::FrameBurst::AdvancesOn) - so a burst's images are consecutive steps of
+            // the world. FinishBurst refuses the series whose steps the world did not take.
+            return ( m_AdvanceUntil || ( m_Burst && m_FrameAdvances ) ) ? ShotOptions::PlayStepSeconds : 0.0f;
+        }
+        // Outside Play the world's clock is the preview clock (DrivenPreviewCounting), but the frame's step still
+        // drives what integrates time above it - the auto exposure adapts by it (SceneRenderer, AEAverage). Every
+        // frame of a frame burst, warm-up included, takes the one fixed step, so the exposure path of a replay is
+        // a function of its frames and never of the wall clock: two plays of one burst took two paths and stored
+        // two pictures (GRASS-FLICKER-RESIDUE D5). Without a burst the caller keeps its own step.
+        if ( m_Burst )
+            return ShotOptions::PlayStepSeconds;
+        return std::nullopt;
     }
 
     std::optional<bool> ControlService::DrivenPreviewCounting() const
@@ -1669,8 +1759,14 @@ namespace Desert::Editor
                     ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera();
                     if ( camera == nullptr )
                         return Control::Response::Failure( request.Id, NoEditorCameraReason() );
+                    // From the cut on, the texture streamer settles every move before a frame is drawn
+                    // (StreamingBlock), so a replay samples the mips its own frames asked for (GRASS-FLICKER-CYCLE
+                    // D7: the quiescence wait holds only uncounted frames, and every burst frame is counted).
                     CutViewsOf( *camera );
-                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex };
+                    m_Burst.reset(); // the old owner lets the streamer go before the new one holds it
+                    Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
+                    m_Burst.emplace( RunningBurst{
+                         *request.Burst, m_FrameIndex, PlaySimulatedSeconds(), StreamingBlock{ textures } } );
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump

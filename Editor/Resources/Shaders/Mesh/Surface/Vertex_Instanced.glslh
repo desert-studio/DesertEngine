@@ -434,20 +434,24 @@ void main()
          InstancedWorldPosition( prevModel, a_Position, INSTANCED_WIND_A, prevWind, cameraUB.PrevWindGust,
                                  LocalWindXZ( vec3( prevModel[3] ), true ) );
 #endif
-#ifndef DESERT_SURFACE_CLIP_FROM_PIXEL // a G-buffer cell takes its clip position from the pixel (SurfaceTypes.glslh)
-    v_Surface.Clip     = cameraUB.ViewProjection * vec4( worldPosition, 1.0 );
-#endif
 #ifdef DESERT_SURFACE_IMPOSTOR
     // The same card at the instance's previous place, turned to the same viewer: a still impostor moves with the
     // camera alone (the card's own turn is not the surface's motion; the pixel depth offset moves both clips).
     const vec3 prevImpostorCentre =
          ( prevModel * vec4( ImpostorCardCentre( a_Position, impostorCorner, impostorRadius ), 1.0 ) ).xyz;
-    v_Surface.PrevClip = cameraUB.PrevViewProjection *
-                         vec4( ImpostorCardCornerFacing( prevImpostorCentre, impostorRadius * impostorScale,
-                                                         impostorToViewer, impostorCorner ),
-                               1.0 );
+    const vec3 prevSurfacePosition =
+         ImpostorCardCornerFacing( prevImpostorCentre, impostorRadius * impostorScale, impostorToViewer, impostorCorner );
 #else
-    v_Surface.PrevClip = cameraUB.PrevViewProjection * vec4( prevWorldPosition, 1.0 );
+    const vec3 prevSurfacePosition = prevWorldPosition;
+#endif
+#ifdef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // A G-buffer cell's clip position is its pixel's (SurfaceTypes.glslh): its velocity travels as ONE interpolant,
+    // the unjittered motion of both ends formed by one route (Common/Velocity.glslh DesertClipMotion).
+    v_Surface.ClipMotion = DesertClipMotion( cameraUB.ViewProjection, cameraUB.PrevViewProjection,
+                                             vec4( worldPosition, 1.0 ), vec4( prevSurfacePosition, 1.0 ) );
+#else
+    v_Surface.Clip     = cameraUB.ViewProjection * vec4( worldPosition, 1.0 );
+    v_Surface.PrevClip = cameraUB.PrevViewProjection * vec4( prevSurfacePosition, 1.0 );
 #endif
     // The object-motion flag (Common/Velocity.glslh DesertVelocity w): the INSTANCE moved (a producer whose
     // instances move states their previous transforms); the wind bends the vertices of a still instance and leaves it 0.

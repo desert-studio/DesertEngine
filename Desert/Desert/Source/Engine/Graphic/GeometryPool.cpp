@@ -36,11 +36,30 @@ namespace Desert::Graphic
             return ( value + granule - 1 ) / granule * granule;
         }
 
-        // A page's vertex (or index) buffer: large enough that a scene binds a handful of pages per pipeline (the
-        // GPU-driven bins split by page), small enough that the last, partly filled page of each arena wastes
-        // little. A mesh larger than a page gets a page of its own size.
+        // The floor of a static vertex page and of an index page: large enough that a scene binds a handful of
+        // pages per pipeline (the GPU-driven bins split by page), small enough that the last, partly filled page
+        // wastes little. A mesh larger than a page gets a page of its own size.
         constexpr uint64_t kPageBytes      = 64ull * 1024ull * 1024ull;
         constexpr uint64_t kMaxBufferBytes = std::numeric_limits<uint32_t>::max();
+
+        // The fewest vertices a new page of @p arena holds. The skinned arena has no floor (MEM-BUDGET D12): its
+        // meshes are few and drawn one bind each, and the scene reservation knows their sum, so a 64 MiB page for
+        // FIELD_Barn's 2014 skinned vertices was 63 MB nobody used; its pages are sized by their meshes.
+        uint64_t PageFloorVertices( const GeometryArena arena )
+        {
+            if ( arena == GeometryArena::Skinned )
+                return 0;
+            return RoundUp( kPageBytes / GeometryArenaVertexStride( arena ), VertexGranule( arena ) );
+        }
+        // The vertices of a page added at load for a span of @p count vertices no page could hold: the floor, or
+        // the span itself; a floorless arena's page takes an eighth more, as its reservation does, so the next
+        // mesh of the arena (a skinned LOD level, a second character) does not add a page of its own.
+        uint64_t LoadPageVertices( const GeometryArena arena, const uint64_t count )
+        {
+            const uint64_t minimum = PageFloorVertices( arena );
+            const uint64_t want    = minimum == 0 ? count + count / 8 : count;
+            return RoundUp( std::max( minimum, want ), VertexGranule( arena ) );
+        }
     } // namespace
 
     // ---------------------------------------------------------------------------------------------------------
@@ -245,9 +264,8 @@ namespace Desert::Graphic
         for ( std::size_t page = 0; page < arena.Pages.size(); ++page )
             if ( const auto first = arena.Pages[page].Spans.Take( count ) )
                 return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
-        const uint64_t capacity =
-             RoundUp( std::max( kPageBytes / GeometryArenaVertexStride( which ), count ), VertexGranule( which ) );
-        const auto added = RT_AddVertexPage( arena, which, capacity, "load" );
+        const uint64_t capacity = LoadPageVertices( which, count );
+        const auto     added    = RT_AddVertexPage( arena, which, capacity, "load" );
         if ( !added.IsSuccess() )
             return Common::MakeError<PageSpan>( added.GetError() );
         const auto first = arena.Pages[added.GetValue()].Spans.Take( count );
@@ -405,7 +423,7 @@ namespace Desert::Graphic
                                      granule * granule;
             uint64_t missing = want > free ? want - free : 0;
             if ( missing != 0 )
-                missing = std::max( RoundUp( missing, granule ), RoundUp( kPageBytes / stride, granule ) );
+                missing = std::max( RoundUp( missing, granule ), PageFloorVertices( which ) );
             std::format_to( std::back_inserter( summary ), "{}{} {} vertices ({:.1f} MiB, free {})",
                             summary.empty() ? "" : " + ", ArenaName( which ), vertices[i],
                             ToMiB( vertices[i] * ( stride + kGeometryStreamStride ) ), free );

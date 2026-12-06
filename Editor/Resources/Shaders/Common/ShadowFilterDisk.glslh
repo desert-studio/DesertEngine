@@ -25,10 +25,10 @@ const int kMinFilterTaps = 4;
 const float kStablePenumbraTexels = 2.0;
 
 // Jimenez 2014, the noise UE's shadow filters turn their discs by: InterleavedGradientNoise(SvPosition,
-// View.StateFrameIndexMod8). The frame (the sun's: ContactShadowView.z, the view's dither frame - 0..7 when the
-// view's anti-aliasing keeps a history, 0 when it keeps none; the one the contact march offsets by) turns the
-// filter disc every frame ONLY for a penumbra wider than kStablePenumbraTexels, so the temporal filter averages
-// eight discs into it. With the pixel alone the turn was the same every frame: a wide penumbra (a leaf's shadow
+// View.StateFrameIndexMod8). The frame (the sun's: ContactShadowView.z, the view's dither frame, Common/ContactShadow.glslh -
+// 0 when the view's anti-aliasing keeps no history; the one the contact march offsets by) turns the filter disc
+// every frame ONLY for a penumbra wider than kStablePenumbraTexels, so the temporal filter averages the discs of
+// its frames into it. With the pixel alone the turn was the same every frame: a wide penumbra (a leaf's shadow
 // metres under it) kept a fixed stipple no history could resolve. The blocker search never turns by the frame:
 // its average depth sets the penumbra's width, which must not change from frame to frame.
 float shadowInterleavedGradientNoise(vec2 pixel, float frame)

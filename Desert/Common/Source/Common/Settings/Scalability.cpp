@@ -311,7 +311,7 @@ namespace Common::Scalability
                2048, CL::None, "surface cache scene + atlas (Graphic::SurfaceCache::SurfaceCacheScene)", 512,
                Vis::Advanced },
              { P::SurfaceCacheDirectLightingUpdateFactor, G::GlobalIllumination,
-               "GlobalIllumination.DirectLightingUpdateFactor", 1, 1024, CL::None,
+               "GlobalIllumination.DirectLightingUpdateFactor", 1, 32, CL::None,
                "surface cache direct lighting (Graphic::SurfaceCache::SurfaceCacheScene)", 32, Vis::Advanced },
              { P::SurfaceCacheRadiosityUpdateFactor, G::GlobalIllumination,
                "GlobalIllumination.RadiosityUpdateFactor", 1, 1024, CL::None,
@@ -415,12 +415,6 @@ namespace Common::Scalability
                0, 1, CL::None,
                "SceneRenderer -> GlobalIllumination::ScreenProbeGather "
                "(ScreenProbeGatherInputs::SpatialFilter: the probes' spatial filter passes)",
-               1, Vis::Advanced },
-             { P::RadianceCacheTexelJitter, G::GlobalIllumination, "GlobalIllumination.RadianceCacheTexelJitter",
-               0, 1, CL::None,
-               "SceneRenderer::BeginScene -> RadianceCache::MakeRadianceCacheInputs "
-               "(RadianceCacheParams.sampling.w: "
-               "a probe texel's ray jittered inside the texel, else its centre)",
                1, Vis::Advanced },
              { P::ScreenProbeGatherMethod, G::GlobalIllumination, "GlobalIllumination.FinalGather", 0,
                LastOf( kScreenProbeGatherMethodNames.size() ), CL::None,

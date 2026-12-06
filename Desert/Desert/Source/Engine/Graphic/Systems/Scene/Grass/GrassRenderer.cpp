@@ -573,6 +573,8 @@ namespace Desert::Graphic::System
                          GrassBladeHullLine( &gpu.ShapeData.Hull[k * kGrassBladeHullBands / 2u] );
                 gpu.ShapeData.HullTexels = glm::vec4( b.HullTexels, 1.0f, 0.0f );
             }
+            // GRASS-ZERO D3: the variety's thin-geometry floor in render pixels (0: none; GrassBladeHull.glslh).
+            gpu.ShapeData.HullTexels.w = b.MinScreenWidth;
             // The variety's rows of this frame's raster stream (GRASS-VIS): law row i is row VisibilityRow + i of
             // the view's visibility buffer, its setup record tells the resolve which strip level drew it.
             // GRASS-VISROWS (UE Nanite: one MaxVisibleClusters range shared by all; the TLAS's TraceRows): ONE

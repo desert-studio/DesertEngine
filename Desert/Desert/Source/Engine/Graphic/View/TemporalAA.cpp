@@ -2,6 +2,7 @@
 
 #include <Engine/Core/ShaderCompiler/ShaderVariant.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
+#include <Engine/Graphic/PostProcessing/AutoExposureRules.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/Renderer.hpp>
@@ -23,7 +24,6 @@ namespace
         DESERT_SHADER_PARAMETER( Texture, SceneDepthTexture );
         DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
         DESERT_SHADER_PARAMETER( Texture, VelocityTexture );
-        DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
         DESERT_SHADER_PARAMETER( Texture, PreviousResolvedColorTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, HistoryOutTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, ResolvedColorTexture );
@@ -32,6 +32,10 @@ namespace
         DESERT_SHADER_PARAMETER( Texture, ThinGeometryCoverageTexture );
         DESERT_SHADER_PARAMETER( Texture, PreviousFlickerEnvelopeTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, FlickerEnvelopeOutTexture );
+        DESERT_SHADER_PARAMETER( Texture, PreviousCycleAccumTexture );
+        DESERT_SHADER_PARAMETER( StorageTexture, CycleAccumOutTexture );
+        DESERT_SHADER_PARAMETER( Texture, PreviousCycleTravelTexture );
+        DESERT_SHADER_PARAMETER( StorageTexture, CycleTravelOutTexture );
     };
 } // namespace
 
@@ -46,14 +50,26 @@ namespace Desert::Graphic
         constexpr const char* kTaaOutputName   = "TAA.Output";
         constexpr const char* kParamsName      = "TAA.Params";
         constexpr auto        kHistoryFormat   = Core::Formats::ImageFormat::RGBA16F;
-        // The anti-flicker envelope (TemporalAA.shader 4b, Common/TemporalAntiFlicker.glslh): x min, y max of the
-        // luma box over the flicker period, the second history beside the colour.
+        // The anti-flicker envelope (TemporalAA.shader 4b, Common/TemporalAntiFlicker.glslh THE CYCLE ENVELOPE): x, y
+        // the luma box's min / max over the last closed temporal cycle, z, w over the open one; the second history.
         constexpr const char* kEnvelopeName         = "TAA.FlickerEnvelope";
         constexpr const char* kEnvelopePreviousName = "TAA.FlickerEnvelope.Previous";
-        constexpr auto        kEnvelopeFormat       = Core::Formats::ImageFormat::RG16F;
-        constexpr std::size_t kColorHistory         = 0; // HistoryDescs order
+        constexpr auto        kEnvelopeFormat       = Core::Formats::ImageFormat::RGBA16F;
+        // The cycle accumulator (TemporalAA.shader step 7): rgb the weighted sum of the filtered frames of the open
+        // cycle, a the sum of their weights (< 0: the cycle was broken); the third history.
+        constexpr const char* kCycleName            = "TAA.CycleAccum";
+        constexpr const char* kCyclePreviousName    = "TAA.CycleAccum.Previous";
+        constexpr auto        kCycleFormat          = Core::Formats::ImageFormat::RGBA16F;
+        // The travel of the luma box (Common/TemporalAntiFlicker.glslh THE STORED TRAVEL): x over the last closed
+        // temporal cycle, which the rest test of step 7 reads, y over the open one so far; the fourth history.
+        constexpr const char* kTravelName           = "TAA.CycleTravel";
+        constexpr const char* kTravelPreviousName   = "TAA.CycleTravel.Previous";
+        constexpr auto        kTravelFormat         = Core::Formats::ImageFormat::RG16F;
+        constexpr std::size_t kTaaColorHistory         = 0; // HistoryDescs order
         constexpr std::size_t kEnvelopeHistory      = 1;
-        constexpr std::size_t kHistoryCount         = 2;
+        constexpr std::size_t kCycleHistory         = 2;
+        constexpr std::size_t kTravelHistory        = 3;
+        constexpr std::size_t kTaaHistoryCount         = 4;
         constexpr uint32_t    kQualityVariants = 3; // TemporalAAQuality Low / Medium / High
 
         uint32_t TaaGroupCount( uint32_t size )
@@ -77,7 +93,6 @@ namespace Desert::Graphic
                                             .Slots             = { { "SceneColorTexture", Kind::Texture },
                                                                    { "SceneDepthTexture", Kind::Texture },
                                                                    { "VelocityTexture", Kind::Texture },
-                                                                   { "ExposureTexture", Kind::Texture },
                                                                    { "PreviousResolvedColorTexture", Kind::Texture },
                                                                    { "LinearClampSampler", Kind::Sampler },
                                                                    { "PointClampSampler", Kind::Sampler },
@@ -87,7 +102,11 @@ namespace Desert::Graphic
                                                                    { "ResponsiveAaTexture", Kind::Texture },
                                                                    { "ThinGeometryCoverageTexture", Kind::Texture },
                                                                    { "PreviousFlickerEnvelopeTexture", Kind::Texture },
-                                                                   { "FlickerEnvelopeOutTexture", Kind::StorageTexture } },
+                                                                   { "FlickerEnvelopeOutTexture", Kind::StorageTexture },
+                                                                   { "PreviousCycleAccumTexture", Kind::Texture },
+                                                                   { "CycleAccumOutTexture", Kind::StorageTexture },
+                                                                   { "PreviousCycleTravelTexture", Kind::Texture },
+                                                                   { "CycleTravelOutTexture", Kind::StorageTexture } },
                                             .PushConstantBytes = 0 } );
         return layout;
     }
@@ -104,11 +123,24 @@ namespace Desert::Graphic
         params.HistoryValid = frame.HistoryValid() ? 1.0f : 0.0f;
         params.HistoryPreExposureCorrection = frame.PreExposure / frame.PrevPreExposure;
         params.PreExposure                  = frame.PreExposure;
-        // FlickerPeriodFrames keeps the layout's initialiser (TemporalAALayout.hpp, its one source): the frames the
-        // envelope holds a luma excursion over, a jitter sequence repeating a sub-pixel coverage within it.
-        // Both histories are one TemporalHistory set, recreated and reset together (SceneViewState::BeginFrame):
-        // the envelope is valid exactly when the colour history is.
+        // THE WEIGHTS' EXPOSURE is a constant, as UE TSR's HdrWeightY (TSRColorSpace.ush: Exposure = 1): the scene
+        // colour is pre-exposed (key / adapted luminance, a power of two), so Luma x 1 / middle grey is the old
+        // Luma / adapted luminance within 2^0.75. Never the adapted luminance itself: the auto exposure meters this
+        // pass's output, and a weight reading it moves every cycle's closed mean with the cycle before it.
+        params.WeightExposure               = 1.0f / kExposureMiddleGrey;
+        // THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength, owned by SceneViewState): the jitter and every per-frame
+        // noise repeat together every CycleLength frames, so the envelope spans one cycle and the accumulator closes
+        // the exact mean of one. NoiseIndex is already periodic with it; the modulo keeps the phase in range when
+        // the index stands frozen (FrameDeterminism::FrozenNoiseIndex). Never 0: TemporalCycleLength is at least
+        // kTemporalCycleMinFrames, and so is the field's initialiser.
+        const uint32_t cycleLength = frame.NoiseCycleLength;
+        params.CycleLength         = static_cast<float>( cycleLength );
+        params.CyclePhase          = static_cast<float>( frame.NoiseIndex % cycleLength );
+        // The four histories are one TemporalHistory set, recreated and reset together (SceneViewState::BeginFrame):
+        // the envelope, its travel and the accumulator are valid exactly when the colour history is (the shader
+        // reads the travel under the envelope's FlickerHistoryValid: the two describe one cycle).
         params.FlickerHistoryValid = params.HistoryValid;
+        params.CycleHistoryValid   = params.HistoryValid;
         return params;
     }
 
@@ -153,9 +185,23 @@ namespace Desert::Graphic
         envelope.Name         = kEnvelopeName;
         envelope.PreviousName = kEnvelopePreviousName;
 
-        std::vector<HistoryTextureDesc> descs( kHistoryCount );
-        descs[kColorHistory]    = history;
+        HistoryTextureDesc cycle;
+        cycle.Desc.Size    = history.Desc.Size;
+        cycle.Desc.Format  = kCycleFormat;
+        cycle.Name         = kCycleName;
+        cycle.PreviousName = kCyclePreviousName;
+
+        HistoryTextureDesc travel;
+        travel.Desc.Size    = history.Desc.Size;
+        travel.Desc.Format  = kTravelFormat;
+        travel.Name         = kTravelName;
+        travel.PreviousName = kTravelPreviousName;
+
+        std::vector<HistoryTextureDesc> descs( kTaaHistoryCount );
+        descs[kTaaColorHistory]    = history;
         descs[kEnvelopeHistory] = envelope;
+        descs[kCycleHistory]    = cycle;
+        descs[kTravelHistory]   = travel;
         return descs;
     }
 
@@ -174,22 +220,26 @@ namespace Desert::Graphic
             return missing( "SceneDepth" );
         if ( !inputs.Velocity.IsValid() )
             return missing( "Velocity" );
-        if ( !inputs.Exposure.IsValid() )
-            return missing( "Exposure" );
         if ( !inputs.ResponsiveAA.IsValid() )
             return missing( "ResponsiveAA" );
         if ( !inputs.ThinGeometryCoverage.IsValid() )
             return missing( "ThinGeometryCoverage" );
-        if ( inputs.History.size() != kHistoryCount )
+        if ( inputs.History.size() != kTaaHistoryCount )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}", std::format( "{}: {} histories given, HistoryDescs declares {}", name, inputs.History.size(),
-                                    kHistoryCount ) );
-        const HistoryRefs history = inputs.History[kColorHistory];
+                                    kTaaHistoryCount ) );
+        const HistoryRefs history = inputs.History[kTaaColorHistory];
         if ( !history.Previous.IsValid() || !history.Current.IsValid() )
             return missing( !history.Previous.IsValid() ? kPreviousName : kHistoryName );
         const HistoryRefs envelope = inputs.History[kEnvelopeHistory];
         if ( !envelope.Previous.IsValid() || !envelope.Current.IsValid() )
             return missing( !envelope.Previous.IsValid() ? kEnvelopePreviousName : kEnvelopeName );
+        const HistoryRefs cycle = inputs.History[kCycleHistory];
+        if ( !cycle.Previous.IsValid() || !cycle.Current.IsValid() )
+            return missing( !cycle.Previous.IsValid() ? kCyclePreviousName : kCycleName );
+        const HistoryRefs travel = inputs.History[kTravelHistory];
+        if ( !travel.Previous.IsValid() || !travel.Current.IsValid() )
+            return missing( !travel.Previous.IsValid() ? kTravelPreviousName : kTravelName );
         if ( !Supports( frame.Split ) || !IsTemporalSplit( frame.Split ) )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}", std::format( "{}: cannot resolve the split {}x{} -> {}x{} ({} %)", name,
@@ -223,8 +273,6 @@ namespace Desert::Graphic
                       .Sampler( TemporalAAShaderParameters::PointClampSampler, RDG::SamplerDesc::PointClamp() )
                       .Texture( TemporalAAShaderParameters::VelocityTexture, inputs.Velocity,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
-                      .Texture( TemporalAAShaderParameters::ExposureTexture, inputs.Exposure,
-                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Texture( TemporalAAShaderParameters::PreviousResolvedColorTexture, history.Previous,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Storage( TemporalAAShaderParameters::HistoryOutTexture, history.Current,
@@ -239,6 +287,14 @@ namespace Desert::Graphic
                       .Texture( TemporalAAShaderParameters::PreviousFlickerEnvelopeTexture, envelope.Previous,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Storage( TemporalAAShaderParameters::FlickerEnvelopeOutTexture, envelope.Current,
+                                RDG::Access::StorageWrite, 0 )
+                      .Texture( TemporalAAShaderParameters::PreviousCycleAccumTexture, cycle.Previous,
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                      .Storage( TemporalAAShaderParameters::CycleAccumOutTexture, cycle.Current,
+                                RDG::Access::StorageWrite, 0 )
+                      .Texture( TemporalAAShaderParameters::PreviousCycleTravelTexture, travel.Previous,
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                      .Storage( TemporalAAShaderParameters::CycleTravelOutTexture, travel.Current,
                                 RDG::Access::StorageWrite, 0 );
              },
              [this, quality, extent]( RDG::PassContext& context ) -> Common::BoolResultStr

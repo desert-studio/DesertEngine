@@ -3305,7 +3305,7 @@ namespace Desert::Graphic
         AddExtensionPoint( graph, textures, RDG::ExtensionPoint::AfterOpaque, {} );
 
         // AutoExposure's build-time step, before the first node that reads last frame's adapted luminance: the
-        // temporal method's opaque passes below and the temporal node.
+        // temporal node (a vendor upscaler's exposure input) and the adaptation pass after it.
         DESERT_PROFILE_PHASE( addPhases, "Add passes: Exposure + post" );
         const RDG::TextureRef exposurePrevious = PrepareFrameAutoExposure( textures );
         // The temporal method's passes over the OPAQUE scene, before the translucency composites into the scene
@@ -3323,8 +3323,7 @@ namespace Desert::Graphic
                  TemporalUpscalerOpaqueInputs{
                       .SceneColor =
                            textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
-                      .Exposure = exposurePrevious.IsValid() ? exposurePrevious : textures.System.White,
-                      .Quality  = &m_Quality } );
+                      .Quality = &m_Quality } );
             if ( measured )
                 opaqueLuma = measured.GetValue();
             else
@@ -5603,7 +5602,12 @@ namespace Desert::Graphic
         // (UE: TAA -> DOF -> MotionBlur), under the same single-sample rule.
         const bool depthOfField = DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
                                   m_TargetFramebuffer->GetSpecification().Samples == 1;
-        if ( !m_TargetFramebuffer || ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur ) )
+        // GRASS-ROOT: the blade edge composite (View/BladeEdgeComposite.hpp WHERE IT RUNS) gives every method
+        // below, and a frame with none, one scene colour; such a frame comes here as motion blur's does.
+        const bool bladeEdge = textures.Transients.BladeEdge.IsValid() && m_TargetFramebuffer &&
+                               m_TargetFramebuffer->GetSpecification().Samples == 1;
+        if ( !m_TargetFramebuffer ||
+             ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur && !bladeEdge ) )
             return {};
         // Every refusal below renders the frame WITHOUT the resolve and says so by name: an invalid set, so the
         // caller post-processes the scene colour and draws the overlays into the scene target.
@@ -5626,7 +5630,7 @@ namespace Desert::Graphic
         // and the SSAA downsample have no history.
         const std::vector<HistoryRefs> histories =
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
-        const TemporalUpscalerInputs inputs{
+        TemporalUpscalerInputs inputs{
              .SceneColor   = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
              .SceneDepth   = textures.Depth( m_TargetFramebuffer, "SceneColor" ),
              .Velocity     = textures.Transients.Velocity,
@@ -5645,6 +5649,15 @@ namespace Desert::Graphic
              .History              = histories,
              .PrevHistory          = temporal ? m_ViewState.UpscalerHistory() : nullptr,
              .Quality              = &m_Quality };
+        if ( bladeEdge )
+        {
+            // The colour every method below starts from, ordered by the depth the same methods read.
+            const Common::ResultStr<RDG::TextureRef> composited = m_BladeEdgeComposite.AddPass(
+                 graph, inputs.SceneColor, inputs.SceneDepth, textures.Transients.BladeEdge );
+            if ( !composited )
+                return withoutTemporal( composited.GetError() );
+            inputs.SceneColor = composited.GetValue();
+        }
         RDG::TextureRef resolvedColor;
         if ( spatial )
         {
@@ -5937,7 +5950,7 @@ namespace Desert::Graphic
         return SceneResources::ContactShadowSettings{
              .Steps                  = hasOpaqueDepth && m_RenderMethods.ContactShadows ? m_ContactShadowSteps : 0,
              .TanHalfFovY            = 1.0f / std::max( std::abs( frame.Projection[1][1] ), 1e-6f ),
-             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) % 8u ),
+             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ),
              .SunLength              = m_SunContactShadowLength,
              .SunInWorldSpace        = m_SunContactShadowLengthInWorldSpace,
              .SunCastingIntensity    = m_SunContactShadowCastingIntensity,

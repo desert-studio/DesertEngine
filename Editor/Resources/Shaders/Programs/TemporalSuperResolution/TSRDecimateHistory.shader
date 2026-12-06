@@ -15,9 +15,9 @@ Shader "TSRDecimateHistory"
         // UE's ReprojectAllPrevTextures :357 runs before the hole fill),
         // and the resurrection reprojection :225-250 (r.TSR.Resurrection: this pixel's closest surface through
         // ClipToResurrectionClip into the persistent guide), adapted: one pixel per lane;
-        // the persistent guide is kept LINEAR (TSR.RecordPersistentFrame divides out its frame's exposure, leaving the
-        // scene colour pre-exposed by that frame's ViewFrame::PreExposure), so the resurrected guide is brought to
-        // this frame's pre-exposure (UE ResurrectionPreExposureCorrection) and re-exposed with this frame's exposure.
+        // the persistent guide is kept LINEAR (TSR.RecordPersistentFrame divides out the constant TsrExposure, leaving
+        // the scene colour pre-exposed by that frame's ViewFrame::PreExposure), so the resurrected guide is brought to
+        // this frame's pre-exposure (UE ResurrectionPreExposureCorrection) and re-exposed with TsrExposure.
         // Writes the reprojected guide (rgb) with its validity in a (0: off screen, no history, or parallax
         // disoccluded: UE bIsOffScreen / bIsDisoccluded), the reprojected moire history (all four channels, w its
         // variation count; TSR.RejectShading reads the disocclusion from the guide's a), and the resurrected guide
@@ -58,7 +58,6 @@ Shader "TSRDecimateHistory"
         layout(binding = 7, rgba16f) restrict writeonly uniform image2D ReprojectedMoireTexture;
         Uniform(8) texture2D ResurrectionGuideTexture; // the persistent TSR.History.Guide.Persistent* frame, LINEAR
         #define ResurrectionGuideTexture sampler2D(ResurrectionGuideTexture, LinearClampSampler)
-        Uniform(9) texture2D ExposureTexture;          // 1x1 previous adapted luminance
         layout(binding = 10, rgba16f) restrict writeonly uniform image2D ResurrectedGuideTexture;
 #if TSR_THIN_GEOMETRY
         Uniform(11) texture2D PreviousCoverageTexture; // previous TSR.History.Coverage, RenderExtent
@@ -207,7 +206,7 @@ Shader "TSRDecimateHistory"
                     const vec2 resurrectionUv =
                          clamp(resurrectionScreen * vec2(0.5, -0.5) + 0.5, 0.5 / RenderSize, 1.0 - 0.5 / RenderSize);
                     const vec3 linearGuide = textureLod(ResurrectionGuideTexture, resurrectionUv, 0.0).rgb;
-                    resurrected = vec4(LinearToGCS(linearGuide * ResurrectionPreExposureCorrection * TsrExposure(ExposureTexture, PointClampSampler)), 1.0);
+                    resurrected = vec4(LinearToGCS(linearGuide * ResurrectionPreExposureCorrection * TsrExposure()), 1.0);
                 }
             }
             imageStore(ResurrectedGuideTexture, pixel, resurrected);

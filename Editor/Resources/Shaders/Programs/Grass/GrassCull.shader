@@ -500,9 +500,10 @@ Shader "GrassCull"
             float                 kept  = field.Kept;
             // The screen-width floor (GRASS-WIDTH; GoT / UE landscape grass LOD): past D the mean blade would stand
             // narrower than MinScreenWidth pixels, so the field keeps (D / d)^2 of its blades - the law the thinning
-            // above widens by (a survivor widened 1/sqrt(share): d / D here) - and each kept blade's own card is
-            // lifted to the floor width (below), so no blade strip goes sub-pixel. The same nested draw: a blade
-            // kept at d is kept nearer.
+            // above widens by (a survivor widened 1/sqrt(share): d / D here). A kept blade still narrower than the
+            // floor is widened by the vertex stage, which pays it back in coverage (GRASS-ZERO D3,
+            // Mesh/Surface/GrassBladeHull.glslh BladeFloorWidth): the law gives every blade its true width. The same
+            // nested draw: a blade kept at d is kept nearer.
             if ( fade >= min( kept, field.Floor ) )
                 return false;
             vec3 scale = r.Scale;
@@ -519,7 +520,7 @@ Shader "GrassCull"
             // thinning's height and its clump's, over the far LOD's screen size (p.Lod.z: where a blade at scale 1
             // stands at it). The far LOD drops the blades of the same nested draw the thinning above drops by (an
             // instance kept at a share is kept at every larger one), so the field thins one blade at a time and
-            // never reshuffles; its survivors widen by 1 / Share below, past the floor's lift.
+            // never reshuffles; its survivors widen by 1 / Share below.
             GrassBladeLod lod = GrassBladeLod( 0u, 1.0, 1.0 );
             // A blade's strip levels: every bucket but the last, its small one (GrassRenderer::BladeStrip's
             // BladeSmall, the coarsest level's submesh again).
@@ -555,22 +556,11 @@ Shader "GrassCull"
             }
             // The bounding sphere's centre (a mesh's level below); no view volume here (BoxCulled).
             vec3 centre = position + vec3( 0.0, p.ScaleY.z * scale.y, 0.0 );
-            vec3 draws = r.Draws;
             if ( blade )
             {
                 scale.y *= r.Clump;
-                // The screen-width floor (GRASS-WIDTH): the card this instance draws (Mesh/Surface/GrassBlade.glslh
-                // BladeCard, from draws.x) stands at least MinScreenWidth pixels wide - its width scale lifted to
-                // Lean.w x d / its width - so no strip of the blade goes sub-pixel.
-                if ( p.Lean.w > 0.0 && p.Buckets.z > 0u )
-                {
-                    uint  count = min( p.Buckets.z, 8u );
-                    uint  card  = min( uint( draws.x * float( count ) ), count - 1u );
-                    float width = p.CardWidths[card / 4u][card % 4u];
-                    scale.x     = max( scale.x, p.Lean.w * distance / max( width, 1.0e-3 ) );
-                }
-                // The far LOD's survivor stands for the 1 / Share blades it keeps the place of: its card - lifted to
-                // the floor first - is that much wider, so the field covers what it did.
+                // The far LOD's survivor stands for the 1 / Share blades it keeps the place of: its card is that
+                // much wider, so the field covers what it did (the vertex stage's floor comes after, on the result).
                 scale.x *= lod.Widen;
             }
 
@@ -638,9 +628,10 @@ Shader "GrassCull"
 
         // An upper bound of the law's largest axis scale for a record whose scale before it is @p scale (the
         // chunk's, GrassGenerate RecordScale), at a distance up to @p farthest: a blade's width widens by the
-        // thinning (GrassFieldShare Widen, which grows with distance), is lifted to the screen-width floor and
-        // widens by its far LOD and its fade (GrassBladeLod Widen = 1 / Share <= 2, GrassBladeFadeWiden <= 2); its
-        // height and a mesh only shrink.
+        // thinning (GrassFieldShare Widen, which grows with distance) and by its far LOD and its fade (GrassBladeLod
+        // Widen = 1 / Share <= 2, GrassBladeFadeWiden <= 2), and its strip is drawn at least the screen-width floor
+        // wide (Lean.w x depth, Mesh/Surface/GrassBladeHull.glslh BladeFloorWidth - the vertex stage's, not the
+        // law's, but the drawn strip is what the bound must hold); its height and a mesh only shrink.
         float GrassLawScaleBound( GrassParams p, float farthest, float scale )
         {
             if ( ( floatBitsToUint( p.ScaleX.w ) & kFlagBlade ) == 0u )

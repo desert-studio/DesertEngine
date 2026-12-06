@@ -88,7 +88,7 @@ namespace Desert::Graphic::System
 #define DESERT_GRASS_BLADE_SHAPE_GPU_FIELDS( X )                                                                  \
     X( GrassBladeShapeDataGpu, Blade, "Blade", {} )                                                               \
     /* FPS-GRASS-HULL: x, y = the opacity mask's level-0 texels, z = 1 when the raster's strip spans only its */  \
-    /* card's hull (GrassQuality::BladeCardHull and a cooked hull), w = 0 */                                      \
+    /* card's hull (GrassQuality::BladeCardHull and a cooked hull), w = MinScreenWidth (render px, 0: none) */     \
     X( glm::vec4, HullTexels, "BladeHullTexels", glm::vec4( 0.0f ) )                                              \
     /* GrassBladeDraw::CardHulls: 8 cards x 4 classes x 8 bands, (lo, hi) pairs (GrassBlade.glslh) */             \
     X( Vec4ArrayBladeHulls, Hull, "BladeHull", {} )                                                               \

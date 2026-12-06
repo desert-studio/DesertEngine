@@ -452,9 +452,9 @@ namespace Desert::Graphic
         }
 
         // After Builder::Execute succeeded. Commits the frame BeginFrame returned as the previous one, advances
-        // the jitter index modulo its length, swaps the history pairs, ends the motion frame. If @p report lists a
-        // Current history as lost, the next BeginFrame resets with PassFault (logged once per view by the
-        // reporter RDG-FAULT1 already owns, not here).
+        // the temporal cycle (noise and jitter) modulo its length, swaps the history pairs, ends the motion frame.
+        // If @p report lists a Current history as lost, the next BeginFrame resets with PassFault (logged once per
+        // view by the reporter RDG-FAULT1 already owns, not here).
         void EndFrame( const RDG::ExecuteReport& report );
 
         // The view is torn down or re-targeted to an unrelated output: drops the history memory and the motion
@@ -472,8 +472,7 @@ namespace Desert::Graphic
         uint64_t        m_PendingCameraIdentity   = 0; // the camera of m_Pending (written by BeginFrame)
         bool            m_FrameOpen               = false; // a BeginFrame succeeded and its EndFrame has not run
         bool            m_PendingFaultReset       = false;
-        uint32_t        m_JitterIndex             = 0;
-        uint64_t        m_NoiseIndex              = 0; // the next frame's ViewFrame::NoiseIndex unless reset or frozen
+        uint64_t        m_NoiseIndex = 0; // THE TEMPORAL CYCLE: next NoiseIndex, wraps at NoiseCycleLength
         TemporalHistory m_History;
         Geometry::TemporalLODState m_TemporalLOD; // the view's dithered LOD transition (BeginFrame)
         std::shared_ptr<ITemporalUpscalerHistory> m_UpscalerHistory;

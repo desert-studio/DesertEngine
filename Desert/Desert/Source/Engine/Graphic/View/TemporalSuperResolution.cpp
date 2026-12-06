@@ -4,6 +4,7 @@
 
 #include <Engine/Core/ShaderCompiler/ShaderVariant.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
+#include <Engine/Graphic/PostProcessing/AutoExposureRules.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/Renderer.hpp>
@@ -52,10 +53,18 @@ namespace Desert::Graphic
         constexpr const char* kGuideHistoryPrevious = "TSR.History.Guide.Previous";
         constexpr const char* kMoireHistory         = "TSR.History.Moire";
         constexpr const char* kMoireHistoryPrevious = "TSR.History.Moire.Previous";
+        // THE TEMPORAL CYCLE (TemporalSuperResolutionLayout.hpp): envelope, accumulator and travel, right after
+        // moire; single (Persistent) images, so one name each.
+        constexpr const char* kCycleEnvelopeHistory = "TSR.History.CycleEnvelope";
+        constexpr const char* kCycleAccumHistory    = "TSR.History.CycleAccum";
+        constexpr const char* kCycleTravelHistory   = "TSR.History.CycleTravel";
         constexpr std::size_t kColorIndex           = 0;
         constexpr std::size_t kGuideIndex           = 1;
         constexpr std::size_t kMoireIndex           = 2;
-        constexpr std::size_t kHistoryCount         = 3;
+        constexpr std::size_t kCycleEnvelopeIndex           = 3;
+        constexpr std::size_t kCycleAccumIndex              = 4;
+        constexpr std::size_t kCycleTravelIndex             = 5;
+        constexpr std::size_t kHistoryCount                 = 6;
         // r.TSR.Resurrection: kTsrPersistentFrameCount persistent colour frames, then as many guide frames.
         constexpr std::size_t kPersistentColorIndex = kHistoryCount;
         constexpr std::size_t kPersistentGuideIndex = kHistoryCount + kTsrPersistentFrameCount;
@@ -138,7 +147,6 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( Texture, ResurrectionGuideTexture );
             DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
-            DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, ResurrectedGuideTexture );
             DESERT_SHADER_PARAMETER( Texture, PreviousCoverageTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, ReprojectedCoverageTexture );
@@ -164,7 +172,6 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
             DESERT_SHADER_PARAMETER( Texture, DepthErrorMovingTexture );
             DESERT_SHADER_PARAMETER( Texture, SceneColorTexture );
-            DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( Texture, ReprojectedGuideTexture );
             DESERT_SHADER_PARAMETER( Texture, ReprojectedMoireTexture );
             DESERT_SHADER_PARAMETER( Texture, ResurrectedGuideTexture );
@@ -191,7 +198,6 @@ namespace Desert::Graphic
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
             DESERT_SHADER_PARAMETER( Texture, SceneColorTexture );
-            DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( Texture, ResponsiveAaTexture );
             DESERT_SHADER_PARAMETER( Texture, DilatedVelocityTexture );
             DESERT_SHADER_PARAMETER( Texture, HistoryRejectionTexture );
@@ -203,6 +209,9 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( Texture, ResurrectionHistoryTexture );
             DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
+            DESERT_SHADER_PARAMETER( StorageTexture, CycleEnvelopeTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, CycleAccumTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, CycleTravelTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, HistoryOutTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, OutputTexture );
         };
@@ -211,10 +220,8 @@ namespace Desert::Graphic
         struct TSRResolveHistoryShaderParameters
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
-            DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( Texture, CurrentHistoryTexture );
             DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
-            DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
             DESERT_SHADER_PARAMETER( StorageTexture, OutputTexture );
         };
 
@@ -222,7 +229,6 @@ namespace Desert::Graphic
         struct TSRResurrectionRecordShaderParameters
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
-            DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( Texture, PersistentSourceTexture );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
             DESERT_SHADER_PARAMETER( StorageTexture, DestinationColorTexture );
@@ -233,7 +239,6 @@ namespace Desert::Graphic
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
             DESERT_SHADER_PARAMETER( Texture, SceneColorTexture );
-            DESERT_SHADER_PARAMETER( Texture, ExposureTexture );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
             DESERT_SHADER_PARAMETER( StorageTexture, FlickeringLumaTexture );
         };
@@ -290,7 +295,6 @@ namespace Desert::Graphic
         static const auto layout =
              MakeLayout( kMeasureFlickeringLuma, { { "TSRParamsBuffer", Kind::StorageBuffer },
                                                    { "SceneColorTexture", Kind::Texture },
-                                                   { "ExposureTexture", Kind::Texture },
                                                    { "PointClampSampler", Kind::Sampler },
                                                    { "FlickeringLumaTexture", Kind::StorageTexture } } );
         return layout;
@@ -319,20 +323,19 @@ namespace Desert::Graphic
         const auto slots = []( const bool withCoverage )
         {
             std::vector<RDG::ShaderSlot> list{ { "TSRParamsBuffer", Kind::StorageBuffer },
-                                             { "DilatedVelocityTexture", Kind::StorageTexture },
-                                             { "DepthErrorMovingTexture", Kind::Texture },
-                                             { "ReprojectionJacobianTexture", Kind::StorageTexture },
-                                             { "ClosestDepthTexture", Kind::Texture },
-                                             { "TSRPrevAtomicBuffer", Kind::StorageBuffer },
-                                             { "PreviousGuideTexture", Kind::Texture },
-                                             { "PreviousMoireTexture", Kind::Texture },
-                                             { "ReprojectedGuideTexture", Kind::StorageTexture },
-                                             { "ReprojectedMoireTexture", Kind::StorageTexture },
-                                             { "ResurrectionGuideTexture", Kind::Texture },
-                                             { "ExposureTexture", Kind::Texture },
-                                             { "LinearClampSampler", Kind::Sampler },
-                                             { "PointClampSampler", Kind::Sampler },
-                                             { "ResurrectedGuideTexture", Kind::StorageTexture } };
+                                               { "DilatedVelocityTexture", Kind::StorageTexture },
+                                               { "DepthErrorMovingTexture", Kind::Texture },
+                                               { "ReprojectionJacobianTexture", Kind::StorageTexture },
+                                               { "ClosestDepthTexture", Kind::Texture },
+                                               { "TSRPrevAtomicBuffer", Kind::StorageBuffer },
+                                               { "PreviousGuideTexture", Kind::Texture },
+                                               { "PreviousMoireTexture", Kind::Texture },
+                                               { "ReprojectedGuideTexture", Kind::StorageTexture },
+                                               { "ReprojectedMoireTexture", Kind::StorageTexture },
+                                               { "ResurrectionGuideTexture", Kind::Texture },
+                                               { "LinearClampSampler", Kind::Sampler },
+                                               { "PointClampSampler", Kind::Sampler },
+                                               { "ResurrectedGuideTexture", Kind::StorageTexture } };
             if ( withCoverage )
             {
                 list.push_back( { "PreviousCoverageTexture", Kind::Texture } );
@@ -350,18 +353,17 @@ namespace Desert::Graphic
         const auto slots = []( const bool withThinGeometry )
         {
             std::vector<RDG::ShaderSlot> list{ { "TSRParamsBuffer", Kind::StorageBuffer },
-                                             { "DepthErrorMovingTexture", Kind::Texture },
-                                             { "SceneColorTexture", Kind::Texture },
-                                             { "ExposureTexture", Kind::Texture },
-                                             { "ReprojectedGuideTexture", Kind::Texture },
-                                             { "ReprojectedMoireTexture", Kind::Texture },
-                                             { "ResurrectedGuideTexture", Kind::Texture },
-                                             { "PointClampSampler", Kind::Sampler },
-                                             { "HistoryRejectionTexture", Kind::StorageTexture },
-                                             { "GuideOutTexture", Kind::StorageTexture },
-                                             { "MoireOutTexture", Kind::StorageTexture },
-                                             { "AntiAliasInputTexture", Kind::StorageTexture },
-                                             { "FlickeringLumaTexture", Kind::Texture } };
+                                               { "DepthErrorMovingTexture", Kind::Texture },
+                                               { "SceneColorTexture", Kind::Texture },
+                                               { "ReprojectedGuideTexture", Kind::Texture },
+                                               { "ReprojectedMoireTexture", Kind::Texture },
+                                               { "ResurrectedGuideTexture", Kind::Texture },
+                                               { "PointClampSampler", Kind::Sampler },
+                                               { "HistoryRejectionTexture", Kind::StorageTexture },
+                                               { "GuideOutTexture", Kind::StorageTexture },
+                                               { "MoireOutTexture", Kind::StorageTexture },
+                                               { "AntiAliasInputTexture", Kind::StorageTexture },
+                                               { "FlickeringLumaTexture", Kind::Texture } };
             if ( withThinGeometry )
                 list.push_back( { "ThinGeometryTexture", Kind::Texture } );
             return list;
@@ -387,7 +389,6 @@ namespace Desert::Graphic
         {
             std::vector<RDG::ShaderSlot> list{ { "TSRParamsBuffer", Kind::StorageBuffer },
                                                { "SceneColorTexture", Kind::Texture },
-                                               { "ExposureTexture", Kind::Texture },
                                                { "ResponsiveAaTexture", Kind::Texture },
                                                { "DilatedVelocityTexture", Kind::Texture },
                                                { "HistoryRejectionTexture", Kind::Texture },
@@ -399,6 +400,12 @@ namespace Desert::Graphic
                                                { "ResurrectionHistoryTexture", Kind::Texture },
                                                { "LinearClampSampler", Kind::Sampler },
                                                { "PointClampSampler", Kind::Sampler },
+                                               // The temporal cycle's three read-write images
+                                               // (TemporalSuperResolutionLayout.hpp: shader bindings 16, 17, 18
+                                               // in both variants).
+                                               { "CycleEnvelopeTexture", Kind::StorageTexture },
+                                               { "CycleAccumTexture", Kind::StorageTexture },
+                                               { "CycleTravelTexture", Kind::StorageTexture },
                                                { "HistoryOutTexture", Kind::StorageTexture } };
             if ( withOutput )
                 list.push_back( { "OutputTexture", Kind::StorageTexture } );
@@ -412,21 +419,19 @@ namespace Desert::Graphic
     const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryLayout()
     {
         static const auto layout = MakeLayout( kResolveHistory, { { "TSRParamsBuffer", Kind::StorageBuffer },
-                                                                  { "ExposureTexture", Kind::Texture },
                                                                   { "CurrentHistoryTexture", Kind::Texture },
                                                                   { "LinearClampSampler", Kind::Sampler },
-                                                                  { "PointClampSampler", Kind::Sampler },
                                                                   { "OutputTexture", Kind::StorageTexture } } );
         return layout;
     }
 
     const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrRecordPersistentFrameLayout()
     {
-        static const auto layout = MakeLayout( kRecordPersistent, { { "TSRParamsBuffer", Kind::StorageBuffer },
-                                                                    { "ExposureTexture", Kind::Texture },
-                                                                    { "PersistentSourceTexture", Kind::Texture },
-                                                                    { "PointClampSampler", Kind::Sampler },
-                                                                    { "DestinationColorTexture", Kind::StorageTexture } } );
+        static const auto layout =
+             MakeLayout( kRecordPersistent, { { "TSRParamsBuffer", Kind::StorageBuffer },
+                                              { "PersistentSourceTexture", Kind::Texture },
+                                              { "PointClampSampler", Kind::Sampler },
+                                              { "DestinationColorTexture", Kind::StorageTexture } } );
         return layout;
     }
 
@@ -600,7 +605,9 @@ namespace Desert::Graphic
             params.ResurrectionEnabled    = 1.0f;
             params.ResurrectionPreExposureCorrection = frame.PreExposure / resurrection->PreExposure;
         }
-        params.PreExposure                  = frame.PreExposure;
+        // The weights' constant working space (TemporalSuperResolutionLayout.hpp): the pre-exposed colour times
+        // 1 / middle grey, never the adapted luminance (UE HdrWeightY, Exposure = 1).
+        params.WeightExposure               = 1.0f / kExposureMiddleGrey;
         params.HistoryPreExposureCorrection = frame.PreExposure / frame.PrevPreExposure;
 
         // A perspective projection has w = -z (P[3][3] == 0), an orthographic one w = 1 (P[3][3] == 1).
@@ -610,6 +617,24 @@ namespace Desert::Graphic
         params.DepthPixelRadiusScale = ortho ? 0.0f : 1.0f / ( pixelsHigh * p11 );
         params.DepthPixelRadiusBias  = ortho ? 1.0f / ( pixelsHigh * p11 ) : 0.0f;
         params.ThinGeometryDetection = quality.ThinGeometryDetection ? 1.0f : 0.0f;
+
+        // THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength, owned by SceneViewState), filled as
+        // MakeTemporalAAParams fills TemporalAAParams: the jitter and every per-frame noise repeat together every
+        // CycleLength frames, so the envelope spans one cycle and the accumulator closes the exact mean of one.
+        // The modulo keeps the phase in range when the index stands frozen (FrameDeterminism::FrozenNoiseIndex).
+        // Never 0: TemporalCycleLength is at least kTemporalCycleMinFrames, and so is the field's initialiser.
+        const uint32_t cycleLength = frame.NoiseCycleLength;
+        params.CycleLength         = static_cast<float>( cycleLength );
+        params.CyclePhase          = static_cast<float>( frame.NoiseIndex % cycleLength );
+        // The three cycle histories belong to the same TemporalHistory set as the colour history, recreated and
+        // reset with it, and TSR.UpdateHistory stores every pixel of all three every frame (single images, loaded
+        // and stored at the pixel): they hold this view's previous frame exactly when the colour history does.
+        params.CycleHistoryValid = params.HistoryValid;
+        // One cycle at a history pixel gathers InputToHistoryFactor^2 render samples per frame when the history is
+        // finer than the render (TemporalAA.shader's cycleCapacity at its output / render ratio), one when it is
+        // not.
+        params.CycleCapacity =
+             params.CycleLength * std::max( 1.0f, params.InputToHistoryFactor * params.InputToHistoryFactor );
         return params;
     }
 
@@ -646,7 +671,23 @@ namespace Desert::Graphic
         moire.Name               = kMoireHistory;
         moire.PreviousName       = kMoireHistoryPrevious;
 
-        std::vector<HistoryTextureDesc> descs{ color, guide, moire };
+        // THE TEMPORAL CYCLE (TemporalSuperResolutionLayout.hpp): three single images beside the colour history,
+        // at its extent, in the layout's order (envelope, accumulator, travel). Persistent, never swapped: every
+        // pixel reads and writes only its own texel, so TSR.UpdateHistory loads last frame's value and stores this
+        // frame's into the same image, and no .Previous side exists.
+        HistoryTextureDesc cycleEnvelope = color;
+        cycleEnvelope.Desc.Format        = kColorFormat;
+        cycleEnvelope.Lifetime           = HistoryLifetime::Persistent;
+        cycleEnvelope.Name               = kCycleEnvelopeHistory;
+        cycleEnvelope.PreviousName       = "";
+
+        HistoryTextureDesc cycleAccum = cycleEnvelope;
+        cycleAccum.Name               = kCycleAccumHistory;
+
+        HistoryTextureDesc cycleTravel = cycleEnvelope;
+        cycleTravel.Name               = kCycleTravelHistory;
+
+        std::vector<HistoryTextureDesc> descs{ color, guide, moire, cycleEnvelope, cycleAccum, cycleTravel };
         // r.TSR.Resurrection: the persistent frames (UE: the persistent slices of the history arrays).
         for ( std::size_t i = 0; tsr.Resurrection && i < kTsrPersistentFrameCount; ++i )
         {
@@ -692,8 +733,6 @@ namespace Desert::Graphic
             return missing( "SceneDepth" );
         if ( !inputs.Velocity.IsValid() )
             return missing( "Velocity" );
-        if ( !inputs.Exposure.IsValid() )
-            return missing( "Exposure" );
         if ( !inputs.ResponsiveAA.IsValid() )
             return missing( "ResponsiveAA" );
         if ( !inputs.Black.IsValid() )
@@ -715,7 +754,8 @@ namespace Desert::Graphic
                                     declaredHistory ) );
         for ( const HistoryRefs& history : inputs.History )
             if ( !history.Previous.IsValid() || !history.Current.IsValid() )
-                return missing( "history (one of TSR.History.Color / Guide / Moire / *.Persistent* / Coverage)" );
+                return missing( "history (one of TSR.History.Color / Guide / Moire / CycleEnvelope / CycleAccum / "
+                                "CycleTravel / *.Persistent* / Coverage)" );
         const ResolutionSplit& split = frame.Split;
         if ( !Supports( split ) || split.Render.Width == 0 || split.Render.Height == 0 ||
              split.Output.Width == 0 || split.Output.Height == 0 )
@@ -730,6 +770,9 @@ namespace Desert::Graphic
         const HistoryRefs   color   = inputs.History[kColorIndex];
         const HistoryRefs   guide   = inputs.History[kGuideIndex];
         const HistoryRefs   moire   = inputs.History[kMoireIndex];
+        const HistoryRefs   cycleEnvelope = inputs.History[kCycleEnvelopeIndex];
+        const HistoryRefs   cycleAccum    = inputs.History[kCycleAccumIndex];
+        const HistoryRefs   cycleTravel   = inputs.History[kCycleTravelIndex];
 
         // The persistent-frame records (UE FTSRHistory). A reset history (camera cut, resize, method change)
         // starts over: the persistent textures' contents belong to the frames before it.
@@ -911,8 +954,6 @@ namespace Desert::Graphic
                                 sampled, all )
                       .Sampler( TSRDecimateHistoryShaderParameters::LinearClampSampler, linear )
                       .Sampler( TSRDecimateHistoryShaderParameters::PointClampSampler, point )
-                      .Texture( TSRDecimateHistoryShaderParameters::ExposureTexture, inputs.Exposure, sampled,
-                                all )
                       .Storage( TSRDecimateHistoryShaderParameters::ResurrectedGuideTexture, resurrectedGuide,
                                 RDG::Access::StorageWrite, 0 );
                  if ( quality.ThinGeometryDetection )
@@ -967,7 +1008,6 @@ namespace Desert::Graphic
                                 sampled, all )
                       .Texture( TSRRejectShadingShaderParameters::SceneColorTexture, inputs.SceneColor, sampled,
                                 all )
-                      .Texture( TSRRejectShadingShaderParameters::ExposureTexture, inputs.Exposure, sampled, all )
                       .Texture( TSRRejectShadingShaderParameters::ReprojectedGuideTexture, reprojectedGuide,
                                 sampled, all )
                       .Texture( TSRRejectShadingShaderParameters::ReprojectedMoireTexture, reprojectedMoire,
@@ -986,7 +1026,8 @@ namespace Desert::Graphic
                       // Read only under EnableFlickeringHeuristic; otherwise the slot holds System.Black (UE:
                       // BlackDummy).
                       .Texture( TSRRejectShadingShaderParameters::FlickeringLumaTexture,
-                                quality.ShadingRejectionFlickering ? inputs.OpaqueLuma : inputs.Black, sampled, all );
+                                quality.ShadingRejectionFlickering ? inputs.OpaqueLuma : inputs.Black, sampled,
+                                all );
                  if ( quality.ThinGeometryDetection )
                      bindings.Texture( TSRRejectShadingShaderParameters::ThinGeometryTexture, thinGeometry,
                                        sampled, all );
@@ -1022,7 +1063,6 @@ namespace Desert::Graphic
                                 RDG::Access::StorageRead )
                       .Texture( TSRUpdateHistoryShaderParameters::SceneColorTexture, inputs.SceneColor, sampled,
                                 all )
-                      .Texture( TSRUpdateHistoryShaderParameters::ExposureTexture, inputs.Exposure, sampled, all )
                       .Texture( TSRUpdateHistoryShaderParameters::ResponsiveAaTexture, inputs.ResponsiveAA,
                                 sampled, all )
                       .Texture( TSRUpdateHistoryShaderParameters::DilatedVelocityTexture, dilatedVelocity, sampled,
@@ -1041,6 +1081,14 @@ namespace Desert::Graphic
                                 sampled, all )
                       .Sampler( TSRUpdateHistoryShaderParameters::LinearClampSampler, linear )
                       .Sampler( TSRUpdateHistoryShaderParameters::PointClampSampler, point )
+                      // The cycle's single images (Previous == Current): loaded and stored at the pixel, and
+                      // StorageWrite is the read-modify-write access.
+                      .Storage( TSRUpdateHistoryShaderParameters::CycleEnvelopeTexture, cycleEnvelope.Current,
+                                RDG::Access::StorageWrite, 0 )
+                      .Storage( TSRUpdateHistoryShaderParameters::CycleAccumTexture, cycleAccum.Current,
+                                RDG::Access::StorageWrite, 0 )
+                      .Storage( TSRUpdateHistoryShaderParameters::CycleTravelTexture, cycleTravel.Current,
+                                RDG::Access::StorageWrite, 0 )
                       .Storage( TSRUpdateHistoryShaderParameters::HistoryOutTexture, color.Current,
                                 RDG::Access::StorageWrite, 0 );
                  if ( historyIsOutput )
@@ -1057,12 +1105,9 @@ namespace Desert::Graphic
                      pass.Bindings( TsrResolveHistoryLayout(), RDG::NoOtherRouteFill() )
                           .Storage( TSRResolveHistoryShaderParameters::TSRParamsBuffer, buffer,
                                     RDG::Access::StorageRead )
-                          .Texture( TSRResolveHistoryShaderParameters::ExposureTexture, inputs.Exposure, sampled,
-                                    all )
                           .Texture( TSRResolveHistoryShaderParameters::CurrentHistoryTexture, color.Current,
                                     sampled, all )
                           .Sampler( TSRResolveHistoryShaderParameters::LinearClampSampler, linear )
-                          .Sampler( TSRResolveHistoryShaderParameters::PointClampSampler, point )
                           .Storage( TSRResolveHistoryShaderParameters::OutputTexture, sceneColorOutput,
                                     RDG::Access::StorageWrite, 0 );
                  },
@@ -1081,8 +1126,6 @@ namespace Desert::Graphic
                          pass.Bindings( TsrRecordPersistentFrameLayout(), RDG::NoOtherRouteFill() )
                               .Storage( TSRResurrectionRecordShaderParameters::TSRParamsBuffer, buffer,
                                         RDG::Access::StorageRead )
-                              .Texture( TSRResurrectionRecordShaderParameters::ExposureTexture, inputs.Exposure,
-                                        sampled, all )
                               .Texture( TSRResurrectionRecordShaderParameters::PersistentSourceTexture, source,
                                         sampled, all )
                               .Sampler( TSRResurrectionRecordShaderParameters::PointClampSampler, point )
@@ -1116,10 +1159,9 @@ namespace Desert::Graphic
         const TsrQuality quality = ReadTsrQuality( *inputs.Quality );
         if ( !TsrMeasuresFlickeringLuma( quality ) )
             return Common::MakeSuccess( RDG::TextureRef{} );
-        if ( !inputs.SceneColor.IsValid() || !inputs.Exposure.IsValid() )
+        if ( !inputs.SceneColor.IsValid() )
             return Common::MakeFormattedError<RDG::TextureRef>(
-                 "{}", std::format( "TSR.MeasureFlickeringLuma: the input {} is not a texture of this graph",
-                                    inputs.SceneColor.IsValid() ? "Exposure" : "SceneColor" ) );
+                 "{}", "TSR.MeasureFlickeringLuma: the input SceneColor is not a texture of this graph" );
         std::string error;
         if ( !PipelineFor( kMeasureFlickeringLuma, "", error ) )
             return Common::MakeFormattedError<RDG::TextureRef>( "{}", std::format( "TSR refused: {}", error ) );
@@ -1144,8 +1186,6 @@ namespace Desert::Graphic
                       .Storage( TSRMeasureFlickeringLumaShaderParameters::TSRParamsBuffer, buffer,
                                 RDG::Access::StorageRead )
                       .Texture( TSRMeasureFlickeringLumaShaderParameters::SceneColorTexture, inputs.SceneColor,
-                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
-                      .Texture( TSRMeasureFlickeringLumaShaderParameters::ExposureTexture, inputs.Exposure,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Sampler( TSRMeasureFlickeringLumaShaderParameters::PointClampSampler,
                                 RDG::SamplerDesc::PointClamp() )

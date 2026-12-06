@@ -8,11 +8,11 @@
 // octahedron (sky to ground), so a warp's rays ran as long as its longest march while its sky rays idled; a square's
 // rays are neighbours in direction (one warp = 8x4 of them). A probe's tiles are consecutive in the list, so they
 // run next to each other on the same origin, object list and field neighbourhood. Every texel keeps its ray:
-// the jitter is keyed by the texel's row-order index as before. One workgroup per
+// the ray through its centre, whatever the tile shape. One workgroup per
 // probe looping over its res^2 texels left 100 groups of serial rays on the whole GPU (GPU-TURN-4: 0.62 ms on the
 // TURN for 100 probes). The probe was moved out of geometry by the pass before (RadianceCacheSelect.shader, once a
 // probe; FPS-RC-TRACE2: every tile of it ran that field walk in its thread 0 behind a barrier) - its ray origin is
-// the cell centre plus the probe's offset - and each texel traces one jittered ray by the GI ray contract
+// the cell centre plus the probe's offset - and each texel traces the ray through its centre by the GI ray contract
 // (Common/GITracing.glslh GIRayRadianceFarField: the permutation's far field only - UE's probes trace the global
 // SDF, never the mesh SDFs -, the hit lit in place, the sky on a miss) and blends it into the radiance atlas with
 // the probe's history. The program is compiled per tracer (GlobalIllumination::TracerVariant); it names none. .a
@@ -128,26 +128,25 @@ Shader "RadianceCacheTrace"
         // How far a probe ray looks before it is a miss, cm (UE r.Lumen.MaxTraceDistance).
         #define RC_PROBE_TRACE_DISTANCE 20000.0
 
-        // Per texel and frame, a stratified jitter inside the texel (PCG hash); weighted by radianceCache.sampling.w.
-        vec2 TexelJitter( uint probe, uint texel, uint frame )
-        {
-            uvec3 v = uvec3( probe, texel, frame ) * 1664525u + 1013904223u;
-            v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
-            v ^= v >> 16u;
-            v.x += v.y * v.z; v.y += v.z * v.x;
-            return vec2( v.xy & 0xFFFFu ) / 65536.0;
-        }
-
         // The probe's emitter candidates: one per thread of the 8x8 group (every group tracing the probe draws the
-        // same 64 from the probe and the frame), each with the oct texel its direction falls in (no jitter) and its
+        // same 64 from the probe's world cell and the frame), each with the oct texel its direction falls in and its
         // contribution to that texel's mean radiance.
         #define RC_EMISSIVE_CANDIDATES 64u
         shared vec4 rcCandidateDirDist[RC_EMISSIVE_CANDIDATES]; // xyz: unit direction, w: distance (cm); 0 = none
         shared vec4 rcCandidateContrib[RC_EMISSIVE_CANDIDATES]; // rgb: texel radiance, w: texel row index (bits)
 
-        uvec3 CandidateHash( uint probe, uint frame, uint candidate )
+        // A probe's stable identity: its world cell and clipmap (RadianceCacheProbe.cell), never its atlas slot - a
+        // slot is handed out by the allocation's atomics (RadianceCacheAllocate.shader), so it differs between two
+        // plays of one camera path, and a seed drawn from it would light the same probe differently each play.
+        uint RadianceCacheProbeIdentity( ivec4 cell )
         {
-            uvec3 v = uvec3( probe, frame, candidate ^ 0x9E3779B9u ) * 1664525u + 1013904223u;
+            uvec4 v = uvec4( cell ) * uvec4( 73856093u, 19349663u, 83492791u, 2654435761u );
+            return v.x ^ v.y ^ v.z ^ v.w;
+        }
+
+        uvec3 CandidateHash( uint identity, uint frame, uint candidate )
+        {
+            uvec3 v = uvec3( identity, frame, candidate ^ 0x9E3779B9u ) * 1664525u + 1013904223u;
             v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
             v ^= v >> 16u;
             v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
@@ -160,13 +159,13 @@ Shader "RadianceCacheTrace"
         // that direction: the oct map's (2 / traceRes)^2 of map area times dOmega / dA_map = (|x| + |y| + |z|)^3 of
         // the unit direction. No clamp: the grid's pdf is positive for every triangle with power (the contract's
         // remainder), and the history averages the rest.
-        void EmissiveCandidate( uint probe, vec3 position, uint traceRes, uint candidate )
+        void EmissiveCandidate( uint identity, vec3 position, uint traceRes, uint candidate )
         {
             rcCandidateDirDist[candidate] = vec4( 0.0 );
             rcCandidateContrib[candidate] = vec4( 0.0 );
             if ( EmissiveLightsTotal( EmissiveCounts, EmissiveDynamicCounts ) <= 0.0 )
                 return;
-            const uvec3 h        = CandidateHash( probe, NoiseIndex, candidate );
+            const uvec3 h        = CandidateHash( identity, NoiseIndex, candidate );
             const vec3  u        = vec3( h & 0xFFFFFFu ) / 16777216.0;
             const uint  cell     = EmissiveGridCell( position );
             const uint  triangle = EmissiveGridPick( cell, u.x, EmissiveCounts, EmissiveDynamicCounts );
@@ -230,18 +229,16 @@ Shader "RadianceCacheTrace"
             const uint  quarter = ( gl_LocalInvocationID.y / 4u ) * 2u + gl_LocalInvocationID.x / 4u;
             // Every thread of the group draws one candidate before any leaves (the return above is the group's);
             // the texel threads read all 64 after the barrier.
-            EmissiveCandidate( probe, position, traceRes, gl_LocalInvocationIndex );
+            EmissiveCandidate( RadianceCacheProbeIdentity( state.cell ), position, traceRes, gl_LocalInvocationIndex );
             barrier();
             if ( t.x < int( traceRes ) && t.y < int( traceRes ) && ( ( skip >> quarter ) & 1u ) == 0u )
             {
-                // The texel's row-order index: its jitter sequence (the same ray whatever the tile shape).
+                // The texel's row-order index: the emitter candidates name their texel by it.
                 const uint  texel = uint( t.y ) * traceRes + uint( t.x );
-                // A full-resolution texel keeps its own jitter sequence; a lower level's ray spans its block.
-                // radianceCache.sampling.w = 0 (GlobalIllumination.RadianceCacheTexelJitter 0) traces the texel's
-                // centre every time, as UE's radiance cache does (LumenRadianceCache.usf, JITTER_TRACE_DIRECTION 0).
-                const vec2  jitter =
-                     mix( vec2( 0.5 ), TexelJitter( probe, texel, NoiseIndex ), radianceCache.sampling.w );
-                const vec2  o = ( vec2( t ) + jitter ) / float( traceRes ) * 2.0 - 1.0;
+                // The texel's ray goes through its centre, every trace the same ray, as UE's radiance cache does
+                // (LumenRadianceCache.usf:846, JITTER_TRACE_DIRECTION 0): a ray is a function of the texel alone, so
+                // two plays of one camera path trace the same rays; a lower level's ray spans its block.
+                const vec2  o = ( vec2( t ) + 0.5 ) / float( traceRes ) * 2.0 - 1.0;
                 GITraceInput ray;
                 ray.origin    = position;
                 ray.tMin      = RadianceCacheProbeTMin( radianceCache, clipmap );

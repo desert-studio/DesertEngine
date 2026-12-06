@@ -64,19 +64,25 @@ namespace Desert::Graphic
     //   TSR.UpdateHistory       History  reprojects the high-frequency history (through the reprojection field,
     //                                    or from the persistent frame where resurrected), clamps it to the input
     //                                    box, accumulates with UE's validity / sample-count weights (UE
-    //                                    TSRUpdateHistory.usf); writes the output too when History == Output
+    //                                    TSRUpdateHistory.usf), closes the temporal cycle at rest through the
+    //                                    three cycle histories (Common/TemporalAntiFlicker.glslh, as the TAA
+    //                                    resolve does); writes the output too when History == Output
     //   TSR.ResolveHistory      Output   history -> output filter when History > Output (UE TSRResolveHistory.usf)
     //   TSR.RecordPersistentFrame        on every kTsrPersistentFrameInterval-th frame since the history reset
     //   (r.TSR.
     //                                    Resurrection): this frame's colour and guide -> the oldest persistent
     //                                    frame
     //
-    // THREE HISTORIES (HistoryDescs): the colour history at the HISTORY extent (Output x
-    // TsrHistoryScreenPercentage), and the guide and moire histories at the RENDER extent; with r.TSR.Resurrection
-    // also kTsrPersistentFrameCount persistent colour frames and as many persistent (linear) guide frames
-    // (HistoryLifetime::Persistent); with the project's r.TSR.ThinGeometryDetection last the coverage history at
-    // the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage formats Vulkan
-    // guarantees without shaderStorageImageExtendedFormats are used.
+    // SIX HISTORIES (HistoryDescs): the colour history at the HISTORY extent (Output x
+    // TsrHistoryScreenPercentage), the guide and moire histories at the RENDER extent, then the temporal cycle's
+    // three at the HISTORY extent, RGBA16F, each ONE persistent image (HistoryLifetime::Persistent, never swapped;
+    // TemporalSuperResolutionLayout.hpp, GRASS-FLICKER-RESIDUE): TSR.History.CycleEnvelope,
+    // TSR.History.CycleAccum, TSR.History.CycleTravel, read and written by TSR.UpdateHistory alone. They cost 3 x
+    // 8 bytes per history pixel: 88.5 MB at 2560x1440 with TsrHistoryScreenPercentage 100, 354 MB at 200. With
+    // r.TSR.Resurrection also kTsrPersistentFrameCount persistent colour frames and as many persistent (linear)
+    // guide frames (HistoryLifetime::Persistent); with the project's r.TSR.ThinGeometryDetection last the coverage
+    // history at the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage
+    // formats Vulkan guarantees without shaderStorageImageExtendedFormats are used.
     //
     // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage and TsrResurrection change the
     // history descs (recreated and reset); TsrHistoryUpdateQuality and TsrRejectionAntiAliasing select shader

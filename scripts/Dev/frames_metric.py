@@ -5,6 +5,13 @@ play_scenario.py calls it once per `Порог <frame> <metric> <op> <number>` l
 the printed number itself. METRIC is one of:
   mean                        mean brightness of FRAME.png, 0-255 (a black capture is under 2)
   max                         the brightest channel value of FRAME.png, 0-255
+  p5                          the 5th percentile of FRAME.png's Rec.709 luma (0.2126 R + 0.7152 G + 0.0722 B of the
+                              stored 0-255 values): the dark tail of a view (a sunlit meadow photo reads 33-43)
+  below:<v>                   the percentage of FRAME.png's pixels whose luma (as p5) is under <v>
+  sat                         the mean over pixels of (max - min) / max of the R, G, B values, 0 where max is 0
+  greenred                    the mean G over the mean R, each mean decoded from sRGB to linear: the hue, over 1 greener
+                              p5, below:, sat and greenred take the region suffix `#x0,y0,x1,y1` of the hdr- metrics,
+                              e.g. below:50#0,0.45,1,1 or sat#0,0.45,1,1 (the lower 55 % of the frame)
   ref:<path>                  mean |delta| (0-255) against a reference frame: a PNG, or a directory holding FRAME.png
   refmax:<path>               max |delta| against the same reference
   flicker:<frame>             mean |delta| between FRAME.png and <frame>.png of the same run (two shots of a still view)
@@ -20,11 +27,25 @@ the printed number itself. METRIC is one of:
   flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
+  flickermoved:<first>        the change of a block that its travel does not explain, 0-255: per consecutive pair
+                              (<first> to FRAME, as flickerblock), each 16 px block of the centre half of the earlier
+                              frame's luminance is moved onto the later one by the shift with the least mean |delta|
+                              (integer within 6 px, then quarter-pixel within 3/4 px); the mean over blocks and pairs
+                              of what is left. A blade that only travelled reads ~0, a still TSR 1.6, a pan 1.45
+  flickermovedexcess:<first>,<ref>
+                              flickermoved of <first> to FRAME minus flickermoved of the block <ref>_<i> on the same
+                              indices: the travel-compensated change a series adds over a series of the same path
+                              (the pan over its supersampled replay, TSR's glide over TAA's); under 0 = calmer than it
   sparkle:<stem>[_<first>]    one-frame flashes of a burst, <stem>_<first> (default 0) to FRAME: per frame, the
                               pixels brighter than BOTH motion-compensated neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
                               steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
                               (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step
+  sparkleexcess:<stem>[_<first>],<ref>
+                              sparkle of <stem> minus sparkle of the burst <ref>_<i> on the same indices: the
+                              flashes a resolve adds over a reference of the same trajectory (the 200 % replay);
+                              the count's own floor - a turn's sub-pixel shift against the SPARKLE_SIZE grid - is in
+                              both and cancels; at or under 0 = no more flashes than the reference
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -128,6 +149,53 @@ def image_metric(run, frame, kind, arg, root):
     if d is None:
         raise Refused(f"{path} has another size than {frame}.png")
     return float(d[1] if kind.endswith("max") else d[0])
+
+
+TONE_METRICS = ("p5", "below", "sat", "greenred")
+REC709 = (0.2126, 0.7152, 0.0722)
+
+
+def tone_metric(run, frame, kind, rest):
+    """A tone number of FRAME.png over an optional region; `rest` is what follows the name: `[:<arg>][#region]`."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load, np, parse_region, crop
+
+    head, _, region_text = rest.partition("#")
+    if head and not head.startswith(":"):
+        raise Refused(f"metric «{kind}{rest}» is not {kind}[:<arg>][#x0,y0,x1,y1]")
+    arg = head[1:]
+    if kind == "below":
+        try:
+            level = float(arg)
+        except ValueError:
+            raise Refused("metric «below» needs a luma level: below:<v>[#x0,y0,x1,y1]")
+    elif arg:
+        raise Refused(f"metric «{kind}» takes no argument, only a region: {kind}[#x0,y0,x1,y1]")
+    try:
+        region = parse_region(region_text) if region_text else None
+    except ValueError as e:
+        raise Refused(str(e))
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    rgb = crop(load(path), region).astype(np.float64)
+    if kind in ("p5", "below"):
+        luma = rgb @ np.array(REC709)
+        if kind == "p5":
+            return float(np.percentile(luma, 5.0))
+        return float((luma < level).mean() * 100.0)
+    if kind == "sat":
+        hi = rgb.max(axis=2)
+        lo = rgb.min(axis=2)
+        return float(np.where(hi > 0.0, (hi - lo) / np.maximum(hi, 1.0), 0.0).mean())
+    def linear(mean):  # the sRGB transfer decoded, of a channel's mean over the region
+        c = mean / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    red = linear(float(rgb[..., 0].mean()))
+    if red == 0.0:
+        raise Refused(f"{frame}.png has no red in the region: greenred is undefined")
+    return linear(float(rgb[..., 1].mean())) / red
 
 
 def hdr_metric(run, frame, kind, arg, root):
@@ -294,9 +362,14 @@ def sparkle_compensated(cur, other):
     so what stays brighter than both compensated neighbours flashed, it did not travel (GRASS-SPARKLE try 2: a rigid
     shift of one still frame by 4 px/frame counts 677-765 uncompensated, a real fly 340 -> 5 compensated)."""
     import numpy as np
-    h, w = cur.shape
+    h0, w0 = cur.shape
     bs, r = SPARKLE_BLOCK, SPARKLE_REACH
-    hb, wb = h // bs, w // bs
+    # Every pixel belongs to a block: the rows and columns past the last whole block (168 % 16 = 8 rows) were never
+    # compensated and counted every travelling blade as a flash (GRASS-ROOT-FIX1: 251 of fpan's 280).
+    hb, wb = -(-h0 // bs), -(-w0 // bs)
+    h, w = hb * bs, wb * bs
+    cur = np.pad(cur, ((0, h - h0), (0, w - w0)), mode="edge")
+    other = np.pad(other, ((0, h - h0), (0, w - w0)), mode="edge")
     padded = np.pad(other, r, mode="edge")
     best = np.full((hb, wb), np.inf, dtype=np.float32)
     out = other.copy()
@@ -311,7 +384,7 @@ def sparkle_compensated(cur, other):
             mask = np.repeat(np.repeat(better, bs, 0), bs, 1)
             region = out[:hb * bs, :wb * bs]
             region[mask] = moved[:hb * bs, :wb * bs][mask]
-    return out
+    return out[:h0, :w0]
 
 
 def sparkle_counts(frames):
@@ -351,7 +424,21 @@ def sparkle_metric(run, frame, arg):
     return float(np.median(sparkle_counts(frames)))
 
 
-def block_metric(run, frame, first, root, kind):
+def sparkle_excess_metric(run, frame, arg):
+    mine, _, ref = arg.partition(",")
+    if not mine or not ref or "," in ref or ref.rpartition("_")[2].isdigit():
+        raise Refused("metric «sparkleexcess» needs sparkleexcess:<stem>[_<first>],<ref stem> (the reference takes "
+                      "the indices of <stem>, it names none)")
+    stem, _, last = frame.rpartition("_")
+    head, _, tail = mine.rpartition("_")
+    first = tail if head and tail.isdigit() else "0"
+    if ref == stem:
+        raise Refused(f"sparkleexcess of burst {stem} against itself is always 0")
+    return sparkle_metric(run, frame, mine) - sparkle_metric(run, f"{ref}_{last}", f"{ref}_{first}")
+
+
+def block_indexes(frame, first, kind):
+    """(stem, start, last) of a block <stem>_<start> .. FRAME = <stem>_<last>, start < last; else Refused."""
     def split(name):
         stem, _, index = name.rpartition("_")
         if not stem or not index.isdigit():
@@ -362,20 +449,113 @@ def block_metric(run, frame, first, root, kind):
     first_stem, start = split(first)
     if first_stem != stem or start >= last:
         raise Refused(f"{kind} needs <first> before {frame} in the same block, got «{first}»")
+    return stem, start, last
+
+
+def block_metric(run, frame, first, root, kind):
+    stem, start, last = block_indexes(frame, first, kind)
     pairs = [image_metric(run, f"{stem}_{i}", "flicker", f"{stem}_{i - 1}", root) for i in range(start + 1, last + 1)]
     return min(pairs) if kind == "flickerblockmin" else sum(pairs) / len(pairs)
 
 
-def excess_metric(run, frame, arg, root):
+def excess_metric(run, frame, arg, kind, block):
+    """block(FRAME, <first>) minus block(<ref>_<last>, <ref>_<first>): the same block number of a reference series on
+    the same indexes subtracted (flickerexcess over flickerblock, flickermovedexcess over flickermoved)."""
     first, _, ref = arg.partition(",")
     if not first or not ref or "," in ref:
-        raise Refused("metric «flickerexcess» needs flickerexcess:<first>,<ref stem>")
+        raise Refused(f"metric «{kind}» needs {kind}:<first>,<ref stem>")
     stem, _, last = frame.rpartition("_")
     _, _, start = first.rpartition("_")
     if ref == stem:
-        raise Refused(f"flickerexcess of block {stem} against itself is always 0")
-    mine = block_metric(run, frame, first, root, "flickerblock")
-    return mine - block_metric(run, f"{ref}_{last}", f"{ref}_{start}", root, "flickerblock")
+        raise Refused(f"{kind} of block {stem} against itself is always 0")
+    return block(frame, first) - block(f"{ref}_{last}", f"{ref}_{start}")
+
+
+# flickermoved: the change of a burst after its travel is removed, as a codec's motion search splits it (design
+# S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md; prototype S:/aftmp/GRASS-CLOSE/moved.py: pan 1.452, refpan 6.336, a still
+# TSR 1.58-1.63, a still TAA 0.06-0.085 on scn-1203-160732 / TSR-REST scn-1203-152826).
+MOVED_BLOCK = 16     # px: one shift per block of this size; the measured window is the centre half snapped to it
+MOVED_REACH = 6      # px: the integer search reaches this far each way (the pan travels 0.41 px/frame)
+MOVED_UPSAMPLE = 4   # the refinement's bicubic upsample: quarter-pixel steps
+MOVED_SUBSTEPS = 3   # quarter-pixel steps each way around the integer shift (within 3/4 px)
+MOVED_MARGIN = MOVED_REACH + 2  # px of the frame kept about the window: the search and the 2x2 refinement taps stay inside
+
+
+def moved_window(path):
+    """Luminance 0-255 of the centre half of the frame at `path` with MOVED_MARGIN px about it, the window's size
+    (width, height) in px, and the frame's own size."""
+    from PIL import Image
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    img = Image.open(path).convert("L")
+    w, h = img.size
+    x0, y0 = (w // 4) // MOVED_BLOCK * MOVED_BLOCK, (h // 4) // MOVED_BLOCK * MOVED_BLOCK
+    ww, hh = (w // 2) // MOVED_BLOCK * MOVED_BLOCK, (h // 2) // MOVED_BLOCK * MOVED_BLOCK
+    if ww == 0 or hh == 0:
+        raise Refused(f"{path} is {w}x{h}: its centre half holds no {MOVED_BLOCK} px block")
+    m = MOVED_MARGIN
+    if x0 < m or y0 < m:
+        raise Refused(f"{path} is {w}x{h}: the motion search would reach {m} px past its centre half, outside the frame")
+    return img.crop((x0 - m, y0 - m, x0 + ww + m, y0 + hh + m)), (ww, hh), (w, h)
+
+
+def moved_pair(cur_path, prev_path):
+    """The mean over MOVED_BLOCK blocks of the least mean |difference| left when each block of `prev_path` is moved
+    onto `cur_path`: the integer shift within MOVED_REACH px, then quarter-pixel steps within 3/4 px on a bicubic
+    MOVED_UPSAMPLE x upsample (a sample is the mean of the 2x2 upsampled texels about the shifted pixel centre)."""
+    import numpy as np
+    from PIL import Image
+    cur_img, (ww, hh), cur_size = moved_window(cur_path)
+    prev_img, _, prev_size = moved_window(prev_path)
+    if cur_size != prev_size:
+        raise Refused(f"{prev_path} is {prev_size[0]}x{prev_size[1]}, {cur_path} is {cur_size[0]}x{cur_size[1]}")
+    m, bs, up = MOVED_MARGIN, MOVED_BLOCK, MOVED_UPSAMPLE
+    cur = np.asarray(cur_img, dtype=np.float32)[m:m + hh, m:m + ww]
+    prev = np.asarray(prev_img, dtype=np.float32)
+    hb, wb = hh // bs, ww // bs
+    best = np.full((hb, wb), np.inf, dtype=np.float32)
+    by = np.zeros((hb, wb), dtype=np.int32)
+    bx = np.zeros((hb, wb), dtype=np.int32)
+    for dy in range(-MOVED_REACH, MOVED_REACH + 1):
+        for dx in range(-MOVED_REACH, MOVED_REACH + 1):
+            sad = np.abs(prev[m + dy:m + dy + hh, m + dx:m + dx + ww] - cur).reshape(hb, bs, wb, bs).mean((1, 3))
+            better = sad < best
+            best = np.where(better, sad, best)
+            by[better] = dy
+            bx[better] = dx
+    # A 4x bicubic sample at index UP*i + (UP-1)/2 lies at source pixel centre i (Pillow resamples about centres), so
+    # the mean of the 2x2 upsampled texels at UP*i + 1 and + 2 is the pixel centre, shifted by the quarter steps q.
+    big = np.asarray(prev_img.resize((prev_img.width * up, prev_img.height * up), Image.BICUBIC), dtype=np.float32)
+    idx = np.arange(bs) * up
+    least = best.copy()
+    for j in range(hb):
+        for i in range(wb):
+            c = cur[j * bs:(j + 1) * bs, i * bs:(i + 1) * bs]
+            oy = (m + j * bs + by[j, i]) * up
+            ox = (m + i * bs + bx[j, i]) * up
+            for qy in range(-MOVED_SUBSTEPS, MOVED_SUBSTEPS + 1):
+                rows0 = big[oy + qy + 1 + idx]
+                rows1 = big[oy + qy + 2 + idx]
+                for qx in range(-MOVED_SUBSTEPS, MOVED_SUBSTEPS + 1):
+                    cols = ox + qx + idx
+                    s = (rows0[:, cols + 1] + rows0[:, cols + 2] + rows1[:, cols + 1] + rows1[:, cols + 2]) * 0.25
+                    v = float(np.abs(s - c).mean())
+                    if v < least[j, i]:
+                        least[j, i] = v
+    return float(least.mean())
+
+
+def moved_metric(run, frame, first):
+    """flickermoved: the mean of moved_pair over the consecutive pairs <stem>_<first + 1> .. FRAME."""
+    stem, start, last = block_indexes(frame, first, "flickermoved")
+    pairs = [moved_pair(os.path.join(run, f"{stem}_{i}.png"), os.path.join(run, f"{stem}_{i - 1}.png"))
+             for i in range(start + 1, last + 1)]
+    return sum(pairs) / len(pairs)
+
+
+def moved_excess_metric(run, frame, arg):
+    """flickermovedexcess: flickermoved of <first> to FRAME minus flickermoved of <ref stem> on the same indexes."""
+    return excess_metric(run, frame, arg, "flickermovedexcess", lambda f, s: moved_metric(run, f, s))
 
 
 def editor_log_lines(run):
@@ -419,6 +599,9 @@ def migrate_metric(run, arg):
 
 
 def measure(run, frame, metric, k, root):
+    name = re.split(r"[:#]", metric, maxsplit=1)[0]
+    if name in TONE_METRICS:
+        return tone_metric(run, frame, name, metric[len(name):])
     kind, _, arg = metric.partition(":")
     if kind == "migrate":
         return migrate_metric(run, arg)
@@ -437,19 +620,27 @@ def measure(run, frame, metric, k, root):
             raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
         return block_metric(run, frame, arg, root, kind)
     if kind == "flickerexcess":
-        return excess_metric(run, frame, arg, root)
+        return excess_metric(run, frame, arg, kind, lambda f, s: block_metric(run, f, s, root, "flickerblock"))
+    if kind == "flickermoved":
+        if not arg:
+            raise Refused("metric «flickermoved» needs an argument: flickermoved:<first>")
+        return moved_metric(run, frame, arg)
+    if kind == "flickermovedexcess":
+        return moved_excess_metric(run, frame, arg)
     if kind == "sparkle":
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
         return sparkle_metric(run, frame, arg)
+    if kind == "sparkleexcess":
+        return sparkle_excess_metric(run, frame, arg)
     if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, sparkle:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
+                  "flickerexcess:, flickermoved:, flickermovedexcess:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:)")
 
 

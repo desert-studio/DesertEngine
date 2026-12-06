@@ -9,6 +9,8 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 // TAA1 — THE PER-FRAME VIEW (UE: FViewInfo built from FSceneViewState). What every pass of one view reads for one
@@ -125,6 +127,27 @@ namespace Desert::Graphic
     // here only so the function stays total; its frames take Fsr3Upscaler's sequence.
     [[nodiscard]] uint32_t TemporalJitterSequenceLength( TemporalMethod method, const ResolutionSplit& split );
 
+    // ---- THE TEMPORAL CYCLE (TAA-CYCLE): one period for the jitter and every per-frame noise ------------------
+    //
+    // Frames after which a view's frame repeats exactly at rest: the jitter sequence and the noise frame
+    // (ViewFrame::NoiseIndex) are both periodic with it, so the mean over one cycle is a frame that stands
+    // (TAA's cycle accumulator, Programs/TemporalAA/TemporalAA.shader) and a replay from a cut draws the same
+    // samples. The smallest multiple of the jitter length that is at least kTemporalCycleMinFrames: every reader
+    // that walks the noise frame modulo its own N (contact march 8, volumetric fog 16, the landscape virtual
+    // texture's feedback phase 16, GTAO 24) visits each of its phases within one cycle. Jitter length 0 (method
+    // None): kTemporalCycleMinFrames.
+    inline constexpr uint32_t kTemporalCycleMinFrames = 32;
+
+    // PURE. 8 -> 32, 11 -> 33, 32 -> 32, 72 -> 72, 0 -> 32.
+    [[nodiscard]] constexpr uint32_t TemporalCycleLength( const uint32_t jitterSequenceLength )
+    {
+        if ( jitterSequenceLength == 0 )
+            return kTemporalCycleMinFrames;
+        return ( ( kTemporalCycleMinFrames + jitterSequenceLength - 1 ) / jitterSequenceLength ) * jitterSequenceLength;
+    }
+    static_assert( TemporalCycleLength( 8 ) == 32 && TemporalCycleLength( 11 ) == 33 && TemporalCycleLength( 0 ) == 32 &&
+                   TemporalCycleLength( 72 ) == 72 );
+
     // PURE. Halton(base 2, base 3) at 1-based index (index % length) + 1, minus 0.5: an offset in RENDER pixels in
     // [-0.5, 0.5) per axis. +x right, +y down (Vulkan framebuffer and NDC agree on y-down). Length 0 -> (0, 0).
     [[nodiscard]] glm::vec2 TemporalJitterPixels( uint32_t index, uint32_t length );
@@ -193,24 +216,48 @@ namespace Desert::Graphic
     // <= 0 (or not finite) = no exposure known yet (first frames, a view without the post chain, a capture
     // view whose output is stored absolute) -> 1.0. SceneRenderer fills ViewInputs::LastExposure.
     //
+    // A POWER OF TWO (GRASS-FLICKER-RESIDUE D4): every RGBA16F history written at PrevPreExposure is rescaled by
+    // PreExposure / PrevPreExposure. A continuous pre-exposure makes that factor != 1 on every frame the auto
+    // exposure moves, and each history texel (held mean, accumulator, envelope) is multiplied and re-rounded to
+    // half: held pixels walk one code at a time along the exposure path. With a power of two the factor is
+    // exactly 1 while the value is kept and exactly 2^k on a switch, so rescaling a half-float loses no bit and
+    // the stored bits depend on the exposure path only through the exponent. The value is held while
+    // @p lastExposure stays within 2^-kPreExposureHoldStops .. 2^+kPreExposureHoldStops of @p previousPreExposure
+    // (a band 1.5 stops wide against switches of 1 stop: no chatter at a boundary); outside it, or with no
+    // previous value (a reset passes 0), it is 2^round(log2(lastExposure)), the exponent clamped to
+    // +-kPreExposureMaxExponent. The scene colour then sits up to 2^0.75 = 1.68x off the exact exposed scale;
+    // the displayed exposure stays continuous (the tonemap divides the pre-exposure out in float32).
+    //
     // ON since PRE-EXPOSURE pass 11b (10-20): writers, readers, thresholds and histories are converted
     // (DesertEngine-scratch/PRE-EXPOSURE/REMAINDER.md items 1-4); false holds every view at 1.0.
-    inline constexpr bool kScenePreExposureEnabled = true;
+    inline constexpr bool    kScenePreExposureEnabled = true;
+    inline constexpr float   kPreExposureHoldStops    = 0.75f; // half-width of the hold band, stops
+    inline constexpr int32_t kPreExposureMaxExponent  = 24;    // |log2(PreExposure)| <= this
 
-    [[nodiscard]] inline float ScenePreExposure( float lastExposure )
+    [[nodiscard]] inline float ScenePreExposure( float lastExposure, float previousPreExposure )
     {
         if ( !kScenePreExposureEnabled || !( lastExposure > 0.0f ) || !( lastExposure < 3.0e38f ) )
             return 1.0f;
-        return lastExposure;
+        const float stops = std::log2( lastExposure );
+        if ( previousPreExposure > 0.0f && previousPreExposure < 3.0e38f &&
+             std::abs( stops - std::log2( previousPreExposure ) ) <= kPreExposureHoldStops )
+            return previousPreExposure;
+        const int32_t exponent = std::clamp( static_cast<int32_t>( std::lround( stops ) ), -kPreExposureMaxExponent,
+                                             kPreExposureMaxExponent );
+        return std::ldexp( 1.0f, exponent );
     }
 
     struct ViewFrame
     {
         uint64_t FrameIndex = 0; // this view's frame count (SceneViewState), not the engine's
-        // THE NOISE FRAME (NG-MEASURE): what every stochastic term cycles on. Counts the frames since the last
-        // history reset (0 on the reset's frame, as JitterIndex), or stands at FrameDeterminism::FrozenNoiseIndex
-        // while the sequences are frozen. Decided once in SceneViewState::BeginFrame.
+        // THE NOISE FRAME (NG-MEASURE, TAA-CYCLE): what every stochastic term cycles on. The frames since the last
+        // history reset MODULO TemporalCycleLength (0 on the reset's frame, as JitterIndex; JitterIndex ==
+        // NoiseIndex % JitterSequenceLength whenever the jitter runs), or stands at FrameDeterminism::FrozenNoiseIndex
+        // while the sequences are frozen. Periodic, never free-running: a frame at rest repeats every
+        // TemporalCycleLength frames. Decided once in SceneViewState::BeginFrame.
         uint64_t NoiseIndex = 0;
+        // TemporalCycleLength( JitterSequenceLength ): the period of NoiseIndex and of the TAA cycle accumulator.
+        uint32_t NoiseCycleLength = kTemporalCycleMinFrames;
 
         // Pose and lens of this frame. View / Projection are the camera's, unmodified.
         glm::mat4 View{ 1.0f };
@@ -323,8 +370,9 @@ namespace Desert::Graphic
         // stored in (roughly) exposed units and a 100 000 lx sun's highlights stay inside RGBA16F (65504). Readers
         // of the scene colour divide it back out (auto-exposure histogram, SceneComposite); a history written
         // last frame was stored at PrevPreExposure and is rescaled by PreExposure / PrevPreExposure.
-        // The value comes from ScenePreExposure() — the ONE place it is decided.
-        float PreExposure     = 1.0f;
+        // The value comes from ScenePreExposure() — the ONE place it is decided — and is a power of two, so the
+        // rescale is exactly 1 while it is kept and an exact 2^k on a switch.
+        float PreExposure     = 1.0f; // a power of two
         float PrevPreExposure = 1.0f; // the view's previous frame's PreExposure; == PreExposure on a reset
 
         // None: the history textures and every Prev* above belong to the previous frame of this view. Otherwise

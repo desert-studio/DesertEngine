@@ -347,15 +347,23 @@ vec2 DesertPixelToJitteredNdc( const vec2 pixel )
 // SvPositionToScreenPosition, no clip-position interpolant). The fragment's own gl_FragCoord is the jittered raster
 // position, so the unjittered NDC velocity needs is gl_FragCoord.xy through the view's CameraUB::PixelToNdc
 // (the raster viewport, ViewFrame::RasterRect) less JitterNdc, at depth gl_FragCoord.z (the jitter moves only x
-// and y; the viewport's depth range is [0, 1]) - Pass_GBuffer.glslh DesertGBufferClipFromPixel. The vertex stage
-// writes no Clip: 4 interpolants and a matrix multiply less on every G-buffer draw. A `.Parallax` cell keeps the
-// interpolated clip: its pixel depth offset moves it in homogeneous space (SurfaceParallax.glslh
-// DesertPixelDepthOffsetVelocity). The forward and translucent cells keep it as well (their own passes).
+// and y; the viewport's depth range is [0, 1]) - Pass_GBuffer.glslh DesertGBufferNdcFromPixel. The vertex stage
+// writes no Clip: 4 interpolants and a matrix multiply less on every G-buffer draw.
+// THE MOTION OF SUCH A CELL IS ONE INTERPOLANT, ClipMotion (GRASS-FLICKER-ORIGIN; Common/Velocity.glslh
+// DesertClipMotion / DesertVelocityFromClipMotion): the previous clip position minus the current one, both formed by
+// the vertex stage through one route, so a still point carries an exact zero; the pixel's position enters the velocity
+// only multiplied by it. The cell has no PrevClip: the pixel's clip minus an interpolated previous clip were two
+// numeric routes of one point (the rasteriser's sub-pixel snap), and a still mesh read up to 1/512 px of motion.
+// A `.Parallax` cell keeps the interpolated pair Clip / PrevClip: its pixel depth offset moves both in homogeneous
+// space (SurfaceParallax.glslh DesertPixelDepthOffsetVelocity). The forward and translucent cells keep the pair as
+// well (their own passes).
 #if defined( DESERT_SURFACE_PASS_GBuffer ) && !defined( DESERT_SURFACE_PIXEL_DEPTH_OFFSET )
 #define DESERT_SURFACE_CLIP_FROM_PIXEL 1
-#define DESERT_SURFACE_CLIP_VARYING
+#define DESERT_SURFACE_MOTION_VARYINGS vec4 ClipMotion;
 #else
-#define DESERT_SURFACE_CLIP_VARYING vec4 Clip;
+#define DESERT_SURFACE_MOTION_VARYINGS \
+    vec4 Clip;                         \
+    vec4 PrevClip;
 #endif
 
 // THE GRASS BLADE'S VARYINGS (FPS-GBUFFER2; UE: a vertex factory interpolates only what its material reads). A
@@ -381,8 +389,7 @@ vec2 DesertPixelToJitteredNdc( const vec2 pixel )
         vec2 UV0; \
         vec3 Along; \
         vec2 UV1; \
-        DESERT_SURFACE_CLIP_VARYING \
-        vec4 PrevClip; \
+        DESERT_SURFACE_MOTION_VARYINGS \
         flat vec3 Right; \
         flat float ObjectMoved; \
         flat float ObjectScaleUp; \
@@ -401,8 +408,7 @@ vec2 DesertPixelToJitteredNdc( const vec2 pixel )
         mat3 TBN; \
         vec2 UV1; \
         vec4 VertexColor; \
-        DESERT_SURFACE_CLIP_VARYING \
-        vec4 PrevClip; \
+        DESERT_SURFACE_MOTION_VARYINGS \
         flat float ObjectMoved; \
         flat float ObjectScaleUp; \
         DESERT_SURFACE_BINNED_VARYINGS \
@@ -519,13 +525,19 @@ vec3 DesertSurfaceWorldNormal( SurfaceInput i, SurfaceOutput s )
 // that line (DShaderParser OpacityMaskFunction) between the surface block and the pass header. Every cell clips
 // with it, BEFORE evaluating the surface; ray tracing reads the same line from ShaderProgramMeta::OpacityMask.
 // A hit cell clips in its any-hit stage (ignoreIntersectionEXT), never in closest hit: a hit has no discard.
-// UE's Dither Opacity Mask (MaterialTemplate.ush GetMaterialCoverageAndClipping, MATERIAL_DITHER_OPACITY_MASK): the
-// 5-value screen dither plus noise, stepped by View.StateFrameIndexMod8 so TAA integrates it. Returned in [0, 1).
-float DesertOpacityMaskDither( const vec2 svPosition, const float frameIndexMod8 )
+// THE TEMPORAL STRATUM (GRASS-ZERO D4): a pixel's draw in [0, 1) for every stochastic clip, stratified over the
+// view's temporal cycle - phase p of C (CameraUB::TemporalPhase, TemporalCycle.y = 1 / C) draws (p + 0.5) / C,
+// offset per pixel by Jimenez 2014's interleaved gradient noise (UE InterleavedGradientNoise) so neighbours
+// decorrelate. Over one cycle a pixel draws each 1 / C step once, so a test `stratum < a` keeps it in a x C of the
+// C frames to within one: the cycle mean the TAA rests on is the exact share. UE steps its dither by
+// StateFrameIndexMod8, which a cycle of C = 33 frames (4 x 8 + 1) draws unevenly - phase 0 five times, the others
+// four - a biased mean. A view with no history (C = 1) draws the pixel's noise alone, the same every frame.
+// Parameters, not the view block: a function reading gl_FragCoord or cameraUB would not compile in a vertex stage
+// that includes this file.
+float DesertTemporalStratum( const vec2 svPosition, const float temporalPhase, const float inverseCycle )
 {
-    const float dither5 = fract( ( svPosition.x + svPosition.y * 2.0 - 1.5 + frameIndexMod8 ) / 5.0 );
-    const float noise   = fract( dot( vec2( 171.0, 231.0 ) / 71.0, svPosition ) );
-    return ( dither5 * 5.0 + noise ) * ( 1.0 / 6.0 );
+    const float noise = fract( 52.9829189 * fract( dot( svPosition, vec2( 0.06711056, 0.00583715 ) ) ) );
+    return fract( ( temporalPhase + 0.5 ) * inverseCycle + noise );
 }
 
 #if defined( DESERT_SURFACE_MASKED ) && !defined( DESERT_SURFACE_PASS_Hit )
@@ -552,15 +564,25 @@ float DesertOpacityMaskDither( const vec2 svPosition, const float frameIndexMod8
 // GetDitheredMaterialMask, BlueNoiseCommon.ush GetBlueNoiseDitheredCoverage): a pixel of a mip texel holding the
 // MEAN coverage of leaves smaller than itself is kept in a share of the frames. UE's 0.83 makes a zero mask never
 // stay and a full one always stay at the default clip, 0.3333.
-#define DESERT_SURFACE_CLIP_THRESHOLD() \
-    ( DESERT_SURFACE_OPACITY_DITHER > 0.5 ? Material.OpacityMaskClipValue + 0.5 - 0.83 * DesertOpacityMaskDither( gl_FragCoord.xy, cameraUB.FrameIndexMod8 ) \
+// The dither is the pixel's temporal stratum (DesertTemporalStratum), in place of UE's 5-value pattern stepped by
+// StateFrameIndexMod8: uniform in [0, 1) as UE's, and exact over the view's cycle.
+// DESERT_SURFACE_CLIP_THRESHOLD_AT( stratum ) is the threshold at one draw of the dither; a cell clips at its pixel's
+// draw of the frame, and the blade's edge (Pass_VisibilityResolve.glslh BladeMaskEdgeOffset) stands at the mean
+// draw, 0.5.
+#define DESERT_SURFACE_CLIP_THRESHOLD_AT( stratum ) \
+    ( DESERT_SURFACE_OPACITY_DITHER > 0.5 ? Material.OpacityMaskClipValue + 0.5 - 0.83 * ( stratum ) \
                                           : Material.OpacityMaskClipValue )
 #else
-#define DESERT_SURFACE_CLIP_THRESHOLD() Material.OpacityMaskClipValue
+#define DESERT_SURFACE_CLIP_THRESHOLD_AT( stratum ) Material.OpacityMaskClipValue
 #endif
+#define DESERT_SURFACE_CLIP_THRESHOLD() \
+    DESERT_SURFACE_CLIP_THRESHOLD_AT( \
+        DesertTemporalStratum( gl_FragCoord.xy, cameraUB.TemporalPhase, cameraUB.TemporalCycle.y ) )
 // The cut every masked cell makes: the other level's pixels of a dithered LOD transition, then the mask below the
-// threshold above, discard the fragment. The visibility raster (Pass_Visibility.glslh) makes the same two cuts,
-// the mask through DesertSurfaceOpacityMaskGrad.
+// threshold above, discard the fragment. The visibility raster (Pass_Visibility.glslh) makes the same two cuts, the
+// mask through DesertSurfaceOpacityMaskGrad. Neither cuts a grass blade for the width its thin floor drew
+// (GrassBladeHull.glslh BladeFloorWidth; GRASS-ROOT): the strip is rastered whole, the same in every frame, and
+// what the width costs is the opacity the blade's resolve writes (Common/BladeEdgeCoverage.glslh).
 #define DESERT_SURFACE_CLIP( i ) \
     if ( DESERT_SURFACE_LOD_CLIPPED() || DesertSurfaceOpacityMask( i ) < DESERT_SURFACE_CLIP_THRESHOLD() ) \
         discard

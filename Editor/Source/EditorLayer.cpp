@@ -641,8 +641,10 @@ namespace Desert::Editor
         // only if nothing in it integrates a number that came from a clock, and "the scene is deterministic
         // but the thing above it is not" is the kind of split that holds until the day something above it
         // starts feeding the scene. Outside `--play` this is `ts` itself, so no existing frame moves.
-        // A Play the control channel drives runs on the channel's clock instead: fixed steps inside an `advance`,
-        // still between them (ControlService::DrivenFrameSeconds).
+        // A Play the control channel drives runs on the channel's clock instead: fixed steps inside an `advance`
+        // or a frame burst, still between them. A frame burst outside Play takes the fixed step too, on every
+        // frame of the burst, warm-up included, so the auto exposure of a replay integrates the same steps
+        // (ControlService::DrivenFrameSeconds).
         const Common::Timestep frameTs( m_Control.DrivenFrameSeconds().value_or(
              ShotOptions::Get().FrameSeconds( ts.GetSeconds(), shotRecorded ) ) );
 

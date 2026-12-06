@@ -52,6 +52,19 @@ namespace Desert::Graphic
                                    1 };
     }
 
+    // GRASS-ROOT: the targets of "Grass: Visibility Resolve" ALONE (the blades' resolve,
+    // SceneRenderer::AddFrameGrassVisibilityResolve): the G-buffer's slots and, after the last of them, the blade
+    // edge ("Grass.BladeEdge") - output location 6 of the (GrassBlade x VisibilityResolve) cells
+    // (Shaders Mesh/Surface/GBufferOutputs.glslh oBladeEdge). Built FROM GBufferLayout, as the frame appends the
+    // target to the G-buffer's own: a slot added to the G-buffer moves both. The mesh grass and virtual geometry
+    // resolves and every G-buffer fill stay on GBufferLayout - their cells declare no such output.
+    inline RenderTargetLayout GrassBladeResolveLayout()
+    {
+        RenderTargetLayout layout = GBufferLayout();
+        layout.ColorFormats.emplace_back( ViewTargetFormats::kBladeEdge );
+        return layout;
+    }
+
     // The G-buffer's depth ALONE: the deferred view's early-Z pass ("Deferred: Masked Depth Prepass", "Deferred:
     // Terrain Depth Prepass"; UE DepthPass) draws into it before the G-buffer fill, which then tests it and writes
     // none.

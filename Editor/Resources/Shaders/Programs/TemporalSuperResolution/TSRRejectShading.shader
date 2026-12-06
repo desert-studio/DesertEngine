@@ -71,7 +71,6 @@ Shader "TSRRejectShading"
         Uniform(11) sampler PointClampSampler;
         Uniform(1) texture2D SceneColorTexture;       // linear HDR, RenderExtent, jittered
         #define SceneColorTexture sampler2D(SceneColorTexture, PointClampSampler)
-        Uniform(2) texture2D ExposureTexture;         // 1x1 previous adapted luminance
         Uniform(3) texture2D ReprojectedGuideTexture; // rgb guide (GCS), a validity
         #define ReprojectedGuideTexture sampler2D(ReprojectedGuideTexture, PointClampSampler)
         Uniform(4) texture2D ReprojectedMoireTexture; // the flickering history (Common/TemporalAntiFlicker.glslh)
@@ -741,7 +740,7 @@ Shader "TSRRejectShading"
             const ivec2 local               = ivec2(gl_LocalInvocationID.xy);
             const int   lane                = local.y * kLanes + local.x;
             const ivec2 origin              = ivec2(gl_WorkGroupID.xy) * kTile - kApron;
-            const float exposure            = TsrExposure(ExposureTexture, PointClampSampler);
+            const float exposure            = TsrExposure();
             // A lane past the output tile (thin geometry: 6x6 of 8x8) loads and filters, and writes nothing.
             const bool  ownsPixel           = all(lessThan(local, ivec2(kTile)));
             const ivec2 tileLocal           = min(local, ivec2(kTile - 1));
