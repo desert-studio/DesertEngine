@@ -104,6 +104,7 @@ Shader "TemporalAA"
         const float kCurrentWeight       = 0.04;  // UE r.TemporalAA.CurrentFrameWeight
         const float kMovingCurrentWeight = 0.2;   // UE: lerp(BlendFinal, 0.2, saturate(Velocity / 40))
         const float kMovingPixels        = 40.0;
+        const bool  kCompensatedHistory  = true;
         const float kResponsiveWeight    = 0.25;  // UE: "Responsive forces 1/4 of new frame."
         const float kClipGamma           = 1.25;
         // THE STILL HISTORY. The jittered current frame differs from the history every frame (another sub-pixel
@@ -119,7 +120,18 @@ Shader "TemporalAA"
         // pixel has shown over the last cycles (the anti-flicker envelope before this frame: a range it has
         // not shown is a shading change, not the jitter). kMaxStillFrames is the ceiling of UE's
         // r.TSR.History.SampleCount: a change inside those ranges reaches a still pixel within that many frames.
-        const float kMaxStillFrames = 32.0;
+        // The ceiling of the count, 128: a camera pan keeps the history valid, and the jittered current frame's
+        // share is what leaks the jitter into the moving picture (MOTION-K0: the meadow under a 0.4 px/frame pan
+        // wobbled with the Halton phase at a 1 / 33 share, 0.067 px; 0.012 with the jitter frozen).
+        const float kMaxStillFrames = 128.0;
+        // THE CONVERGED BOX. A pixel off object motion whose history has converged over kWidenFrames frames
+        // clips against its box widened up to kConvergedBoxScale times: the 3x3 box of one jittered frame moves
+        // with the jitter's sample of every sub-pixel blade, and a converged history clipped to it carries that
+        // phase forward (MOTION-K0: 0.035 px with the box as it is, 0.020 widened 4x, 0.015 with no clip). A
+        // real change still collapses it: the clamped energy drops the count (step 6), and the next frame clips
+        // against the frame's own box again.
+        const float kConvergedBoxScale = 4.0;
+        const float kWidenFrames       = 32.0;
         // THE CYCLE (step 7; its hold, accumulation and close are Common/TemporalAntiFlicker.glslh THE CYCLE
         // ACCUMULATOR, shared with TSR). The history alpha's magnitude kClosedCycle + 1 marks a history that IS a
         // closed cycle's mean (above every still-frame count + 1); a pixel at rest holds it.
@@ -203,8 +215,75 @@ Shader "TemporalAA"
             return max(sum / weight, vec3(0.0));
         }
 
+        // Catmull-Rom weights of the 4 texels around a fraction f (offsets -1..2).
+        void CatmullRomWeights1D(float f, out float c[4])
+        {
+            c[0] = f * (-0.5 + f * (1.0 - 0.5 * f));
+            c[1] = 1.0 + f * f * (-2.5 + 1.5 * f);
+            c[2] = f * (0.5 + f * (2.0 - 1.5 * f));
+            c[3] = f * f * (-0.5 + 0.5 * f);
+        }
+
+        // The resampling kernel with its own loss compensated (BFECC, Dupont & Liu 2003): reprojecting history
+        // every frame multiplies it by the kernel's response H; this kernel is H (3 - |H|^2) / 2, whose gain never
+        // exceeds 1 (stable in the feedback loop) and is 1 - O((1 - H)^2) where H is near 1. 1D taps offsets -4..5.
+        void CompensatedWeights1D(float f, out float w[10])
+        {
+            float c[4];
+            CatmullRomWeights1D(f, c);
+            float g[7];
+            for (int k = -3; k <= 3; ++k)
+            {
+                float s = 0.0;
+                for (int j = 0; j < 4; ++j)
+                {
+                    const int jk = j + k;
+                    if (jk >= 0 && jk < 4)
+                        s += c[j] * c[jk];
+                }
+                g[k + 3] = -0.5 * s + (k == 0 ? 1.5 : 0.0);
+            }
+            for (int i = 0; i < 10; ++i)
+                w[i] = 0.0;
+            for (int j = 0; j < 4; ++j)
+                for (int k = 0; k < 7; ++k)
+                    w[j + k] += c[j] * g[k];
+        }
+
+        vec3 SampleHistoryCompensated(vec2 uv)
+        {
+            const ivec2 isize    = textureSize(PreviousResolvedColorTexture, 0);
+            const vec2  position = uv * vec2(isize);
+            const vec2  base     = floor(position - 0.5);
+            const vec2  f        = position - 0.5 - base;
+            float wx[10];
+            float wy[10];
+            CompensatedWeights1D(f.x, wx);
+            CompensatedWeights1D(f.y, wy);
+            // Taps -3..4 of the 10 carry all but < 0.02 % of the kernel; the 8x8 is renormalised to sum 1.
+            float sx = 0.0;
+            float sy = 0.0;
+            for (int i = 1; i < 9; ++i)
+            {
+                sx += wx[i];
+                sy += wy[i];
+            }
+            const ivec2 origin = ivec2(base) - 4;
+            vec3 sum = vec3(0.0);
+            for (int y = 1; y < 9; ++y)
+            {
+                vec3 row = vec3(0.0);
+                for (int x = 1; x < 9; ++x)
+                    row += texelFetch(PreviousResolvedColorTexture, clamp(origin + ivec2(x, y), ivec2(0), isize - 1), 0).rgb * wx[x];
+                sum += row * wy[y];
+            }
+            return max(sum / (sx * sy), vec3(0.0));
+        }
+
         vec3 SampleHistory(vec2 uv, bool upsample)
         {
+            if (kCompensatedHistory)
+                return SampleHistoryCompensated(uv);
         #if TAA_QUALITY >= 2
             return SampleHistoryCatmullRom(uv);
         #else
@@ -442,6 +521,14 @@ Shader "TemporalAA"
 
                 // 4c. Neighbourhood rejection in YCoCg.
                 const vec3 historyYCoCg = RGBToYCoCg(history);
+                const bool objectMotion = IsDynamicPixel(closestPixel) || IsDynamicPixel(renderPixel);
+                {
+                    const float converged = objectMotion ? 0.0 : clamp(abs(historyAtTexel.a) / kWidenFrames, 0.0, 1.0);
+                    const vec3  centre    = 0.5 * (boxLo + boxHi);
+                    const vec3  halfSize  = 0.5 * (boxHi - boxLo) * mix(1.0, kConvergedBoxScale, converged);
+                    boxLo = centre - halfSize;
+                    boxHi = centre + halfSize;
+                }
         #if TAA_QUALITY == 0
                 history = YCoCgToRGB(clamp(historyYCoCg, boxLo, boxHi));
         #else
@@ -465,7 +552,11 @@ Shader "TemporalAA"
                 const float unseen = max(prevRange.x - frameBox.x, 0.0) + max(frameBox.y - prevRange.y, 0.0);
                 const float seen   = 1.0 - clamp(unseen / max(prevRange.y - prevRange.x, 1e-6), 0.0, 1.0);
                 const float prevFrames = abs(historyAtTexel.a);
-                stillFrames  = min(prevFrames * kept * seen * stillness * (1.0 - responsive), kMaxStillFrames);
+                // Camera motion keeps a valid history: the count holds through a pan, and the envelope's share
+                // weighs in only as the pixel stands (a pan moves every pixel to ranges it has not shown). Object
+                // motion counts only as the pixel stands, as before.
+                const float motionKeep = objectMotion ? seen * stillness : mix(1.0, seen, stillness);
+                stillFrames  = min(prevFrames * kept * motionKeep * (1.0 - responsive), kMaxStillFrames);
                 historyCount = stillFrames + 1.0;
                 if (stillFrames + 1.0 > 1.0 / kCurrentWeight)
                     blend = temporalWeight / (stillFrames + 1.0);
