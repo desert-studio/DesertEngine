@@ -192,6 +192,12 @@ namespace Desert::Editor::LiveCoding
             return file.parent_path().filename() == "Unity" && file.filename().string().starts_with( "unity_" );
         }
 
+        bool IsTranslationUnit( const fs::path& file )
+        {
+            const std::string extension = file.extension().string();
+            return extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".c";
+        }
+
         bool IsHeader( const fs::path& file )
         {
             const std::string extension = file.extension().string();
@@ -244,6 +250,21 @@ namespace Desert::Editor::LiveCoding
                      else if ( refusal.empty() )
                          refusal = path.GetError();
                  } );
+        if ( const std::optional<Common::Json::Node> environment = root.Find( "CompilerEnvironment" ) )
+        {
+            for ( const char* name : { "INCLUDE", "LIB", "LIBPATH", "PATH" } )
+            {
+                Common::ResultStr<std::string> value = RequiredString( *environment, name );
+                if ( !value )
+                {
+                    refusal = value.GetError();
+                    break;
+                }
+                index.m_CompilerEnvironment.push_back( CompilerVariable{ .Name = name, .Value = value.GetValue() } );
+            }
+        }
+        else
+            refusal = "no CompilerEnvironment (the build predates it: reconfigure)";
         if ( const std::optional<Common::Json::Node> images = root.Find( "Images" ) )
             images->ForEachElement(
                  [&]( std::size_t, const Common::Json::Node& element )
@@ -328,6 +349,10 @@ namespace Desert::Editor::LiveCoding
                       const fs::path dir    = Normal( fs::path( directory.GetValue() ) );
                       const fs::path unit   = Resolve( dir, fs::path( file.GetValue() ) );
                       const fs::path object = Resolve( dir, fs::path( output.GetValue() ) );
+                      // The database also lists the resource compiler's units (Editor.rc -> .res): data, not code
+                      // a patch recompiles. Only a C or C++ translation unit is indexed.
+                      if ( !IsTranslationUnit( unit ) )
+                          return;
                       if ( !LocateSlots( command.GetValue(), dir, unit ) )
                       {
                           refusal = std::format( "{}: the command of {} names no source or no /Fo to replace",

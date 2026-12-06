@@ -3,6 +3,9 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <cwctype>
+#include <map>
+#include <string_view>
 #include <chrono>
 
 namespace Desert::Editor::LiveCoding
@@ -57,7 +60,40 @@ namespace Desert::Editor::LiveCoding
         /// Starts one job with its stdout and stderr on a pipe only it inherits
         /// (PROC_THREAD_ATTRIBUTE_HANDLE_LIST: a sibling cl.exe started meanwhile must not hold this pipe's write
         /// end).
-        Common::ResultStr<Child> Start( const CompileJob& job, std::size_t index )
+        /// The editor's own environment with @p overrides set (case-insensitive names, as Windows compares them),
+        /// as the sorted UTF-16 block CreateProcessW takes with CREATE_UNICODE_ENVIRONMENT.
+        std::wstring EnvironmentBlock( std::span<const CompilerVariable> overrides )
+        {
+            const auto fold = []( std::wstring text )
+            {
+                std::transform( text.begin(), text.end(), text.begin(), []( wchar_t c ) { return wchar_t( towupper( c ) ); } );
+                return text;
+            };
+            std::map<std::wstring, std::wstring> variables; // folded name -> "Name=value"
+            if ( wchar_t* const strings = GetEnvironmentStringsW() )
+            {
+                for ( const wchar_t* entry = strings; *entry; entry += wcslen( entry ) + 1 )
+                {
+                    const std::wstring_view line( entry );
+                    const std::size_t       equals = line.find( L'=', 1 ); // the "=C:" drive entries start with '='
+                    if ( equals != std::wstring_view::npos )
+                        variables[fold( std::wstring( line.substr( 0, equals ) ) )] = std::wstring( line );
+                }
+                FreeEnvironmentStringsW( strings );
+            }
+            for ( const CompilerVariable& variable : overrides )
+                variables[fold( Widen( variable.Name ) )] = Widen( variable.Name ) + L"=" + Widen( variable.Value );
+            std::wstring block;
+            for ( const auto& [name, line] : variables )
+            {
+                block += line;
+                block += L'\0';
+            }
+            block += L'\0';
+            return block;
+        }
+
+        Common::ResultStr<Child> Start( const CompileJob& job, std::size_t index, std::wstring& environment )
         {
             SECURITY_ATTRIBUTES inherit{ sizeof( SECURITY_ATTRIBUTES ), nullptr, TRUE };
             HANDLE              read  = nullptr;
@@ -95,7 +131,9 @@ namespace Desert::Editor::LiveCoding
             PROCESS_INFORMATION process{};
             const BOOL          started = CreateProcessW(
                  nullptr, command.data(), nullptr, nullptr, TRUE,
-                 CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                 CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT |
+                      CREATE_UNICODE_ENVIRONMENT,
+                 environment.data(),
                  directory.empty() ? nullptr : directory.c_str(), &startup.StartupInfo, &process );
             const DWORD error = GetLastError();
             DeleteProcThreadAttributeList( attributes );
@@ -112,8 +150,10 @@ namespace Desert::Editor::LiveCoding
     } // namespace
 
     Common::ResultStr<std::vector<CompileResult>>
-    RunCompilers( std::span<const CompileJob> jobs, unsigned parallel, const std::atomic<bool>& cancel ) noexcept
+    RunCompilers( std::span<const CompileJob> jobs, std::span<const CompilerVariable> environment, unsigned parallel,
+                  const std::atomic<bool>& cancel ) noexcept
     {
+        std::wstring block = EnvironmentBlock( environment );
         std::vector<CompileResult> results( jobs.size() );
         std::vector<Child>         running;
         const std::size_t          width = std::clamp<std::size_t>( parallel, 1, MAXIMUM_WAIT_OBJECTS );
@@ -140,7 +180,7 @@ namespace Desert::Editor::LiveCoding
             }
             while ( next < jobs.size() && running.size() < width )
             {
-                Common::ResultStr<Child> child = Start( jobs[next], next );
+                Common::ResultStr<Child> child = Start( jobs[next], next, block );
                 if ( !child )
                 {
                     return stopAll( child.GetError() );

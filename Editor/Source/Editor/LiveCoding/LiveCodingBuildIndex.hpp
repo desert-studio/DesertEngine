@@ -43,12 +43,16 @@ namespace Desert::Editor::LiveCoding
         /// <build>/LivePatch/<pid>: the backend compiles each patch into its own numbered directory under it.
         [[nodiscard]] const std::filesystem::path& PatchRoot() const { return m_PatchRoot; }
 
+        /// LiveCoding.json "CompilerEnvironment": what the build's compiler needs and the editor's process lacks.
+        [[nodiscard]] std::span<const CompilerVariable> CompilerEnvironment() const { return m_CompilerEnvironment; }
+
     private:
         std::vector<ImageRecord>                     m_Images;
         std::vector<SourceRecord>                    m_Sources;
         std::vector<std::filesystem::file_time_type> m_PatchedAt; // per source; min() = never patched
         std::vector<std::filesystem::path>           m_SourceRoots; // LiveCoding.json "SourceRoots"
         std::filesystem::path                        m_PatchRoot;   // <build>/LivePatch/<pid>
+        std::vector<CompilerVariable>                m_CompilerEnvironment;
         std::unordered_map<std::string, std::size_t>              m_SourceByKey;  // folded path -> source
         std::unordered_map<std::string, std::vector<std::size_t>> m_BatchByUnity; // folded unity file -> batch
     };
