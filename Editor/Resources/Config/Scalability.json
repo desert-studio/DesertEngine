@@ -34,7 +34,6 @@
                 "AntiAliasing.DLSSRRPreset.UltraPerformance": "D"
             },
             "High": {
-                "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 2,
                 "AntiAliasing.TSR.RejectionAntiAliasingQuality": 1
             },
@@ -400,13 +399,16 @@
             "Medium": {
                 "PostProcess.AmbientOcclusionSamples": 8,
                 "PostProcess.BloomQuality": 4,
-                "PostProcess.MotionBlurQuality": 1,
+                "PostProcess.MotionBlurQuality": 0,
                 "PostProcess.DepthOfFieldQuality": 1
             },
             "High": {
-                "PostProcess.AmbientOcclusionSamples": 16
+                "PostProcess.AmbientOcclusionSamples": 16,
+                "PostProcess.MotionBlurQuality": 0
             },
-            "Epic": {},
+            "Epic": {
+                "PostProcess.MotionBlurQuality": 0
+            },
             "Cinematic": {
                 "PostProcess.AmbientOcclusionSamples": 32
             }
