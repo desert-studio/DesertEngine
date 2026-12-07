@@ -145,8 +145,6 @@ namespace Desert::Player
 
         // THE BOOT, ONE STEP PER TICK (Core::BootSequence): built by OnAttach, advanced by OnUpdate under a budget,
         // so the window is pumped and the loading screen presented while the content loads.
-        std::unique_ptr<Core::BootSequence>              m_BootSequence;
-        std::unique_ptr<Assets::ShaderBoot>              m_ShaderBoot;           // while the shader step runs
         bool                                             m_ShadersReady = false; // the present's shaders exist
         bool                                             m_WorldBegun   = false; // the gate has the world
         bool                                             m_BootFailed   = false;
@@ -154,6 +152,10 @@ namespace Desert::Player
         bool                                             m_SceneExists = false;
         std::optional<Core::CookedWorldStart>            m_World;     // the worker read's result, to the streamer
         std::string                                      m_SceneJson; // the always-loaded cell or the .desce text
+        // Declared after every member a boot step writes: destroyed first, so a worker still in flight is
+        // waited for while what it writes is alive.
+        std::unique_ptr<Core::BootSequence>              m_BootSequence;
+        std::unique_ptr<Assets::ShaderBoot>              m_ShaderBoot;           // while the shader step runs
         std::vector<Assets::ContentRegistry::ClosureRow> m_SceneClosure;  // the first level's dependency closure
         std::vector<Assets::ContentRegistry::ClosureRow> m_ClosurePolled; // its rows the boot waits for
         bool                                             m_ClosureStarted = false;

@@ -471,8 +471,9 @@ namespace Desert::Player
                                 } ) );
             // THE FIRST LEVEL'S DEPENDENCY CLOSURE, POLLED (D19): its reads start on the loader's workers and each
             // slice asks whether the meshes and materials have landed (Runtime::ClosureArriving, which never
-            // blocks); textures stream as a draw asks for them, so they are not waited for. Once nothing is
-            // arriving, AwaitClosure finds every read done and only builds what landed.
+            // blocks) and whether ANY started read is still outstanding (Assets::ContentWorkNow: the texture
+            // source reads StartClosureReads began are among them, and nothing streams yet). Only when both are
+            // zero does AwaitClosure run: its AwaitOne calls then find every read landed and only build.
             boot.Add( SlicedStep( "runtime.closure",
                                   [this]( const Clock::time_point ) -> StepDone
                                   {
@@ -488,7 +489,8 @@ namespace Desert::Player
                                                   m_ClosurePolled.push_back( row );
                                           return Common::MakeSuccess( Core::StepState::More );
                                       }
-                                      if ( Runtime::ClosureArriving( m_ClosurePolled, 0.0f ) != 0 )
+                                      if ( Runtime::ClosureArriving( m_ClosurePolled, 0.0f ) != 0 ||
+                                           Assets::ContentWorkNow().Outstanding != 0 )
                                           return Common::MakeSuccess( Core::StepState::More );
                                       const Runtime::ClosureResidency residency =
                                            Runtime::AwaitClosure( m_SceneClosure );
@@ -774,6 +776,11 @@ namespace Desert::Player
 
     Common::BoolResultStr RuntimeLayer::OnDetach()
     {
+        // A CLOSE DURING THE BOOT (the window is pumped while it runs): the sequence waits for its worker step,
+        // whose body writes this layer's members, and the shader boot for its jobs, before anything they touch
+        // is torn down below.
+        m_BootSequence.reset();
+        m_ShaderBoot.reset();
         m_StartupMovies.reset(); // before the sound: the player holds its pointer
         m_StartupSound.reset();
         m_StartupPicture.reset(); // a GPU image: released while the device is alive
