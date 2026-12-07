@@ -28,6 +28,15 @@
 // max(N, 0) / (max(D, kTsrResolveMinWeight) * exposure). TsrLuma is linear, so the weighted mean with the weight
 // TsrHdrWeight equals the inverse tone map of the filtered tone-mapped colour, and numerator and denominator
 // separate along the axes exactly.
+//
+// THE RINGING BOUND (TsrResolveBoundRinging, both passes): w = 1 - TsrLuma(w * c), so the denominator is one minus
+// the filtered tone-mapped luminance. The negative lobes (-0.172 of net weight past d = 1 at 2x) can drive it below
+// the brightest tap's own weight - to zero or below at a bright stripe two output pixels wide between dark texels,
+// once its pre-exposed luminance passes about 1, where the ratio would explode into a white streak. Each pass
+// raises such a denominator to its brightest tap's weight and scales the numerator's luminance to match: the
+// filtered tone-mapped luminance never exceeds the brightest tap's. The bound engages only on overshoot past the
+// taps' range, so the pass band and the ripple above are untouched (a clamp to the taps' local range would bring the
+// ripple back).
 
 const float kTsrResolveRadius    = 4.0;  // output pixels: the kernel is 0 at and past it
 const float kTsrResolveCutoff    = 1.1;  // output pixels: sinc's first zero (a cutoff of 1 / 2.2 cycles per pixel)
@@ -36,7 +45,7 @@ const float kTsrResolveBeta      = 3.0;  // the Kaiser window's shape (dimension
 // (2, r.TSR.History.ScreenPercentage <= 200) span 16 history pixels; a smaller ratio is covered with room to spare.
 const int   kTsrResolveTaps      = 16;
 // The floor of the tone-weight denominator: the pre-exposed luminance ceiling of 65535 (TsrHdrWeight = 1 / (1 + L)),
-// which also bounds the ringing a negative lobe leaves beside a bright texel.
+// the largest an RGBA16F history holds; the ringing is bounded by TsrResolveBoundRinging, not by this floor.
 const float kTsrResolveMinWeight = 1.0 / 65536.0;
 
 // The modified Bessel function of the first kind, order 0: sum over k of ((x / 2)^k / k!)^2, 8 terms (exact to
@@ -64,6 +73,17 @@ float TsrResolveKernel(float d)
     const float r    = a / kTsrResolveRadius;
     const float sinc = x < 1e-4 ? 1.0 : sin(x) / x;
     return sinc * TsrBesselI0(kTsrResolveBeta * sqrt(1.0 - r * r)) / TsrBesselI0(kTsrResolveBeta);
+}
+
+// The ringing bound of one pass (see THE RINGING BOUND above): @p numerator and @p denominator are the pass's
+// filtered sum(K * w * c) / sum(K) and sum(K * w) / sum(K), @p brightestTapWeight the smallest tone weight among
+// its taps. Returns (numerator, denominator), with the denominator raised to brightestTapWeight and the
+// numerator's luminance (1 - denominator) scaled to 1 - brightestTapWeight where it overshot.
+vec4 TsrResolveBoundRinging(vec3 numerator, float denominator, float brightestTapWeight)
+{
+    if (denominator >= brightestTapWeight)
+        return vec4(numerator, denominator);
+    return vec4(numerator * ((1.0 - brightestTapWeight) / (1.0 - denominator)), brightestTapWeight);
 }
 
 // The first of the kTsrResolveTaps history texels along an axis around @p historyPos (history pixels, texel

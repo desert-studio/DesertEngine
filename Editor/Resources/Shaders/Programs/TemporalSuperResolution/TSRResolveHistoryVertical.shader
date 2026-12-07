@@ -28,19 +28,22 @@ Shader "TSRResolveHistoryVertical"
             const float historyToOutput = OutputSize.y / HistorySize.y;
             const int   lastRow         = int(HistorySize.y) - 1;
 
-            vec4  sum       = vec4(0.0);
-            float kernelSum = 0.0;
+            vec4  sum                = vec4(0.0);
+            float kernelSum          = 0.0;
+            float brightestTapWeight = 1.0;
             for (int i = 0; i < kTsrResolveTaps; ++i)
             {
-                const int   y = first + i;
-                const float k = TsrResolveKernel((float(y) + 0.5 - historyY) * historyToOutput);
-                sum += texelFetch(ResolveRowsTexture, ivec2(pixel.x, clamp(y, 0, lastRow)), 0) * k;
+                const int   y   = first + i;
+                const float k   = TsrResolveKernel((float(y) + 0.5 - historyY) * historyToOutput);
+                const vec4  row = texelFetch(ResolveRowsTexture, ivec2(pixel.x, clamp(y, 0, lastRow)), 0);
+                sum += row * k;
                 kernelSum += k;
+                if (k != 0.0)
+                    brightestTapWeight = min(brightestTapWeight, row.a);
             }
-            const vec3  numerator   = sum.rgb / kernelSum;
-            const float denominator = sum.a / kernelSum;
+            const vec4 bounded = TsrResolveBoundRinging(sum.rgb / kernelSum, sum.a / kernelSum, brightestTapWeight);
             imageStore(OutputTexture, pixel,
-                       vec4(max(numerator, vec3(0.0)) / (max(denominator, kTsrResolveMinWeight) * exposure), 1.0));
+                       vec4(max(bounded.rgb, vec3(0.0)) / (max(bounded.a, kTsrResolveMinWeight) * exposure), 1.0));
         }
     }
 }

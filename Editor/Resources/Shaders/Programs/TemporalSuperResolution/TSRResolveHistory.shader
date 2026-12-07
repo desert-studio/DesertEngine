@@ -31,20 +31,25 @@ Shader "TSRResolveHistory"
             const float historyToOutput = OutputSize.x / HistorySize.x;
             const int   lastColumn      = int(HistorySize.x) - 1;
 
-            vec3  numerator   = vec3(0.0);
-            float denominator = 0.0;
-            float kernelSum   = 0.0;
+            vec3  numerator          = vec3(0.0);
+            float denominator        = 0.0;
+            float kernelSum          = 0.0;
+            float brightestTapWeight = 1.0;
             for (int i = 0; i < kTsrResolveTaps; ++i)
             {
                 const int   x = first + i;
                 const float k = TsrResolveKernel((float(x) + 0.5 - historyX) * historyToOutput);
-                const vec3  c = texelFetch(CurrentHistoryTexture, ivec2(clamp(x, 0, lastColumn), texel.y), 0).rgb * exposure;
+                const vec3  c =
+                    texelFetch(CurrentHistoryTexture, ivec2(clamp(x, 0, lastColumn), texel.y), 0).rgb * exposure;
                 const float w = TsrHdrWeight(c);
                 numerator += c * (k * w);
                 denominator += k * w;
                 kernelSum += k;
+                if (k != 0.0)
+                    brightestTapWeight = min(brightestTapWeight, w);
             }
-            imageStore(ResolveRowsTexture, texel, vec4(numerator, denominator) / kernelSum);
+            imageStore(ResolveRowsTexture, texel,
+                       TsrResolveBoundRinging(numerator / kernelSum, denominator / kernelSum, brightestTapWeight));
         }
     }
 }
