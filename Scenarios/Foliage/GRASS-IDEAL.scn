@@ -1,4 +1,4 @@
-# GRASS-IDEAL: the target numbers of the FIELD_Barn meadow in motion on three series of one pan path, TSR with a 200 % history (Epic and Cinematic), TSR High (100 %) and TAA, plus a still view of each 200 % resolve against TAA. Wind 0, Resolution 100 %. Design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md (D7): stability is gated at equal sharpness against TAA's series of the same path (flickermovedmatched); its instrument, a band-limited travel compensation with no floor of its own, and the gates read by it: S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md, sharpness by sharp / sharpband (crawl.py's far 0.02-0.30 and near 0.55-0.95 bands; the converged reference S:/aftmp/MOTION/hr/gt_taa/k0_10.png reads 43.3 | 48.3), ringing by halo against taastill_0. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; every burst writes every frame of its series.
+# GRASS-IDEAL: the target numbers of the FIELD_Barn meadow in motion on three series of one pan path, TSR with a 200 % history (Epic and Cinematic), TSR at the High tier's own history (100 % before S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D5) and TAA, plus a still view of each 200 % resolve against TAA. Wind 0, Resolution 100 %. Design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md (D7); the stability of the turn is not gated here: lag 1 reads sharpness (S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1), the drift ruler (flickermovedlag, lag 9, against the same poses held at the same render resolution) gates it in GRASS-FINAL.scn on this pose list; the instrument, a band-limited travel compensation with no floor of its own: S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md, sharpness by sharp / sharpband (crawl.py's far 0.02-0.30 and near 0.55-0.95 bands; the converged reference S:/aftmp/MOTION/hr/gt_taa/k0_10.png reads 43.3 | 48.3), ringing by halo against taastill_0. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; every burst writes every frame of its series.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано run Quality "Quality: Textures High"
@@ -81,22 +81,22 @@
 Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
 Когда --subject viewport set Camera.Spin 0.02
 Когда frames 16 --series tsrpan --warmup 60
-Тогда-вид tsrpan_0 TSR High (100 % history), camera turn, pose 0
-Тогда-вид tsrpan_1 TSR High (100 % history), camera turn, pose 1
-Тогда-вид tsrpan_2 TSR High (100 % history), camera turn, pose 2
-Тогда-вид tsrpan_3 TSR High (100 % history), camera turn, pose 3
-Тогда-вид tsrpan_4 TSR High (100 % history), camera turn, pose 4
-Тогда-вид tsrpan_5 TSR High (100 % history), camera turn, pose 5
-Тогда-вид tsrpan_6 TSR High (100 % history), camera turn, pose 6
-Тогда-вид tsrpan_7 TSR High (100 % history), camera turn, pose 7
-Тогда-вид tsrpan_8 TSR High (100 % history), camera turn, pose 8
-Тогда-вид tsrpan_9 TSR High (100 % history), camera turn, pose 9
-Тогда-вид tsrpan_10 TSR High (100 % history), camera turn, pose 10
-Тогда-вид tsrpan_11 TSR High (100 % history), camera turn, pose 11
-Тогда-вид tsrpan_12 TSR High (100 % history), camera turn, pose 12
-Тогда-вид tsrpan_13 TSR High (100 % history), camera turn, pose 13
-Тогда-вид tsrpan_14 TSR High (100 % history), camera turn, pose 14
-Тогда-вид tsrpan_15 TSR High (100 % history), camera turn, pose 15: on High the turn has no ripple beyond TAA's series of the same sharpness, and the grass is sharper than before BFECC
+Тогда-вид tsrpan_0 TSR at the High tier's own history, camera turn, pose 0
+Тогда-вид tsrpan_1 TSR at the High tier's own history, camera turn, pose 1
+Тогда-вид tsrpan_2 TSR at the High tier's own history, camera turn, pose 2
+Тогда-вид tsrpan_3 TSR at the High tier's own history, camera turn, pose 3
+Тогда-вид tsrpan_4 TSR at the High tier's own history, camera turn, pose 4
+Тогда-вид tsrpan_5 TSR at the High tier's own history, camera turn, pose 5
+Тогда-вид tsrpan_6 TSR at the High tier's own history, camera turn, pose 6
+Тогда-вид tsrpan_7 TSR at the High tier's own history, camera turn, pose 7
+Тогда-вид tsrpan_8 TSR at the High tier's own history, camera turn, pose 8
+Тогда-вид tsrpan_9 TSR at the High tier's own history, camera turn, pose 9
+Тогда-вид tsrpan_10 TSR at the High tier's own history, camera turn, pose 10
+Тогда-вид tsrpan_11 TSR at the High tier's own history, camera turn, pose 11
+Тогда-вид tsrpan_12 TSR at the High tier's own history, camera turn, pose 12
+Тогда-вид tsrpan_13 TSR at the High tier's own history, camera turn, pose 13
+Тогда-вид tsrpan_14 TSR at the High tier's own history, camera turn, pose 14
+Тогда-вид tsrpan_15 TSR at the High tier's own history, camera turn, pose 15: on High the turn has no ripple beyond TAA's series of the same sharpness, and the grass is sharper than before BFECC
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
@@ -119,11 +119,7 @@
 Тогда-вид taapan_14 TAA, camera turn, pose 14
 Тогда-вид taapan_15 TAA, camera turn, pose 15
 Когда --subject viewport set Camera.Spin 0
-# Gates (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md, its Приёмка; numbers of the band-limited instrument on scn-1207-112724 / scn-1207-112418, the former bicubic one in brackets). tsr200pan over taapan at equal sharpness -0.0671 / -0.0667 (0.9167; 2.0635 before the resolve): the 200 % series changes no more than TAA's on the same poses. Its settled part (poses 10-15, matched at 13) over taapan 0.3446 / 0.3441 (1.1081; 2.46 before the resolve; the open remainder D6) and over tsrpan -0.2335 / -0.2336 (0.7843): the 200 % history is no less stable than the 100 % one. tsrpan over taapan 0.4561 (0.3525 under 0.47), gated at 0.47 x 0.5390 / 0.4563 = 0.555 -> 0.56. The instrument's floor, flickermovedrigid at the turn's 0.443 px per frame: 0.3160 on tsr200pan_10 and 0.3159 on taapan_10 (4.03 and 2.07 under the bicubic compensation; theory 1/3, two 8-bit roundings). Sharpness: tsr200pan_10 41.3 today, 33.1 | 38.3 far | near (the converged reference 43.3 | 48.3); tsr200still_0 44.2 today (TAA 52.1); tsrpan_10 39.2 and taapan_10 38.3 with BFECC (29.1 and 27.6 without). halo of tsr200still_0 against taastill_0: 0.016 today, TSR 100 % at base 0.16.
-Порог tsrpan_15 flickermovedmatched:tsrpan_0,taapan <= 0.56
-Порог tsr200pan_15 flickermovedmatched:tsr200pan_0,taapan <= 0
-Порог tsr200pan_15 flickermovedmatched:tsr200pan_10,taapan <= 0.4
-Порог tsr200pan_15 flickermovedmatched:tsr200pan_10,tsrpan <= 0
+# Gates (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md, its Приёмка; numbers of the band-limited instrument on scn-1207-112724 / scn-1207-112418, the former bicubic one in brackets). The lag-1 gates of the pan series (flickermovedmatched) are deleted: lag 1 reads sharpness and read the converged reference worse than realtime; the turn's stability is GRASS-FINAL.scn's lag 9 (S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1). The instrument's floor, flickermovedrigid at the turn's 0.443 px per frame: 0.3160 on tsr200pan_10 and 0.3159 on taapan_10 (4.03 and 2.07 under the bicubic compensation; theory 1/3, two 8-bit roundings). Sharpness: tsr200pan_10 41.3 today, 33.1 | 38.3 far | near (the converged reference 43.3 | 48.3); tsr200still_0 44.2 today (TAA 52.1); tsrpan_10 39.2 and taapan_10 38.3 with BFECC (29.1 and 27.6 without). halo of tsr200still_0 against taastill_0: 0.016 today, TSR 100 % at base 0.16.
 Порог tsr200pan_10 flickermovedrigid:0.443,0 < 0.4
 Порог taapan_10 flickermovedrigid:0.443,0 < 0.4
 Порог tsr200pan_10 sharp > 47
