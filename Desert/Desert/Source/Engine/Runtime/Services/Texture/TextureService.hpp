@@ -52,14 +52,17 @@ namespace Desert::Runtime
         /// repeat across the object is assumed, and 2 keeps a texture tiled twice across its mesh sharp (UE reads
         /// the mesh's own UV density, FStreamingTextureBuildInfo::TexelFactor -- not carried by our meshes yet).
         float TexelsPerPixel = 2.0f;
-        /// Frames a texture may go without any draw asking for it before it falls back to its tail.
+        /// View frames a texture may go without any draw asking for it before it falls back to its tail. A view
+        /// frame is a take of the demand in which a view opened a frame (TextureDemandFrame::ViewDrew); a loop
+        /// iteration no view rendered in does not count, so an idle editor ages nothing (UE ages a texture from
+        /// the last time a view rendered it, FStreamingRenderAsset::LastRenderTime).
         uint32_t UnseenFrames = 120;
-        /// Frames the largest screen size a texture was asked for is held before a smaller ask replaces it (UE
-        /// FStreamingRenderAsset keeps the max over its update window). A take can land while the render task
-        /// still notes the frame before (OVERLAP-ON-1), so one take may carry only that frame's far draws; the
-        /// held peak keeps such a take from dropping the mips the next take asks for again.
+        /// View frames (as above) the largest screen size a texture was asked for is held before a smaller ask
+        /// replaces it (UE FStreamingRenderAsset keeps the max over its update window). A take can land while the
+        /// render task still notes the frame before (OVERLAP-ON-1), so one take may carry only that frame's far
+        /// draws; the held peak keeps such a take from dropping the mips the next take asks for again.
         uint32_t HoldFrames = 60;
-        /// Frames between two pool lines in the log (only when the pool changed).
+        /// View frames (as above) between two pool lines in the log (only when the pool changed).
         uint32_t LogEveryFrames = 120;
     };
 
@@ -228,10 +231,10 @@ namespace Desert::Runtime
             /// a material whose Require saw Pending before the upload still registers, and that settle takes it.
             bool SettleQueued = false;
             /// Streaming: the asset's level 0 size and every level's bytes (known after the first read), the
-            /// level the built image starts at, the level the running read will start at, and the last frame a
-            /// draw asked for the texture with how many screen pixels. The last two belong to the frame loop:
-            /// UpdateStreaming alone reads and writes them, under the SHARED lock (no worker touches them), so a
-            /// frame's screen demand takes no exclusive lock.
+            /// level the built image starts at, the level the running read will start at, and the last view frame
+            /// (m_StreamingFrame) a draw asked for the texture with how many screen pixels. The last two belong to
+            /// the frame loop: UpdateStreaming alone reads and writes them, under the SHARED lock (no worker
+            /// touches them), so a frame's screen demand takes no exclusive lock.
             uint32_t              FullWidth = 0, FullHeight = 0;
             std::vector<uint64_t> LevelBytes;
             uint32_t              ResidentFirstMip  = 0;
@@ -332,6 +335,8 @@ namespace Desert::Runtime
         TextureStreamingSettings        m_StreamingSettings;
         // SetStreamingBlocking: UpdateStreaming settles every move it lists before it returns. Main thread only.
         bool                            m_StreamingBlocking = false;
+        /// The streaming clock, in view frames: the takes of the demand in which a view opened a frame
+        /// (TextureDemandFrame::ViewDrew). UpdateStreaming steps it, and every window above is measured on it.
         uint64_t m_StreamingFrame = 0;
         // The pool's share of the video memory. Weighs twice a view's shadow histories: a texture below its size
         // blurs the whole picture, a light past its history reads its shadow map.

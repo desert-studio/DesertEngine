@@ -1,0 +1,43 @@
+# RENDER-AUDIT: FIELD_Barn at High, still camera, wind 0 - the texture streamer's clock (DESIGN-RENDER-AUDIT D1-D3).
+# The steps are MEM-BUDGET.scn's up to its second pose (same scene, quality, camera, frame counts), so its runs are the baseline.
+# Counted: `log-count:streamed out` - the "[TextureStreaming] ... streamed out" lines of editor.log up to the audit_turn shot. The streaming
+# windows now count view frames (takes in which a view opened a frame), so the idle loop between two control steps drops no mips and the
+# blocked re-read after `measure on` is gone; the steps need at most 111 stream-outs (31 before `measure on` + one per streamed texture at the
+# one pose change, 80 textures). Read on the same run, no threshold: `log-count:reads mip` (До 280), `profile:x:...set memo miss` (D4) and
+# `log-count:passed the VRAM budget` (D5). Each `profile-dump` prints the window of the `frames 60` before it.
+# До: S:/DesertEngine-scratch/MEM-BUDGET/frames/scn-1204-100634 - 287 stream-outs on these steps; reference frames scn-1204-073545 (sharp)
+# against scn-1204-073814 (the same build replayed, the dirt path at mip 4).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Когда frames 15
+Мерило
+Когда frames 60
+Когда profile-dump
+Тогда-вид audit_rest the meadow, the barn and the sky; the stones of the dirt path and the planks of the barn are sharp, the sun's shadows lie on the ground at every distance - side by side with scn-1204-073545/rest_meadow.png it is the same picture, with none of the blur of scn-1204-073814/rest_meadow.png
+Когда --subject viewport set Camera.Direction -0.85,-0.12,-0.5
+Когда frames 60
+Когда profile-dump
+Тогда-вид audit_turn the barn side; wall, roof and ground textures sharp, the barn's shadow on the ground and the terrain's own shadow on the slopes present - as rest_turn.png of the До run
+Порог audit_turn log-count:streamed out <= 120
