@@ -65,6 +65,18 @@ vec4 LandscapeLayerMapSample( int k, int kind, float slice, vec2 uv, float uvPer
     return SampleBindlessLod( map, uv, max( RayHitTextureLod( map ) + log2( uvPerCm ), 0.0 ) );
 }
 
+// The hit group's layer map mean (Common/LandscapeSurface.glslh): input @p k's map of @p kind (the image the
+// raster's array slice @p slice was copied from) at its top level, the map's average over its tile - the raster's
+// LandscapeLayerMapMean on the same image.
+vec4 LandscapeLayerMapMean( int k, int kind, float slice )
+{
+    const BindlessTexture map    = BindlessTexture( g_LandscapeRayHitRow.LayerMaps[k][kind],
+                                                    g_LandscapeRayHitRow.Weightmap.z, 0u, 0u );
+    const int             levels = textureQueryLevels( sampler2D( BindlessTextures[nonuniformEXT( map.Texture )],
+                                                                  BindlessSamplers[nonuniformEXT( map.Sampler )] ) );
+    return SampleBindlessLod( map, vec2( 0.5 ), float( max( levels - 1, 0 ) ) );
+}
+
 // The ray cone's footprint at the hit (Mesh/Surface/Pass_RayHit.glslh's, for the landscape's world-aligned UVs): the
 // cone widened to the hit, over the cosine of the ray with the surface, times the square root of the ratio of the
 // triangle's top-down area to its world area (|N.y| of the heightfield) - the uv scale is the fetch's.

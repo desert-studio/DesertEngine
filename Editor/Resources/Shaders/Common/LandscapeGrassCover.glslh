@@ -18,6 +18,12 @@
 // light through (the TwoSidedFoliage model the blades shade with, written by the caller with SubsurfaceColor).
 // The light that reaches into the canopy is its mean over depth, (1 - exp(-k LAI)) / (k LAI), k = 0.5: the cover's
 // occlusion, as the blade's own root-darkening is the near blade's.
+// The cover TINTS the ground, it does not replace it (UE: RVT "Blend with material" and the grass colour in the
+// landscape material): its albedo is the blades' times the ground's detail - the ground's luminance over its mean
+// (LandscapeGroundMeanAlbedo), within 1/4..4 - and its normal the canopy's plus the ground's bend off the geometric
+// normal, so leaf litter and soil read under the blades at every distance and only the mips take them away. Its
+// weights are the ground's own, after the height blend (LandscapeBlendedWeights): where the stones win a pixel the
+// grass's weight there is theirs to give, and the cover ends at the stones' edge.
 #ifndef LANDSCAPE_GRASS_COVER_GLSLH
 #define LANDSCAPE_GRASS_COVER_GLSLH
 
@@ -33,8 +39,9 @@ struct LandscapeGrassCover
     float Lai;        // the leaf area index of the layers' grass here
 };
 
-// The cover at a point of tile @p t with layer weights @p w0 / @p w1: each layer's leaf area by its weight, where
-// the weight grows grass at all (above GrassCoverGrowth.x, the generator's own test), its looks weighted by it.
+// The cover at a point of tile @p t with layer weights @p w0 / @p w1 - the BLENDED weights, the ones the ground's
+// albedo is blended by (LandscapeBlendedWeights): each layer's leaf area by its weight, where the weight grows grass at
+// all (above GrassCoverGrowth.x, the generator's own test), its looks weighted by it.
 LandscapeGrassCover LandscapeGrassCoverAt( TerrainInstance t, vec4 w0, vec4 w1 )
 {
     LandscapeGrassCover c;
@@ -68,10 +75,11 @@ LandscapeGrassCover LandscapeGrassCoverAt( TerrainInstance t, vec4 w0, vec4 w1 )
 }
 
 // Lays cover @p c over the ground's @p albedo / @p N / @p roughness / @p ao seen along @p V (unit, towards the eye)
-// with geometric normal @p Ng. Returns the share of the view the cover takes and, in @p transmission, the
-// TwoSidedFoliage SubsurfaceColor of the pixel (the transmitted part of the blades' albedo, by that share).
-float LandscapeApplyGrassCover( LandscapeGrassCover c, vec3 V, vec3 Ng, inout vec3 albedo, inout vec3 N,
-                                inout float roughness, inout float ao, out vec3 transmission )
+// with geometric normal @p Ng; @p groundMean is the colour @p albedo varies about (LandscapeGroundMeanAlbedo, in the
+// same tint). Returns the share of the view the cover takes and, in @p transmission, the TwoSidedFoliage
+// SubsurfaceColor of the pixel (the transmitted part of the blades' albedo, by that share).
+float LandscapeApplyGrassCover( LandscapeGrassCover c, vec3 groundMean, vec3 V, vec3 Ng, inout vec3 albedo,
+                                inout vec3 N, inout float roughness, inout float ao, out vec3 transmission )
 {
     transmission = vec3( 0.0 );
     if ( c.Lai <= 0.0 )
@@ -84,11 +92,14 @@ float LandscapeApplyGrassCover( LandscapeGrassCover c, vec3 V, vec3 Ng, inout ve
     vec3  facing = lh > 1.0e-4 ? across / lh : Ng;
     vec3  canopy = normalize( Ng * mu + facing * ( sqrt( max( 1.0 - mu * mu, 0.0 ) ) * 0.63661977 ) );
 
-    vec3  blades = c.Albedo;
+    // The ground's detail: its luminance against its mean (Rec. 709 weights), the blades' colour carried over it.
+    const vec3  luma   = vec3( 0.2126, 0.7152, 0.0722 );
+    const float detail = clamp( dot( albedo, luma ) / max( dot( groundMean, luma ), 1.0e-4 ), 0.25, 4.0 );
+    vec3        blades = min( c.Albedo * detail, vec3( 1.0 ) );
     FoliageSplitAlbedo( blades, c.Subsurface, transmission );
     transmission *= cover;
     albedo       = mix( albedo, blades, cover );
-    N            = normalize( mix( N, canopy, cover ) );
+    N            = normalize( mix( N, canopy + ( N - Ng ), cover ) );
     roughness    = mix( roughness, c.Roughness, cover );
     float k      = 0.5 * c.Lai;
     ao           = mix( ao, ( 1.0 - exp( -k ) ) / k, cover );
