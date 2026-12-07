@@ -55,6 +55,12 @@ the printed number itself. METRIC is one of:
                               the frame two thirds along (10 of 0..15): the drift a resolve adds over the same poses
                               held until converged at the same render resolution (gt200, gttaa), at its own contrast;
                               a missing reference frame is refused
+  flickermovedlagexcessband:<first>,<n>,<ref>,<r0>,<r1>
+                              flickermovedlagexcess on one band of the centre-third window: its rows floor(r0 H) ..
+                              floor(r1 H), 0 <= r0 < r1 <= 1, both sharp readings (the Laplacian of the whole band,
+                              frame two thirds along) on that same band; the trees and fence, the mid field and the
+                              near field of a turn read apart (design S:/aftmp/DESIGN-GRASS-TAA-ZERO.md D8). A band of
+                              fewer than LAG_BAND_MIN_ROWS rows is refused
   flickermovedrigid:<dx>,<dy> the instrument's own floor on FRAME's spectrum: FRAME's luminance shifted rigidly (a
                               Fourier shift, 64 px mirrored borders) by i (dx, dy) px, i = 0..3, each rounded to 8
                               bits, and flickermoved of those four; a series that only travelled, so a compensation
@@ -578,6 +584,7 @@ MOVED_RIGID_FRAMES = 4         # frames of flickermovedrigid's rigidly shifted s
 MOVED_RIGID_PAD = 64           # px of mirrored border about the frame before flickermovedrigid's Fourier shift
 MOVED_MARGIN = MOVED_REACH + 1 + MOVED_KERNEL // MOVED_UPSAMPLE  # px about the window: integer + fractional reach + taps
 LAG_COLUMNS = (Fraction(1, 3), Fraction(2, 3))  # the lag kinds' window: the centre third of the columns (comment below)
+LAG_BAND_MIN_ROWS = 32  # rows: flickermovedlagexcessband's smallest band (two MOVED_BLOCK heights)
 
 
 def moved_window(img, name):
@@ -966,6 +973,46 @@ def lag_excess_metric(run, frame, arg):
     the reference's drift brought to the series' contrast (a ripple's amplitude grows with the contrast it moves)."""
     kind = "flickermovedlagexcess"
     first, n, ref = lag_args(kind, arg, True)
+    return lag_excess(run, frame, kind, first, n, ref, lambda frames: column_window(frames, LAG_COLUMNS), sharp_of,
+                      "the centre third")
+
+
+def lag_excess_band_metric(run, frame, arg):
+    """flickermovedlagexcessband:<first>,<n>,<ref>,<r0>,<r1>: flickermovedlagexcess on the rows floor(r0 H) ..
+    floor(r1 H) of the LAG_COLUMNS window, both sharp the Laplacian of that whole band of the frame two thirds along.
+    r0, r1 are read exactly (Fraction of the text: 0.167 of 657 rows is row 109); a band of fewer than
+    LAG_BAND_MIN_ROWS rows is Refused."""
+    import numpy as np
+    kind = "flickermovedlagexcessband"
+    parts = arg.split(",")
+    usage = f"{kind}:<first>,<n>,<ref stem>,<r0>,<r1> with 0 <= r0 < r1 <= 1"
+    if len(parts) != 5:
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}")
+    first, n, ref = lag_args(kind, ",".join(parts[:3]), True)
+    try:
+        r0, r1 = Fraction(parts[3]), Fraction(parts[4])
+    except (ValueError, ZeroDivisionError):
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}") from None
+    if not 0 <= r0 < r1 <= 1:
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}")
+
+    def band(frames):
+        h = frames[0].shape[0]
+        y0, y1 = math.floor(r0 * h), math.floor(r1 * h)
+        if y1 - y0 < LAG_BAND_MIN_ROWS:
+            raise Refused(f"{kind} band {parts[3]} .. {parts[4]} of a {h}-row frame holds rows {y0} .. {y1}: "
+                          f"{y1 - y0}, fewer than {LAG_BAND_MIN_ROWS}")
+        return [f[y0:y1] for f in column_window(frames, LAG_COLUMNS)]
+
+    return lag_excess(run, frame, kind, first, n, ref, band,
+                      lambda rgb: laplacian(np.asarray(luma(rgb), dtype=np.float64)),
+                      f"rows {parts[3]} .. {parts[4]} of the centre third")
+
+
+def lag_excess(run, frame, kind, first, n, ref, window, sharp, where):
+    """The lag excess of the block <first> .. FRAME over <ref> on the same indices, both cut by `window` (RGB frame
+    arrays -> the measured part of each): moved_series at lag n of the series minus that of the reference times
+    sharp(series) / sharp(ref), `sharp` read on the cut frame two thirds along; `where` names the window in a refusal."""
     stem, start, last = block_indexes(frame, first, kind)
     if ref == stem:
         raise Refused(f"{kind} of block {stem} against itself is always 0")
@@ -973,13 +1020,13 @@ def lag_excess_metric(run, frame, arg):
     theirs, theirs_names = lag_block(run, ref, start, last, n, kind)
     if mine[0].shape != theirs[0].shape:
         raise Refused(f"{ref}_{start}.png has another size than {stem}_{start}.png")
+    mine, theirs = window(mine), window(theirs)
     at = matched_index(start, last) - start
-    mine_sharp = sharp_of(column_window([mine[at]], LAG_COLUMNS)[0])
-    theirs_sharp = sharp_of(column_window([theirs[at]], LAG_COLUMNS)[0])
+    mine_sharp = sharp(mine[at])
+    theirs_sharp = sharp(theirs[at])
     if theirs_sharp <= 0.0:
-        raise Refused(f"{ref}_{start + at}.png reads sharp 0 on the centre third: a flat reference scales nothing")
-    return moved_series(mine, mine_names, n, LAG_COLUMNS) - \
-        moved_series(theirs, theirs_names, n, LAG_COLUMNS) * mine_sharp / theirs_sharp
+        raise Refused(f"{ref}_{start + at}.png reads sharp 0 on {where}: a flat reference scales nothing")
+    return moved_series(mine, mine_names, n) - moved_series(theirs, theirs_names, n) * mine_sharp / theirs_sharp
 
 
 def halo_metric(run, frame, arg):
@@ -1154,6 +1201,8 @@ def measure(run, frame, metric, k, root):
         return lag_metric(run, frame, arg)
     if kind == "flickermovedlagexcess":
         return lag_excess_metric(run, frame, arg)
+    if kind == "flickermovedlagexcessband":
+        return lag_excess_band_metric(run, frame, arg)
     if kind in ("flickerblockat", "flickermovedat"):
         return at_metric(run, frame, arg, kind)
     if kind in ("sharp", "sharpband"):
@@ -1176,7 +1225,7 @@ def measure(run, frame, metric, k, root):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
-                  "flickermovedlagexcess:, flickerblockat:, flickermovedat:, "
+                  "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, bandstep:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, fly:, lwc:, settle:after-cut)")
 
