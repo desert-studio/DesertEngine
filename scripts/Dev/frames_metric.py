@@ -58,7 +58,14 @@ the printed number itself. METRIC is one of:
   profile:frame-ms            wall ms of a frame in the `profile-dump` taken before FRAME was shot
   profile:gpu-frame-ms        GPU ms of a frame in that dump
   profile:device-local-mb     device-local memory in that dump, MB (the driver's usage: saturates at the budget)
-  profile:vma-mb              the bytes VMA's live allocations hold in every heap in that dump, MB
+  profile:vma-mb              the high-water of the bytes VMA's live allocations hold in every heap over the counted
+                              frames of the last `frames N` before that dump (its memory window), MB
+  profile:blocks-mb           the high-water of VMA's block bytes over the same window, MB
+  profile:owed-mb             the high-water of the bytes queued for deferred destruction over the same window, MB
+  profile:mem-<owner>-mb      that window's split by owner (MemoryWindow.hpp kMemoryOwnerKeys: grass, rdg-heaps,
+                              ray-tracing, gi, shadows, landscape, meshes, textures, view-targets, other), MB
+  profile:host-<kind>-mb      the process's host memory by kind at that dump (ProcessMemory.hpp kHostRegionKeys:
+                              private, mapped, image, heap-committed, new-live), MB; `unknown (...)` is refused
   profile:process-peak-mb     the editor's resident-set high-water mark since start in that dump, MB (paged-out
                               private memory is not in it: a private-memory gate is peak-mb)
   profile:host-mb             operator new's live bytes, every host census tag, in that dump, MB
@@ -106,6 +113,17 @@ FRAME_LEVEL = {
     "host-mb": re.compile(r"host tagged ([0-9.]+) MB"),
 }
 # A frame-level line that says the value has nothing to measure, and why: the metric refuses with it.
+# MEM-BUDGET2: the memory window's lines (ProfilerWindow.cpp LogMemoryTotals). The owner and host keys are the
+# engine's own lists (MemoryWindow.hpp kMemoryOwnerKeys, ProcessMemory.hpp kHostRegionKeys), in their order.
+MEMORY_OWNER_KEYS = ("grass", "rdg-heaps", "ray-tracing", "gi", "shadows", "landscape", "meshes", "textures",
+                     "view-targets", "other")
+HOST_REGION_KEYS = ("private", "mapped", "image", "heap-committed", "new-live")
+FRAME_LEVEL["blocks-mb"] = re.compile(r"memory: vma [0-9.]+ MB \(blocks ([0-9.]+) MB\)")
+FRAME_LEVEL["owed-mb"] = re.compile(r"memory: vma [0-9.]+ MB .*, owed ([0-9.]+) MB")
+for _key in MEMORY_OWNER_KEYS:
+    FRAME_LEVEL[f"mem-{_key}-mb"] = re.compile(rf"memory window: {re.escape(_key)} ([0-9.]+) MB")
+for _key in HOST_REGION_KEYS:
+    FRAME_LEVEL[f"host-{_key}-mb"] = re.compile(rf"memory host: {re.escape(_key)} ([0-9.]+) MB")
 FRAME_LEVEL_NONE = {
     "water-spike-ratio": re.compile(r"Water surface: none \(.*\)"),
     "vma-mb": re.compile(r"vma unknown \([^)]*\)"),

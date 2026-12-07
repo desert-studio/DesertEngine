@@ -2,6 +2,7 @@
 
 #include <Common/Core/Math/AABB.hpp>
 #include <Engine/Assets/FrameRetireQueue.hpp>
+#include <Engine/Graphic/GpuMemoryBudget.hpp>
 #include <Engine/Graphic/GpuInstances.hpp>
 #include <Engine/Graphic/InstanceWind.hpp>
 #include <Engine/Graphic/Materials/MaterialInstance.hpp>
@@ -414,18 +415,35 @@ namespace Desert::Graphic::System
             {
             }
 
-            // Hands @p range @p bytes (aligned) of the pool, releasing what it held first: the lowest free run
-            // that fits, else the end. False (@p range empty): the pool would pass a storage buffer's 4 GB.
+            // Hands @p range @p bytes (aligned) of the pool. MEM-BUDGET2 D12: a range that already holds that
+            // many keeps them (same offset, nothing parked, nothing appended); otherwise what it held is released
+            // first and it takes the lowest free run that fits, else the end. The pool knows @p range as the
+            // holder until Release (Repack moves its Offset): a holder lives at one address while it holds a range
+            // (a VarietyGpu node, a renderer member) and is never copied over. False (@p range empty): the pool
+            // would pass a storage buffer's 4 GB.
             [[nodiscard]] bool Allocate( PoolRange& range, uint64_t bytes );
             // Gives @p range's bytes back once no frame in flight reads them (SCAL-COVER: frame-fenced, see
             // m_Retired); @p range is empty at once.
             void Release( PoolRange& range );
+            // MEM-BUDGET2 D12, render thread, at the frame's start before any Allocate or any read of an Offset
+            // (GrassRenderer::PrepareFrame): when the last Commits found the live bytes under 3/4 of the room for
+            // MaxFramesInFlight frames, every live range is packed from offset 0 in offset order (its holder's
+            // Offset moves) and the next Commit remakes the pool at the live bytes, its Copy passes carrying each
+            // range from its old offset. A readback pool is never packed (its frame copies are the GPU's).
+            void Repack();
             // Once a frame, after every Allocate of it: the device-local buffer is (re)made when the ranges
-            // handed out passed its room, then imported into @p graph and registered once (Ref). CPU-GRASS-POOL-3
-            // (UE GPU Scene's resize, AddCopyBufferPass): a grown pool's predecessor is copied into it by a Copy
-            // pass of @p graph, so every range keeps its offset and its contents and only Address moves. Epoch
-            // counts the pools whose ranges hold nothing carried: the first, and one whose copy could not run.
+            // handed out passed its room - to exactly the bytes they span (MEM-BUDGET2 D12) - or when Repack
+            // packed them, then imported into @p graph and registered once (Ref). CPU-GRASS-POOL-3 (UE GPU
+            // Scene's resize, AddCopyBufferPass): a grown pool's predecessor is copied into it by a Copy pass of
+            // @p graph, so every range keeps its contents (a grown one its offset too, a packed one its new
+            // offset) and Epoch moves. Epoch also counts the pools whose ranges hold nothing carried: the first,
+            // and one whose copy could not run.
             [[nodiscard]] Common::BoolResultStr Commit( RDG::Builder& graph );
+            // The last Commit remade the pool for a Repack (not for a growth).
+            [[nodiscard]] bool Repacked() const noexcept
+            {
+                return m_Repacked;
+            }
             [[nodiscard]] uint64_t              Address( const PoolRange& range ) const noexcept
             {
                 return m_Address + range.Offset;
@@ -455,6 +473,27 @@ namespace Desert::Graphic::System
             uint64_t                                        m_Room    = 0; // m_Buffer's bytes
             uint64_t                                        m_End     = 0; // the bytes the ranges span
             uint64_t                                        m_Epoch   = 0;
+            // MEM-BUDGET2 D12, THE LIVE RANGES: each handed-out range with its holder (Repack moves the holder's
+            // Offset), the bytes they hold, the Commits in a row that found them under 3/4 of m_Room, a Repack
+            // due, and the moves a done Repack owes the next Commit (old offset, new offset, bytes).
+            struct HeldRange
+            {
+                PoolRange* Holder = nullptr;
+                PoolRange  Range;
+            };
+            struct RangeMove
+            {
+                uint64_t From  = 0;
+                uint64_t To    = 0;
+                uint64_t Bytes = 0;
+            };
+            std::vector<HeldRange>                          m_Held;
+            uint64_t                                        m_LiveBytes   = 0;
+            uint32_t                                        m_SlackFrames = 0;
+            bool                                            m_RepackDue   = false;
+            bool                                            m_PackOwed    = false; // Repack ran, Commit not yet
+            bool                                            m_Repacked    = false;
+            std::vector<RangeMove>                          m_Moves;
             std::vector<PoolRange>                          m_Free; // by offset, never adjacent, never at the end
             // SCAL-COVER: a released range, parked with the frame that released it. The frames in flight before
             // it may still read its bytes, so it joins m_Free only once the engine's one retire rule says no
@@ -730,8 +769,8 @@ namespace Desert::Graphic::System
             // once a frame); TileSegments holds the indices of this pool's, in its pages' order. TileRoom: the
             // pages the free-page stack in TileWords has room for - every slot's tile at its most pages - and so the
             // most the pool grows to; TileGrowFrom: the first page this frame's growth adds (TilePages: none), which
-            // the Free pass pushes on the stack. TilePoolCapped: the pool was held at the grass pools' share of the
-            // device-local budget (logged once).
+            // the Free pass pushes on the stack. TilePoolCapped: the pool was held at the tile pools' ceiling
+            // (TilePoolCap; logged once).
             std::vector<uint32_t>                                        TileSegments;
             uint32_t                                                     TileRoom       = 0;
             uint32_t                                                     TileGrowFrom   = 0;
@@ -821,12 +860,15 @@ namespace Desert::Graphic::System
         // kGrassTileBuildsPerFrame - and its tile table (VarietyGpu::TileEntries). @p placement / @p thin: the
         // build's inputs (VarietyGpu::PlacementKey / ThinKey); @p cell the grid cell, @p radius the cull radius,
         // @p stray how far an instance lies from its cell (cm). False when a buffer was not made.
-        // GRASS-VRAM-BUDGET-1: the bytes every variety's tile pool segments hold but @p except's, and the grass
-        // pools' ceiling - kGrassTilePoolBudgetShare of the device-local budget (VK_EXT_memory_budget; the
-        // device-local heaps' size where the budget is unknown; 0 without a device), read once a frame
-        // (m_FrameTilePoolCap): a capped pool asks every frame, and each Device::QueryMemory is a driver query.
+        // GRASS-VRAM-BUDGET-1: the bytes every variety's tile pool segments hold but @p except's, and the tile
+        // pools' ceiling (MEM-BUDGET2 D10): the Foliage tier's records (TilePoolCeilingRecords) in bytes, at most
+        // what the video memory grants them (m_TilePoolBudget) - the same before, during and after a load.
         [[nodiscard]] uint64_t TilePoolBytes( const VarietyGpu* except ) const;
-        [[nodiscard]] uint64_t TilePoolCap();
+        [[nodiscard]] uint64_t TilePoolCap() const;
+        // Render thread, PrepareFrame: the tile pools' declaration to the video memory - minimum the view's rows
+        // as records, desired the tier's ceiling, held every segment with a buffer (a parked one included) -
+        // re-declared when one of them moved.
+        void DeclareTilePoolBudget();
         [[nodiscard]] bool UpdateTiles( VarietyGpu& gpu, std::vector<uint32_t> placement,
                                         std::vector<uint32_t> thin, glm::vec2 eye, float cell, float radius,
                                         float stray );
@@ -925,8 +967,10 @@ namespace Desert::Graphic::System
         // tiles are built (Count / Allocate / Write).
         std::vector<VarietyGpu*>         m_FrameTileFree;
         std::vector<VarietyGpu*>         m_FrameTileBuild;
-        // GRASS-VRAM-BUDGET-1: this frame's TilePoolCap, read on its first use (empty: not read yet this frame).
-        std::optional<uint64_t>          m_FrameTilePoolCap;
+        // MEM-BUDGET2 D10: every variety's tile pools as one client of the video memory (GpuMemoryBudget), and
+        // what it declared last (minimum, desired, held).
+        GpuMemoryBudget::Client          m_TilePoolBudget{ "Grass tile pools", 1.0f };
+        std::array<uint64_t, 3>          m_TilePoolDeclared{};
         // CPU-GRASS-VARIETY-1: every variety's TileSegments summed, kept where the segments are taken and given
         // back (TakeTileSegment / ReleaseTileSegments only), so TilePoolBytes is O(1), not a walk
         // of m_Varieties per variety (O(V^2) a frame). m_Varieties is never erased, so no variety leaves the sum.
