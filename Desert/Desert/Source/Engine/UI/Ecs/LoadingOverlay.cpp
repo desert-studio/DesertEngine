@@ -1,6 +1,5 @@
 #include <Engine/UI/Ecs/LoadingOverlay.hpp>
 
-#include <Engine/Core/StartupProgress.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/Font/FontService.hpp>
 #include <Render2DCore/Text/Utf8.hpp>
@@ -11,7 +10,7 @@
 
 namespace Desert::UI
 {
-    void DrawLoadingStrip( Graphic::Render2D::DrawList2D& dl, float width, float height, std::uint32_t frame )
+    static void DrawLoadingStrip( Graphic::Render2D::DrawList2D& dl, float width, float height, std::uint32_t frame )
     {
         constexpr float kTrackFraction = 0.34f;
         constexpr float kBlockFraction = 0.18f;
@@ -78,33 +77,6 @@ namespace Desert::UI
             return true;
         }
     } // namespace
-
-    bool DrawLoadingProgress( Graphic::Render2D::DrawList2D& dl, float width, float height,
-                              const Core::StartupView& view )
-    {
-        const float sizePx = std::max( 14.0f, height * 0.03f );
-        const float trackW = width * 0.34f;
-        const float x0     = ( width - trackW ) * 0.5f;
-        const float y0     = height * 0.82f;
-        const float thick  = std::max( 3.0f, height * 0.005f );
-
-        // The bar: the model's Fraction (StartupProgress rule 5: it never jumps, never stalls, 1 only at Finish).
-        const float fraction = std::clamp( static_cast<float>( view.Fraction ), 0.0f, 1.0f );
-        dl.AddRectFilled( { x0, y0 }, { x0 + trackW, y0 + thick }, glm::vec4( 1.0f, 1.0f, 1.0f, 0.16f ) );
-        dl.AddRectFilled( { x0, y0 }, { x0 + trackW * fraction, y0 + thick }, glm::vec4( 1.0f, 1.0f, 1.0f, 0.85f ) );
-
-        // The phase, then "n/N" and the time left from this machine's previous starts.
-        const bool  labelled = DrawLabel( dl, view.Phase, width * 0.5f, y0 - sizePx * 2.6f, sizePx );
-        std::string detail   = fmt::format( "{}/{}", view.PhaseNumber, view.PhaseCount );
-        if ( view.Finished )
-            detail += "  ·  ready";
-        else if ( view.EtaKnown )
-            detail += "  ·  about " + Core::FormatDuration( view.EtaSeconds ) + " left";
-        else
-            detail += "  ·  longer than expected";
-        const bool detailed = DrawLabel( dl, detail, width * 0.5f, y0 + thick + sizePx * 0.5f, sizePx * 0.7f );
-        return labelled && detailed;
-    }
 
     bool DrawStreamingWaitOverlay( Graphic::Render2D::DrawList2D& dl, float width, float height,
                                    std::uint32_t frame )
