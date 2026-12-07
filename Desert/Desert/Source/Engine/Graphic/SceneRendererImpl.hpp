@@ -1240,8 +1240,7 @@ namespace Desert::Graphic
         // GetEnvironmentIdentity().
         [[nodiscard]] uint64_t PathTracingSceneHash( const GlobalIllumination::GIFramePayload& giFrame,
                                                      uint64_t environment, uint64_t emissive,
-                                                     const CloudShadowUniforms& cloudShadow,
-                                                     const glm::vec4&           grassLens ) const;
+                                                     const CloudShadowUniforms& cloudShadow ) const;
         // THE SCENE'S EMISSIVE TRIANGLE LIST in this frame's graph (RayTracing::EmissiveLights.hpp): built from
         // this frame's TLAS instances and segment records (a built m_RayTracingScene), each segment's emission
         // estimated from its material's effective row; m_EmissiveLights keeps the static part on the GPU and
@@ -2023,7 +2022,7 @@ namespace Desert::Graphic
         LocalWindSources   m_LocalWind;
         LocalWindSources   m_PrevLocalWind;
         // Foliage.GrassCullDistanceScalePercent (and the density), read in BeginScene; the scene view's frame
-        // carries the lens it makes (ViewFrame::GrassLens, OnUpdate).
+        // carries the lens made of it for the grass generator (ViewFrame::GrassLens, OnUpdate).
         System::GrassQuality m_GrassQuality;
         float                m_SunContactShadowLength              = 0.0f;
         bool                 m_SunContactShadowLengthInWorldSpace  = false;
