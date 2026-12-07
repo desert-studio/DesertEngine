@@ -702,8 +702,8 @@ namespace Desert::Graphic::API::Vulkan
         // THE SYNCHRONOUS ANSWER IS THE SAME COMPILE, WAITED FOR (RUNTIME-BOOT-SHOW D11): Create promises a built
         // pipeline (Pipeline.hpp), and a cold driver took 2-4 s per pipeline on the window's thread with no call
         // into the message queue ("Not Responding"). The compile goes to a worker through the same driver slots
-        // (at the front of its role's queue: its caller is blocked) and the caller waits in WaitUntil, which
-        // keeps the window's thread alive. The cost is the same compile; the slots now bound it as well.
+        // (at the front of its role's queue: its caller is blocked) and the caller waits in WaitUntil, the one
+        // wait where the window's thread is kept alive. The cost is the same compile; the slots now bound it too.
         const bool callerWaits = where == CompileOn::CallingThread;
         PipelineBuilds::Get().Admit(
              ticket, callerWaits ? PipelineBuilds::AdmitOrder::CallerWaits : PipelineBuilds::AdmitOrder::InTurn,
@@ -769,7 +769,6 @@ namespace Desert::Graphic::API::Vulkan
             const std::chrono::nanoseconds took =
                  valid ? std::chrono::nanoseconds( feedback.duration )
                        : std::chrono::duration_cast<std::chrono::nanoseconds>( wall );
-            PipelineBuilds::Get().RecordCompile( m_Specification.DebugName, took, cacheHit );
             LOG_INFO( "[PipelineCompile] '{}' {:.1f} ms cache-hit={}{}", m_Specification.DebugName,
                       std::chrono::duration<double, std::milli>( took ).count(), cacheHit ? 1 : 0,
                       valid ? "" : " (no creation feedback on this device: wall time, cache unknown)" );

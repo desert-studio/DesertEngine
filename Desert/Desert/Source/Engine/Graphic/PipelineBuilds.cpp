@@ -1,7 +1,5 @@
 #include <Engine/Graphic/PipelineBuilds.hpp>
 
-#include <Engine/Core/MainThreadKeepAlive.hpp>
-
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -144,27 +142,17 @@ namespace Desert::Graphic::PipelineBuilds
     void Tracker::WaitIdle()
     {
         std::unique_lock lock( m_Mutex );
-        while ( m_Pending[0] != 0 || m_Pending[1] != 0 )
-        {
-            // The OS hears from the window's thread between two bounded waits (never under the lock: the hook
-            // calls into the platform, which must not hold up a worker's OnFinished).
-            lock.unlock();
-            Core::KeepMainThreadAlive();
-            lock.lock();
-            m_Idle.wait_for( lock, Core::kKeepAlivePeriod );
-        }
+        m_Idle.wait( lock, [this] { return m_Pending[0] == 0 && m_Pending[1] == 0; } );
     }
 
     void Tracker::WaitUntil( const std::function<bool()>& done )
     {
         // @p done reads pipelines' own state (an atomic each), never this tracker, so it is asked OUTSIDE the
-        // lock; an OnFinished between the question and the wait is caught by the bounded wait, whose bound is
-        // also the longest the window's thread goes without telling the OS it lives.
+        // lock; an OnFinished between the question and the wait is caught by the bounded wait.
         while ( !done() )
         {
-            Core::KeepMainThreadAlive();
             std::unique_lock lock( m_Mutex );
-            m_Idle.wait_for( lock, Core::kKeepAlivePeriod );
+            m_Idle.wait_for( lock, std::chrono::milliseconds( 10 ) );
         }
     }
 
@@ -180,27 +168,6 @@ namespace Desert::Graphic::PipelineBuilds
     {
         const std::lock_guard lock( m_Mutex );
         return { m_CallerBlocked, m_CallerBlockedMax };
-    }
-
-    void Tracker::RecordCompile( const std::string_view name, const std::chrono::nanoseconds took,
-                                 const bool cacheHit )
-    {
-        const double          ms = std::chrono::duration<double, std::milli>( took ).count();
-        const std::lock_guard lock( m_Mutex );
-        ++m_CompileStats.Created;
-        if ( cacheHit )
-            ++m_CompileStats.CacheHit;
-        if ( ms > m_CompileStats.SlowestMs )
-        {
-            m_CompileStats.SlowestMs = ms;
-            m_CompileStats.Slowest   = std::string( name );
-        }
-    }
-
-    Tracker::CompileTally Tracker::CompileStats() const
-    {
-        const std::lock_guard lock( m_Mutex );
-        return m_CompileStats;
     }
 
     Tracker& Get()
