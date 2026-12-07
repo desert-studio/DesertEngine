@@ -155,6 +155,17 @@
             }
         },
         {
+            "id": 9200314146209650001,
+            "siblingIndex": 47,
+            "Tag": "PlayerStart",
+            "Translation": [-600.0, 600.0, 1800.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.0, 1.0, 1.0],
+            "PlayerStart": {
+                "Tag": ""
+            }
+        },
+        {
             "id": 8180000000000003,
             "siblingIndex": 2,
             "Tag": "PostProcessVolume",
@@ -1951,8 +1962,8 @@
         "RenderingPath": 1,
         "Gravity": 981.0,
         "DefaultPawn": {
-            "Guid": "",
-            "Path": ""
+            "Guid": "696ef13e06794f81abb420103958e9ca",
+            "Path": "assets:Prefabs/Pawn_Player.deprefab"
         },
         "PlayerController": {
             "Guid": "",
