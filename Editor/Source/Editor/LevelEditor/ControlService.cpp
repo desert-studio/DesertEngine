@@ -24,6 +24,7 @@
 #include "Editor/Core/Selection/ModelingState.hpp"
 #include "Editor/Core/Selection/ModelingStateProperties.hpp"
 #include "Editor/Panels/Foliage/FoliageToolProperties.hpp"
+#include "Editor/Panels/FileExplorer/MigrateDialog.hpp"
 #include "Editor/Core/Selection/ViewportMode.hpp"
 #include "Editor/Core/Selection/SelectionManager.hpp"
 #include "Editor/Core/Selection/UIPreview.hpp"
@@ -79,7 +80,6 @@
 #include <glm/gtc/quaternion.hpp>
 #include <Common/Json/Json.hpp>
 #include <Engine/Core/Serialize/WorldPartitionRules.hpp>
-#include <Engine/Core/Serialize/WorldPartitionStreamingPerformance.hpp>
 #include <Engine/ECS/System/PhysicsBodyLifetime.hpp>
 #include <format>
 #include <Engine/ECS/CameraComponent.hpp>
@@ -881,27 +881,12 @@ namespace Desert::Editor
 
     std::optional<double> ControlService::PlaySimulatedSeconds() const
     {
-        if ( !m_Play.InPlayMode() )
-            return std::nullopt;
-        const auto scene = m_Workspace.ActiveScene();
-        if ( !scene )
-            return std::nullopt;
-        const auto* system = scene->FindSystem<ECS::PhysicsECSSystem>();
-        const auto* world  = system != nullptr ? system->GetPhysicsWorld() : nullptr;
-        if ( world == nullptr )
-            return std::nullopt;
-        return world->GetSimulatedSeconds();
+        return m_Play.SimulatedSeconds();
     }
 
     bool ControlService::PlayWaitsBehindOverlay() const
     {
-        if ( !m_Play.InPlayMode() )
-            return false;
-        const auto scene = m_Workspace.ActiveScene();
-        if ( !scene )
-            return false;
-        const auto* wait = scene->GetRegistry().try_ctx<::Desert::Core::WorldStreamingWait>();
-        return wait != nullptr && wait->Assessment.Blocks();
+        return m_Play.WaitsBehindStreaming();
     }
 
     void ControlService::SampleFrameQuiescence( const bool startupLoading, const bool reflectionCapturesFilling,
@@ -1823,6 +1808,19 @@ namespace Desert::Editor
                 return Control::Response::Success( request.Id );
             }
 
+            case Control::Op::FrameLog:
+                // UE CSV profiler's named capture; the rows are the Play session's frame log (FrameLogRecorder).
+                return Control::Response::From( request.Id,
+                                                m_Play.FrameLog().Apply( request.LogAction, request.Segment ) );
+
+            case Control::Op::LwcProbe:
+            {
+                const auto id = ControlEntityId( request.Entity );
+                if ( !id )
+                    return Control::Response::Failure( request.Id, id.GetError() );
+                return Control::Response::From( request.Id, m_Play.ProbeLwc( id.GetValue() ) );
+            }
+
             case Control::Op::Lua:
             {
                 // THE EDITOR'S LUA CONSOLE, BY SOCKET (DEFORM-FIELD): the chunk runs in a console sandbox bound to
@@ -1950,6 +1948,17 @@ namespace Desert::Editor
                 if ( const auto saved = m_SceneFiles.SaveOpenSceneAs( request.SceneName ); !saved )
                     return Control::Response::Failure( request.Id, saved.GetError() );
                 return Control::Response::Success( request.Id );
+            }
+            case Control::Op::Migrate:
+            {
+                // The Content Browser's one migrate path (MigrateDialog.hpp MigrateAsset): plan, execute a plan with
+                // no refusal, one [AssetMigrate] line in the log; a refusal answers with that line as the error.
+                const auto migrated = MigrateAsset( request.MigrateAsset, request.MigrateTarget );
+                if ( !migrated )
+                    return Control::Response::Failure( request.Id, migrated.GetError() );
+                Common::Json::Object payload;
+                payload["report"] = Common::Json::Value( migrated.GetValue() );
+                return Control::Response::Success( request.Id, std::move( payload ) );
             }
 
             case Control::Op::NnCheck:

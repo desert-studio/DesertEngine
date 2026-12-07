@@ -919,11 +919,27 @@ function(desert_finalize_targets)
                 "    {\"Target\": \"${_live}\", \"Image\": \"$<TARGET_FILE:${_live}>\", "
                 "\"Map\": \"$<TARGET_FILE_DIR:${_live}>/$<TARGET_FILE_BASE_NAME:${_live}>.map\"}")
         endforeach()
+        # The compiler's environment as vcvars64 set it for this configure: the editor runs outside it, and cl.exe
+        # without INCLUDE stops on the first standard header (C1083).
+        set(_live_environment "")
+        foreach(_variable INCLUDE LIB LIBPATH PATH)
+            if(NOT DEFINED ENV{${_variable}})
+                message(FATAL_ERROR "Live Coding: ${_variable} is not set - configure from the vcvars64 environment")
+            endif()
+            set(_value "$ENV{${_variable}}")
+            string(REPLACE "\\" "/" _value "${_value}")
+            string(REPLACE "\"" "\\\"" _value "${_value}")
+            if(_live_environment)
+                string(APPEND _live_environment ", ")
+            endif()
+            string(APPEND _live_environment "\"${_variable}\": \"${_value}\"")
+        endforeach()
         file(GENERATE OUTPUT "$<TARGET_FILE_DIR:Editor>/LiveCoding.json" CONTENT
 "{
   \"BuildDir\": \"${CMAKE_BINARY_DIR}\",
   \"CompileCommands\": \"${CMAKE_BINARY_DIR}/compile_commands.json\",
   \"SourceRoots\": [\"${CMAKE_SOURCE_DIR}/Desert\", \"${CMAKE_SOURCE_DIR}/Editor/Source\"],
+  \"CompilerEnvironment\": {${_live_environment}},
   \"Images\": [
 ${_live_images}
   ]

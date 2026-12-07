@@ -24,6 +24,10 @@ Line format (one step per line, `#` comments; the first comment is the title):
                                           <x.uproject> <Map>`) and its launch args, e.g. `--scene Content/Scenes/A.desce`.
                                           The path is absolute, or relative to the tree, or to the tree's parent
                                           (a content project checked out beside the engine). Default: Projects/Desert.
+                                          AFTER a step: the editor is quit (`quit 0`), its exit awaited, and a fresh one
+                                          starts on the named project with a new control socket in the same run folder
+                                          (editor.log continues; a `Мерило` already given is given again) - a scenario
+                                          that shoots project A, acts, then shoots project B (ASSET-MIGRATE)
 
 A fresh editor is started through run_capped (one GPU slot per machine, it queues), the steps run in order — no
 sleeps: every DesertCtl reply means the step finished — the first refused step stops the run and shoots fail.png,
@@ -80,23 +84,31 @@ MEASURE = {"мерило", "measure"}
 PROJECT = {"проект", "project"}
 
 
+def resolve_project(tree, rest):
+    """The text after a `Проект` keyword -> ((deproj path, extra editor args), None), or (None, the reason)."""
+    words = shlex.split(rest)
+    if not words:
+        return None, "«Проект» needs a .deproj path"
+    for base in (tree, os.path.dirname(tree)):  # an absolute path ignores the base; never cwd (main tree -> "New Scene", 10-28)
+        cand = os.path.abspath(os.path.join(base, os.path.expanduser(words[0])))
+        if os.path.isfile(cand):
+            return (cand, words[1:]), None
+    return None, f"project {words[0]} found neither absolute, nor in {tree}, nor beside it"
+
+
 def project_line(tree, lines):
-    """The scenario's `Проект` line -> (deproj path, extra editor args), or None for Projects/Desert."""
+    """The scenario's opening `Проект` line -> (deproj path, extra editor args), or None for Projects/Desert."""
     for raw in lines:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         kw, _, rest = line.partition(" ")
         if kw.lower() not in PROJECT:
-            return None  # a project named after the first step would be a different editor: refused below
-        words = shlex.split(rest)
-        if not words:
-            sys.exit("SCENARIO: «Проект» needs a .deproj path")
-        for base in (tree, os.path.dirname(tree)):  # an absolute path ignores the base; never cwd (main tree -> "New Scene", 10-28)
-            cand = os.path.abspath(os.path.join(base, os.path.expanduser(words[0])))
-            if os.path.isfile(cand):
-                return cand, words[1:]
-        sys.exit(f"SCENARIO: project {words[0]} found neither absolute, nor in {tree}, nor beside it")
+            return None  # a `Проект` after the first step switches the running editor: main() handles it
+        named, why = resolve_project(tree, rest)
+        if named is None:
+            sys.exit(f"SCENARIO: {why}")
+        return named
     return None
 
 
@@ -155,19 +167,32 @@ def main():
     with open(os.path.join(out, "scenario.scn"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
-    # 11-18: a long tree+code name passed the 104-byte sun_path limit and the editor died at start - a short digest
-    sock = os.path.join(tempfile.gettempdir(), "dscn-" + hashlib.sha1(f"{tree}|{code}".encode()).hexdigest()[:12] + ".sock")
-    if os.path.exists(sock):
-        os.remove(sock)
+    # one log for every editor of the run: a mid-run `Проект` starts the next editor writing after the last
     log = open(os.path.join(out, "editor.log"), "w", encoding="utf-8", errors="replace")
     env = dict(os.environ, DESERT_ROOT=tree, DESERT_SCENARIO="1")
     if hold:
         env["DESERT_TIME_CAP_S"] = "0"  # run_capped.sh's 30-min wall-clock cap (11-25) is for unattended runs
-    proc = subprocess.Popen([sys.executable, os.path.join(HERE, "run_capped.py"), editor, "--project", proj,
-                             "--control-socket", sock, *launch], cwd=os.path.join(tree, "Editor"), env=env,
-                            stdout=log, stderr=subprocess.STDOUT)
+    ed = {"launches": 0}  # the running editor: its run_capped process and control socket
+
+    def start_editor(project, extra):
+        # 11-18: a long tree+code name passed the 104-byte sun_path limit and the editor died at start - a short
+        # digest; the launch count keeps a switched-to editor off the socket file the quit one may still hold
+        key = f"{tree}|{code}" + (f"|{ed['launches']}" if ed["launches"] else "")
+        sock = os.path.join(tempfile.gettempdir(), "dscn-" + hashlib.sha1(key.encode()).hexdigest()[:12] + ".sock")
+        if os.path.exists(sock):
+            os.remove(sock)
+        log.flush()
+        ed["launches"] += 1
+        ed["sock"] = sock
+        ed["proc"] = subprocess.Popen([sys.executable, os.path.join(HERE, "run_capped.py"), editor, "--project", project,
+                                       "--control-socket", sock, *extra], cwd=os.path.join(tree, "Editor"), env=env,
+                                      stdout=log, stderr=subprocess.STDOUT)
+        # run_capped may queue the editor for the GPU slot longer than DesertCtl's --wait: wait for the socket itself
+        while not os.path.exists(sock) and ed["proc"].poll() is None:
+            time.sleep(1)
 
     def desertctl(*a):
+        proc, sock = ed["proc"], ed["sock"]
         # --wait covers the machine's one GPU slot: run_capped queues the editor until it is free
         # a step against a dead editor fails at once (the memory cap kills it; --wait would sit 2400 s per step, 10-28)
         if proc.poll() is not None:
@@ -190,9 +215,16 @@ def main():
         cout.seek(0)
         return c.returncode == 0, cout.read().strip().splitlines() or [""]
 
-    # run_capped may queue the editor for the GPU slot longer than DesertCtl's --wait: wait for the socket itself
-    while not os.path.exists(sock) and proc.poll() is None:
-        time.sleep(1)
+    def quit_editor():
+        """`quit 0` to the running editor and its exit awaited: None, or why it did not end."""
+        ok, msg = desertctl("quit", "0")
+        try:
+            ed["proc"].wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            return f"the editor did not exit within 60 s of `quit 0` ({msg[-1]})"
+        return None
+
+    start_editor(proj, launch)
 
     steps = frames = thens = dumps = 0
     fail = ""
@@ -211,8 +243,26 @@ def main():
         if fail:
             continue
         if key in PROJECT:
-            if steps or frames:
-                fail = f"line {n}: «{kw}» after the first step — the editor is already open on another project"
+            if not (steps or frames):
+                continue  # the opening project: the editor above was started on it
+            named, why = resolve_project(tree, rest)
+            if named is None:
+                fail = f"line {n}: {why}"
+                continue
+            why = quit_editor()
+            if why is None and ed["proc"].returncode != 0:  # a crash on the way out is not a clean switch
+                why = f"the editor exited with rc {ed['proc'].returncode} after `quit 0` - see editor.log"
+            if why:
+                fail = f"line {n} ({kw} {rest}): {why}"
+                continue
+            proj, launch = named
+            print(f"SCENARIO {code}: line {n} reopens the editor on {proj}", flush=True)
+            log.write(f"[play_scenario] line {n}: editor quit, reopening on {proj} {' '.join(launch)}\n")
+            start_editor(proj, launch)
+            if measuring:  # «from here on»: the new editor measures as the quit one did
+                ok, msg = desertctl("measure", "on")
+                if not ok:
+                    fail = f"line {n} ({kw}): measure on: {msg[-1]}"
             continue
         if key in THRESHOLD:
             words = rest.split()
@@ -286,13 +336,10 @@ def main():
         if not ok:
             fail = f"the measure's closing profile-dump: {msg[-1]}"
     if hold and not fail:
-        print(f"SCENARIO {code}: held — editor PID {proc.pid}, socket {sock}; quit: {ctl} --socket {sock} quit 0")
-    else:
-        desertctl("quit", "0")
-        try:
-            proc.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        print(f"SCENARIO {code}: held — editor PID {ed['proc'].pid}, socket {ed['sock']}; "
+              f"quit: {ctl} --socket {ed['sock']} quit 0")
+    elif quit_editor():
+        ed["proc"].kill()
     log.close()
     with open(os.path.join(out, "editor.log"), encoding="utf-8", errors="replace") as f:
         lines = f.readlines()

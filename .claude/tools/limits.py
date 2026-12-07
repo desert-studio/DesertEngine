@@ -93,7 +93,8 @@ BUILD_LEDGER = os.environ.get("BUILD_GATE_LEDGER", "C:/aftmp/build_ledger.jsonl"
 # read only that variable, so no machine path is written anywhere else in the repository.
 BUILD_POOL_HOME = os.path.realpath(os.environ.get("BUILDPOOL_HOME", "S:/BuildPool" if os.name == "nt"
                                  else os.path.expanduser("~/BuildPool"))).replace("\\", "/")
-SCRATCH = os.environ.get("DESERT_SCRATCH", "S:/DesertEngine-scratch")
+SCRATCH = os.environ.get("DESERT_SCRATCH", "S:/DesertEngine-scratch" if os.name == "nt"
+                         else os.path.join(os.path.dirname(REPO), "DesertEngine-scratch")).replace("\\", "/")
 TRUNK = "origin/dev"
 
 PIPELINE = STUDIO_HOME + "/pipeline.json"

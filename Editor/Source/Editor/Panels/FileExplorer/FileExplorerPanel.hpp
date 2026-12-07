@@ -75,6 +75,8 @@ namespace Desert::Editor
         void OnUIRender() override;
         void OnPreUpdate() override; // polls the current dir for external changes -> auto-refresh
         bool OnWindowFileDropped( Common::EventWindowFileDrop& drop );
+        /// The browser's «Migrate…» window (AssetContextMenu owns it; the palette and the control op reach it here).
+        MigrateDialog& Migrate() noexcept { return m_ItemMenu.Migrate(); }
 
         // One entry of the open folder as a tile (@p gridView) or a list row — the asset view's OnDrawTile.
         ContentBrowserAssetView::TileResult RenderFile( int dirIndex, bool folder, int shownIndex, bool gridView );

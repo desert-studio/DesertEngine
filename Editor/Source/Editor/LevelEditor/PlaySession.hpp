@@ -14,6 +14,7 @@
 #include "Editor/Core/CommandPalette.hpp"
 #include "Editor/Core/PlayWorldCommands.hpp"
 #include "Editor/Core/PlayWorldTravel.hpp"
+#include "Editor/LevelEditor/FrameLogRecorder.hpp"
 #include "Editor/Widgets/ToolbarLayout.hpp"
 
 #include <memory>
@@ -82,9 +83,23 @@ namespace Desert::Editor
         {
             return m_WorldStreamer.get();
         }
+        // The session's frame log (FrameLogRecorder.hpp): `--flight` and the control channel's `frame-log` arm it,
+        // TickStreaming feeds it one frame of the played scene at a time.
+        [[nodiscard]] FrameLogRecorder& FrameLog()
+        {
+            return m_FrameLog;
+        }
+        // Play's simulated clock: the played scene's physics world's seconds; nullopt outside Play or without one.
+        [[nodiscard]] std::optional<double> SimulatedSeconds() const;
+        // Play is held behind the streaming wait (WP12: the played scene's WorldStreamingWait blocks).
+        [[nodiscard]] bool WaitsBehindStreaming() const;
+        // The control channel's `lwc-probe`: measures entity @p entityId of the open scene through the primary
+        // view (Editor/Core/LwcProbe.hpp, measures, never corrects) and logs its [LWC] line to editor.log.
+        [[nodiscard]] Common::BoolResultStr ProbeLwc( uint64_t entityId ) const;
 
         // Ticks the streamer for @p scene before its systems run; true while Play's time must hold because
-        // streaming waits for the cell under the camera (WP12, decision O2).
+        // streaming waits for the cell under the camera (WP12, decision O2). For the played scene it then hands the
+        // frame to the frame log.
         [[nodiscard]] bool TickStreaming( Desert::Core::Scene& scene, const Common::Timestep& ts );
         [[nodiscard]] std::vector<::Desert::Core::Rules::StreamingSource> InstrumentStreamingSources() const;
 
@@ -133,5 +148,6 @@ namespace Desert::Editor
         // Play as a network client (--connect): the session with the server, for the whole Play.
         std::unique_ptr<Desert::Core::ClientNetDriver> m_NetClient;
         double                                       m_WorldStreamClock = 0.0; // seconds of Play, for retries
+        FrameLogRecorder                             m_FrameLog; // the measurement of this session's frames
     };
 } // namespace Desert::Editor

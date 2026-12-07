@@ -119,6 +119,13 @@ namespace
              "                                is on disk. A relative path is taken from DESERT_SHOT_DIR\n"
              "  profile-dump                  write the profiler's per-pass table (cpu/gpu ms per scope,\n"
              "                                averaged over the last 0.5 s) to editor.log\n"
+             "  frame-log <begin|end|summary> [segment]\n"
+             "                                during Play: open / close / summarise a named segment of\n"
+             "                                the frame log ([FrameLog] row per frame in editor.log;\n"
+             "                                begin needs the segment, end and summary default to the\n"
+             "                                open / last one)\n"
+             "  lwc-probe <entity UUID>       log how far the float render and physics paths put the\n"
+             "                                entity from its world position ([LWC] line, mm)\n"
              "  quit [code]                   end the session with that exit status\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
              "                                reference: machine.json's forced kernel path, or every\n"
@@ -144,6 +151,11 @@ namespace
              "                                sandbox; World.* reaches the scene)\n"
              "  save-as <name>                save the open scene as a NEW level <name> (File ->\n"
              "                                Save's path; refused if that file already exists)\n"
+             "  migrate <assetKey> <target.deproj>\n"
+             "                                migrate an asset (its key under the assets root) and its\n"
+             "                                dependency closure into another project; the target is\n"
+             "                                absolute, else read against the engine directory, then\n"
+             "                                its parent. Refused on any conflict, nothing written\n"
              "\n"
              "  --wait <seconds>  wait for the socket to appear before connecting; an editor\n"
              "                    takes a few seconds to boot, and a client that raced it used\n"
@@ -680,6 +692,16 @@ static int RunTool( int argc, char** argv )
         }
         request = R"({"id":1,"op":"save-as","name":")" + Escape( rest[1] ) + R"("})";
     }
+    else if ( operation == "migrate" )
+    {
+        if ( rest.size() != 3 )
+        {
+            std::fprintf( stderr, "desertctl: migrate needs <assetKey> <target.deproj>.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"migrate","asset":")" + Escape( rest[1] ) + R"(","target":")" +
+                  Escape( rest[2] ) + R"("})";
+    }
     else if ( operation == "add-component" )
     {
         if ( rest.size() != 3 )
@@ -868,6 +890,31 @@ static int RunTool( int argc, char** argv )
             return kNoEditor;
         }
         request = R"({"id":1,"op":"profile-dump"})";
+    }
+    else if ( operation == "frame-log" )
+    {
+        // A named segment of the Play session's frame log (UE CSV profiler's named capture); the rows go to
+        // editor.log, the reply only says the segment opened, closed or was summarised.
+        const bool known = rest.size() >= 2 && ( rest[1] == "begin" || rest[1] == "end" || rest[1] == "summary" );
+        if ( !known || rest.size() > 3 || ( rest[1] == "begin" && rest.size() != 3 ) )
+        {
+            std::fprintf( stderr, "desertctl: frame-log needs <begin|end|summary> [segment]; begin needs the "
+                                  "segment.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"frame-log","action":")" + Escape( rest[1] ) + "\"";
+        if ( rest.size() == 3 )
+            request += R"(,"segment":")" + Escape( rest[2] ) + "\"";
+        request += "}";
+    }
+    else if ( operation == "lwc-probe" )
+    {
+        if ( rest.size() != 2 )
+        {
+            std::fprintf( stderr, "desertctl: lwc-probe needs <entity UUID>.\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"lwc-probe","entity":")" + Escape( rest[1] ) + R"("})";
     }
     else if ( operation == "quit" )
     {

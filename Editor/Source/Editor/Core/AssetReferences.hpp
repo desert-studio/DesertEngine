@@ -43,20 +43,12 @@ namespace Desert::Editor
 
         bool IsReferenced( const std::string& path ) const;
 
-        // The OTHER direction, and the one a packager needs: paths of entries whose Tokens appear in
-        // the text of the entry at @p path (self excluded). ReferencersOf answers "who breaks if I
-        // delete this"; this answers "what must travel with this", and the transitive closure of it
-        // from a scene is exactly the set of files a build has to ship for that scene to open.
-        //
-        // Same caveat as the class: a token match is a search aid, not a proof. It over-approximates
-        // rather than under-approximates — a spurious match ships one file too many, which is the
-        // harmless direction. The harmful direction is a reference no text scan can see, and that is
-        // what Desert/Tests/Tools/AssetClosure pins for the trees this repository actually ships.
+        // The OTHER direction: paths of entries whose Tokens appear in the text of the entry at @p path
+        // (self excluded). ReferencersOf answers "who breaks if I delete this"; this answers "what does
+        // this name", for the References panel. It is NOT the dependency closure a migration or a package
+        // ships: that walks the header GUID graph (Common/Content/AssetMigrate.hpp, PlanMigration), because
+        // a token match misses formats this scan does not read and matches file-name substrings.
         std::vector<std::string> ReferencedBy( const std::string& path ) const;
-
-        // Every entry reachable from @p path through ReferencedBy, @p path included. Empty when
-        // @p path is not in the index — an unknown root is a caller error, not an empty world.
-        std::vector<std::string> ClosureFrom( const std::string& path ) const;
 
         // Entries with one of @p leafExts that nothing references — cleanup candidates. Roots (scenes,
         // prefabs) are naturally unreferenced, so callers pass only leaf extensions (textures, materials).
@@ -73,12 +65,9 @@ namespace Desert::Editor
     // measured against — it is a separate argument rather than assetsRoot's parent because a project
     // may declare any AssetsRoot it likes.
     //
-    // KNOWS NOTHING OF ProjectContext, and the separation is load-bearing rather than tidy: the token
-    // rule (one handle, the project-relative spelling, the file name, the self-ids) is what makes two
-    // assets agree that they refer to each other, and a SECOND implementation of that rule in a
-    // packaging tool would be free to drift from this one — the packager would then ship a set that
-    // the editor's own "find references" disagrees with, and the disagreement would show up as a file
-    // missing from a shipped build. One rule, two callers.
+    // KNOWS NOTHING OF ProjectContext: the token rule (one handle, the project-relative spelling, the
+    // file name, the self-ids) is what makes two assets agree that they refer to each other, and the
+    // scan runs against any assets root a caller names, the open project's or another one.
     void BuildAssetReferenceIndex( AssetReferenceIndex& index, const std::filesystem::path& assetsRoot,
                                    const std::filesystem::path& projectDir );
 

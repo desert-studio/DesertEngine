@@ -44,6 +44,15 @@ Shader "TSRUpdateHistory"
 
         #include <Common/TSRCommon.glslh>
 
+        // THE CONVERGED HISTORY (TemporalAA.shader kMaxStillFrames). The frame's own weight is UE's
+        // 1 / r.TSR.History.SampleCount times kConvergedWeightScale: at UE's 16 samples the jittered current frame
+        // carried the Halton phase into a camera pan (MOTION-K0 under TSR: the meadow wobbled with the jitter).
+        // Only the frame's weight moves; the rejection clamps (WeightClampingRejection, the speed clamp, the
+        // responsive floor) keep UE's count.
+        const float kConvergedWeightScale = 0.25;
+        const float kConvergedBoxScale    = 4.0;
+        #define ConvergedHysteresis (HistoryHysteresis * kConvergedWeightScale)
+
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
         Uniform(14) sampler LinearClampSampler;
@@ -81,6 +90,8 @@ Shader "TSRUpdateHistory"
         layout(binding = 18, rgba16f) restrict uniform image2D CycleTravelTexture;
 
         // 5-tap Catmull-Rom (the 4x4 kernel folded onto bilinear taps, corners dropped), as TemporalAA.shader.
+        const bool kCompensatedHistory = true;
+
         vec3 SampleHistoryCatmullRom(texture2D history, vec2 uv)
         {
             const vec2 size     = HistorySize;
@@ -104,9 +115,65 @@ Shader "TSRUpdateHistory"
             return max(result / weight, vec3(0.0)); // the negative lobes may undershoot
         }
 
+        // Catmull-Rom with its own resampling loss compensated (BFECC), as TemporalAA.shader.
+        void CompensatedWeights1D(float f, out float w[10])
+        {
+            const float c[4] = float[4](f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f),
+                                        f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f));
+            float g[7];
+            for (int k = -3; k <= 3; ++k)
+            {
+                float s = 0.0;
+                for (int j = 0; j < 4; ++j)
+                {
+                    const int jk = j + k;
+                    if (jk >= 0 && jk < 4)
+                        s += c[j] * c[jk];
+                }
+                g[k + 3] = -0.5 * s + (k == 0 ? 1.5 : 0.0);
+            }
+            for (int i = 0; i < 10; ++i)
+                w[i] = 0.0;
+            for (int j = 0; j < 4; ++j)
+                for (int k = 0; k < 7; ++k)
+                    w[j + k] += c[j] * g[k];
+        }
+
+        vec3 SampleHistoryCompensated(texture2D history, vec2 uv)
+        {
+            const ivec2 isize    = ivec2(HistorySize);
+            const vec2  position = uv * HistorySize;
+            const vec2  base     = floor(position - 0.5);
+            const vec2  f        = position - 0.5 - base;
+            float wx[10];
+            float wy[10];
+            CompensatedWeights1D(f.x, wx);
+            CompensatedWeights1D(f.y, wy);
+            // Taps -3..4 of the 10 carry all but < 0.02 % of the kernel; the 8x8 is renormalised to sum 1.
+            float sx = 0.0;
+            float sy = 0.0;
+            for (int i = 1; i < 9; ++i)
+            {
+                sx += wx[i];
+                sy += wy[i];
+            }
+            const ivec2 origin = ivec2(base) - 4;
+            vec3 sum = vec3(0.0);
+            for (int y = 1; y < 9; ++y)
+            {
+                vec3 row = vec3(0.0);
+                for (int x = 1; x < 9; ++x)
+                    row += texelFetch(sampler2D(history, PointClampSampler), clamp(origin + ivec2(x, y), ivec2(0), isize - 1), 0).rgb * wx[x];
+                sum += row * wy[y];
+            }
+            return max(sum / (sx * sy), vec3(0.0));
+        }
+
         vec4 SampleHistory(texture2D history, vec2 uv)
         {
             const vec4 bilinear = textureLod(sampler2D(history, LinearClampSampler), uv, 0.0);
+            if (kCompensatedHistory)
+                return vec4(SampleHistoryCompensated(history, uv), bilinear.a);
         #if TSR_UPDATE_QUALITY >= 2
             return vec4(SampleHistoryCatmullRom(history, uv), bilinear.a);
         #else
@@ -285,8 +352,8 @@ Shader "TSRUpdateHistory"
 
                 const float coarseAlignment  = TsrSampleWeight(1.0, dInputKO, 0.0);
                 const float idealAlignment   = TsrSampleWeight(InputToHistoryFactor, dInputKO, 0.0);
-                const float coarseCurrent    = coarseAlignment * HistoryHysteresis;
-                const float idealCurrent     = idealAlignment * HistoryHysteresis;
+                const float coarseCurrent    = coarseAlignment * ConvergedHysteresis;
+                const float idealCurrent     = idealAlignment * ConvergedHysteresis;
 
                 const float maxValidity              = 1.0 - WeightClampingRejection * decreaseValidityMultiplier;
                 const float clampedPrevValidity      = min(prevValidity, maxValidity);
@@ -305,7 +372,7 @@ Shader "TSRUpdateHistory"
                 const float alignmentFactor = mix(1.0, InputToHistoryFactor, kernelLerp);
 
                 const float alignment = TsrSampleWeight(alignmentFactor, dInputKO, 0.0);
-                currentWeight         = alignment * HistoryHysteresis;
+                currentWeight         = alignment * ConvergedHysteresis;
                 prevWeight = min((currentWeight > 0.0 ? currentWeight : coarseCurrent) *
                                       ComputePrevWeightMultiplier(minRejectionBlendFactor),
                                  clampedPrevValidity);
@@ -319,6 +386,16 @@ Shader "TSRUpdateHistory"
             vec2       lumaBox;
             const vec3 filtered = TsrFilterInput(inputPixel, dInputKO, kernelInputToHistoryFactor, exposure, boxMin, boxMax,
                                                  lumaBox);
+            // THE CONVERGED BOX (TemporalAA.shader THE CONVERGED BOX): a history as valid as it gets clamps
+            // against its box widened up to kConvergedBoxScale times - the box of one jittered frame moves with the
+            // jitter's sample of every sub-pixel blade, and a converged history clamped to it carries that phase
+            // into a pan. A rejection lowers the validity first, and the box narrows back with it.
+            {
+                const vec3 centre   = 0.5 * (boxMin + boxMax);
+                const vec3 halfSize = 0.5 * (boxMax - boxMin) * mix(1.0, kConvergedBoxScale, clamp(prevValidity, 0.0, 1.0));
+                boxMin = centre - halfSize;
+                boxMax = centre + halfSize;
+            }
 
             // THE CYCLE SAMPLE (GRASS-FLICKER-TSR50 D1, D2): UE's fully accepted ("refining") history sample - the
             // input about the jitter's own pixel, no spatial anti-aliasing offset, the kernel of InputToHistoryFactor
