@@ -1,5 +1,7 @@
 #include <Engine/Graphic/PipelineBuilds.hpp>
 
+#include <Engine/Core/MainThreadKeepAlive.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -19,7 +21,7 @@ namespace Desert::Graphic::PipelineBuilds
         return ticket;
     }
 
-    void Tracker::Admit( const uint64_t ticket, std::function<void()> start )
+    void Tracker::Admit( const uint64_t ticket, const AdmitOrder order, std::function<void()> start )
     {
         {
             const std::lock_guard lock( m_Mutex );
@@ -30,7 +32,11 @@ namespace Desert::Graphic::PipelineBuilds
             {
                 if ( m_InDriver == k_DriverCompilesInFlight )
                 {
-                    m_WaitingForDriver[Index( found->second.Role )].emplace_back( ticket, std::move( start ) );
+                    auto& queue = m_WaitingForDriver[Index( found->second.Role )];
+                    if ( order == AdmitOrder::CallerWaits )
+                        queue.emplace_front( ticket, std::move( start ) );
+                    else
+                        queue.emplace_back( ticket, std::move( start ) );
                     return;
                 }
                 ++m_InDriver;
@@ -56,9 +62,9 @@ namespace Desert::Graphic::PipelineBuilds
             ++m_Finished[role];
             if ( found->second.HoldsDriverSlot )
             {
-                // The freed slot goes straight to a waiting compile, so m_InDriver stays as it is: the oldest
-                // Engine one first (the reveal and DeferredLighting's WaitBuilt block on those), then the oldest
-                // Material one, which a draw only waits for with the default surface.
+                // The freed slot goes straight to a waiting compile, so m_InDriver stays as it is: the front
+                // Engine one first (the reveal waits for those, a synchronous Create's caller is at the front),
+                // then the front Material one, which a draw only waits for with the default surface.
                 auto& engine  = m_WaitingForDriver[Index( PipelineRole::Engine )];
                 auto& queue   = engine.empty() ? m_WaitingForDriver[Index( PipelineRole::Material )] : engine;
                 if ( queue.empty() )
@@ -138,17 +144,27 @@ namespace Desert::Graphic::PipelineBuilds
     void Tracker::WaitIdle()
     {
         std::unique_lock lock( m_Mutex );
-        m_Idle.wait( lock, [this] { return m_Pending[0] == 0 && m_Pending[1] == 0; } );
+        while ( m_Pending[0] != 0 || m_Pending[1] != 0 )
+        {
+            // The OS hears from the window's thread between two bounded waits (never under the lock: the hook
+            // calls into the platform, which must not hold up a worker's OnFinished).
+            lock.unlock();
+            Core::KeepMainThreadAlive();
+            lock.lock();
+            m_Idle.wait_for( lock, Core::kKeepAlivePeriod );
+        }
     }
 
     void Tracker::WaitUntil( const std::function<bool()>& done )
     {
         // @p done reads pipelines' own state (an atomic each), never this tracker, so it is asked OUTSIDE the
-        // lock; an OnFinished between the question and the wait is caught by the bounded wait.
+        // lock; an OnFinished between the question and the wait is caught by the bounded wait, whose bound is
+        // also the longest the window's thread goes without telling the OS it lives.
         while ( !done() )
         {
+            Core::KeepMainThreadAlive();
             std::unique_lock lock( m_Mutex );
-            m_Idle.wait_for( lock, std::chrono::milliseconds( 10 ) );
+            m_Idle.wait_for( lock, Core::kKeepAlivePeriod );
         }
     }
 
@@ -164,6 +180,27 @@ namespace Desert::Graphic::PipelineBuilds
     {
         const std::lock_guard lock( m_Mutex );
         return { m_CallerBlocked, m_CallerBlockedMax };
+    }
+
+    void Tracker::RecordCompile( const std::string_view name, const std::chrono::nanoseconds took,
+                                 const bool cacheHit )
+    {
+        const double          ms = std::chrono::duration<double, std::milli>( took ).count();
+        const std::lock_guard lock( m_Mutex );
+        ++m_CompileStats.Created;
+        if ( cacheHit )
+            ++m_CompileStats.CacheHit;
+        if ( ms > m_CompileStats.SlowestMs )
+        {
+            m_CompileStats.SlowestMs = ms;
+            m_CompileStats.Slowest   = std::string( name );
+        }
+    }
+
+    Tracker::CompileTally Tracker::CompileStats() const
+    {
+        const std::lock_guard lock( m_Mutex );
+        return m_CompileStats;
     }
 
     Tracker& Get()

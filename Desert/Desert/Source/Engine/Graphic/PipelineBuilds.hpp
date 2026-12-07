@@ -60,6 +60,15 @@ namespace Desert::Graphic::PipelineBuilds
         bool                                  HoldsDriverSlot = false; // admitted through Admit, not yet finished
     };
 
+    // Where a compile waiting for a driver slot stands in its role's queue. A compile whose caller blocks on it
+    // (GraphicsPipeline::Create, the synchronous answer) goes first: the thread waiting for it is the window's,
+    // and the precompiles behind which it would otherwise queue are the ones nobody is waiting for yet.
+    enum class AdmitOrder : uint8_t
+    {
+        InTurn,     ///< behind the compiles of its role already waiting (CreateAsync)
+        CallerWaits ///< ahead of them: its caller is blocked until it lands (Create)
+    };
+
     class Tracker
     {
     public:
@@ -73,7 +82,8 @@ namespace Desert::Graphic::PipelineBuilds
         // before Material ones, oldest first within a role. It never blocks a worker, so the JobSystem keeps its
         // other workers for the frame and for the pipeline-cache write while the driver is busy.
         // An admitted compile frees its slot in OnFinished, which starts the next waiting one.
-        void Admit( uint64_t ticket, std::function<void()> start );
+        // @p order: CallerWaits puts it at the front of its role's queue (see AdmitOrder).
+        void Admit( uint64_t ticket, AdmitOrder order, std::function<void()> start );
         // The compile is done (built or failed): nothing of the pipeline's inputs is read any more.
         void OnFinished( uint64_t ticket );
 
@@ -88,11 +98,16 @@ namespace Desert::Graphic::PipelineBuilds
         std::vector<InFlightBuild> InFlight( size_t max ) const;
 
         // Blocks until no compile is running. Shader hot-reload calls it before it replaces a shader's
-        // modules, which a running compile is still reading.
+        // modules, which a running compile is still reading. Keeps the window's thread alive while it waits
+        // (Core::KeepMainThreadAlive every Core::kKeepAlivePeriod), as WaitUntil does.
         void WaitIdle();
-        // Blocks until @p done is true; re-asked after every OnFinished (DeferredLighting's submit-then-wait).
-        // MAIN THREAD ONLY: it does not help the pool, so a JobSystem worker waiting here is the
-        // "body waits for an Async" cycle JobSystem.hpp forbids.
+        // Blocks until @p done is true; re-asked after every OnFinished and at least every Core::kKeepAlivePeriod,
+        // calling Core::KeepMainThreadAlive on every turn: a synchronous Create (VulkanPipeline) waits here for
+        // its worker compile, which on a cold driver cache runs for seconds, and the window's thread must not go
+        // quiet for that long (MainThreadKeepAlive.hpp). On a thread without a KeepAliveScope the keep-alive does
+        // nothing.
+        // NOT ON A JOBSYSTEM WORKER: it does not help the pool, so a worker waiting here is the "body waits for
+        // an Async" cycle JobSystem.hpp forbids.
         void WaitUntil( const std::function<bool()>& done );
 
         // What a content pipeline request cost the CALLING thread (the frame): spec checks, layout, state
@@ -105,6 +120,20 @@ namespace Desert::Graphic::PipelineBuilds
             std::chrono::nanoseconds Max{};
         };
         CallerCost CallerBlocked() const;
+
+        // One driver compile ended (VulkanPipeline::Compile, on the thread that ran it): how long the driver took
+        // (VkPipelineCreationFeedback's duration where the device gives it, else the call's wall time) and
+        // whether the pipeline cache held it. The tally is what the boot report reads (Engine's
+        // Core::ReadPipelineCompileStats, BootReport.hpp, hands it on: this module sits below it).
+        struct CompileTally
+        {
+            double      SlowestMs = 0.0;
+            std::string Slowest;
+            uint32_t    Created  = 0;
+            uint32_t    CacheHit = 0;
+        };
+        void RecordCompile( std::string_view name, std::chrono::nanoseconds took, bool cacheHit );
+        [[nodiscard]] CompileTally CompileStats() const;
 
     private:
         static constexpr size_t Index( PipelineRole role )
@@ -119,6 +148,7 @@ namespace Desert::Graphic::PipelineBuilds
         std::array<size_t, 2>                 m_Pending{};
         std::array<uint64_t, 2>               m_Started{};
         std::array<uint64_t, 2>               m_Finished{};
+        CompileTally                          m_CompileStats;
         std::map<uint64_t, InFlightBuild>     m_InFlight;
         uint64_t                              m_NextTicket = 1;
         // Admitted compiles in the driver now (<= k_DriverCompilesInFlight) and, per role, the ones waiting for
