@@ -32,6 +32,7 @@ namespace Desert::Graphic
         constexpr const char* kSpatialAntiAliasing = "TSRSpatialAntiAliasing";
         constexpr const char* kUpdateHistory       = "TSRUpdateHistory";
         constexpr const char* kResolveHistory      = "TSRResolveHistory";
+        constexpr const char* kResolveHistoryVertical = "TSRResolveHistoryVertical";
         constexpr const char* kRecordPersistent    = "TSRRecordPersistentFrame";
         constexpr const char* kDetectThinGeometry  = "TSRDetectThinGeometry";
         constexpr const char* kMeasureFlickeringLuma = "TSRMeasureFlickeringLuma";
@@ -221,7 +222,14 @@ namespace Desert::Graphic
         {
             DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
             DESERT_SHADER_PARAMETER( Texture, CurrentHistoryTexture );
-            DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
+            DESERT_SHADER_PARAMETER( StorageTexture, ResolveRowsTexture );
+        };
+
+        // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
+        struct TSRResolveHistoryVerticalShaderParameters
+        {
+            DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
+            DESERT_SHADER_PARAMETER( Texture, ResolveRowsTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, OutputTexture );
         };
 
@@ -418,10 +426,19 @@ namespace Desert::Graphic
 
     const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryLayout()
     {
-        static const auto layout = MakeLayout( kResolveHistory, { { "TSRParamsBuffer", Kind::StorageBuffer },
-                                                                  { "CurrentHistoryTexture", Kind::Texture },
-                                                                  { "LinearClampSampler", Kind::Sampler },
-                                                                  { "OutputTexture", Kind::StorageTexture } } );
+        static const auto layout =
+             MakeLayout( kResolveHistory, { { "TSRParamsBuffer", Kind::StorageBuffer },
+                                            { "CurrentHistoryTexture", Kind::Texture },
+                                            { "ResolveRowsTexture", Kind::StorageTexture } } );
+        return layout;
+    }
+
+    const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryVerticalLayout()
+    {
+        static const auto layout =
+             MakeLayout( kResolveHistoryVertical, { { "TSRParamsBuffer", Kind::StorageBuffer },
+                                                    { "ResolveRowsTexture", Kind::Texture },
+                                                    { "OutputTexture", Kind::StorageTexture } } );
         return layout;
     }
 
@@ -485,7 +502,10 @@ namespace Desert::Graphic
             if ( quality.ThinGeometryDetection )
                 used.emplace_back( kDetectThinGeometry, defines.ThinGeometry );
             if ( !historyIsOutput )
+            {
                 used.emplace_back( kResolveHistory, "" );
+                used.emplace_back( kResolveHistoryVertical, "" );
+            }
             if ( recordThisFrame )
             {
                 used.emplace_back( kRecordPersistent, "TSR_RECORD_GUIDE=0" );
@@ -1097,7 +1117,13 @@ namespace Desert::Graphic
              },
              dispatch( kUpdateHistory, updateDefines, history ) );
 
+        // History > Output: the separable resolve (Common/TSRResolveKernel.glslh owns the kernel and the
+        // transient's format) - the rows into TSR.ResolveRows (Output width x History height), then the columns
+        // into the output.
         if ( !historyIsOutput )
+        {
+            const RDG::Extent3D   rowsExtent{ output.Width, history.Height, 1 };
+            const RDG::TextureRef resolveRows = texture( rowsExtent, kColorFormat, "TSR.ResolveRows" );
             graph.AddPass(
                  "TSR.ResolveHistory", RDG::PassFlags::Compute,
                  [&]( RDG::PassBuilder& pass )
@@ -1107,11 +1133,24 @@ namespace Desert::Graphic
                                     RDG::Access::StorageRead )
                           .Texture( TSRResolveHistoryShaderParameters::CurrentHistoryTexture, color.Current,
                                     sampled, all )
-                          .Sampler( TSRResolveHistoryShaderParameters::LinearClampSampler, linear )
-                          .Storage( TSRResolveHistoryShaderParameters::OutputTexture, sceneColorOutput,
+                          .Storage( TSRResolveHistoryShaderParameters::ResolveRowsTexture, resolveRows,
                                     RDG::Access::StorageWrite, 0 );
                  },
-                 dispatch( kResolveHistory, "", output ) );
+                 dispatch( kResolveHistory, "", rowsExtent ) );
+            graph.AddPass(
+                 "TSR.ResolveHistoryVertical", RDG::PassFlags::Compute,
+                 [&]( RDG::PassBuilder& pass )
+                 {
+                     pass.Bindings( TsrResolveHistoryVerticalLayout(), RDG::NoOtherRouteFill() )
+                          .Storage( TSRResolveHistoryVerticalShaderParameters::TSRParamsBuffer, buffer,
+                                    RDG::Access::StorageRead )
+                          .Texture( TSRResolveHistoryVerticalShaderParameters::ResolveRowsTexture, resolveRows,
+                                    sampled, all )
+                          .Storage( TSRResolveHistoryVerticalShaderParameters::OutputTexture, sceneColorOutput,
+                                    RDG::Access::StorageWrite, 0 );
+                 },
+                 dispatch( kResolveHistoryVertical, "", output ) );
+        }
 
         // r.TSR.Resurrection: this frame becomes the oldest persistent frame (UE: a persistent rolling index).
         if ( recordThisFrame )

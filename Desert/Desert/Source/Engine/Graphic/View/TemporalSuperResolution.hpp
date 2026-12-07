@@ -67,7 +67,13 @@ namespace Desert::Graphic
     //                                    TSRUpdateHistory.usf), closes the temporal cycle at rest through the
     //                                    three cycle histories (Common/TemporalAntiFlicker.glslh, as the TAA
     //                                    resolve does); writes the output too when History == Output
-    //   TSR.ResolveHistory      Output   history -> output filter when History > Output (UE TSRResolveHistory.usf)
+    //   TSR.ResolveHistory      Rows     when History > Output: the history's rows filtered to the output width
+    //                                    into the transient TSR.ResolveRows (Output width x History height,
+    //                                    RGBA16F, 8 bytes per texel: half a history texture, 59 MB at 2560x1440
+    //                                    and 133 MB at 3840x2160 with history 200)
+    //   TSR.ResolveHistoryVertical Output its columns filtered to the output height (UE TSRResolveHistory.usf in
+    //                                    what it computes; the separable kernel and the transient's format are
+    //                                    Common/TSRResolveKernel.glslh's, the one owner of the resolve's shape)
     //   TSR.RecordPersistentFrame        on every kTsrPersistentFrameInterval-th frame since the history reset
     //   (r.TSR.
     //                                    Resurrection): this frame's colour and guide -> the oldest persistent
@@ -84,10 +90,11 @@ namespace Desert::Graphic
     // history at the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage
     // formats Vulkan guarantees without shaderStorageImageExtendedFormats are used.
     //
-    // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage and TsrResurrection change the
-    // history descs (recreated and reset); TsrHistoryUpdateQuality and TsrRejectionAntiAliasing select shader
-    // variants (one pipeline each, made on first use); TsrShadingRejectionFlickering and TsrReprojectionField are
-    // uniforms, as in UE.
+    // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage (100 on Low, Medium and High,
+    // 200 on Epic and Cinematic, as UE BaseScalability.ini; the Scalability table owns it) and TsrResurrection
+    // change the history descs (recreated and reset); TsrHistoryUpdateQuality and TsrRejectionAntiAliasing select
+    // shader variants (one pipeline each, made on first use); TsrShadingRejectionFlickering and TsrReprojectionField
+    // are uniforms, as in UE.
     class TemporalSuperResolution final : public ITemporalUpscaler
     {
     public:
@@ -143,7 +150,7 @@ namespace Desert::Graphic
     // The TSR quality of a ResolvedQuality (UE r.TSR.* of the level's sg.AntiAliasingQuality).
     struct TsrQuality
     {
-        int  HistoryScreenPercentage    = 100; // 100..200
+        int  HistoryScreenPercentage    = 100; // 100..200; above 100 the two resolve passes run
         int  HistoryUpdateQuality       = 2;   // 0..3
         bool ShadingRejectionFlickering = true;
         int  RejectionAntiAliasing      = 1; // 0 off, 1..2
@@ -218,5 +225,6 @@ namespace Desert::Graphic
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>&
     TsrUpdateHistoryLayout( bool writesOutput );
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryLayout();
+    [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryVerticalLayout();
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrRecordPersistentFrameLayout();
 } // namespace Desert::Graphic
