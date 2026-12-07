@@ -1,0 +1,194 @@
+# GRASS-FLICKER-TURN (design S:/aftmp/DESIGN-GRASS-FLICKER-TSR50-R.md): a camera move shows the same ground whatever the camera did before. The turn four times (first, replay, after the landscape virtual texture dropped every page, after the camera stood 2 km away) and the fly three times (first, replay, after standing away). Before the design the first sight of the left edge read coarser pages than a replay (sb/sa 0.0134 in S:/DesertEngine-scratch/GRASS-TSR50-KO6/frames/scn-1204-075512).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 16 --series sa --warmup 600
+Тогда-вид sa_0 the meadow before the turn: the ground as sharp as before the design.
+Тогда-вид sa_15 the first turn.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 16 --series sb --warmup 600
+Тогда-вид sb_15 the replayed turn is the picture of the first turn: no paler patch of ground at the left edge.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Textures.LandscapeVirtualTextureUpdatesPerFrame 32"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 2 --series flush --warmup 30
+Тогда-вид flush_1 the meadow after the landscape virtual texture dropped every page: the ground is whole, no coarse patch.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Textures.LandscapeVirtualTextureUpdatesPerFrame Level"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 16 --series sc --warmup 600
+Тогда-вид sc_15 the turn after every page was dropped is the picture of the replayed turn.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,-200000
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 2 --series far --warmup 200
+Тогда-вид far_1 the camera stands 2 km away.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 16 --series sd --warmup 600
+Тогда-вид sd_15 the turn after the camera stood far away is the picture of the first turn.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fa --warmup 600
+Тогда-вид fa_15 the first fly.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fb --warmup 600
+Тогда-вид fb_15 the replayed fly is the picture of the first fly: the streaks between the fence rails at the left edge are as bright in both.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,-200000
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 2 --series far2 --warmup 200
+Тогда-вид far2_1 the camera stands 2 km away.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fd --warmup 600
+Тогда-вид fd_15 the fly after the camera stood far away is the picture of the first fly: no strip on the far ground under the barn.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 100"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 1"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 1"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 2"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Порог sb_15 flicker:sa_15 < 0.003
+Порог sc_15 flicker:sb_15 < 0.003
+Порог sd_15 flicker:sa_15 < 0.003
+Порог fb_15 flicker:fa_15 < 0.003
+Порог fd_15 flicker:fa_15 < 0.01

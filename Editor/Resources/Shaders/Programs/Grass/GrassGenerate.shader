@@ -50,7 +50,7 @@ Shader "GrassGenerate"
             uint GrassChunkData[];
         };
 
-        // GRASS-TILE-1, THE TILE POOL: kTilePoolWords uvec4 per record (TileRecord: StoreRecord, Common/GrassTileRecord.glslh GrassUnpackRecord), in
+        // GRASS-TILE-1, THE TILE POOL: kTilePoolWords uvec4 per record (TileRecord: StoreRecord, Common/GrassTileRecord.glslh GrassPackRecord), in
         // pages of kTilePageRecords records; a tile holds up to kTilePages of them (its TileWords header).
         // GRASS-VRAM-BUDGET-1: the binding is the pool's segment table (Common/GrassVarietyRows.glslh, THE POOL'S
         // SEGMENTS): per segment of kGrassTileSegmentPages pages the device address of its buffer, which StoreRecord
@@ -193,15 +193,16 @@ Shader "GrassGenerate"
             return floor( v * 65535.0 ) / 65535.0;
         }
 
-        void StoreRecord( uint at, TileRecord r )
+        // Record @p r into the pool at @p at, its root relative to its cluster's root box @p lo .. @p hi (Common/
+        // GrassTileRecord.glslh GrassPackRecord, MEM-BUDGET2 D11).
+        void StoreRecord( uint at, TileRecord r, vec3 lo, vec3 hi )
         {
             GrassQuads quads = GrassQuads( TileSegmentData[Ranges.z + at / kGrassTileSegmentRecords] );
             uint       quad  = GrassSegmentRecord( at ) * kTilePoolWords;
-            quads.Quads[quad] = uvec4( floatBitsToUint( r.Position ), packUnorm2x16( vec2( r.Fade, r.Thin ) ) );
-            quads.Quads[quad + 1u] = uvec4( floatBitsToUint( r.Scale ), floatBitsToUint( r.Clump ) );
-            quads.Quads[quad + 2u] =
-                 uvec4( packSnorm2x16( r.Rotation.xy ), packSnorm2x16( r.Rotation.zw ), packUnorm2x16( r.Draws.xy ),
-                        packUnorm2x16( vec2( r.Draws.z, 0.0 ) ) );
+            uvec4      a, b;
+            GrassPackRecord( r, lo, hi, a, b );
+            quads.Quads[quad]      = a;
+            quads.Quads[quad + 1u] = b;
         }
 
         // Floats as uints that order like them (the tile box's atomicMin / atomicMax), and back.
@@ -357,7 +358,9 @@ Shader "GrassGenerate"
                 basis      = align * basis;
             }
             r.Position = vec3( world.x, height, world.y );
-            r.Scale    = scale;
+            // On the record's grid (GrassOnHalf): the chunk's largest scale is the one the cull reads back.
+            r.Scale    = vec3( GrassOnHalf( scale.x ), GrassOnHalf( scale.y ), GrassOnHalf( scale.z ) );
+            r.Clump    = GrassOnHalf( r.Clump );
             r.Rotation = QuatFromBasis( basis );
             r.Draws    = vec3( OnUnorm16( draws.xy ), OnUnorm16( vec2( draws.z, 0.0 ) ).x );
             return true;
@@ -597,7 +600,15 @@ Shader "GrassGenerate"
                 uint slot = TileWordsData[Base.z + cluster + 1u] + rank;
                 if ( slot >= TileWordsData[Base.z + header + 1u] * kTilePageRecords )
                     return;
-                StoreRecord( TileRecordAt( header, slot ), r );
+                // The cluster's root box Count wrote (the chunk's, WriteTileChunk): the record's root is stored
+                // relative to it.
+                vec3 lo, hi;
+                for ( uint i = 0u; i < 3u; ++i )
+                {
+                    lo[i] = FromOrderedBits( TileWordsData[Base.z + cluster + 2u + i] );
+                    hi[i] = FromOrderedBits( TileWordsData[Base.z + cluster + 5u + i] );
+                }
+                StoreRecord( TileRecordAt( header, slot ), r, lo, hi );
                 return;
             }
         }

@@ -2227,17 +2227,21 @@ namespace Desert::Graphic::API::Vulkan
         // bytes are two resources over the same memory; the AliasAcquire barrier alone orders them.
         DESERT_PROFILE_PHASE( phases, "RDG BeginGraph: Transient heaps" );
         const RDG::AliasingPlan& plan = graph.Result->Aliasing;
-        // A graph only on the graphics queue holds the slot's shared heaps in turn with the slot's other graphs
-        // (BISTRO-MEM-2 p5); one with an async-compute segment keeps its own (a compute submission is ordered
-        // after the earlier graphs only by the semaphores it waits on).
-        const bool graphicsOnly = !crossesQueues;
-        const Common::ResultStr<bool> reserved =
-             m_Transients->ReserveGraphHeaps( graph.Name, plan.Heaps, graphicsOnly );
+        // Every graph, async-compute segments or not, holds the transient set in turn with every other graph of
+        // every frame slot (MEM-BUDGET2 D8; the ordering proof: VulkanRdgTransient.hpp). The proof needs the
+        // graph's first piece on the graphics queue, where the reuse barrier is recorded: the compiler opens an
+        // async run at the graph start with a graphics prologue segment (RDGCompile.cpp:1700-1712).
+        if ( !graph.Result->Segments.empty() && graph.Result->Segments.front().OnPipe != RDG::Pipe::Graphics )
+            return Common::MakeFormattedError( "graph '{}': its first segment is not on the graphics queue, so no "
+                                               "barrier orders it after the earlier holders of the transient set",
+                                               graph.Name );
+        const Common::ResultStr<bool> reserved = m_Transients->ReserveGraphHeaps( graph.Name, plan.Heaps );
         if ( !reserved )
             return Common::MakeFormattedError( "{}", reserved.GetError() );
-        // An earlier graph used the bytes (this frame or one in flight; same queue, earlier in submission order):
-        // its last accesses complete before this graph's first one, recorded into the first command buffer the
-        // graph opens (BeginGraph returns one only for a graph without segments).
+        // An earlier graph used the bytes (this frame or one in flight; on the graphics queue earlier in
+        // submission order, its async work joined before its end): its last accesses complete before this
+        // graph's first one, recorded into the first command buffer the graph opens (BeginGraph returns one only
+        // for a graph without segments; otherwise its first segment, a graphics one).
         m_SharedHeapBarrierPending = reserved.GetValue();
         m_GraphName                = graph.Name; // before the barrier: its GPU row is named after the graph
         if ( first.GetValue() != VK_NULL_HANDLE )
@@ -3695,6 +3699,34 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( m_Queues == nullptr )
             return Common::MakeError( "the Vulkan backend has no queues (BeginFrame)" );
+        // The transient set's reuse barrier opens the graph's first piece, a graphics one (BeginGraph refuses an
+        // async first segment): an async piece may never be the one that would have to record it.
+        if ( m_SharedHeapBarrierPending && segment.OnPipe != RDG::Pipe::Graphics )
+            return Common::MakeFormattedError( "graph '{}': an async segment opens before the transient set's "
+                                               "reuse barrier was recorded on the graphics queue",
+                                               m_GraphName );
+        // A later piece of a run cut at a join (RDGCompile CutRunsAtConsumers), or a run an earlier run's fork
+        // already orders (RDGCompile CreateAsyncSyncs, the newest fork), waits on nothing itself, but it follows
+        // that earlier async segment on the compute queue: its fork orders this one too.
+        bool forked = segment.OnPipe == RDG::Pipe::AsyncCompute && !segment.WaitSyncs.empty();
+        if ( segment.OnPipe == RDG::Pipe::AsyncCompute && !forked && m_Result != nullptr &&
+             segment.FirstPosition != RDG::CrossPipeSync::kForkAtGraphStart )
+        {
+            for ( const RDG::PipeSegment& earlier : m_Result->Segments )
+            {
+                if ( earlier.OnPipe == RDG::Pipe::AsyncCompute &&
+                     earlier.FirstPosition != RDG::CrossPipeSync::kForkAtGraphStart &&
+                     earlier.FirstPosition < segment.FirstPosition && !earlier.WaitSyncs.empty() )
+                    forked = true;
+            }
+        }
+        // THE TRANSIENT SET (MEM-BUDGET2 D8, VulkanRdgTransient.hpp THE ORDERING PROOF): an async piece no fork
+        // orders would start on the compute queue after no graphics work of this frame - nor after the earlier
+        // holders of the set's bytes, a frame still in flight among them. Refused by name, never raced.
+        if ( segment.OnPipe == RDG::Pipe::AsyncCompute && !forked )
+            return Common::MakeFormattedError( "graph '{}': the async segment of positions {}..{} waits on no fork, "
+                                               "so nothing orders it after the earlier holders of the transient set",
+                                               m_GraphName, segment.FirstPosition, segment.LastPosition );
         const Common::ResultStr<VkCommandBuffer> begun = m_Segments.BeginSegment( segment, *m_Queues );
         if ( !begun )
             return Common::MakeError( begun.GetError() );
@@ -3717,7 +3749,7 @@ namespace Desert::Graphic::API::Vulkan
             m_Device.Profiler->SetQueue( segment.OnPipe == RDG::Pipe::AsyncCompute
                                               ? Common::Profiling::GpuQueue::AsyncCompute
                                               : Common::Profiling::GpuQueue::Graphics );
-        if ( begun.GetValue() != VK_NULL_HANDLE )
+        if ( segment.OnPipe == RDG::Pipe::Graphics && begun.GetValue() != VK_NULL_HANDLE )
             RecordSharedHeapBarrier( begun.GetValue() );
         // The async segment's own GPU row. Only a segment that waits on a fork: the frame's query reset is
         // recorded at the head of the graphics queue, and only a fork orders this queue after it.
@@ -3725,21 +3757,6 @@ namespace Desert::Graphic::API::Vulkan
         // Execute).
         if ( segment.FirstPosition == RDG::CrossPipeSync::kForkAtGraphStart )
             m_PrologueScope = BeginGraphCommandsScope( "fork releases at the graph start" );
-        // A later piece of a run cut at a join (RDGCompile CutRunsAtConsumers), or a run an earlier run's fork
-        // already orders (RDGCompile CreateAsyncSyncs, the newest fork), waits on nothing itself, but it follows
-        // that earlier async segment on the compute queue: its fork orders this one too.
-        bool forked = segment.OnPipe == RDG::Pipe::AsyncCompute && !segment.WaitSyncs.empty();
-        if ( segment.OnPipe == RDG::Pipe::AsyncCompute && !forked && m_Result != nullptr &&
-             segment.FirstPosition != RDG::CrossPipeSync::kForkAtGraphStart )
-        {
-            for ( const RDG::PipeSegment& earlier : m_Result->Segments )
-            {
-                if ( earlier.OnPipe == RDG::Pipe::AsyncCompute &&
-                     earlier.FirstPosition != RDG::CrossPipeSync::kForkAtGraphStart &&
-                     earlier.FirstPosition < segment.FirstPosition && !earlier.WaitSyncs.empty() )
-                    forked = true;
-            }
-        }
         if ( forked && m_Device.Profiler != nullptr && m_Result != nullptr &&
              segment.FirstPosition != RDG::CrossPipeSync::kForkAtGraphStart )
         {
@@ -3836,6 +3853,11 @@ namespace Desert::Graphic::API::Vulkan
             return Common::MakeError( std::exchange( m_ResumeFailure, {} ) );
         if ( m_OpenRenderPass )
             return Common::MakeError( "a render pass is open across a segment boundary" );
+        if ( segment.OnPipe == RDG::Pipe::AsyncCompute && m_Result != nullptr )
+        {
+            if ( const Common::BoolResultStr joined = CheckAsyncPieceJoined( *m_Result, segment, m_GraphName ); !joined )
+                return Common::MakeError( joined.GetError() );
+        }
         if ( m_SegmentScope >= 0 )
         {
             m_Device.Profiler->EndScope( m_SegmentScope );

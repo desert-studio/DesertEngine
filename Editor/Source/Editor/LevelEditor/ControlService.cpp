@@ -53,6 +53,7 @@
 #include <Engine/Graphic/DrawCounters.hpp>
 #include <array>
 #include <Engine/Graphic/GeometryPool.hpp>
+#include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/GpuDriven/DrawCommandCache.hpp>
 #include <Engine/Core/CameraEntityView.hpp>
 #include <Engine/Core/Scene.hpp>
@@ -102,9 +103,14 @@ namespace Desert::Editor
 {
     namespace
     {
-        // The census entries only the frame itself decides, written when it is announced (OnFramePresented's
-        // noteAfterFrame): a frame being built cannot know them, so the window capture's expectation leaves them
-        // out (RecordWindowCaptureIfDue).
+        // The census entries only the frame itself decides. THEIR OWNER IS THE LAST BUILT FRAME and their one
+        // writer is its announcement (OnFramePresented's noteAfterFrame); SampleFrameQuiescence carries them over
+        // into each fresh census unchanged and never writes them. A frame being built cannot know them, so the
+        // window capture's expectation leaves them out (RecordWindowCaptureIfDue).
+        // THE GUARANTEE: a raised entry keeps the census unsettled, so MeasureHoldsFrame is false and the next
+        // frame IS built (off the count, clock held) - the only frame that can lower it. A census that erased them
+        // before the frame read as settled, held every frame, and the entry raised again on each interface-only
+        // present: the measure never settled after a camera cut (GRASS-CUT-SETTLE D1, D2).
         constexpr Control::PendingWork kDecidedByTheFrame[] = {
              Control::PendingWork::Displacement, Control::PendingWork::SubsurfaceHistory,
              Control::PendingWork::MaterialPipelines, Control::PendingWork::GrassInstances };
@@ -429,8 +435,37 @@ namespace Desert::Editor
     //   OnFramePresented                        judge the frame; take the shot; release the reply
     // =============================================================================================
 
+    namespace
+    {
+        // MEM-BUDGET2 D1/D3: the ONE allocator walk of a `frames` step, split by owner (MemoryOwnerOf), closing the
+        // memory window the step's counted frames sampled. A failed walk ends the window with no split and says
+        // why: the dump then prints that no window closed, never rows of zeros.
+        void CloseMemoryWindow()
+        {
+            const Common::ResultStr<std::array<uint64_t, Graphic::kMemoryOwnerCount>> owners =
+                 Graphic::ReadAllocatorOwners();
+            if ( !owners.IsSuccess() )
+            {
+                LOG_ERROR( "[Control] memory window not closed: {}", owners.GetError() );
+                Graphic::MemoryWatch::DiscardWindow();
+                return;
+            }
+            Graphic::MemoryWatch::CloseWindow( owners.GetValue() );
+        }
+    } // namespace
+
     void ControlService::ServiceChannel()
     {
+        // THE MEMORY WINDOW CLOSES FIRST (MEM-BUDGET2 D1), on the update after a `frames` step's last counted frame:
+        // that frame's transients are still placed (nothing uncounted was built since), its sample is in the window
+        // (Renderer::WaitFrameSlot ran before this update), and the walk's milliseconds land on no counted frame's
+        // capture - the profiler closes the capture on this frame's BeginFrame. Before every request, so a dump read
+        // on this update sees the closed window.
+        if ( m_MemoryWindowClosing )
+        {
+            m_MemoryWindowClosing = false;
+            CloseMemoryWindow();
+        }
         // THE CHANNEL'S CLOCK ADVANCES WHEN AN UPDATE BEGINS TO BUILD A FRAME, NOT WHEN ONE IS PRESENTED
         // (FRAME-SLOT-1): m_FrameIndex is the serial of the frame this update builds, read by every arm below
         // and carried by that frame's presented notification (EditorLayer::CaptureFramePresented). In today's loop
@@ -490,7 +525,11 @@ namespace Desert::Editor
         if ( !m_Measure )
             return;
         // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
-        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for.
+        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for. An
+        // unsettled census never holds the frame (MeasureHoldsFrame), but this count reads the census of the
+        // update before, while the hold reads the one sampled during this update: the stretch's last update may
+        // find the fresh census settled and be held. So the N of "settled after N" is the number of uncounted
+        // frames built, or that number plus one.
         const bool settling = !m_FrameCounted && !m_FrameQuiescence.Settled();
         if ( settling && !m_MeasureSettling )
             LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
@@ -599,19 +638,21 @@ namespace Desert::Editor
         }
     } // namespace
 
-    ControlService::StreamingBlock::StreamingBlock( Runtime::TextureService& textures ) : m_Textures( &textures )
+    ControlService::StreamingBlock::StreamingBlock( Runtime::TextureService& textures, uint32_t& holders )
+        : m_Textures( &textures ), m_Holders( &holders )
     {
-        m_Textures->SetStreamingBlocking( true );
+        if ( ( *m_Holders )++ == 0 )
+            m_Textures->SetStreamingBlocking( true );
     }
 
     ControlService::StreamingBlock::StreamingBlock( StreamingBlock&& other ) noexcept
-        : m_Textures( std::exchange( other.m_Textures, nullptr ) )
+        : m_Textures( std::exchange( other.m_Textures, nullptr ) ), m_Holders( std::exchange( other.m_Holders, nullptr ) )
     {
     }
 
     ControlService::StreamingBlock::~StreamingBlock()
     {
-        if ( m_Textures != nullptr )
+        if ( m_Textures != nullptr && --( *m_Holders ) == 0 )
             m_Textures->SetStreamingBlocking( false );
     }
 
@@ -836,6 +877,8 @@ namespace Desert::Editor
 
     bool ControlService::MeasureHoldsFrame() const
     {
+        // Held only on a settled census, and the census carries the last built frame's own verdict on the entries
+        // it decides (kDecidedByTheFrame): a frame that left any of them raised is followed by a built frame.
         return m_Measure && !m_FrameCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
     }
 
@@ -917,6 +960,7 @@ namespace Desert::Editor
         {
             m_FramesUntil.reset();
             ::Common::Profiling::Profiler::Get().EndCapture(); // a dump after the wait reads exactly its frames
+            m_MemoryWindowClosing = true;                      // and the memory window its frames sampled
         }
         quiescence.Set( Control::PendingWork::FrameCount, m_FramesUntil.has_value() );
         // THE SAME PICTURE THE --shot GATE WAITS FOR (ShotRecordGate): a frame drawn while the reflection
@@ -956,6 +1000,10 @@ namespace Desert::Editor
         // after it.
         quiescence.Set( Control::BackgroundWork::HLODBuild, hlodBuild );
         quiescence.Set( Control::BackgroundWork::LiveCoding, liveCoding );
+        // The entries the frame decides are not this sampler's to write (kDecidedByTheFrame): the last built
+        // frame's announcement owns them, so they cross into the fresh census as that frame left them.
+        for ( const Control::PendingWork work : kDecidedByTheFrame )
+            quiescence.Set( work, m_FrameQuiescence.Get( work ) );
         m_FrameQuiescence = quiescence;
     }
 
@@ -1020,8 +1068,9 @@ namespace Desert::Editor
         }
         // The clock is not advanced here: ServiceChannel advances it when the next update begins its frame.
         // THE FRAME IS JUDGED BY ITS OWN CENSUS (@p built, OVERLAP-ON-3) plus the four entries the frame itself
-        // decides, below. The channel's live census takes those four as well, as it always has (`state`,
-        // RecordWindowCaptureIfDue): in the serial loop the two are one value.
+        // decides, below. This is their ONLY writer (kDecidedByTheFrame): the channel's live census takes them
+        // here and keeps them through every SampleFrameQuiescence until the next built frame is announced
+        // (`state`, RecordWindowCaptureIfDue, MeasureHoldsFrame read them there).
         Control::EditorQuiescence judged = built.Quiescence;
         // The world behind the loading overlay is still arriving (SampleFrameQuiescence): its after-the-frame
         // entries describe what the dim hides.
@@ -1750,9 +1799,14 @@ namespace Desert::Editor
                     m_Burst.reset(); // the old owner lets the streamer go before the new one holds it
                     Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
                     m_Burst.emplace( RunningBurst{
-                         *request.Burst, m_FrameIndex, PlaySimulatedSeconds(), StreamingBlock{ textures } } );
+                         *request.Burst, m_FrameIndex, PlaySimulatedSeconds(),
+                         StreamingBlock{ textures, m_StreamingHolders } } );
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
+                // MEM-BUDGET2 D1: the memory window of these counted frames, both forms - the renderer's frame
+                // sample folds the allocator's sums into it, the update after the last one closes it with the split.
+                Graphic::MemoryWatch::OpenWindow();
+                m_MemoryWindowClosing = false;
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump
                 // after it averages these frames (a whole 360-frame turn), not the last 0.5 s bucket.
                 ::Common::Profiling::Profiler::Get().BeginCapture();
@@ -2342,6 +2396,13 @@ namespace Desert::Editor
                     renderer->ReleaseWorldResources();
             }
             m_Measure               = request.MeasureOn;
+            // MEM-BUDGET2 D2: the streamer blocks from `measure on` to `measure off` (StreamingBlock), so the
+            // textures ReleaseWorldResources dropped above are streamed back whole before the next frame draws,
+            // and a dump between two `frames` steps never reads a streamer in mid re-read.
+            if ( !m_Measure )
+                m_MeasureStreaming.reset();
+            else if ( !m_MeasureStreaming )
+                m_MeasureStreaming.emplace( *Runtime::ResourceRegistry::GetTextureService(), m_StreamingHolders );
             m_MeasureSettling = false;
             m_MeasureSettlingFrames = 0;
             LOG_INFO( "[Control] measure {} ({} view(s))", m_Measure ? "on" : "off", scene->GetViewCount() );

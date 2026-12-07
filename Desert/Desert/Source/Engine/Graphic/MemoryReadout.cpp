@@ -5,6 +5,7 @@
 #include <iterator>
 #include <cstdio>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -24,19 +25,35 @@ namespace Desert::Graphic
             return text;
         }
 
-        // THE SAMPLER'S STATE, AND WHY IT IS ATOMIC RATHER THAN MUTEXED. Every field is written by the
-        // render thread in BeginFrame and read by the log, the HUD and the control channel, so the only
-        // hazard is a torn 64-bit read; relaxed atomics remove it for the price of nothing. A mutex here
-        // would put a lock on the frame's first instruction to protect six independent counters that
-        // never have to agree with each other at an instant.
-        std::atomic<uint64_t> g_Frames{ 0 };
-        std::atomic<uint64_t> g_BaselineResident{ 0 };
-        std::atomic<uint64_t> g_BaselineDeviceUsage{ 0 };
-        std::atomic<uint64_t> g_PeakResident{ 0 };
-        std::atomic<uint64_t> g_PeakDeviceUsage{ 0 };
-        // Capacity in the high word, live in the low one, so a reader never sees one frame's live against another
-        // frame's capacity. 0 = no table: a made table always has a non-zero capacity.
-        std::atomic<uint64_t> g_LastBindless{ 0 };
+        // THE WATCH'S STATE: one object, owned by MemoryWatch and touched by nothing else.
+        //
+        // The per-frame counters are atomic rather than mutexed. Every one is written in BeginFrame and read by the
+        // log, the HUD and the control channel, so the only hazard is a torn 64-bit read; relaxed atomics remove it
+        // for the price of nothing. A mutex there would put a lock on the frame's first instruction to protect
+        // independent counters that never have to agree with each other at an instant.
+        //
+        // The memory window is mutexed: its fields DO have to agree (a peak beside the frame count it covers, a
+        // split beside the total it partitions), and it is touched a handful of times a frame at most.
+        struct WatchState
+        {
+            std::atomic<uint64_t> Frames{ 0 };
+            std::atomic<uint64_t> BaselineResident{ 0 };
+            std::atomic<uint64_t> BaselineDeviceUsage{ 0 };
+            std::atomic<uint64_t> PeakResident{ 0 };
+            std::atomic<uint64_t> PeakDeviceUsage{ 0 };
+            // Capacity in the high word, live in the low one, so a reader never sees one frame's live against
+            // another frame's capacity. 0 = no table: a made table always has a non-zero capacity.
+            std::atomic<uint64_t> LastBindless{ 0 };
+            // GRASS-VRAM-BUDGET-1: the last sampled frame's device-local usage and budget (0: unknown).
+            std::atomic<uint64_t> LastDeviceUsage{ 0 };
+            std::atomic<uint64_t> LastDeviceBudget{ 0 };
+
+            std::mutex   WindowMutex;
+            bool         WindowIsOpen = false;
+            MemoryWindow Window;     // the open window (meaningful while WindowIsOpen)
+            MemoryWindow LastWindow; // the last window closed or discarded
+        };
+        WatchState g_Watch;
 
         void RaisePeak( std::atomic<uint64_t>& peak, const uint64_t value )
         {
@@ -88,13 +105,6 @@ namespace Desert::Graphic
         return text;
     }
 
-    namespace
-    {
-        // GRASS-VRAM-BUDGET-1: the last sampled frame's device-local usage and budget (0: unknown).
-        std::atomic<uint64_t> g_LastDeviceUsage{ 0 };
-        std::atomic<uint64_t> g_LastDeviceBudget{ 0 };
-    } // namespace
-
     void MemoryWatch::SampleFrame( const MemoryReadout& readout )
     {
         const uint64_t resident     = readout.Process.Known ? readout.Process.Resident : 0;
@@ -104,24 +114,24 @@ namespace Desert::Graphic
         // The baseline is the FIRST sample, claimed exactly once. `fetch_add` returning the previous
         // value is what makes "am I the first frame" a single atomic question rather than a check
         // followed by a store that two threads could both pass.
-        if ( g_Frames.fetch_add( 1, std::memory_order_relaxed ) == 0 )
+        if ( g_Watch.Frames.fetch_add( 1, std::memory_order_relaxed ) == 0 )
         {
-            g_BaselineResident.store( resident, std::memory_order_relaxed );
-            g_BaselineDeviceUsage.store( deviceUsage, std::memory_order_relaxed );
+            g_Watch.BaselineResident.store( resident, std::memory_order_relaxed );
+            g_Watch.BaselineDeviceUsage.store( deviceUsage, std::memory_order_relaxed );
         }
 
-        RaisePeak( g_PeakResident, resident );
-        RaisePeak( g_PeakDeviceUsage, deviceUsage );
-        g_LastDeviceUsage.store( deviceUsage, std::memory_order_relaxed );
-        g_LastDeviceBudget.store( deviceBudget, std::memory_order_relaxed );
-        g_LastBindless.store(
+        RaisePeak( g_Watch.PeakResident, resident );
+        RaisePeak( g_Watch.PeakDeviceUsage, deviceUsage );
+        g_Watch.LastDeviceUsage.store( deviceUsage, std::memory_order_relaxed );
+        g_Watch.LastDeviceBudget.store( deviceBudget, std::memory_order_relaxed );
+        g_Watch.LastBindless.store(
              readout.Bindless ? ( uint64_t{ readout.Bindless->Capacity } << 32U ) | readout.Bindless->Live : 0,
              std::memory_order_relaxed );
     }
 
     std::optional<BindlessOccupancy> MemoryWatch::LastBindless()
     {
-        const uint64_t packed = g_LastBindless.load( std::memory_order_relaxed );
+        const uint64_t packed = g_Watch.LastBindless.load( std::memory_order_relaxed );
         if ( packed == 0 )
             return std::nullopt;
         return BindlessOccupancy{ .Live     = static_cast<uint32_t>( packed & 0xFFFFFFFFU ),
@@ -130,43 +140,43 @@ namespace Desert::Graphic
 
     uint64_t MemoryWatch::LastDeviceLocalUsage()
     {
-        return g_LastDeviceUsage.load( std::memory_order_relaxed );
+        return g_Watch.LastDeviceUsage.load( std::memory_order_relaxed );
     }
 
     uint64_t MemoryWatch::LastDeviceLocalBudget()
     {
-        return g_LastDeviceBudget.load( std::memory_order_relaxed );
+        return g_Watch.LastDeviceBudget.load( std::memory_order_relaxed );
     }
 
     bool MemoryWatch::OverBudget()
     {
-        const uint64_t budget = g_LastDeviceBudget.load( std::memory_order_relaxed );
-        return budget != 0 && g_LastDeviceUsage.load( std::memory_order_relaxed ) > budget;
+        const uint64_t budget = g_Watch.LastDeviceBudget.load( std::memory_order_relaxed );
+        return budget != 0 && g_Watch.LastDeviceUsage.load( std::memory_order_relaxed ) > budget;
     }
 
     uint64_t MemoryWatch::FramesSampled()
     {
-        return g_Frames.load( std::memory_order_relaxed );
+        return g_Watch.Frames.load( std::memory_order_relaxed );
     }
 
     uint64_t MemoryWatch::PeakProcessResident()
     {
-        return g_PeakResident.load( std::memory_order_relaxed );
+        return g_Watch.PeakResident.load( std::memory_order_relaxed );
     }
 
     uint64_t MemoryWatch::PeakDeviceLocalUsage()
     {
-        return g_PeakDeviceUsage.load( std::memory_order_relaxed );
+        return g_Watch.PeakDeviceUsage.load( std::memory_order_relaxed );
     }
 
     uint64_t MemoryWatch::BaselineProcessResident()
     {
-        return g_BaselineResident.load( std::memory_order_relaxed );
+        return g_Watch.BaselineResident.load( std::memory_order_relaxed );
     }
 
     uint64_t MemoryWatch::BaselineDeviceLocalUsage()
     {
-        return g_BaselineDeviceUsage.load( std::memory_order_relaxed );
+        return g_Watch.BaselineDeviceUsage.load( std::memory_order_relaxed );
     }
 
     std::string MemoryWatch::Report()
@@ -208,16 +218,68 @@ namespace Desert::Graphic
         return text;
     }
 
+    void MemoryWatch::OpenWindow()
+    {
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        g_Watch.WindowIsOpen = true;
+        g_Watch.Window       = MemoryWindow{};
+    }
+
+    bool MemoryWatch::WindowOpen()
+    {
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        return g_Watch.WindowIsOpen;
+    }
+
+    void MemoryWatch::SampleWindow( const uint64_t allocated, const uint64_t blocks, const uint64_t owed )
+    {
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        if ( g_Watch.WindowIsOpen )
+            g_Watch.Window.Sample( allocated, blocks, owed );
+    }
+
+    void MemoryWatch::CloseWindow( const std::array<uint64_t, kMemoryOwnerCount>& owners )
+    {
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        if ( !g_Watch.WindowIsOpen )
+            return;
+        // A window no frame sampled is not closed: its split would partition an AllocatedLast nobody read.
+        if ( g_Watch.Window.Frames > 0 )
+            g_Watch.Window.Close( owners );
+        g_Watch.LastWindow   = g_Watch.Window;
+        g_Watch.WindowIsOpen = false;
+    }
+
+    void MemoryWatch::DiscardWindow()
+    {
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        if ( !g_Watch.WindowIsOpen )
+            return;
+        g_Watch.LastWindow   = MemoryWindow{};
+        g_Watch.WindowIsOpen = false;
+    }
+
+    MemoryWindow MemoryWatch::LastWindow()
+    {
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        return g_Watch.LastWindow;
+    }
+
     void MemoryWatch::ResetForTest()
     {
-        g_Frames.store( 0, std::memory_order_relaxed );
-        g_BaselineResident.store( 0, std::memory_order_relaxed );
-        g_BaselineDeviceUsage.store( 0, std::memory_order_relaxed );
-        g_PeakResident.store( 0, std::memory_order_relaxed );
-        g_PeakDeviceUsage.store( 0, std::memory_order_relaxed );
-        g_LastBindless.store( 0, std::memory_order_relaxed );
-        g_LastDeviceUsage.store( 0, std::memory_order_relaxed );
-        g_LastDeviceBudget.store( 0, std::memory_order_relaxed );
+        g_Watch.Frames.store( 0, std::memory_order_relaxed );
+        g_Watch.BaselineResident.store( 0, std::memory_order_relaxed );
+        g_Watch.BaselineDeviceUsage.store( 0, std::memory_order_relaxed );
+        g_Watch.PeakResident.store( 0, std::memory_order_relaxed );
+        g_Watch.PeakDeviceUsage.store( 0, std::memory_order_relaxed );
+        g_Watch.LastBindless.store( 0, std::memory_order_relaxed );
+        g_Watch.LastDeviceUsage.store( 0, std::memory_order_relaxed );
+        g_Watch.LastDeviceBudget.store( 0, std::memory_order_relaxed );
+
+        const std::lock_guard lock( g_Watch.WindowMutex );
+        g_Watch.WindowIsOpen = false;
+        g_Watch.Window       = MemoryWindow{};
+        g_Watch.LastWindow   = MemoryWindow{};
     }
 
 } // namespace Desert::Graphic
