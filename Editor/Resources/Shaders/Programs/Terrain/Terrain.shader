@@ -291,7 +291,7 @@ Shader "Terrain"
 
         void main()
         {
-            // The ground with the grass field's far cover over it, shaded as TerrainGBuffer packs it (GRASS-FIELD):
+            // The ground with its grass layers' cover over it, shaded as TerrainGBuffer packs it (GRASS-DOME):
             // TwoSidedFoliage with the cover's SubsurfaceColor where the cover lies, DefaultLit on bare ground.
             vec3           transmission;
             float          cover;
@@ -304,10 +304,10 @@ Shader "Terrain"
             float specular = 0.5;
             DesertApplyLandscapeRain( s, v_WorldPos, normalize( v_Normal ), Material.Porosity, metallic, specular, cover,
                                       transmission );
-            // The world's snow (Common/WeatherSnow.glslh) over the ground and the grass's far cover alike: where it
+            // The world's snow (Common/WeatherSnow.glslh) over the ground and the grass's cover alike: where it
             // lies the ground is snow, DefaultLit, and the cover's transmission is buried with it. The layer reads the
-            // GEOMETRIC normal (v_Normal), never s.N: the far cover bends s.N towards the eye (a grazing canopy's
-            // normal, LandscapeApplyGrassCover), which held every pixel of the field past ~40 m - and the far
+            // GEOMETRIC normal (v_Normal), never s.N: the cover bends s.N towards the eye (a grazing canopy's
+            // normal, LandscapeApplyGrassCover), which at grazing angles would hold the field - and the far
             // landscape whole - under the snow's up-ness threshold, bare beyond a sharp edge.
             const DesertSnowLayer snow = DesertEvaluateSnow( v_WorldPos, normalize( v_Normal ), 1.0 );
             s.Albedo    = mix( s.Albedo, snow.Albedo, snow.Weight );

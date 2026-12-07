@@ -65,6 +65,12 @@ the printed number itself. METRIC is one of:
   sharp                       mean |4 L - up - down - left - right| of FRAME.png's luminance (0.299, 0.587, 0.114; 8-bit
                               levels) over the centre half (rows H/4..3H/4, columns W/4..3W/4): the picture's sharpness
   sharpband:<r0>,<r1>         the same over rows r0 H..r1 H, columns W/8..7W/8 (crawl.py's far 0.02,0.30, near 0.55,0.95)
+  bandstep:<x0>,<y0>,<x1>,<y1>
+                              the sharpest step down a column band (fractions of the width and height from the
+                              top-left): FRAME.png's Rec.709 luma (as p5, 0-255) averaged over the columns x0 W..x1 W
+                              per row; with a band of b = max(2, round(40 H / 1080)) rows, the largest
+                              |mean(rows y-b..y-1) - mean(rows y..y+b-1)| over y in [y0 H + b, y1 H - b). A line across
+                              the view (a ring on the ground) reads its step; a smooth field reads its natural bands
   halo:<frame>                mean over FRAME.png of max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), Lref the
                               luminance of <frame> of the same run: the ringing (bright and dark rims) a resolve adds
                               outside the local range of a reference view
@@ -1002,6 +1008,36 @@ def halo_metric(run, frame, arg):
     return float((over + under).mean())
 
 
+def bandstep_metric(run, frame, arg):
+    """bandstep:x0,y0,x1,y1 - the sharpest step between two adjacent bands of rows of FRAME.png's column band."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load, np
+
+    usage = "metric «bandstep» needs a region: bandstep:<x0>,<y0>,<x1>,<y1> (fractions of the frame, x0 < x1, y0 < y1)"
+    try:
+        x0, y0, x1, y1 = (float(v) for v in arg.split(","))
+    except ValueError:
+        raise Refused(usage)
+    if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+        raise Refused(f"{usage}; got {arg}")
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    rgb = load(path).astype(np.float64)
+    h, w = rgb.shape[0], rgb.shape[1]
+    band = max(2, int(round(40.0 * h / 1080.0)))
+    c0, c1 = int(round(x0 * w)), int(round(x1 * w))
+    first, stop = int(round(y0 * h)) + band, int(round(y1 * h)) - band
+    if c1 <= c0 or stop <= first:
+        raise Refused(f"bandstep:{arg} on a {w}x{h} frame holds no two {band}-row bands in columns {c0}..{c1}")
+    rows = (rgb[:, c0:c1, :3] @ np.array(REC709)).mean(axis=1)
+    sums = np.concatenate(([0.0], np.cumsum(rows)))
+    y = np.arange(first, stop)
+    above = (sums[y] - sums[y - band]) / band
+    below = (sums[y + band] - sums[y]) / band
+    return float(np.abs(above - below).max())
+
+
 def editor_log_lines(run):
     """RUN_DIR/editor.log's lines; a run without one cannot be measured."""
     path = os.path.join(run, "editor.log")
@@ -1124,6 +1160,8 @@ def measure(run, frame, metric, k, root):
         return sharp_metric(run, frame, kind, arg)
     if kind == "halo":
         return halo_metric(run, frame, arg)
+    if kind == "bandstep":
+        return bandstep_metric(run, frame, arg)
     if kind == "sparkle":
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
@@ -1139,7 +1177,7 @@ def measure(run, frame, metric, k, root):
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickerblockat:, flickermovedat:, "
-                  "sharp, sharpband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "sharp, sharpband:, bandstep:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, fly:, lwc:, settle:after-cut)")
 
 
