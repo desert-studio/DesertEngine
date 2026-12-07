@@ -8,7 +8,7 @@
 // what it is given, in its own plain types (Desert::CoverPicture), converted here.
 //
 // THE BOOT PICTURE IS COMPOSED ON A WORKER. StartBootPicture copies its inputs on the main thread (the project's
-// GameSettings::LoadingScreen, the default scene's path, the window size) and one JobSystem job reads the default
+// GameSettings::LoadingScreen, the default scene's path, the window's framebuffer size) and one JobSystem job reads the default
 // scene's `Settings.LoadingScreen` override, resolves the screen (Project::ResolveLoadingScreen), decodes the art,
 // reads the font and composes. The main thread adopts the result in PaintDue and shows the window with it already
 // painted: the first paint is the authored screen.
@@ -78,8 +78,8 @@ namespace Desert::Core
         /// The smallest bar change a painter can show (one pixel of the bar), for StartupProgress::Sample.
         [[nodiscard]] double MinVisibleStep() const;
 
-        /// What one compose job (a JobSystem job of BootCoverHost.cpp) hands back. Errors are said on the main thread; a picture may come with errors
-        /// (an image that did not decode is left out of it, said).
+        /// What one compose job (a JobSystem job of BootCoverHost.cpp) hands back. Errors are said on the main
+        /// thread; a picture may come with errors (an image that did not decode is left out of it, said).
         struct Composed
         {
             std::shared_ptr<const UI::LoadingScreenPicture> Picture; ///< null: nothing could be composed

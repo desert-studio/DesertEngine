@@ -49,6 +49,7 @@ namespace Desert::Platform::Windows
         }
 
         [[nodiscard]] bool HasDrawableArea() const override;
+        [[nodiscard]] glm::uvec2 GetFramebufferSize() const override;
         [[nodiscard]] float GetContentScale() const override;
 
         [[nodiscard]] Common::BoolResultStr SetWindowMode( WindowMode mode, uint32_t width,

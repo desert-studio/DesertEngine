@@ -192,11 +192,11 @@ namespace Desert::Core
 
     void BootCoverHost::SetPicture( std::shared_ptr<const UI::LoadingScreenPicture> picture )
     {
-        // A released cover paints nothing again: a picture given after Release is not kept.
-        if ( !m_Held.load( std::memory_order_acquire ) )
-            return;
+        // A released cover paints nothing again: a picture given after Release is not kept. The held flag is read
+        // under the lock Release turns it under, so no picture lands after Release dropped the pending one.
         const std::scoped_lock lock( m_PendingMutex );
-        m_Pending = std::move( picture );
+        if ( m_Held.load( std::memory_order_acquire ) )
+            m_Pending = std::move( picture );
     }
 
     void BootCoverHost::SetProgress( const float fraction )
@@ -211,8 +211,12 @@ namespace Desert::Core
 
     void BootCoverHost::Release()
     {
-        if ( !m_Held.exchange( false, std::memory_order_acq_rel ) )
-            return;
+        {
+            const std::scoped_lock lock( m_PendingMutex );
+            if ( !m_Held.exchange( false, std::memory_order_acq_rel ) )
+                return;
+            m_Pending.reset();
+        }
         m_Window.EndCover();
         // A cover that never showed a picture (its compose failed or had not finished) still gives the window to
         // the screen: the swapchain presents into it from the caller's next frame.
@@ -227,8 +231,6 @@ namespace Desert::Core
         m_Art.reset();
         m_MotionAreas.clear();
         m_Compose = {};
-        const std::scoped_lock lock( m_PendingMutex );
-        m_Pending.reset();
     }
 
     double BootCoverHost::FirstPictureMs() const
@@ -258,8 +260,11 @@ namespace Desert::Core
         in.ScenePath         = Project::ProjectContext::DefaultScenePath();
         in.AssetsRoot        = ::Common::Constants::Path::ASSETS_PATH;
         in.FontFile          = LoadingScreenFontFile();
-        in.Width             = std::max( 1u, m_Window.GetWidth() );
-        in.Height            = std::max( 1u, m_Window.GetHeight() );
+        // In framebuffer pixels (Retina: twice the points), the size the swapchain presents at: the hand-off to
+        // the first Vulkan frame shows the same pixels, not a scaled-up picture.
+        const glm::uvec2 pixels = m_Window.GetFramebufferSize();
+        in.Width             = std::max( 1u, pixels.x );
+        in.Height            = std::max( 1u, pixels.y );
         in.State.Stage       = m_Stage;
         in.State.Fraction    = m_Progress.load( std::memory_order_relaxed );
         in.State.TipIndex    = m_TipBase;
@@ -282,7 +287,8 @@ namespace Desert::Core
     double BootCoverHost::MinVisibleStep() const
     {
         const int32_t barWidth = m_Shown ? m_Shown->Layout.Bar.Width : 0;
-        const double  pixels   = barWidth > 0 ? double( barWidth ) : double( std::max( 1u, m_Window.GetWidth() ) );
+        const double  pixels =
+             barWidth > 0 ? double( barWidth ) : double( std::max( 1u, m_Window.GetFramebufferSize().x ) );
         return std::clamp( 1.0 / pixels, 1e-4, 0.1 );
     }
 
@@ -398,8 +404,15 @@ namespace Desert::Core
     void BootCoverHost::PaintMotion( const Clock::time_point now )
     {
         m_LastMotion = now;
-        if ( !m_Shown || !m_Screen || m_Screen->Progress == Project::LoadingProgressStyle::None )
+        if ( !m_Shown || !m_Screen )
             return;
+        // A screen without motion is a still picture the window keeps on its own: the main thread answering on
+        // time is the paint, so the gap still measures the waits between answers.
+        if ( m_Screen->Progress == Project::LoadingProgressStyle::None )
+        {
+            RecordPaint( now );
+            return;
+        }
         const std::vector<UI::LoadingRect> motion = UI::LoadingScreenMotion(
              m_Shown->Layout, *m_Screen, m_Progress.load( std::memory_order_relaxed ), MsSinceStart( now ) );
         std::vector<CoverRect> rects;
@@ -433,10 +446,12 @@ namespace Desert::Core
         // RECOMPOSE ON A WORKER when what the host's own picture carries is out of date: the window's size (a
         // maximise on show, a resize), the stage line, the tip. One compose in flight; the picture shown meanwhile
         // is scaled to the window by the painter.
-        if ( !m_External && m_Shown && m_Screen && m_Art && !m_Compose.valid() )
+        // A minimised window (0x0 framebuffer) keeps the picture it had.
+        const glm::uvec2 pixels = m_Window.GetFramebufferSize();
+        if ( !m_External && m_Shown && m_Screen && m_Art && !m_Compose.valid() && pixels.x > 0 && pixels.y > 0 )
         {
-            const uint32_t width  = std::max( 1u, m_Window.GetWidth() );
-            const uint32_t height = std::max( 1u, m_Window.GetHeight() );
+            const uint32_t width  = pixels.x;
+            const uint32_t height = pixels.y;
             // The tip turns every TipSeconds from the first picture on (a single tip never changes).
             const uint32_t tip =
                  m_Screen->Tips.size() > 1 && m_Screen->TipSeconds > 0.0f

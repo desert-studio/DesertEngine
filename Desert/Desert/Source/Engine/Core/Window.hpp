@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 #include <Common/Core/Events/EventTree.hpp>
@@ -108,6 +109,11 @@ namespace Desert
         // Takes the cover off: the swapchain owns the pixels from the caller's next present. Idempotent; the
         // window's destructor ends a cover still up.
         virtual void EndCover() = 0;
+        // THE COVER'S PIXELS: the framebuffer size, asked of the window system every time (glfwGetFramebufferSize)
+        // - on a Retina panel twice GetWidth/GetHeight, which are points there. The BootCoverHost composes the
+        // cover at this size, the size the swapchain presents at, so the hand-off shows the same pixels. 0x0 while
+        // the window is minimised.
+        [[nodiscard]] virtual glm::uvec2 GetFramebufferSize() const = 0;
 
         // ===== The window's own frame, for an application that draws its title bar itself ==========
         //

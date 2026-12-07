@@ -487,19 +487,21 @@ namespace Desert::Platform::MacOS
         return std::max( 1.0f, std::max( x, y ) );
     }
 
+    glm::uvec2 MacOSWindow::GetFramebufferSize() const
+    {
+        int width  = 0;
+        int height = 0;
+        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
+        return { static_cast<uint32_t>( std::max( width, 0 ) ), static_cast<uint32_t>( std::max( height, 0 ) ) };
+    }
+
     bool MacOSWindow::HasDrawableArea() const
     {
         // Mirrors WindowsWindow: the FRAMEBUFFER size, asked of GLFW, because the cached specification
         // deliberately keeps the last non-degenerate size across a minimise. On a Retina display the
         // framebuffer is also the size that matters — it is the one the surface is built at.
-        int width  = 0;
-        int height = 0;
-        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
-
-        if ( width < 0 || height < 0 )
-            return false;
-
-        return Graphic::IsUsableViewExtent( static_cast<uint32_t>( width ), static_cast<uint32_t>( height ) );
+        const glm::uvec2 pixels = GetFramebufferSize();
+        return Graphic::IsUsableViewExtent( pixels.x, pixels.y );
     }
 
     uint32_t MacOSWindow::GetWidth() const
