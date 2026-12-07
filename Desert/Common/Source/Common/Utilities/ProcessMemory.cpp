@@ -1,5 +1,7 @@
 #include "ProcessMemory.hpp"
 
+#include <Common/Core/JobSystem.hpp>
+#include <Common/Core/Memory/HostHeap.hpp>
 #include <Common/Core/Memory/HostMemoryTag.hpp>
 
 #include <algorithm>
@@ -60,50 +62,91 @@ namespace Common::Utils
             }
         }
 
-        struct MimallocHeap
+        // ONE PRIVATE ALLOCATION of the address space: every region sharing its AllocationBase (one VirtualAlloc
+        // reserve), its reserved and committed bytes. The unit the heap's arenas and the device memory's host
+        // shadow are told apart by (MEM-BUDGET4 D11, the probe S:/aftmp/MEM-BUDGET4-host-probe.py).
+        struct PrivateAllocation
         {
-            uint64_t Committed = 0;
             uint64_t Reserved  = 0;
+            uint64_t Committed = 0;
         };
 
-        // The "current" figure of @p key's object in mimalloc's JSON statistics ({"total","peak","current"}).
-        std::optional<uint64_t> JsonCurrent( const std::string_view json, const std::string_view key )
+        // @p visit( allocation ) for every private allocation (VirtualQuery, low to high). The regions of one
+        // allocation are contiguous in the walk, so they are summed as they come: no map, no allocation, which
+        // keeps ReadHostHeapCommitted noexcept.
+        template <typename Visit>
+        void WalkPrivateAllocations( Visit&& visit ) noexcept
         {
-            const std::size_t at = json.find( key );
-            if ( at == std::string_view::npos )
-                return std::nullopt;
-            const std::size_t current = json.find( "\"current\"", at );
-            const std::size_t close   = json.find( '}', at );
-            if ( current == std::string_view::npos || current > close )
-                return std::nullopt;
-            std::size_t digit = json.find_first_of( "0123456789", current + 9 );
-            uint64_t    value = 0;
-            for ( ; digit < json.size() && json[digit] >= '0' && json[digit] <= '9'; ++digit )
-                value = value * 10 + static_cast<uint64_t>( json[digit] - '0' );
-            return value;
+            MEMORY_BASIC_INFORMATION region{};
+            const char*              at   = nullptr;
+            const void*              base = nullptr;
+            PrivateAllocation        current;
+            while ( ::VirtualQuery( at, &region, sizeof( region ) ) == sizeof( region ) )
+            {
+                if ( region.State != MEM_FREE && region.Type == MEM_PRIVATE )
+                {
+                    if ( region.AllocationBase != base )
+                    {
+                        if ( base != nullptr )
+                            visit( current );
+                        base    = region.AllocationBase;
+                        current = PrivateAllocation{};
+                    }
+                    current.Reserved += static_cast<uint64_t>( region.RegionSize );
+                    if ( region.State == MEM_COMMIT )
+                        current.Committed += static_cast<uint64_t>( region.RegionSize );
+                }
+                const char* next = static_cast<const char*>( region.BaseAddress ) + region.RegionSize;
+                if ( next <= at )
+                    break;
+                at = next;
+            }
+            if ( base != nullptr )
+                visit( current );
         }
 
-        // mimalloc's own committed and reserved bytes, from the DLL when it is loaded (no link against it: the
-        // same GetProcAddress seam ReadProcessAllocator uses). Empty without mimalloc or its JSON statistics.
-        std::optional<MimallocHeap> ReadMimallocHeap()
+        // THE TWO SIZES THAT NAME AN ALLOCATION'S OWNER without asking it.
+        //  - A reserve of 512 MiB or more is a mimalloc arena: mimalloc reserves arenas of 1 GiB (or 1 GiB << k,
+        //    ThirdParty/mimalloc/src/options.c:71 arena_reserve) and nothing else in the process reserves half of
+        //    that (MEM-BUDGET4 Q3: six reserves of exactly 1024.0 MiB, none other from 512 MiB).
+        //  - A FULLY committed private allocation of 16 MiB or more is the host shadow of one VkDeviceMemory: the
+        //    driver commits a VMA block (or a dedicated allocation) in the process 1:1 (Q2: 5552 MB of such
+        //    allocations against 5647 MB of VMA blocks). A partly committed one of that size is some other heap's
+        //    reserve, counted as other.
+        constexpr uint64_t kArenaReserveBytes  = uint64_t{ 512 } << 20;
+        constexpr uint64_t kVramShadowMinBytes = uint64_t{ 16 } << 20;
+
+        struct HostClasses
         {
-            const HMODULE mimalloc = ::GetModuleHandleW( L"mimalloc.dll" );
-            if ( mimalloc == nullptr )
-                return std::nullopt;
-            using StatsJsonFn    = char*( __cdecl* )( std::size_t, char* );
-            const FARPROC symbol = ::GetProcAddress( mimalloc, "mi_stats_get_json" );
-            if ( symbol == nullptr )
-                return std::nullopt;
-            std::vector<char> buffer( 64u * 1024u, '\0' );
-            const char*       json = reinterpret_cast<StatsJsonFn>( symbol )( buffer.size(), buffer.data() );
-            if ( json == nullptr )
-                return std::nullopt;
-            const std::string_view        text( json );
-            const std::optional<uint64_t> committed = JsonCurrent( text, "\"committed\"" );
-            const std::optional<uint64_t> reserved  = JsonCurrent( text, "\"reserved\"" );
-            if ( !committed )
-                return std::nullopt;
-            return MimallocHeap{ .Committed = *committed, .Reserved = reserved.value_or( 0 ) };
+            uint64_t                          Vram = 0;
+            Common::Memory::HostHeapCommitted Arenas;
+            uint64_t                          Other = 0; ///< every other committed private byte
+        };
+
+        HostClasses ReadHostClasses() noexcept
+        {
+            HostClasses out;
+            WalkPrivateAllocations(
+                 [&out]( const PrivateAllocation& allocation )
+                 {
+                     if ( allocation.Reserved >= kArenaReserveBytes )
+                     {
+                         out.Arenas.ReservedBytes += allocation.Reserved;
+                         out.Arenas.CommittedBytes += allocation.Committed;
+                         ++out.Arenas.Arenas;
+                     }
+                     else if ( allocation.Reserved >= kVramShadowMinBytes && allocation.Committed == allocation.Reserved )
+                         out.Vram += allocation.Committed;
+                     else
+                         out.Other += allocation.Committed;
+                 } );
+            return out;
+        }
+
+        // mimalloc.dll is loaded in this process: the arenas are its (ReadProcessAllocator's own question).
+        bool MimallocLoaded() noexcept
+        {
+            return ::GetModuleHandleW( L"mimalloc.dll" ) != nullptr;
         }
     } // namespace
 } // namespace Common::Utils
@@ -350,10 +393,10 @@ namespace Common::Utils
             out.Walked += kind.Bytes;
             out.Kinds.push_back( kind );
         }
-        if ( const std::optional<MimallocHeap> heap = ReadMimallocHeap() )
+        if ( const std::optional<Memory::HostHeapCommitted> heap = Memory::ReadHostHeapCommitted() )
         {
-            out.HeapInUse     = heap->Committed;
-            out.HeapAllocated = heap->Reserved;
+            out.HeapInUse     = heap->CommittedBytes;
+            out.HeapAllocated = heap->ReservedBytes;
         }
         out.Known = true;
 #endif
@@ -363,11 +406,23 @@ namespace Common::Utils
     std::vector<std::string> HostRegions::Rows() const
     {
         std::vector<std::string> rows;
+        constexpr double MB = 1024.0 * 1024.0;
         for ( std::size_t kind = 0; kind < kHostRegionKindCount; ++kind )
-            rows.push_back( Bytes[kind] ? std::format( "memory host: {} {:.1f} MB", kHostRegionKeys[kind],
-                                                       static_cast<double>( *Bytes[kind] ) / ( 1024.0 * 1024.0 ) )
-                                        : std::format( "memory host: {} unknown ({})", kHostRegionKeys[kind],
-                                                       Unknown[kind] ) );
+        {
+            if ( !Bytes[kind] )
+            {
+                rows.push_back( std::format( "memory host: {} unknown ({})", kHostRegionKeys[kind], Unknown[kind] ) );
+                continue;
+            }
+            std::string row =
+                 std::format( "memory host: {} {:.1f} MB", kHostRegionKeys[kind], static_cast<double>( *Bytes[kind] ) / MB );
+            // The heap's row says what its bytes sit in and which trim they follow: a committed figure that did not
+            // fall after a trim is the allocator's live blocks, one that fell is what the trim gave back.
+            if ( static_cast<HostRegionKind>( kind ) == HostRegionKind::Heap )
+                row += std::format( " ({} arena(s), {:.1f} MB reserved, after trim #{})", HeapArenas,
+                                    static_cast<double>( HeapReserved ) / MB, HeapTrim );
+            rows.push_back( std::move( row ) );
+        }
         return rows;
     }
 
@@ -379,26 +434,43 @@ namespace Common::Utils
         const auto unknown = [&out]( const HostRegionKind kind, std::string why )
         { out.Unknown[static_cast<std::size_t>( kind )] = std::move( why ); };
 #if defined( _WIN32 )
-        uint64_t privateBytes = 0;
-        uint64_t mappedBytes  = 0;
-        uint64_t imageBytes   = 0;
+        uint64_t mappedBytes = 0;
+        uint64_t imageBytes  = 0;
         WalkCommittedRegions(
              [&]( const MEMORY_BASIC_INFORMATION& region )
              {
                  const auto bytes = static_cast<uint64_t>( region.RegionSize );
-                 ( region.Type == MEM_PRIVATE ? privateBytes : region.Type == MEM_MAPPED ? mappedBytes : imageBytes ) +=
-                      bytes;
+                 if ( region.Type == MEM_MAPPED )
+                     mappedBytes += bytes;
+                 else if ( region.Type == MEM_IMAGE )
+                     imageBytes += bytes;
              } );
-        set( HostRegionKind::Private, privateBytes );
+        // The private row is the sum of its three classes, read by one walk of the private allocations, so the
+        // classes partition it (MEM-BUDGET4 D11: the process peak is these bytes, and every one now has a row).
+        const HostClasses classes = ReadHostClasses();
+        set( HostRegionKind::Private, classes.Vram + classes.Arenas.CommittedBytes + classes.Other );
         set( HostRegionKind::Mapped, mappedBytes );
         set( HostRegionKind::Image, imageBytes );
-        if ( const std::optional<MimallocHeap> heap = ReadMimallocHeap() )
-            set( HostRegionKind::HeapCommitted, heap->Committed );
+        set( HostRegionKind::Vram, classes.Vram );
+        if ( MimallocLoaded() )
+        {
+            set( HostRegionKind::Heap, classes.Arenas.CommittedBytes );
+            set( HostRegionKind::Other, classes.Other );
+            out.HeapArenas   = classes.Arenas.Arenas;
+            out.HeapReserved = classes.Arenas.ReservedBytes;
+            // The pool owns the trim's serial (JobSystem::HostHeapTrimSerial); the dump and the census that read
+            // these rows run in a process whose pool serves the frame already.
+            out.HeapTrim = JobSystem::Get().HostHeapTrimSerial();
+        }
         else
-            unknown( HostRegionKind::HeapCommitted, "mimalloc is not loaded or has no mi_stats_get_json" );
+        {
+            // No mimalloc: no arenas to tell apart, and a large reserve is somebody else's - other, not a heap.
+            unknown( HostRegionKind::Heap, "mimalloc is not loaded: the C runtime heap has no arenas to walk" );
+            set( HostRegionKind::Other, classes.Arenas.CommittedBytes + classes.Other );
+        }
 #else
         for ( const HostRegionKind kind : { HostRegionKind::Private, HostRegionKind::Mapped, HostRegionKind::Image,
-                                            HostRegionKind::HeapCommitted } )
+                                            HostRegionKind::Vram, HostRegionKind::Heap, HostRegionKind::Other } )
             unknown( kind, "no region walk by owner on this platform" );
 #endif
         set( HostRegionKind::NewLive, ::Common::Memory::ReadHostMemory().TaggedLiveBytes );
@@ -465,3 +537,17 @@ namespace Common::Utils
     }
 
 } // namespace Common::Utils
+
+namespace Common::Memory
+{
+    std::optional<HostHeapCommitted> ReadHostHeapCommitted() noexcept
+    {
+#if defined( _WIN32 )
+        if ( !Utils::MimallocLoaded() )
+            return std::nullopt;
+        return Utils::ReadHostClasses().Arenas;
+#else
+        return std::nullopt;
+#endif
+    }
+} // namespace Common::Memory
