@@ -82,6 +82,7 @@
 #include <Engine/UI/Ecs/LoadingOverlay.hpp>
 #include <Engine/Assets/ShaderBoot.hpp>
 #include <Engine/Core/BootReport.hpp>
+#include <Engine/Graphic/PipelineBuilds.hpp>
 #include <Engine/Core/BootSequence.hpp>
 #include <Engine/Core/MainThreadKeepAlive.hpp>
 #include <Engine/Core/StartupProgress.hpp>
@@ -966,7 +967,7 @@ namespace Desert::Player
         const Core::MainThreadGaps gaps   = Core::TakeMainThreadGaps();
         report.LongestGapMs               = gaps.LongestMs;
         report.LongestGapAt               = gaps.LongestAt;
-        const Core::PipelineCompileStats pipelines = Core::ReadPipelineCompileStats();
+        const Graphic::PipelineBuilds::CompileStats pipelines = Graphic::PipelineBuilds::ReadCompileStats();
         report.SlowestPipelineMs          = pipelines.SlowestMs;
         report.SlowestPipeline            = pipelines.Slowest;
         report.PipelinesCreated           = pipelines.Created;

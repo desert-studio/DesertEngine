@@ -139,4 +139,17 @@ namespace Desert::Graphic::PipelineBuilds
     };
 
     Tracker& Get();
+
+    /// The slowest pipeline compile of this process so far and the totals, from VulkanPipeline's creation feedback
+    /// (RUNTIME-BOOT-SHOW D16). Thread-safe: the compiles finish on workers.
+    struct CompileStats
+    {
+        double      SlowestMs = 0.0;
+        std::string Slowest;
+        uint32_t    Created   = 0;
+        uint32_t    CacheHit  = 0;
+    };
+    /// One finished compile: @p name, its duration and whether the pipeline cache held it.
+    void RecordCompile( std::string_view name, double ms, bool cacheHit );
+    [[nodiscard]] CompileStats ReadCompileStats();
 } // namespace Desert::Graphic::PipelineBuilds

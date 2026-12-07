@@ -39,14 +39,4 @@ namespace Desert::Core
     /// Writes @p report to @p file (temporary file, then rename). The error names the path and the reason.
     [[nodiscard]] Common::BoolResultStr WriteBootReport( const std::filesystem::path& file, const BootReport& report );
 
-    /// The slowest pipeline compile of this process so far and the totals, from VulkanPipeline's creation feedback.
-    /// Thread-safe (the compiles finish on workers). Lives in Engine/Graphic/PipelineBuilds.cpp beside the Tracker.
-    struct PipelineCompileStats
-    {
-        double      SlowestMs = 0.0;
-        std::string Slowest;
-        uint32_t    Created   = 0;
-        uint32_t    CacheHit  = 0;
-    };
-    [[nodiscard]] PipelineCompileStats ReadPipelineCompileStats();
 } // namespace Desert::Core

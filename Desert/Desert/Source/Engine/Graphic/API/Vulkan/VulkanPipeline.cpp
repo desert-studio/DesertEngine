@@ -769,6 +769,8 @@ namespace Desert::Graphic::API::Vulkan
             const std::chrono::nanoseconds took =
                  valid ? std::chrono::nanoseconds( feedback.duration )
                        : std::chrono::duration_cast<std::chrono::nanoseconds>( wall );
+            PipelineBuilds::RecordCompile( m_Specification.DebugName,
+                                           std::chrono::duration<double, std::milli>( took ).count(), cacheHit );
             LOG_INFO( "[PipelineCompile] '{}' {:.1f} ms cache-hit={}{}", m_Specification.DebugName,
                       std::chrono::duration<double, std::milli>( took ).count(), cacheHit ? 1 : 0,
                       valid ? "" : " (no creation feedback on this device: wall time, cache unknown)" );

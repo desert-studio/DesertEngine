@@ -175,4 +175,28 @@ namespace Desert::Graphic::PipelineBuilds
         static Tracker tracker;
         return tracker;
     }
+
+    namespace
+    {
+        std::mutex   s_StatsMutex;
+        CompileStats s_Stats;
+    } // namespace
+
+    void RecordCompile( std::string_view name, double ms, bool cacheHit )
+    {
+        const std::scoped_lock lock( s_StatsMutex );
+        ++s_Stats.Created;
+        s_Stats.CacheHit += cacheHit ? 1u : 0u;
+        if ( ms > s_Stats.SlowestMs )
+        {
+            s_Stats.SlowestMs = ms;
+            s_Stats.Slowest.assign( name );
+        }
+    }
+
+    CompileStats ReadCompileStats()
+    {
+        const std::scoped_lock lock( s_StatsMutex );
+        return s_Stats;
+    }
 } // namespace Desert::Graphic::PipelineBuilds

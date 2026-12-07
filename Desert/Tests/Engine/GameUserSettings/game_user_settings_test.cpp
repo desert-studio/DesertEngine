@@ -39,6 +39,9 @@ namespace
         int        VSyncCalls = 0;
         bool       VSync      = false;
 
+        void KeepAlive() override {}
+        void PaintBootFrame( std::string_view ) override {}
+
         Common::ResultStr<bool> Init() override
         {
             return Common::MakeSuccess( true );
