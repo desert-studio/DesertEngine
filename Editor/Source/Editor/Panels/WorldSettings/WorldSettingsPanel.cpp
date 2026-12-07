@@ -5,6 +5,7 @@
 #include <Editor/Panels/PropertyEditor/PropertyEditorBuilder.hpp>
 
 #include <Engine/Core/Scene.hpp>
+#include <Engine/Core/SceneSettings.hpp>
 #include <Projects/GameSettings.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
 

@@ -61,8 +61,10 @@ namespace Desert::Graphic::System
                     return BuildPipeline( program, request.Layout, request.Name );
                 }();
                 if ( !built )
+                {
                     LOG_ERROR( "Deferred lighting: {}: {} ({})", request.Name, built.GetError(),
                                request.Consequence );
+                }
                 else
                     ++landed;
             }

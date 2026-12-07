@@ -33,7 +33,7 @@ namespace Desert::Project
     };
 
     REFLECT()
-    enum class LoadingProgressStyle : uint8_t
+    enum class LoadingProgressStyle
     {
         Bar,     ///< a thin bar along the bottom band, filled by StartupProgress / the scene load's fraction
         Spinner, ///< eight dots turning in the bottom-right corner; no fraction shown
@@ -41,7 +41,7 @@ namespace Desert::Project
     };
 
     REFLECT()
-    enum class LoadingStageVisibility : uint8_t
+    enum class LoadingStageVisibility
     {
         Always,  ///< the technical stage line ("Building the renderer 14/25") in every build
         DevOnly, ///< only in Development builds (owner 12-07: the default)
