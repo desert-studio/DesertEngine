@@ -120,6 +120,7 @@ the run's editor.log (1 = the first); play_scenario passes the count of dumps ta
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
 The image numbers are frames_triage.py's own (`load`, `delta`): one definition of mean/max |delta| for triage and gate.
 """
+import math
 import os
 import re
 import sys
@@ -728,6 +729,8 @@ def rigid_metric(run, frame, arg):
     try:
         dx, dy = (float(v) for v in arg.split(","))
     except ValueError:
+        dx = dy = float("nan")
+    if not (math.isfinite(dx) and math.isfinite(dy)):
         raise Refused(f"metric «flickermovedrigid:{arg}» needs flickermovedrigid:<dx>,<dy> (px per frame)")
     path = os.path.join(run, frame + ".png")
     if not os.path.isfile(path):
