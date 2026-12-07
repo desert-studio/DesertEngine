@@ -20,6 +20,7 @@
 #include <Engine/Assets/SyncLoadLedger.hpp>
 
 #include <Engine/Core/Scene.hpp>
+#include <Engine/Core/SceneSettings.hpp>
 #include <Engine/Core/LevelTravel.hpp>
 #include <Engine/Core/EngineContext.hpp>
 #include <Engine/Core/Window.hpp>
