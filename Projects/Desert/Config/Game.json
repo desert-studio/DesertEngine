@@ -1,0 +1,37 @@
+{
+    "Company": "",
+    "StartupMovies": [],
+    "MoviesAreSkippable": true,
+    "WaitForMoviesToComplete": true,
+    "LoadingScreen": {
+        "Background": {
+            "Guid": "",
+            "Path": "assets:UI/Loading/Dunes.detex"
+        },
+        "Logo": {
+            "Guid": "",
+            "Path": "assets:UI/Loading/Logo.detex"
+        },
+        "Accent": [
+            0.93,
+            0.71,
+            0.38,
+            1.0
+        ],
+        "Progress": "Bar",
+        "ShowStage": "DevOnly",
+        "Tips": [
+            "W A S D moves you; the mouse looks around.",
+            "Hold Shift to sprint across the open sand.",
+            "Space jumps - dune crests are easier to cross at a run.",
+            "Press Esc to open the menu and change the settings.",
+            "Walk into the barn on the field to travel to FIELD_Barn.",
+            "Dunes drift with the wind: the ridges you see change with the light.",
+            "The sun sets in the west - the long shadows point the way back east.",
+            "Every scene can show its own loading screen; this one is the project's."
+        ],
+        "TipSeconds": 6.0,
+        "FadeOut": 0.4,
+        "MinimumSeconds": 0.0
+    }
+}

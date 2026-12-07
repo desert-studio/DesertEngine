@@ -40,6 +40,7 @@
 #include <Engine/Core/SceneUpgrade/Steps/V76LandscapeSplineEntities.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/V77TubeSourceLength.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/V78ExposureBiasOnly.hpp>
+#include <Engine/Core/SceneUpgrade/Steps/V81LoadingScreen.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/WP13EntityHLODLayer.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/WP14ImpostorLayers.hpp>
 
@@ -1445,6 +1446,10 @@ namespace Desert::Migration
         bool                  DisplayTransferRaised = false; // below kSceneVersionDisplayTransfer
         DisplayTransferReport DisplayTransfer;
 
+        // Scene v80 -> v81, the settings block's part of Core's step (MigrateLoadingScreenV80ToV81): scene-only.
+        bool                      LoadingScreenRaised = false; // below Core::kSceneVersionLoadingScreen
+        Core::LoadingScreenReport LoadingScreen;
+
         // Every step at or above the floors - scene v71..v77, World Partition v13/v14, the asset-reference and
         // light chains - is the engine's: what Core::UpgradeSceneRecords did to this file.
         Core::SceneUpgradeReport Upgrade;
@@ -1469,6 +1474,7 @@ namespace Desert::Migration
                    RuntimeDataLayersRaised || DataLayerOutlinerRaised || RuntimePartitionsRaised ||
                    LocationVolumesRaised || PrefabRuntimeBehaviorRaised || HLODBuildersRaised ||
                    HLODMergeMaterialsRaised || DebugColorsRaised || MiniMapRaised || HLODBuilderSettingsRaised ||
+                   LoadingScreenRaised ||
                    Upgrade.AnyRaised();
         }
     };

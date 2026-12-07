@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Projects/LoadingScreenSettings.hpp>
+
 #include <Common/Core/ResultStr.hpp>
 
 #include <string>
@@ -20,6 +22,11 @@ namespace Desert::Project
         std::vector<std::string> StartupMovies;
         bool                     MoviesAreSkippable      = true; // a key or a click ends the current movie
         bool                     WaitForMoviesToComplete = true; // false: they end as soon as the game has loaded
+
+        // UE Project Settings ▸ Default Loading Screen. The project's own loading screen: the boot cover, the
+        // Runtime's first loading frames and every scene switch show it, unless the scene being loaded states
+        // its own (SceneSettings::LoadingScreen, Project::ResolveLoadingScreen). Edited in Project Settings.
+        LoadingScreenSettings LoadingScreen;
     };
 
     // The open project's Config/Game.json, read once per project directory. A project that has no such file

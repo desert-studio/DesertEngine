@@ -30,6 +30,8 @@
 #include <Engine/World/Foliage/FoliageComponent.hpp>
 #include <Engine/Core/SceneSettings.hpp>
 #include <Common/Json/Document.hpp>
+#include <Common/Content/AssetEnvelope.hpp>
+#include <Common/Content/AssetGuid.hpp>
 
 namespace Desert::Core
 {
@@ -56,7 +58,25 @@ namespace Desert::Core
         auto& registry = scene.GetRegistry();
 
         // ── THE SCENE'S OWN SETTINGS ──────────────────────────────────────────────────────────────────
-        roots.Mark( scene.GetSettings().SplashSprite, "the scene's splash sprite" );
+        // The loading screen's art, when this scene states its own: a travel INTO this scene shows it, and the
+        // sweep after the load must not release what the next travel back paints. Named by {Guid, Path}; the root
+        // is the GUID's handle (the one fold, Common::Content::HandleForGuid). An unset or unparsable GUID marks
+        // nothing: the slot is empty, and a damaged GUID is the loader's to name, not the sweep's.
+        if ( const Project::LoadingScreenOverride& loading = scene.GetSettings().LoadingScreen; loading.Override )
+        {
+            const auto markArt = [&roots]( const Project::LoadingArtRef& art, const char* why )
+            {
+                if ( art.Guid.empty() )
+                    return;
+                const auto guid = Common::Content::AssetGuidFromText( art.Guid );
+                if ( guid.IsSuccess() )
+                    roots.Mark( Common::AssetHandle( static_cast<uint64_t>(
+                                     Common::Content::HandleForGuid( guid.GetValue() ) ) ),
+                                why );
+            };
+            markArt( loading.Screen.Background, "the scene's loading-screen background" );
+            markArt( loading.Screen.Logo, "the scene's loading-screen logo" );
+        }
         // Play instantiates it when the button is pressed (Core::SpawnDefaultPawn), long after the scene-load
         // sweep: unrooted, the sweep released it and Play found a prefab with no entities.
         roots.Mark( scene.GetSettings().DefaultPawn, "the scene's Default Pawn" );

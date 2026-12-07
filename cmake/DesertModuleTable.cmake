@@ -26,7 +26,7 @@ desert_module(Common UE "Core" FOLDER "Desert/Common/Source/Common")
 # L1
 desert_module(Render2DCore DEPS Common UE "SlateCore")
 desert_module(CoreReflection DEPS Common UE "CoreUObject (reflection)")
-desert_module(Projects DEPS Common UE "Projects")
+desert_module(Projects DEPS Common CoreReflection UE "Projects" REFLECTED)
 desert_module(ImageCore DEPS Common UE "ImageCore")
 desert_module(PhysicsCore DEPS Common UE "PhysicsCore")
 desert_module(Audio DEPS Common UE "AudioMixer")
