@@ -1898,8 +1898,7 @@ namespace Desert::Graphic
 
     uint64_t SceneRendererImpl::PathTracingSceneHash( const GlobalIllumination::GIFramePayload& giFrame,
                                                       const uint64_t environment, const uint64_t emissive,
-                                                      const CloudShadowUniforms& cloudShadow,
-                                                      const glm::vec4&           grassLens ) const
+                                                      const CloudShadowUniforms& cloudShadow ) const
     {
         System::PathTracer::SceneHasher         hash;
         const RayTracing::RayTracingSceneFrame& rt = m_RayTracingScene.GetFrame();
@@ -1943,9 +1942,6 @@ namespace Desert::Graphic
         hash.Value( emissive );
         // The cloud shadow's placement and strength (the sun's transmittance through the clouds).
         hash.Value( cloudShadow );
-        // The view's grass field lens the landscape's hit group lays the far cover through (CameraUB::GrassLens).
-        // Not the view block's origin: the camera's motion is the restart test's, as above.
-        hash.Value( grassLens );
         return hash.Get();
     }
 
@@ -2160,7 +2156,7 @@ namespace Desert::Graphic
         // The angle one pixel subtends at the centre of the view: the camera ray's cone (ray cone LOD).
         inputs.PixelSpread     = std::atan( 2.0f / ( frame.Projection[1][1] * static_cast<float>( extent.y ) ) );
         inputs.SceneHash       = PathTracingSceneHash( giFrame, GetEnvironmentIdentity(), inputs.Emissive.Hash,
-                                                       cloudShadow, frame.GrassLens ) ^
+                                                       cloudShadow ) ^
                                  RayTracingSceneReadsHash();
         inputs.DynamicGeometry = rt.DynamicGeometry;
         // PathTracing.Denoiser RR and the upscaler this frame resolves with denoises: the paths go to it raw

@@ -1400,8 +1400,8 @@ namespace Desert::Graphic
                                                  Parameter::ShadowRainOcclusionRefreshPercent ) ) } );
         }
         {
-            // One Foliage quality for the blades and the ground's far cover that takes over where they thin
-            // (GrassFieldLens): both read the same value.
+            // One Foliage quality for the grass generator and the view's lens made of it (GrassFieldLens); the
+            // ground under grass does not read it (GRASS-DOME).
             const System::GrassQuality grassQuality{
                  .DensityScale =
                       0.01f * static_cast<float>( quality.As<int>( Parameter::FoliageGrassDensityScalePercent ) ),
@@ -1417,7 +1417,7 @@ namespace Desert::Graphic
                  .TextureMipBias = TextureMipBiasOf( quality ) };
             if ( const auto& grass = m_Systems.Grass )
                 grass->SetQuality( grassQuality );
-            // The ground's far cover reads the lens through the view's frame (ViewFrame::GrassLens, OnUpdate).
+            // The scene view's frame carries the lens made of it (ViewFrame::GrassLens, OnUpdate).
             m_GrassQuality = grassQuality;
         }
         m_ShadowDenoiserRadius = quality.As<uint32_t>( Parameter::ShadowRayTracedDenoiserRadius );
@@ -2010,8 +2010,8 @@ namespace Desert::Graphic
         }
         m_CameraCutPending = false;
         // THE VIEW'S GRASS FIELD LENS (ViewFrame::GrassLens): the Foliage quality through this frame's camera and
-        // render extent, written once here: the view block (CameraUB) carries it to the landscape's raster and to
-        // its ray tracing hits, and the grass generator reads it from this frame (GrassRenderer::PrepareVariety).
+        // render extent, written once here: the grass generator reads it from this frame (GrassRenderer::
+        // PrepareVariety) and the view block (CameraUB) carries it to the blades' thin-geometry floor.
         ViewFrame viewFrame = begun.GetValue();
         viewFrame.GrassLens =
              System::PackGrassFieldLens( System::MakeGrassFieldLens( m_GrassQuality, viewFrame ) );

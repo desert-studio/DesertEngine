@@ -318,10 +318,11 @@ namespace Desert::Graphic
         glm::vec4 CasterWindRing{ 0.0f };
         // SCENE VIEWS ONLY: the view's grass field lens (System::MakeGrassFieldLens of the Foliage quality through
         // this frame's camera and render extent: x DistanceScale, y PixelsPerUnit). Written once by the frame's
-        // owner right after the view resolved its frame (SceneRenderer::OnUpdate); the landscape's far grass cover
-        // is laid through it by the raster and by a ray tracing hit (both CameraUB::GrassLens), the grass
-        // generator takes its screen-width floor from it (GrassRenderer::PrepareVariety,
-        // System::UnpackGrassFieldLens). 0 for every other view (a light view, a still preview frame).
+        // owner right after the view resolved its frame (SceneRenderer::OnUpdate); the grass generator thins and
+        // lifts its blades through it (GrassRenderer::PrepareVariety, System::UnpackGrassFieldLens) and the blades'
+        // raster takes its thin-geometry floor from it (CameraUB::GrassLens.y, GrassBladeHull.glslh). The ground
+        // under grass never reads it: its cover is the same at every distance (GRASS-DOME). 0 for every other view
+        // (a light view, a still preview frame).
         glm::vec4 GrassLens{ 0.0f };
         // The rectangle of its target the view's geometry rasterises into (x, y its origin, z, w its size; target
         // pixels): a scene view's whole render target, (0, 0, Split.Render) (SceneViewState::BeginFrame); a
