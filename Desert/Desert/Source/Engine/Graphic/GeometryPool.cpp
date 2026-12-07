@@ -17,15 +17,15 @@ namespace Desert::Graphic
         // The span rule (granules, rounding, a mesh's spans) is GeometryPoolSpan.hpp's, shared with the scene
         // reservation.
 
-        // The floor of a static vertex page and of an index page THE SCENE RESERVATION adds: large enough that a
-        // scene binds a handful of pages per pipeline (the GPU-driven bins split by page), small enough that the
-        // last, partly filled page wastes little. A reservation larger than a page gets a page of its own size.
+        // The floor of a static vertex page and of an index page: large enough that a scene binds a handful of
+        // pages per pipeline (the GPU-driven bins split by page), small enough that the last, partly filled page
+        // wastes little. A mesh larger than a page gets a page of its own size.
         constexpr uint64_t kPageBytes      = 64ull * 1024ull * 1024ull;
         constexpr uint64_t kMaxBufferBytes = std::numeric_limits<uint32_t>::max();
 
-        // The fewest vertices a reserved page of @p arena holds. The skinned arena has no floor (MEM-BUDGET D12):
-        // its meshes are few and drawn one bind each, and the scene reservation knows their sum, so a 64 MiB page
-        // for FIELD_Barn's 2014 skinned vertices was 63 MB nobody used; its pages are sized by their meshes.
+        // The fewest vertices a new page of @p arena holds. The skinned arena has no floor (MEM-BUDGET D12): its
+        // meshes are few and drawn one bind each, and the scene reservation knows their sum, so a 64 MiB page for
+        // FIELD_Barn's 2014 skinned vertices was 63 MB nobody used; its pages are sized by their meshes.
         uint64_t PageFloorVertices( const GeometryArena arena )
         {
             if ( arena == GeometryArena::Skinned )
@@ -33,16 +33,14 @@ namespace Desert::Graphic
             return GeometrySpanRoundUp( kPageBytes / GeometryArenaVertexStride( arena ),
                                         GeometryVertexGranule( arena ) );
         }
-
-        // A PAGE ADDED AT LOAD IS EXACTLY THE SPAN IT IS ADDED FOR (MEM-BUDGET4 D5). The scene reservation is the
-        // sum of the scene closure's meshes (AssetServiceRegistration.cpp ReserveClosureGeometry), so a mesh that
-        // reaches this point is outside it: a grass variety a landscape layer names, an editor drop, a thumbnail.
-        // A 64 MiB floor for it was 141.7 MB of vertex and index pages under grass meshes of a few MiB
-        // (editor.log:890-891 of scn-1204-110905).
-        // @p count is already a span (rounded to the granule), so the page holds it and nothing else.
-        uint64_t LoadPageElements( const uint64_t count, const uint64_t granule )
+        // The vertices of a page added at load for a span of @p count vertices no page could hold: the floor, or
+        // the span itself; a floorless arena's page takes an eighth more (its reservation is exact), so the next
+        // mesh of the arena (a skinned LOD level, a second character) does not add a page of its own.
+        uint64_t LoadPageVertices( const GeometryArena arena, const uint64_t count )
         {
-            return GeometrySpanRoundUp( count, granule );
+            const uint64_t minimum = PageFloorVertices( arena );
+            const uint64_t want    = minimum == 0 ? count + count / 8 : count;
+            return GeometrySpanRoundUp( std::max( minimum, want ), GeometryVertexGranule( arena ) );
         }
     } // namespace
 
@@ -248,7 +246,7 @@ namespace Desert::Graphic
         for ( std::size_t page = 0; page < arena.Pages.size(); ++page )
             if ( const auto first = arena.Pages[page].Spans.Take( count ) )
                 return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
-        const uint64_t capacity = LoadPageElements( count, GeometryVertexGranule( which ) );
+        const uint64_t capacity = LoadPageVertices( which, count );
         const auto     added    = RT_AddVertexPage( arena, which, capacity, "load" );
         if ( !added.IsSuccess() )
             return Common::MakeError<PageSpan>( added.GetError() );
@@ -264,7 +262,9 @@ namespace Desert::Graphic
         for ( std::size_t page = 0; page < m_IndexPages.size(); ++page )
             if ( const auto first = m_IndexPages[page].Spans.Take( count ) )
                 return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
-        const uint64_t capacity = LoadPageElements( count, GeometrySpanGranule( kGeometryIndexStride ) );
+        const uint64_t capacity =
+             GeometrySpanRoundUp( std::max( kPageBytes / kGeometryIndexStride, count ),
+                                  GeometrySpanGranule( kGeometryIndexStride ) );
         const auto added = RT_AddIndexPage( capacity, "load" );
         if ( !added.IsSuccess() )
             return Common::MakeError<PageSpan>( added.GetError() );
