@@ -14,8 +14,7 @@
         // binding 0, generated from ShaderProtocols::Camera and written by SceneFrameBinding::ApplyTo
         // (TerrainRenderer::ApplySceneFrame). Its unjittered ViewProjection / PrevViewProjection give the velocity,
         // the jittered pair the forward program's contact-shadow march, CameraPos the eye, PreExposure the forward
-        // program's scene-colour write and GrassLens the far cover's view half (Common/LandscapeGrassCover.glslh) -
-        // the same block the landscape's ray tracing hit reads (TerrainRayHit.glslh). The per-terrain half (Params,
+        // program's scene-colour write - the same block the landscape's ray tracing hit reads (TerrainRayHit.glslh). The per-terrain half (Params,
         // ground and layer colours) is this draw's TerrainInstances row, see the note above Vertex.
         #include <Common/CameraUB.glslh>
 
@@ -138,7 +137,7 @@
         // (the texel centre of sample i is (i + 0.5) / size, so the filter blends neighbouring samples as the mesh
         // interpolates them); UE's Landscape Visibility Mask discards a hole (the shadow casters,
         // TerrainShadow.shader, discard on the same test).
-        TerrainSurface EvaluateTerrainSurfaceHere( out vec4 w0, out vec4 w1, out float dist )
+        TerrainSurface EvaluateTerrainSurfaceHere( out vec4 w0, out vec4 w1 )
         {
 #ifdef DESERT_TERRAIN_VIRTUAL_TEXTURE
             // The footprint of the ground at this pixel, before any discard (derivatives need the whole quad).
@@ -167,7 +166,7 @@
 #endif
             }
             // Distance to the camera for the far tiling: from the view block's eye, as the ray tracing hit measures it.
-            dist = length( v_WorldPos - cameraUB.CameraPos );
+            const float dist = length( v_WorldPos - cameraUB.CameraPos );
 #ifdef DESERT_TERRAIN_VIRTUAL_TEXTURE
             // The weightmap above stays per pixel (the hole discard, the grass cover); the layer blend comes from
             // the RVT's pages where one answers (UE: the landscape's base pass samples its RVT).
@@ -179,13 +178,12 @@
         }
         TerrainSurface EvaluateTerrainSurface()
         {
-            vec4  w0, w1;
-            float dist;
-            return EvaluateTerrainSurfaceHere( w0, w1, dist );
+            vec4 w0, w1;
+            return EvaluateTerrainSurfaceHere( w0, w1 );
         }
 
-        // GRASS-FIELD: the ground with the grass field's far cover over it (Common/LandscapeGrassCover.glslh) - the
-        // blades the generator thinned out by this distance, carried on by the ground. @p tint is the landscape
+        // GRASS-DOME: the ground with its grass layers' understory over it (Common/LandscapeGrassCover.glslh) - the
+        // same cover at every distance and in every view, the blades standing over it. @p tint is the landscape
         // material's Tint: it colours the ground beneath, not the blades. Returns the surface with the tinted
         // albedo; @p transmission is the pixel's TwoSidedFoliage SubsurfaceColor, @p cover the cover's share,
         // @p opacity the blades' subsurface Opacity (UE's pin, the payload's CustomData.a).
@@ -193,12 +191,11 @@
                                                       out float opacity )
         {
             vec4           w0, w1;
-            float          dist;
-            TerrainSurface s = EvaluateTerrainSurfaceHere( w0, w1, dist );
+            TerrainSurface s = EvaluateTerrainSurfaceHere( w0, w1 );
             s.Albedo *= tint;
             // Towards the eye, in world space.
             vec3 V = normalize( cameraUB.CameraPos - v_WorldPos );
-            const LandscapeGrassCover c = LandscapeGrassCoverAt( CurrentTerrain, w0, w1, dist, cameraUB.GrassLens );
+            const LandscapeGrassCover c = LandscapeGrassCoverAt( CurrentTerrain, w0, w1 );
             opacity                     = c.Opacity;
             cover = LandscapeApplyGrassCover( c, V, normalize( v_Normal ), s.Albedo, s.N, s.Roughness, s.AO,
                                               transmission );
