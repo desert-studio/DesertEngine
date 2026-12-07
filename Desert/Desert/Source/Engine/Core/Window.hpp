@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 #include <Common/Core/Events/EventTree.hpp>
@@ -17,14 +18,23 @@ namespace Desert::Graphic
     class RendererContext;
 }
 
-namespace Desert::UI
-{
-    struct LoadingRect;
-    struct LoadingScreenPicture;
-} // namespace Desert::UI
-
 namespace Desert
 {
+    // THE BOOT COVER'S OWN PLAIN TYPES. The window is a RenderCore type and names no engine UI type: the
+    // Application's BootCoverHost (Engine) converts a UI::LoadingScreenPicture into these views before every call.
+    struct CoverRect
+    {
+        int32_t X = 0, Y = 0, Width = 0, Height = 0; ///< picture pixels, origin top-left
+    };
+
+    /// A view of one composed loading-screen picture, valid for the duration of the call (the window copies it).
+    struct CoverPicture
+    {
+        uint32_t                   Width = 0, Height = 0;
+        std::span<const uint8_t>   Rgba;        ///< straight-alpha RGBA8, sRGB-encoded, top-down rows
+        std::span<const CoverRect> MotionAreas; ///< the areas the motion repaints (the layout's Bar and Spinner)
+    };
+
     // HOW THE WINDOW SITS ON THE MONITOR — UE's EWindowMode plus the editor's own maximized frame. One value
     // where there were two flags (Fullscreen + FullscreenCoverTaskbar) that spelled three states between them.
     //   Windowed           — a framed window of Width x Height;
@@ -91,15 +101,19 @@ namespace Desert
         // Paints @p picture now, scaled to the client area when the sizes differ (a recompose at the new size
         // follows), and SHOWS THE WINDOW on the first call: every window is created hidden, and the cover is
         // what puts a game's window on screen. Returns whether the picture reached the window.
-        [[nodiscard]] virtual bool ShowCover( const UI::LoadingScreenPicture& picture ) = 0;
-        // Repaints only the motion areas of the shown picture (its layout's Bar and Spinner): the picture under
+        [[nodiscard]] virtual bool ShowCover( const CoverPicture& picture ) = 0;
+        // Repaints only the motion areas of the shown picture (CoverPicture::MotionAreas): the picture under
         // them, then @p rects filled with @p accent (linear sRGB, as LoadingScreenSettings::Accent). Cheap
         // enough for every kBootCoverPeriodMs. Returns whether anything was painted (false before ShowCover).
-        [[nodiscard]] virtual bool PaintCoverMotion( std::span<const UI::LoadingRect> rects,
-                                                     const glm::vec4&                 accent ) = 0;
+        [[nodiscard]] virtual bool PaintCoverMotion( std::span<const CoverRect> rects, const glm::vec4& accent ) = 0;
         // Takes the cover off: the swapchain owns the pixels from the caller's next present. Idempotent; the
         // window's destructor ends a cover still up.
         virtual void EndCover() = 0;
+        // THE COVER'S PIXELS: the framebuffer size, asked of the window system every time (glfwGetFramebufferSize)
+        // - on a Retina panel twice GetWidth/GetHeight, which are points there. The BootCoverHost composes the
+        // cover at this size, the size the swapchain presents at, so the hand-off shows the same pixels. 0x0 while
+        // the window is minimised.
+        [[nodiscard]] virtual glm::uvec2 GetFramebufferSize() const = 0;
 
         // ===== The window's own frame, for an application that draws its title bar itself ==========
         //

@@ -21,8 +21,8 @@ namespace Desert::Platform::MacOS
 
         virtual void ProcessEvents() override;
         void         KeepAlive() override;
-        [[nodiscard]] bool ShowCover( const UI::LoadingScreenPicture& picture ) override;
-        [[nodiscard]] bool PaintCoverMotion( std::span<const UI::LoadingRect> rects, const glm::vec4& accent ) override;
+        [[nodiscard]] bool ShowCover( const CoverPicture& picture ) override;
+        [[nodiscard]] bool PaintCoverMotion( std::span<const CoverRect> rects, const glm::vec4& accent ) override;
         void               EndCover() override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
@@ -47,6 +47,7 @@ namespace Desert::Platform::MacOS
         }
 
         [[nodiscard]] bool HasDrawableArea() const override;
+        [[nodiscard]] glm::uvec2 GetFramebufferSize() const override;
         [[nodiscard]] float GetContentScale() const override;
 
         [[nodiscard]] Common::BoolResultStr SetWindowMode( WindowMode mode, uint32_t width,
@@ -136,10 +137,10 @@ namespace Desert::Platform::MacOS
         /// no window to lay it over.
         [[nodiscard]] void* InstallCover( GLFWwindow* window );
         /// Follows the content area, swaps the picture (straight RGBA8 sRGB, top row first) and draws now.
-        void ShowCoverPicture( GLFWwindow* window, void* cover, const UI::LoadingScreenPicture& picture );
+        void ShowCoverPicture( GLFWwindow* window, void* cover, const CoverPicture& picture );
         /// Follows the content area, lays the motion rects (picture pixels of a pictureWidth x pictureHeight
         /// picture) over the picture in the sRGB accent and draws now.
-        void PaintCoverMotion( GLFWwindow* window, void* cover, std::span<const UI::LoadingRect> rects,
+        void PaintCoverMotion( GLFWwindow* window, void* cover, std::span<const CoverRect> rects,
                                uint32_t pictureWidth, uint32_t pictureHeight, float red, float green, float blue );
         /// Takes the cover off and releases it; the swapchain's layer is what the content area shows from then.
         void RemoveCover( GLFWwindow* window, void* cover );

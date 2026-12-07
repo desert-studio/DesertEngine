@@ -12,7 +12,6 @@
 #include <Engine/Graphic/ViewMemory.hpp>
 #include <Engine/Graphic/RendererContext.hpp>
 #include <Engine/Graphic/Renderer.hpp>
-#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
 #include <glm/common.hpp>
 #include <glm/gtc/color_space.hpp>
@@ -327,7 +326,7 @@ namespace Desert::Platform::MacOS
 
     // ON THE MAIN THREAD. The first call shows the window - created hidden - and lays the cover over its content
     // area (a child of a hidden parent would be ordered on screen alone); every call swaps the picture and draws.
-    bool MacOSWindow::ShowCover( const UI::LoadingScreenPicture& picture )
+    bool MacOSWindow::ShowCover( const CoverPicture& picture )
     {
         if ( m_GLFWWindow == nullptr || picture.Width == 0 || picture.Height == 0 ||
              picture.Rgba.size() != size_t( picture.Width ) * picture.Height * 4u )
@@ -351,7 +350,7 @@ namespace Desert::Platform::MacOS
     }
 
     // ON THE MAIN THREAD, every kBootCoverPeriodMs while the cover is held.
-    bool MacOSWindow::PaintCoverMotion( const std::span<const UI::LoadingRect> rects, const glm::vec4& accent )
+    bool MacOSWindow::PaintCoverMotion( const std::span<const CoverRect> rects, const glm::vec4& accent )
     {
         if ( m_Cover == nullptr )
             return false;
@@ -488,19 +487,21 @@ namespace Desert::Platform::MacOS
         return std::max( 1.0f, std::max( x, y ) );
     }
 
+    glm::uvec2 MacOSWindow::GetFramebufferSize() const
+    {
+        int width  = 0;
+        int height = 0;
+        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
+        return { static_cast<uint32_t>( std::max( width, 0 ) ), static_cast<uint32_t>( std::max( height, 0 ) ) };
+    }
+
     bool MacOSWindow::HasDrawableArea() const
     {
         // Mirrors WindowsWindow: the FRAMEBUFFER size, asked of GLFW, because the cached specification
         // deliberately keeps the last non-degenerate size across a minimise. On a Retina display the
         // framebuffer is also the size that matters — it is the one the surface is built at.
-        int width  = 0;
-        int height = 0;
-        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
-
-        if ( width < 0 || height < 0 )
-            return false;
-
-        return Graphic::IsUsableViewExtent( static_cast<uint32_t>( width ), static_cast<uint32_t>( height ) );
+        const glm::uvec2 pixels = GetFramebufferSize();
+        return Graphic::IsUsableViewExtent( pixels.x, pixels.y );
     }
 
     uint32_t MacOSWindow::GetWidth() const

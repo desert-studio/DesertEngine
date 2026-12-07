@@ -9,6 +9,7 @@
 #include <Engine/Core/EngineRendererClient.hpp>
 #include <Engine/Reflection/ReflectionRegistry.hpp>
 
+#include <Engine/Core/BootCoverHost.hpp>
 #include <Engine/Core/MainThreadKeepAlive.hpp>
 
 #include <array>
@@ -63,7 +64,7 @@ namespace Desert::Engine
 
     namespace
     {
-        // What the boot frame says while a phase runs: the phase's label in ApplicationStartupPhases.
+        // What the cover's stage line says while a phase runs: the phase's label in ApplicationStartupPhases.
         std::string PhaseLabel( const std::string_view key )
         {
             const std::vector<Core::StartupPhaseSpec> phases = ApplicationStartupPhases();
@@ -75,16 +76,19 @@ namespace Desert::Engine
         // THE BRING-UP JOB (RUNTIME-BOOT-SHOW D2; UE's FSlowTask keeps Slate ticking the same way). The device
         // bring-up holds a thread for seconds; run on the main thread it left the window unanswered for that long
         // and Windows marked it "Not Responding". @p work runs as one job of the JobSystem (the pool has nothing
-        // else to run this early) while the calling (main) thread answers the OS every kKeepAlivePeriod and lets
-        // @p follow show where the work is (its phase, the boot frame); returns once the work has finished. The
+        // else to run this early) while the calling (main) thread answers the OS and lets @p follow show where the
+        // work is (its phase, the boot cover's stage, bar and motion) every kBootCoverPeriodMs - inside the
+        // keep-alive's bound, so the cover's motion paints on its period; returns once the work has finished. The
         // work's results travel in what it captured: an error is a value there, read by the caller afterwards.
         template <typename Work, typename Follow>
         void RunWhileMainThreadAnswers( Work& work, Follow& follow )
         {
             static_assert( std::is_nothrow_invocable_v<Work&>, "the bring-up work must be noexcept" );
+            constexpr std::chrono::duration<double, std::milli> kWait{ Core::kBootCoverPeriodMs };
+            static_assert( kWait <= Core::kKeepAlivePeriod, "the cover's period is inside the keep-alive's bound" );
             const std::future<void> finished =
                  Common::JobSystem::Get().Async( [&work]() noexcept { work(); }, Common::JobPriority::High );
-            while ( finished.wait_for( Core::kKeepAlivePeriod ) != std::future_status::ready )
+            while ( finished.wait_for( kWait ) != std::future_status::ready )
             {
                 Core::KeepMainThreadAlive();
                 follow();
@@ -125,7 +129,6 @@ namespace Desert::Engine
         windowSpec.Title     = appInfo.Title;
         windowSpec.VSync     = appInfo.Display.VSync;
         windowSpec.Decorated = appInfo.Decorated;
-        windowSpec.Visible   = appInfo.Visible;
         windowSpec.Mode      = appInfo.Display.Mode;
         // The two monitor-sized modes take their size from the monitor in the platform window's Init.
         if ( appInfo.Display.UsesResolution() )
@@ -174,16 +177,31 @@ namespace Desert::Engine
             m_WindowEventNode = m_Events.Attach<Window>( m_ApplicationEventNode, *m_Window );
             m_Window->SetEventTree( m_Events );
             m_Window->Init();
+
+            // THE BOOT COVER (Core/BootCover.hpp): the window was created hidden; the cover composes the project's
+            // loading screen on a worker and puts the window on screen with it already painted. A host that shows
+            // the window itself (the editor, from behind its splash) has none.
+            if ( appInfo.Visible )
+            {
+                if ( !appInfo.ProcessStart )
+                    LOG_WARN( "[BootCover] the host gave no ApplicationInfo::ProcessStart; the cover's times count "
+                              "from the Application's constructor and leave out what the process spent before it" );
+                m_BootCover = std::make_unique<Core::BootCoverHost>(
+                     *m_Window, appInfo.ProcessStart.value_or( Core::BootCoverHost::Clock::now() ) );
+            }
         }
 
         // THE MAIN THREAD ANSWERS FROM HERE ON (RUNTIME-BOOT-SHOW): a start step that holds it calls
-        // Core::KeepMainThreadAlive, which reaches the window's KeepAlive through this scope, and the window
-        // paints its boot frame (black, the phase's label) until the swapchain's first present.
-        m_KeepAlive.emplace( [window = m_Window.get()] { window->KeepAlive(); } );
+        // Core::KeepMainThreadAlive, which reaches the window's KeepAlive through this scope, and every call and
+        // beat lets the boot cover paint what is due (its picture, its motion) until a layer releases it.
+        std::function<void()> paintDue;
+        if ( m_BootCover )
+            paintDue = [cover = m_BootCover.get()] { cover->PaintDue(); };
+        m_KeepAlive.emplace( [window = m_Window.get()] { window->KeepAlive(); }, std::move( paintDue ) );
 
         // THE PHASES THE BRING-UP JOB RUNS. The job says which one it has reached; the main thread begins it
         // on the host's progress (BeginPhase stays on the main thread), names it as the main thread's step and
-        // paints its label.
+        // gives it to the cover's stage line; every follow moves the cover's bar from the host's progress.
         struct BootPhase
         {
             std::string_view Key;
@@ -200,16 +218,27 @@ namespace Desert::Engine
         {
             beginPhase( bootPhases[index].Key );
             Core::SetMainThreadStep( bootPhases[index].Label );
-            m_Window->PaintBootFrame( bootPhases[index].Label );
+            if ( m_BootCover )
+                m_BootCover->SetStage( bootPhases[index].Label );
         };
         auto followPhases = [&]
         {
             const size_t reached = reachedPhase.load( std::memory_order_acquire );
             while ( followedPhase < reached )
                 enterPhase( ++followedPhase );
-            m_Window->PaintBootFrame( bootPhases[followedPhase].Label );
+            if ( !m_BootCover )
+                return;
+            // The host's progress is read on this thread alone until a layer takes it over (Sample has one
+            // reader at a time).
+            if ( appInfo.Startup != nullptr )
+                m_BootCover->SetProgress( static_cast<float>(
+                     appInfo.Startup->Sample( Core::StartupClock::now(), m_BootCover->MinVisibleStep() ).Fraction ) );
+            m_BootCover->PaintDue();
         };
         enterPhase( 0 );
+        // The boot picture is composed with the first phase's stage line already in it.
+        if ( m_BootCover )
+            m_BootCover->StartBootPicture();
 
         // 1-5 OFF THE MAIN THREAD (the bring-up job): the Vulkan instance, the device and its allocators - the
         // seconds the main thread used to stand still for.
@@ -263,8 +292,8 @@ namespace Desert::Engine
         // gives the content view its layer, which AppKit allows on the main thread only).
         reachedPhase.store( 2, std::memory_order_relaxed );
         followPhases();
-        // The one start step left holding the main thread: measured as a gap of its own (a beat on each side, its
-        // own step name), so the boot report says what it cost against the keep-alive's bound.
+        // The one start step left holding the main thread: a beat on each side lets the cover paint what is due, and
+        // its own step name charges the paint gap it makes to it (BootCover::LongestPaintGapAt).
         Core::NoteMainThreadBeat();
         Core::SetMainThreadStep( "swap chain" );
         {
@@ -515,8 +544,30 @@ namespace Desert::Engine
                 DESERT_PROFILE_SCOPE( "ProcessEvents" );
                 m_Window->ProcessEvents();
             }
-            // The main thread answered the OS: one beat of the keep-alive's gap measure (MainThreadKeepAlive.hpp).
-            Core::NoteMainThreadBeat();
+
+            // 1a. THE BOOT COVER IS HELD: NOTHING IS PRESENTED (Core/BootCover.hpp). The platform paints the loading
+            // screen; the layers advance their start in OnCoverTick instead of a frame, and the one that can present
+            // the same screen through the swapchain releases the cover there - this iteration then runs a whole
+            // frame, and its present is the first. Still held: the cover paints what is due and the loop waits out
+            // the rest of the cover's period, BEFORE ANY FRAME IS BEGUN (the drawable-area skip below says why that
+            // makes `continue` safe). A tick whose slices took longer than the period does not wait at all.
+            if ( m_BootCover && m_BootCover->IsHeld() )
+            {
+                const auto tickStart = std::chrono::steady_clock::now();
+                for ( const auto& layer : m_LayerStack )
+                {
+                    DESERT_PROFILE_SCOPE( "Layers: OnCoverTick" );
+                    layer->OnCoverTick();
+                }
+                if ( m_BootCover->IsHeld() )
+                {
+                    m_BootCover->PaintDue();
+                    std::this_thread::sleep_until(
+                         tickStart + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                          std::chrono::duration<double, std::milli>( Core::kBootCoverPeriodMs ) ) );
+                    continue;
+                }
+            }
 
             // 1b. STAND THE WHOLE FRAME DOWN WHILE THERE IS NOTHING TO DRAW INTO.
             //
@@ -781,8 +832,9 @@ namespace Desert::Engine
                                                    return sent;
                                                } );
                 }
-                // The frame is handed to the presenter: the main thread's second beat of the frame.
-                Core::NoteMainThreadBeat();
+                // The frame is handed to the presenter: one sample of the paint gap once the cover is released.
+                if ( m_BootCover )
+                    m_BootCover->NotePresent();
                 if ( handedOver )
                     FrameManager::GetInstance().NextFrame();
                 // Inline the result is here already; handed over, at the next check (step 4b).
@@ -858,8 +910,8 @@ namespace Desert::Engine
         DESERT_PROFILE_SCOPE( "PresentInterimFrame" );
         if ( const auto presented = window.PresentFinalImage(); !presented.IsSuccess() )
             return Common::MakeError( std::format( "presenting the interim frame: {}", presented.GetError() ) );
-        // A blocking load's interim frame is the main thread showing itself: a beat of the gap measure.
-        Core::NoteMainThreadBeat();
+        // A blocking load's interim frame is a present: one sample of the paint gap.
+        Core::NoteApplicationPresent();
         if ( const auto prepared = window.PrepareNextFrame( *EngineContext::GetInstance().GetRendererContext() );
              !prepared.IsSuccess() )
             return Common::MakeError(

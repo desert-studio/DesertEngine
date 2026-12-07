@@ -18,8 +18,6 @@
 #include <glm/common.hpp>
 #include <glm/gtc/color_space.hpp>
 
-#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
-
 // The native window behind GLFW's, for the boot cover's window procedure (glfwGetWin32Window). glfw3native.h opens
 // <windows.h> itself, after undoing glfw3.h's APIENTRY (the D3D12Present.cpp pattern).
 #ifndef GLFW_EXPOSE_NATIVE_WIN32
@@ -36,7 +34,7 @@ namespace Desert::Platform::Windows
 
         // A picture rect in client pixels: the picture is composed at the window's size, so this is 1:1 unless the
         // window changed size since (the host recomposes then; until it does, the picture is stretched).
-        RECT ToClient( const WindowsWindow::CoverRect& rect, const WindowsWindow::Cover& cover, const RECT& client )
+        RECT ToClient( const CoverRect& rect, const WindowsWindow::Cover& cover, const RECT& client )
         {
             const LONG clientW = client.right - client.left;
             const LONG clientH = client.bottom - client.top;
@@ -84,7 +82,7 @@ namespace Desert::Platform::Windows
             if ( !cover.Motion.empty() )
             {
                 const HBRUSH accent = CreateSolidBrush( static_cast<COLORREF>( cover.Accent ) );
-                for ( const WindowsWindow::CoverRect& rect : cover.Motion )
+                for ( const CoverRect& rect : cover.Motion )
                 {
                     RECT fill = ToClient( rect, cover, client );
                     OffsetRect( &fill, -region.left, -region.top );
@@ -121,12 +119,6 @@ namespace Desert::Platform::Windows
                 return 0;
             }
             return CallWindowProcW( reinterpret_cast<WNDPROC>( cover->PreviousProc ), hwnd, message, wParam, lParam );
-        }
-
-        WindowsWindow::CoverRect ToCoverRect( const UI::LoadingRect& rect )
-        {
-            return WindowsWindow::CoverRect{ static_cast<int32_t>( rect.X ), static_cast<int32_t>( rect.Y ),
-                                             static_cast<int32_t>( rect.Width ), static_cast<int32_t>( rect.Height ) };
         }
     } // namespace
 
@@ -403,7 +395,7 @@ namespace Desert::Platform::Windows
     // ON THE WINDOW'S THREAD. The first call installs the procedure and SHOWS the window - created hidden, it goes on
     // screen with the picture already in it, the WM_PAINT of the show answered by CoverProc - and every later call
     // swaps the picture (a recompose at a new size or a new stage line) and repaints the whole client area.
-    bool WindowsWindow::ShowCover( const UI::LoadingScreenPicture& picture )
+    bool WindowsWindow::ShowCover( const CoverPicture& picture )
     {
         if ( m_GLFWWindow == nullptr || picture.Width == 0 || picture.Height == 0 ||
              picture.Rgba.size() != size_t( picture.Width ) * picture.Height * 4u )
@@ -425,9 +417,9 @@ namespace Desert::Platform::Windows
         m_Cover.Width  = static_cast<int32_t>( picture.Width );
         m_Cover.Height = static_cast<int32_t>( picture.Height );
         m_Cover.MotionAreas.clear();
-        for ( const UI::LoadingRect& area : { picture.Layout.Bar, picture.Layout.Spinner } )
+        for ( const CoverRect& area : picture.MotionAreas )
             if ( area.Width > 0 && area.Height > 0 )
-                m_Cover.MotionAreas.push_back( ToCoverRect( area ) );
+                m_Cover.MotionAreas.push_back( area );
 
         if ( !m_Cover.Installed && !InstallCover() )
             return false;
@@ -442,13 +434,11 @@ namespace Desert::Platform::Windows
 
     // ON THE WINDOW'S THREAD, every kBootCoverPeriodMs while the cover is held: only the motion areas are repainted,
     // each in one BitBlt (PaintCoverRegion), so the rest of the picture is never touched between two pictures.
-    bool WindowsWindow::PaintCoverMotion( const std::span<const UI::LoadingRect> rects, const glm::vec4& accent )
+    bool WindowsWindow::PaintCoverMotion( const std::span<const CoverRect> rects, const glm::vec4& accent )
     {
         if ( !m_Cover.Installed )
             return false;
-        m_Cover.Motion.clear();
-        for ( const UI::LoadingRect& rect : rects )
-            m_Cover.Motion.push_back( ToCoverRect( rect ) );
+        m_Cover.Motion.assign( rects.begin(), rects.end() );
         const glm::vec3 srgb = glm::convertLinearToSRGB( glm::clamp( glm::vec3( accent ), 0.0f, 1.0f ) );
         const auto      byte = []( const float c ) { return static_cast<BYTE>( c * 255.0f + 0.5f ); };
         m_Cover.Accent       = RGB( byte( srgb.r ), byte( srgb.g ), byte( srgb.b ) );
@@ -600,21 +590,23 @@ namespace Desert::Platform::Windows
         return std::max( 1.0f, std::max( x, y ) );
     }
 
+    glm::uvec2 WindowsWindow::GetFramebufferSize() const
+    {
+        int width  = 0;
+        int height = 0;
+        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
+        return { static_cast<uint32_t>( std::max( width, 0 ) ), static_cast<uint32_t>( std::max( height, 0 ) ) };
+    }
+
     bool WindowsWindow::HasDrawableArea() const
     {
         // THE FRAMEBUFFER, NOT THE WINDOW, and not m_Data.Specification either. RefreshCachedSize keeps
         // the last non-degenerate size on purpose, so the cached width and height still read 1280x720 for
         // a window sitting in the taskbar; asking GLFW is what makes this answer the current truth.
-        int width  = 0;
-        int height = 0;
-        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
-
-        // Negative is not a size GLFW documents, but the cast below would turn one into four billion, and
-        // the whole point of IsUsableViewExtent is that both ends of that range are refused.
-        if ( width < 0 || height < 0 )
-            return false;
-
-        return Graphic::IsUsableViewExtent( static_cast<uint32_t>( width ), static_cast<uint32_t>( height ) );
+        // GetFramebufferSize reads a negative size (not one GLFW documents) as 0, which IsUsableViewExtent
+        // refuses.
+        const glm::uvec2 pixels = GetFramebufferSize();
+        return Graphic::IsUsableViewExtent( pixels.x, pixels.y );
     }
 
     uint32_t WindowsWindow::GetWidth() const

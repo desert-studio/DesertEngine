@@ -2,7 +2,6 @@
 #include <Platform/MacOS/MacOSWindow.hpp>
 
 #include <Common/Core/Logger.hpp>
-#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
 #include <cstring>
 
@@ -91,7 +90,7 @@ namespace Desert::Platform::MacOS::Cocoa
         }
     }
 
-    void ShowCoverPicture( GLFWwindow* window, void* cover, const UI::LoadingScreenPicture& picture )
+    void ShowCoverPicture( GLFWwindow* window, void* cover, const CoverPicture& picture )
     {
         @autoreleasepool
         {
@@ -131,7 +130,7 @@ namespace Desert::Platform::MacOS::Cocoa
         }
     }
 
-    void PaintCoverMotion( GLFWwindow* window, void* cover, const std::span<const UI::LoadingRect> rects,
+    void PaintCoverMotion( GLFWwindow* window, void* cover, const std::span<const CoverRect> rects,
                            const uint32_t pictureWidth, const uint32_t pictureHeight, const float red,
                            const float green, const float blue )
     {
@@ -155,7 +154,7 @@ namespace Desert::Platform::MacOS::Cocoa
                 [existing[i] removeFromSuperview];
             for ( size_t i = 0; i < rects.size(); ++i )
             {
-                const UI::LoadingRect& rect = rects[i];
+                const CoverRect& rect = rects[i];
                 // Picture pixels, origin top-left, to the view's points, origin bottom-left.
                 const NSRect place =
                      NSMakeRect( rect.X * scaleX, NSHeight( bounds ) - ( rect.Y + rect.Height ) * scaleY,
