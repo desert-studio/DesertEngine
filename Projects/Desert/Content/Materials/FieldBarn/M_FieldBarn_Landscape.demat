@@ -69,7 +69,7 @@
         },
         {
             "Name": "Layer0TileSize",
-            "Value": [300.0, 0.0, 0.0, 0.0]
+            "Value": [200.0, 0.0, 0.0, 0.0]
         },
         {
             "Name": "Layer0Tint",
@@ -77,7 +77,7 @@
         },
         {
             "Name": "Layer0NormalStrength",
-            "Value": [1.6, 0.0, 0.0, 0.0]
+            "Value": [1.0, 0.0, 0.0, 0.0]
         },
         {
             "Name": "Layer1Blend",
@@ -85,7 +85,7 @@
         },
         {
             "Name": "Layer1TileSize",
-            "Value": [350.0, 0.0, 0.0, 0.0]
+            "Value": [200.0, 0.0, 0.0, 0.0]
         },
         {
             "Name": "Layer1Tint",
@@ -93,7 +93,7 @@
         },
         {
             "Name": "Layer1NormalStrength",
-            "Value": [1.6, 0.0, 0.0, 0.0]
+            "Value": [1.0, 0.0, 0.0, 0.0]
         },
         {
             "Name": "Layer2Blend",
@@ -101,7 +101,7 @@
         },
         {
             "Name": "Layer2TileSize",
-            "Value": [250.0, 0.0, 0.0, 0.0]
+            "Value": [217.0, 0.0, 0.0, 0.0]
         },
         {
             "Name": "Layer2Tint",
@@ -109,7 +109,7 @@
         },
         {
             "Name": "Layer2NormalStrength",
-            "Value": [1.4, 0.0, 0.0, 0.0]
+            "Value": [1.0, 0.0, 0.0, 0.0]
         }
     ],
     "Textures": [
