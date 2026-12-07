@@ -169,11 +169,26 @@
             // Distance to the camera for the far tiling: from the view block's eye, as the ray tracing hit measures it.
             const float dist = length( v_WorldPos - cameraUB.CameraPos );
 #ifdef DESERT_TERRAIN_VIRTUAL_TEXTURE
-            // The weightmap above stays per pixel (the hole discard, the grass cover); the layer blend comes from
-            // the RVT's pages where one answers (UE: the landscape's base pass samples its RVT).
+            // RVT is the cache of EvaluateLandscapeLayers: read where its level is not coarser than the pixel,
+            // blended over one level, per pixel nearer (UE: RVT Blend with material). The weightmap above stays per
+            // pixel (the hole discard, the grass cover). The per-pixel blend's implicit-derivative fetches run in a
+            // branch a quad splits only where the cache's share crosses 1 - 1/255: there a neighbour returned early,
+            // the per-pixel lane's mip is undefined, and its weight 1 - share is bounded by share's step between
+            // neighbouring pixels (about 0.03: log2 of their distance ratio at the 15 m crossing; the selection keeps
+            // level m0 + 1 resident with m0, so share does not jump) plus 1/255.
             TerrainLayer virtualLayer;
-            if ( LandscapeVirtualEnabled() && LandscapeVirtualLayer( v_WorldPos, virtualDx, virtualDy, virtualLayer ) )
-                return LandscapeSurfaceOf( virtualLayer, normalize( v_Normal ) );
+            float        virtualShare;
+            if ( LandscapeVirtualEnabled() &&
+                 LandscapeVirtualLayer( v_WorldPos, virtualDx, virtualDy, virtualLayer, virtualShare ) )
+            {
+                if ( virtualShare >= 1.0 - 1.0 / 255.0 )
+                    return LandscapeSurfaceOf( virtualLayer, normalize( v_Normal ) );
+                const TerrainLayer perPixel =
+                    EvaluateLandscapeLayers( CurrentTerrain, TerrainMaterial(), v_WorldPos, dist, w0, w1 );
+                return LandscapeSurfaceOf( virtualShare > 0.0 ? TerrainMixLayer( perPixel, virtualLayer, virtualShare )
+                                                              : perPixel,
+                                           normalize( v_Normal ) );
+            }
 #endif
             return EvaluateLandscapeSurface( CurrentTerrain, TerrainMaterial(), v_WorldPos, normalize( v_Normal ), dist, w0, w1 );
         }
