@@ -1,4 +1,4 @@
-# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow shimmers no more than a 64-sample supersampled raster reference of the same path (refpan: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md (before it S:/aftmp/DESIGN-GRASS-ZERO.md); gpan2_15 is closed by S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md: a power-of-two pre-exposure re-rounds no history, and a burst outside Play runs on the fixed step, so two replays take one exposure path. The replay (gpan2, gfly2) is gated with GI off: GI's own run-to-run difference is not grass and is measured apart (the design's D2). A moving series is gated by its travel-compensated change (flickermoved: what a block's motion search does not explain): the pan against refpan, TSR's glide against TAA's on the same glide. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
+# GRASS-ZERO: the FIELD_Barn meadow at rest is a frozen picture, a replayed burst is the same picture, and a moving meadow shimmers no more than a 64-sample supersampled raster reference of the same path (refpan: Resolution 200 % = 4 render samples per output pixel x 8 jitter phases = 32 samples, 64 frames held per pose). Wind 0. Design: S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md (before it S:/aftmp/DESIGN-GRASS-ZERO.md); gpan2_15 is closed by S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md: a power-of-two pre-exposure re-rounds no history, and a burst outside Play runs on the fixed step, so two replays take one exposure path. The replay (gpan2, gfly2) is gated with GI off: GI's own run-to-run difference is not grass and is measured apart (the design's D2). A moving series is gated by its travel-compensated change (flickermoved: what a block's motion search does not explain): the pan against refpan; the pan's own ceiling at the base's sharpness 27.4 (flickermovedat; BFECC made the pan sharper, 38.0, and a sharper series reads a higher flickermoved: 1.994 as shot, 1.452 at 27.4) with its sharpness gated beside it; TSR's glide against TAA's on the same glide at equal sharpness (flickermovedmatched; design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D5, D6). Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -48,7 +48,7 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда --subject viewport set Camera.Spin 0.02
 Когда frames 16 --series pan --warmup 600
-Тогда-вид pan_15 the pan shimmers no more than its supersampled reference refpan_15, side by side with it.
+Тогда-вид pan_15 the pan shimmers no more than its supersampled reference refpan_15, side by side with it; at the base's sharpness the TAA pan shimmers no more than the ceiling, and the frame itself is sharper than the base's.
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -91,7 +91,7 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда --subject viewport set Camera.Glide 2.69
 Когда frames 16 --series tsrglide --warmup 200
-Тогда-вид tsrglide_15 the TSR glide changes no more over TAA's on the same glide than it does today.
+Тогда-вид tsrglide_15 the TSR glide ripples no more than TAA's on the same glide.
 Когда --subject viewport set Camera.Glide 0
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Порог still_15 flickerblock:still_1 < 0.01
@@ -101,6 +101,7 @@
 Порог gfly2_15 flicker:gfly_15 < 0.01
 Порог kf_63 sparkle:kf < 50
 Порог pan_15 flickermovedexcess:pan_0,refpan < 0
-Порог pan_15 flickermoved:pan_0 < 1.6
-Порог tsrglide_15 flickermovedexcess:tsrglide_0,taaglide <= 0.47
+Порог pan_15 flickermovedat:pan_0,27.4 < 1.6
+Порог pan_15 sharp > 33
+Порог tsrglide_15 flickermovedmatched:tsrglide_0,taaglide <= 0.47
 Порог refpan_15 mean > 2

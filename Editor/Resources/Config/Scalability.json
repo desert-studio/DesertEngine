@@ -34,6 +34,7 @@
                 "AntiAliasing.DLSSRRPreset.UltraPerformance": "D"
             },
             "High": {
+                "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 2,
                 "AntiAliasing.TSR.RejectionAntiAliasingQuality": 1
             },
