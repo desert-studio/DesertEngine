@@ -14,8 +14,9 @@
         // binding 0, generated from ShaderProtocols::Camera and written by SceneFrameBinding::ApplyTo
         // (TerrainRenderer::ApplySceneFrame). Its unjittered ViewProjection / PrevViewProjection give the velocity,
         // the jittered pair the forward program's contact-shadow march, CameraPos the eye, PreExposure the forward
-        // program's scene-colour write - the same block the landscape's ray tracing hit reads (TerrainRayHit.glslh). The per-terrain half (Params,
-        // ground and layer colours) is this draw's TerrainInstances row, see the note above Vertex.
+        // program's scene-colour write - the same block the landscape's ray tracing hit reads (TerrainRayHit.glslh).
+        // The per-terrain half (Params, ground and layer colours) is this draw's TerrainInstances row, see the note
+        // above Vertex.
         #include <Common/CameraUB.glslh>
 
         // THE TERRAIN'S VELOCITY (Graphic::kVelocityFormat), written by both programs that write the view's depth
