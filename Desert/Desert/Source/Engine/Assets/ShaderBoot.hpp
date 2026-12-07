@@ -1,12 +1,9 @@
 #pragma once
 
-// RUNTIME-BOOT-SHOW contract. Committed before any package starts; edited by none.
-//
-// THE SHADER BOOT AS A SLICED STEP. Assets::CompileShaders (BootContent.cpp) ran 13 575 ms in one call on the main
-// thread (runtime-1207.log:67): the shader maps were built on workers in 990 ms, then Register read every map AGAIN
-// on the main thread (4 765 ms, 2 512 calls) and reflected every module there (5 049 ms, 3 526 calls).
-// ShaderBoot keeps the worker-built maps and the worker-side reflection and hands them to Register, which then only
-// publishes; Advance publishes programs until the deadline. CompileShaders stays for the editor and tools and is
+// THE SHADER BOOT AS A SLICED STEP (RUNTIME-BOOT-SHOW D7, LOADING-SCREEN D6). The shader maps are built on workers
+// and kept; the device half of every file (modules, reflection, set layouts: ShaderService::Prepare) runs on workers
+// too, and the main thread only adopts the prepared files (ShaderService::Adopt: claim the name, insert) until the
+// deadline. CompileShaders stays for the editor and tools and is
 // `ShaderBoot boot(...); while (Advance(far future) == More) {}` - one implementation.
 
 #include <Common/Core/ResultStr.hpp>
@@ -14,6 +11,8 @@
 
 #include <chrono>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace Desert::Core
 {
@@ -29,15 +28,18 @@ namespace Desert::Assets
     public:
         /// @p progress non-owning, may be null. Reports the phases shaders.load / shaders.maps / shaders.passes /
         /// shaders.register with item counts (the WorkSink BeginStep / Expect / FinishItem).
-        ShaderBoot( std::shared_ptr<AssetManager> assets, Core::StartupProgress* progress );
+        /// @p firstPrograms the program names (file stems) the host presents with: their device half is prepared
+        /// and adopted before every other file's, so the host can show its screen while the rest still builds.
+        ShaderBoot( std::shared_ptr<AssetManager> assets, Core::StartupProgress* progress,
+                    std::vector<std::string> firstPrograms = {} );
         ~ShaderBoot();
 
         ShaderBoot( const ShaderBoot& )            = delete;
         ShaderBoot& operator=( const ShaderBoot& ) = delete;
 
-        /// The first call starts the map build and the reflection on the JobSystem and returns More; later calls
-        /// return More while workers run, then publish programs (ShaderService::Register of the built map) until
-        /// @p deadline, then Done. An error of any program ends the boot as CompileShaders' did.
+        /// The first call starts the map build on the JobSystem and returns More; later calls return More while
+        /// workers run, then adopt the files the workers prepared (ShaderService::Adopt) until @p deadline or the
+        /// next file still in a worker, then Done. A program that did not build is registered and said by name.
         [[nodiscard]] Common::ResultStr<Core::StepState> Advance( std::chrono::steady_clock::time_point deadline );
 
     private:

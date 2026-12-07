@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <string>
@@ -33,6 +34,37 @@ namespace Desert::Runtime
     };
 
     /**
+     * ONE SHADER FILE MADE READY TO PUBLISH (LOADING-SCREEN D6): what ShaderService::Prepare builds on any thread
+     * from the file's ShaderFileBuild - the device objects of every program of the file (modules, reflection, set
+     * layouts), or the text of a file that is source rather than a program - and ShaderService::Adopt publishes on
+     * the owning thread with no device call. The registry-wide start prepares on the job system and adopts by
+     * deadline (Assets::ShaderBoot); Register is the two in a row.
+     */
+    struct PreparedShader
+    {
+        enum class Kind : std::uint8_t
+        {
+            Program,          ///< Program and Passes are set
+            ParticleFragment, ///< registered by name, never built (VFX-04)
+            Stamp,            ///< Source is the DeformStamp body
+            Medium            ///< Source is the Volume medium body, Properties its schema
+        };
+        std::shared_ptr<Assets::ShaderAsset> Asset;
+        Assets::AssetHandle                  Handle;
+        std::filesystem::path                File;
+        std::string                          Stem; ///< the program name the file claims
+        Kind                                 Role = Kind::Program;
+        std::shared_ptr<Graphic::Shader>     Program;
+        /// Every "<Shader>/<Pass>" name of the file with its program (the default pass names Program itself).
+        std::vector<std::pair<std::string, std::shared_ptr<Graphic::Shader>>> Passes;
+        std::string                                                    Source;
+        std::shared_ptr<const std::vector<Core::Formats::ShaderParam>> Properties;
+        /// Prepared before the device existed: Program is set, no pass is, and Adopt answers that error after it
+        /// published the name.
+        bool DeviceMissing = false;
+    };
+
+    /**
      * THREADS (CPU-IMAGE-RACE-2; UE: FShaderCompilingManager's maps under one FCriticalSection). The service is
      * asked from the game thread (registration, hot reload, MaterialService under its own lock, the VFX presets),
      * from MeshECSSystem's worker (through MaterialService) and from every render worker that records a view
@@ -52,11 +84,19 @@ namespace Desert::Runtime
         // logged), and any other second file of a held stem is refused with an error naming both files. The
         // name is claimed again inside the exclusive hold that writes it.
         // @p built is the file's CPU half (BuildShaderFile, or ShaderBoot's batch of it); Register builds no map
-        // and reads none: it creates the modules and set layouts from @p built and publishes them. A program file
-        // whose
-        // @p built carries no program map, or lacks a pass its program declares, is refused by name.
+        // and reads none. Register is Adopt( Prepare( ... ) ) on the calling thread - the one implementation.
         Common::BoolResultStr Register( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset,
                                         const ShaderFileBuild&                      built );
+        // THE DEVICE HALF, ANY THREAD (as FinishVariant's): the stem's claim asked once (shared lock, a cheap
+        // refusal), the file classified (program, particle fragment, stamp, medium) and every program of it created
+        // from @p built - modules, reflection, set layouts. Writes nothing of the service. A program file whose
+        // @p built carries no program map, or lacks a pass its program declares, is refused by name.
+        [[nodiscard]] Common::ResultStr<PreparedShader>
+        Prepare( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset, const ShaderFileBuild& built ) const;
+        // THE PUBLICATION, the owning thread: the stem claimed again under the exclusive hold (a file adopted since
+        // Prepare may hold it now: refused, its programs released unused), the maps written, the programs a write
+        // replaces released after the hold. No device call, no compile.
+        Common::BoolResultStr Adopt( PreparedShader prepared );
 
         // THE ONE RULE OF WHICH FILE IS A PROGRAM: false for a Volume medium, a DeformStamp and a Particle
         // fragment, which are source compiled into other programs and get no map of their own. Device-free, any

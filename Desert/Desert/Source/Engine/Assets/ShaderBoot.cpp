@@ -71,12 +71,14 @@ namespace Desert::Assets
             Load,     // the assets, on the main thread: AssetManager is not for workers
             Maps,     // the programs' maps on the job system
             Passes,   // the named passes' maps on the job system (known only once the programs' maps are)
-            Register, // the device half, published by deadline
+            Register, // the device half prepared on the job system (ShaderService::Prepare), adopted by deadline
             Done
         };
+        using Prepared = Common::ResultStr<Runtime::PreparedShader>;
 
         std::shared_ptr<AssetManager> Manager;
         Core::StartupProgress*        Progress = nullptr;
+        std::vector<std::string>      FirstPrograms; // prepared and adopted before every other program
 
         Stage                                     Current = Stage::Load;
         bool                                      Begun   = false;
@@ -87,6 +89,10 @@ namespace Desert::Assets
         std::vector<std::shared_ptr<ShaderAsset>> Shaders;
         std::vector<Runtime::ShaderFileBuild>     Builds; // Builds[i] is the CPU half of Shaders[i]
         std::future<MapWave>                      Wave;
+        // THE DEVICE HALF IN FLIGHT: Pending[k] prepares Shaders[Order[k]] on a worker; the main thread adopts
+        // them in that order. Order is the registry's (engine root first) with FirstPrograms moved ahead.
+        std::vector<size_t>                       Order;
+        std::vector<std::future<Prepared>>        Pending;
         size_t                                    NextRegister = 0;
         size_t                                    Registered   = 0;
         size_t                                    Programs     = 0;
@@ -97,21 +103,29 @@ namespace Desert::Assets
         Clock::time_point      WorkersStart;
         double                 WorkersMs = 0.0;
         Core::ShaderPhaseTimes BeforeWorkers;
-        Core::ShaderPhaseTimes BeforeRegister;
-        double                 RegisterMainMs = 0.0;
+        Core::ShaderPhaseTimes BeforePrepare;
+        Clock::time_point      PrepareStart;
+        double                 PrepareMs      = 0.0; // launch -> last adoption, wall
+        double                 AdoptMainMs    = 0.0; // the adoption slices on the main thread, summed
+        double                 LongestAdoptMs = 0.0; // the longest of them
 
         // A worker may still report into Progress (the host's) and read Requests: the host destroys the progress
         // after this boot, so a boot ended early (an error elsewhere, a close) waits for its wave first.
+        // A Prepare job reads the service, which the host may clear after an early end: waited too.
         ~Impl()
         {
             if ( Wave.valid() )
                 Wave.wait();
+            for ( auto& pending : Pending )
+                if ( pending.valid() )
+                    pending.wait();
         }
 
-        // THE WAVE IS WAITED, NEVER SPUN, BY A BLOCKING CALLER: a deadline in the far future (CompileShaders)
-        // waits for the workers; any other deadline returns at once so the host's loop presents its loading
-        // screen.
-        static bool WaveReady( std::future<MapWave>& wave, const Clock::time_point deadline )
+        // A WORKER'S ANSWER IS WAITED, NEVER SPUN, BY A BLOCKING CALLER: a deadline in the far future
+        // (CompileShaders) waits for the workers; any other deadline returns at once so the host's loop presents
+        // its loading screen.
+        template <typename T>
+        static bool WaveReady( std::future<T>& wave, const Clock::time_point deadline )
         {
             if ( wave.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready )
                 return true;
@@ -265,24 +279,52 @@ namespace Desert::Assets
                       Programs, PassCount, WorkersMs,
                       Core::FormatShaderPhaseTimes( PhaseTimesSince( BeforeWorkers ) ) );
 
-            // THE DEVICE HALF, in registry order. Each program is an item; the engine pipelines a Register builds
-            // are named on the splash by the host's ambient source while they compile.
+            // THE DEVICE HALF (LOADING-SCREEN D6) on the job system: every file's modules, reflection and set
+            // layouts (ShaderService::Prepare). The main thread only adopts (AdvanceRegister). Each program is an
+            // item, counted when adopted; the engine pipelines are named on the splash by the host's ambient
+            // source while they compile.
             BeginShaderPhase( Progress, "shaders.register" );
             if ( Progress )
                 Progress->Expect( Shaders.size() );
-            BeforeRegister = Core::ReadShaderPhaseTimes();
-            Current        = Stage::Register;
+            LaunchPrepares();
+            Current = Stage::Register;
         }
 
+        // One job per file, launched in adoption order so the host's FirstPrograms (the programs it presents
+        // with) are prepared first and adopted as soon as they are. The job owns its build (moved in) and holds
+        // its asset; it reads no member of this boot.
+        void LaunchPrepares()
+        {
+            Order.resize( Shaders.size() );
+            for ( size_t i = 0; i < Order.size(); ++i )
+                Order[i] = i;
+            std::stable_partition( Order.begin(), Order.end(),
+                                   [this]( const size_t i )
+                                   {
+                                       const std::string stem = Shaders[i]->GetMetadata().Filepath.stem().string();
+                                       return std::find( FirstPrograms.begin(), FirstPrograms.end(), stem ) !=
+                                              FirstPrograms.end();
+                                   } );
+            const Runtime::ShaderService* service = Runtime::ResourceRegistry::GetShaderService();
+            BeforePrepare                         = Core::ReadShaderPhaseTimes();
+            PrepareStart                          = Clock::now();
+            Pending.reserve( Order.size() );
+            for ( const size_t i : Order )
+                Pending.push_back( ::Common::JobSystem::Get().Async(
+                     [service, shader = Shaders[i], build = std::move( Builds[i] )]() noexcept -> Prepared
+                     { return service->Prepare( shader, build ); } ) );
+            Builds.clear(); // moved into the jobs: the maps' SPIR-V becomes the modules' there
+        }
+
+        // THE ADOPTION, by deadline: the prepared files in Order, each published by ShaderService::Adopt (claim
+        // the name, insert; no device call). A file whose job has not answered ends the slice, so the host
+        // presents; a blocking caller (deadline in the far future) waits for it.
         void AdvanceRegister( const Clock::time_point deadline )
         {
             const auto sliceStart = Clock::now();
             auto&      service    = *Runtime::ResourceRegistry::GetShaderService();
-            // At least one program per call, so a spent budget still moves the boot.
-            do
+            while ( NextRegister < Pending.size() )
             {
-                if ( NextRegister == Shaders.size() )
-                    break;
                 if ( Core::StopRequested( Progress ) )
                 {
                     LOG_INFO( "[BootContent] shader registration stopped on request after {} of {} program(s)",
@@ -290,40 +332,48 @@ namespace Desert::Assets
                     Stopped = true;
                     break;
                 }
-                const size_t               i      = NextRegister++;
-                const auto&                shader = Shaders[i];
+                if ( !WaveReady( Pending[NextRegister], deadline ) )
+                    break;
+                const auto&                shader   = Shaders[Order[NextRegister]];
+                Prepared                   prepared = Pending[NextRegister].get();
                 const Core::ScopedWorkItem item( Progress, shader->GetMetadata().Filepath.stem().string() );
-                // A refusal (a program name another file already owns) is said here, naming the file, and the
-                // program is not counted: the ready line counts what was registered, nothing else.
-                if ( auto registered = service.Register( shader, Builds[i] ); !registered )
+                ++NextRegister;
+                // A refusal (a program name another file already owns, a pass without its map) is said here,
+                // naming the file, and the program is not counted: the ready line counts what was registered.
+                const Common::BoolResultStr registered = prepared ? service.Adopt( prepared.ExtractValue() )
+                                                                  : Common::MakeError( prepared.GetError() );
+                if ( !registered )
                 {
                     LOG_ERROR( "[BootContent] shader {} not registered: {}",
                                shader->GetMetadata().Filepath.generic_string(), registered.GetError() );
                 }
                 else
                     ++Registered;
-                Builds[i] = {}; // published: the maps' SPIR-V is the modules' now
-            } while ( Clock::now() < deadline );
-            RegisterMainMs += MsSince( sliceStart );
-            if ( Stopped || NextRegister == Shaders.size() )
-                Current = Stage::Done;
+                if ( Clock::now() >= deadline )
+                    break;
+            }
+            const double sliceMs = MsSince( sliceStart );
+            AdoptMainMs += sliceMs;
+            LongestAdoptMs = std::max( LongestAdoptMs, sliceMs );
+            if ( Stopped || NextRegister == Pending.size() )
+            {
+                PrepareMs = MsSince( PrepareStart );
+                Current   = Stage::Done;
+            }
         }
 
         Common::BoolResultStr Finish()
         {
             const auto ms = static_cast<long long>( MsSince( Start ) );
             LOG_INFO( "[BootContent] {} shader program(s) ready in {} ms", Registered, ms );
-            // The split of the registration. "other" is Register()'s own bookkeeping outside every timed phase;
-            // the phases are summed over the programs registered HERE, on the main thread inside the register
-            // slices.
-            const Core::ShaderPhaseTimes during  = PhaseTimesSince( BeforeRegister );
-            double                       timedMs = 0.0;
-            for ( size_t i = 0; i < during.Nanoseconds.size(); ++i )
-                timedMs += during.Milliseconds( static_cast<Core::ShaderPhase>( i ) );
-            LOG_INFO(
-                 "[BootContent] shader phases: asset load {:.1f} ms, job system {:.1f} ms, register: {}, other "
-                 "{:.1f} ms",
-                 AssetMs, WorkersMs, Core::FormatShaderPhaseTimes( during ), RegisterMainMs - timedMs );
+            // The split of the registration. The device half's phases are summed over the workers that prepared
+            // (so they may exceed its wall time); the main thread's share is the adoption alone.
+            LOG_INFO( "[BootContent] shader phases: asset load {:.1f} ms, maps on the job system {:.1f} ms, device "
+                      "half on the job system {:.1f} ms wall ({}), adoption on the main thread {:.1f} ms (longest "
+                      "slice {:.1f} ms)",
+                      AssetMs, WorkersMs, PrepareMs,
+                      Core::FormatShaderPhaseTimes( PhaseTimesSince( BeforePrepare ) ), AdoptMainMs,
+                      LongestAdoptMs );
             // Cumulative for the process, which at this point is startup: a cold cache shows as hits 0.
             const Core::ShaderCacheCounts cache = Core::ReadShaderCacheCounts();
             LOG_INFO( "[ShaderCache] shader map {} hit(s) / {} miss(es); SPIR-V {} hit(s), {} compiled, {} store "
@@ -367,11 +417,13 @@ namespace Desert::Assets
         }
     };
 
-    ShaderBoot::ShaderBoot( std::shared_ptr<AssetManager> assets, Core::StartupProgress* progress )
+    ShaderBoot::ShaderBoot( std::shared_ptr<AssetManager> assets, Core::StartupProgress* progress,
+                            std::vector<std::string> firstPrograms )
          : m_Impl( std::make_unique<Impl>() )
     {
-        m_Impl->Manager  = std::move( assets );
-        m_Impl->Progress = progress;
+        m_Impl->Manager       = std::move( assets );
+        m_Impl->Progress      = progress;
+        m_Impl->FirstPrograms = std::move( firstPrograms );
     }
 
     ShaderBoot::~ShaderBoot() = default;
