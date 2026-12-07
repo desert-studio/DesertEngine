@@ -5,6 +5,7 @@
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/AssetServiceRegistration.hpp>
 #include "RuntimeShot.hpp"
+#include "QualityMenu.hpp"
 #include <Audio/AudioEngine.hpp>
 #include <Engine/Media/MediaAudioOutput.hpp>
 #include <Engine/Media/MediaTexture.hpp>
@@ -1265,6 +1266,8 @@ namespace Desert::Player
                         if ( auto* img = ResolveSpriteImage( m_SplashSprite ) )
                             DrawFittedSprite( dl, *img, w, h, a );
                     }
+                    // The Esc quality menu (or its corner label) over everything the level drew.
+                    m_QualityMenu.Draw( dl, w, h );
                 }
 
                 // WORLD STREAMING WAITS FOR THE CELL UNDER THE CAMERA (WP12, decision O2): over the game's UI, so
@@ -1583,6 +1586,9 @@ namespace Desert::Player
             m_SkipStartupMovie = true;
             return true;
         }
+        // Esc and, while the quality menu is open, every key belong to the menu: never to the UI or the player.
+        if ( m_QualityMenu.OnKeyPressed( key.GetKeyCode() ) )
+            return true;
         // Every key goes to the UI as it happened — key, modifiers, repeat — in arrival order; what a key
         // means to a menu is the UI's decision (UIInput::Keys), not this host's.
         m_UIKeys.push_back( { key.GetKeyCode(), HeldUIMods(), key.GetRepeatCount() > 0 } );
