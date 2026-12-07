@@ -385,7 +385,9 @@ namespace Desert::Graphic::System
         // four tiers). Low holds the 64 segments' worth it builds (measured, 4 194 304 records); Medium, High and
         // Cinematic the 238 segments' worth High sat on (15 597 568 records), the ceiling every tier above Low had -
         // no measurement sets Medium or Cinematic apart from it. A quality between the tiers takes the next
-        // tier's. The pools ask the video memory for it (GrassRenderer::m_TilePoolBudget, GpuMemoryBudget).
+        // tier's. The pools hold it whatever the video memory grants: they declare it as both their minimum and
+        // their desired bytes (GrassRenderer::m_TilePoolBudget, GpuMemoryBudget), and its grant never caps them
+        // (GRASS-TAA-ZERO D9: a live grant made two plays of one scene differ).
         struct GrassTilePoolTier
         {
             uint64_t ViewRows; // ViewRowBudget at the tier
