@@ -89,6 +89,12 @@ the printed number itself. METRIC is one of:
   fly:<value>:<segment>       a fly measure of the run's `[FrameLog]` segment, lwc:<value> the `[LWC]` probe's mm:
                               scripts/Dev/fly_metrics.py reads them (its docstring lists the values); FRAME only
                               names the step the threshold belongs to
+  settle:after-cut            the uncounted frames a measured editor rendered before it settled after the run's last
+                              camera cut: the SUM of N over the editor.log lines `[Control] measure: settled after N
+                              uncounted frame(s)` after the last `temporal history reset over` line (a settle that
+                              flickers settled / not settled is one wait, never its longest stretch); 0 when no
+                              `[Control] measure: the editor is not settled` follows that cut (it never waited). Refused
+                              without a cut, and when a «not settled» after it has no «settled after» (it never settled)
 A relative <path> is taken from --root (default: the current directory). --dump K names the K-th `profile-dump` of
 the run's editor.log (1 = the first); play_scenario passes the count of dumps taken before FRAME.
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
@@ -619,6 +625,36 @@ def migrate_metric(run, arg):
     return float(m.group(1))
 
 
+# ControlService.cpp ServiceChannel: a stretch of uncounted settling frames opens with NOT_SETTLED and closes with
+# SETTLED_AFTER; SceneRenderer.cpp's view reset (a camera cut) says HISTORY_RESET.
+HISTORY_RESET = "temporal history reset over"
+NOT_SETTLED = "[Control] measure: the editor is not settled"
+SETTLED_AFTER = re.compile(r"\[Control\] measure: settled after (\d+) uncounted frame\(s\)")
+
+
+def settle_metric(run, arg):
+    """settle:after-cut: every settling stretch after the last view reset, summed, in uncounted frames."""
+    if arg != "after-cut":
+        raise Refused(f"metric «settle:{arg}» is not settle:after-cut")
+    lines = editor_log_lines(run)
+    resets = [i for i, line in enumerate(lines) if HISTORY_RESET in line]
+    if not resets:
+        raise Refused(f"editor.log holds no `{HISTORY_RESET}` line: the run made no camera cut to settle after")
+    stretches, open_stretch = [], False
+    for line in lines[resets[-1] + 1:]:
+        if NOT_SETTLED in line:
+            open_stretch = True
+            continue
+        m = SETTLED_AFTER.search(line)
+        if m:
+            stretches.append(int(m.group(1)))
+            open_stretch = False
+    if open_stretch:
+        raise Refused("the editor is not settled after the last camera cut: a `not settled` line has no "
+                      "`settled after N uncounted frame(s)` after it")
+    return float(sum(stretches))
+
+
 def measure(run, frame, metric, k, root):
     name = re.split(r"[:#]", metric, maxsplit=1)[0]
     if name in TONE_METRICS:
@@ -634,6 +670,8 @@ def measure(run, frame, metric, k, root):
         if not arg:
             raise Refused("metric «log-count» needs an argument: log-count:<text>")
         return float(sum(1 for line in editor_log_lines(run) if arg in line))
+    if kind == "settle":
+        return settle_metric(run, arg)
     if kind == "profile":
         return profile_metric(run, arg, k)
     if kind in ("fly", "lwc"):
@@ -669,7 +707,7 @@ def measure(run, frame, metric, k, root):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
-                  "migrate:, fly:, lwc:)")
+                  "migrate:, fly:, lwc:, settle:after-cut)")
 
 
 def main(argv):
