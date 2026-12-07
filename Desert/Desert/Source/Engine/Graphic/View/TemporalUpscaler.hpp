@@ -2,7 +2,6 @@
 
 #include <Common/Core/ResultStr.hpp>
 #include <Common/Settings/RenderMethods.hpp>
-#include <Engine/Graphic/RDG/RDGBindingDecl.hpp>
 #include <Engine/Graphic/RDG/RDGResources.hpp>
 #include <Engine/Graphic/View/PathTracedGuides.hpp>
 #include <Engine/Graphic/View/SceneViewState.hpp>
@@ -21,6 +20,7 @@
 namespace Desert::Graphic::RDG
 {
     class Builder;
+    struct ShaderBindingLayout;
 }
 
 // TAA1 — THE TEMPORAL UPSCALER INTERFACE (UE: ITemporalUpscaler / UE::Renderer::Private::ITemporalUpscaler).
