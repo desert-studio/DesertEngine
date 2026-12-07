@@ -197,9 +197,9 @@ namespace Desert::Graphic
         // the scene target and of the G-buffer, written by the passes that write the view's depth   -> TSR
         RDG::TextureRef ThinGeometryCoverage;
         // GRASS-ROOT: the blade edge of this frame ("Grass.BladeEdge", View/BladeEdgeComposite.hpp
-        // CreateBladeEdgeTarget; the texel is Shaders Common/BladeEdgeCoverage.glslh), declared by the frame that
-        // adds "Grass: Visibility Resolve" - its last colour slot and no other pass's; invalid when no blade
-        // resolves this frame   -> "Grass: Edge Composite" (SceneRenderer::AddFrameTemporal)
+        // CreateBladeEdgeTarget; the texel is Shaders Common/BladeEdgeCoverage.glslh), declared before the first grass resolve
+        // of the frame - the last colour slot of "Grass: Visibility Resolve" and "Grass: Mesh Visibility Resolve",
+        // which both load it; invalid when no grass resolves this frame   -> "Grass: Edge Composite" (SceneRenderer::AddFrameTemporal)
         RDG::TextureRef BladeEdge;
         // The scene/view inputs every lit pass samples (UE: the view uniform buffer's shadow / sky /
         // PreIntegratedGF textures), imported once per graph by SceneRenderer::ImportSceneViewTextures before any

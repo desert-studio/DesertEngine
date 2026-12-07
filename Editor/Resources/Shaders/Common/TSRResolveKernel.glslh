@@ -2,7 +2,7 @@
 #define TSR_RESOLVE_KERNEL_GLSLH
 //
 // THE SHAPE OF TSR's HISTORY -> OUTPUT RESOLVE (Graphic::TemporalSuperResolution, History > Output, i.e.
-// r.TSR.History.ScreenPercentage 200 on Epic and Cinematic): the one owner of the resolve filter. Read by
+// r.TSR.History.ScreenPercentage above 100): the one owner of the resolve filter. Read by
 // Programs/TemporalSuperResolution/TSRResolveHistory.shader (TSR.ResolveHistory, along the rows) and
 // TSRResolveHistoryVertical.shader (TSR.ResolveHistoryVertical, along the columns); the C++ knows only the
 // transient's extent and the pass order.
