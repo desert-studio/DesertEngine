@@ -138,6 +138,10 @@ the printed number itself. METRIC is one of:
                               closure, written, identical, rewritten, missing, guid-mismatch, bytes, refused (a field the
                               line does not carry - refused on a plan that was not refused - is an error, not a zero);
                               fewer than n such lines is an error
+  boot:<key>                  a number of FRAME.boot.txt, the Runtime boot report DesertCtl `runtime-boot` has the
+                              Runtime write (key=value lines); <key> one of kBootReportKeys in
+                              Desert/Desert/Source/Engine/Core/BootReport.hpp (first-paint-ms, longest-gap-ms, ...);
+                              no file, no such line or a value that is not a number is an error, not a zero
   fly:<value>:<segment>       a fly measure of the run's `[FrameLog]` segment, lwc:<value> the `[LWC]` probe's mm:
                               scripts/Dev/fly_metrics.py reads them (its docstring lists the values); FRAME only
                               names the step the threshold belongs to
@@ -1186,6 +1190,37 @@ def migrate_metric(run, arg):
     return float(m.group(1))
 
 
+BOOT_REPORT_HPP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Desert", "Desert", "Source",
+                               "Engine", "Core", "BootReport.hpp")
+
+
+def boot_report_keys():
+    """kBootReportKeys, read from the header that defines them (one list: the C++ writer's)."""
+    with open(BOOT_REPORT_HPP, encoding="utf-8") as f:
+        m = re.search(r"kBootReportKeys\s*=\s*\{(.*?)\}", f.read(), re.S)
+    if not m:
+        raise Refused(f"{BOOT_REPORT_HPP} declares no kBootReportKeys")
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def boot_metric(run, frame, arg):
+    """boot:<key>: the number <key> of RUN/FRAME.boot.txt (Core/BootReport.hpp: one key=value per line)."""
+    keys = boot_report_keys()
+    if arg not in keys:
+        raise Refused(f"metric «boot» takes boot:<key>, <key> one of {', '.join(keys)}")
+    path = os.path.join(run, frame + ".boot.txt")
+    if not os.path.isfile(path):
+        raise Refused(f"no boot report {path}: the step `runtime-boot {frame} ...` did not write one")
+    with open(path, encoding="utf-8") as f:
+        values = dict(line.strip().split("=", 1) for line in f if "=" in line)
+    if arg not in values:
+        raise Refused(f"{path} has no «{arg}=» line")
+    try:
+        return float(values[arg])
+    except ValueError:
+        raise Refused(f"{path}: «{arg}={values[arg]}» is a name, not a number a threshold can compare")
+
+
 # ControlService.cpp ServiceChannel: a stretch of uncounted settling frames opens with NOT_SETTLED and closes with
 # SETTLED_AFTER; SceneRenderer.cpp's view reset (a camera cut) says HISTORY_RESET.
 HISTORY_RESET = "temporal history reset over"
@@ -1223,6 +1258,8 @@ def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
     if kind == "migrate":
         return migrate_metric(run, arg)
+    if kind == "boot":
+        return boot_metric(run, frame, arg)
     if kind == "peak-mb":
         if arg:
             raise Refused("metric «peak-mb» takes no argument")
@@ -1290,7 +1327,7 @@ def measure(run, frame, metric, k, root):
                   "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
-                  "migrate:, fly:, lwc:, settle:after-cut)")
+                  "migrate:, boot:, fly:, lwc:, settle:after-cut)")
 
 
 def main(argv):

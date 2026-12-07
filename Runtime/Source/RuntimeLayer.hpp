@@ -7,7 +7,9 @@
 #include <Engine/Core/PlayerStart.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Engine/Assets/ContentGate.hpp>
-#include <Engine/Core/BootTimeline.hpp>
+#include <Engine/Core/BootSequence.hpp>
+#include <Engine/Core/StartupProgress.hpp>
+#include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Core/WorldStreamer.hpp>
 #include <Engine/Core/Application.hpp>
 #include <Engine/Core/Input.hpp>
@@ -23,6 +25,7 @@
 
 #include <Common/Core/Entt.hpp>
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,8 +61,23 @@ namespace Desert::Graphic::Render2D
     class UIRenderTextureCache;
 }
 
+namespace Desert::Assets
+{
+    class ShaderBoot;
+} // namespace Desert::Assets
+
 namespace Desert::Player
 {
+    // THE START OF THE PROCESS, owned by the application (RuntimeApp) and read by the layer: the progress the
+    // application's constructor and the layer's boot steps report into, and the history that weighs it.
+    struct RuntimeStartup
+    {
+        std::unique_ptr<Core::StartupProgress> Progress;
+        Core::StartupClock::time_point         ProcessStart{};
+        std::filesystem::path                  HistoryFile; // GameUserDirectory(<project>)/StartupHistory.json
+        Core::StartupHistory                   History;     // as read at the start; this start is appended to it
+    };
+
     // The PLAYER layer: loads the opened project's scene, flips it straight into Play (scripts, physics,
     // gameplay camera all live) and blits the rendered frame fullscreen into the swapchain pass, drawing
     // the game's UI over it with the engine's own Render2D batcher. No panels, no gizmos, no editing —
@@ -79,12 +97,17 @@ namespace Desert::Player
 #if DESERT_DEV_INSTRUMENTS
         RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
                       std::optional<MovieRenderRequest> movie, ::Desert::Audio::SoundClassRegistry& soundClasses,
-                      Engine::Application* application );
+                      RuntimeStartup& startup, Engine::Application* application );
 #else
         RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                      ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application );
+                      ::Desert::Audio::SoundClassRegistry& soundClasses, RuntimeStartup& startup,
+                      Engine::Application* application );
 #endif
         ~RuntimeLayer();
+
+        // The layer's boot phases, in boot order (the plan rows after ApplicationStartupPhases): one table that the
+        // boot steps take their keys and labels from.
+        [[nodiscard]] static std::vector<Core::StartupPhaseSpec> StartupPhases();
 
         [[nodiscard]] Common::BoolResultStr OnAttach() override;
         [[nodiscard]] Common::BoolResultStr OnDetach() override;
@@ -118,7 +141,27 @@ namespace Desert::Player
         // The boot's own record: one named, timed stage per boot function, plus the systems and the scene load.
         // A MEMBER AND NOT A LOCAL IN OnAttach, because the summary is logged after the scene has loaded
         // and a local would have gone out of scope with the stage list in it.
-        Core::BootTimeline m_Boot{ "Runtime" };
+        RuntimeStartup& m_Startup; // the application's (RuntimeApp)
+
+        // THE BOOT, ONE STEP PER TICK (Core::BootSequence): built by OnAttach, advanced by OnUpdate under a budget,
+        // so the window is pumped and the loading screen presented while the content loads.
+        bool                                             m_ShadersReady = false; // the present's shaders exist
+        bool                                             m_WorldBegun   = false; // the gate has the world
+        bool                                             m_BootFailed   = false;
+        std::string                                      m_ScenePath;
+        bool                                             m_SceneExists = false;
+        std::optional<Core::CookedWorldStart>            m_World;     // the worker read's result, to the streamer
+        std::string                                      m_SceneJson; // the always-loaded cell or the .desce text
+        // Declared after every member a boot step writes: destroyed first, so a worker still in flight is
+        // waited for while what it writes is alive.
+        std::unique_ptr<Core::BootSequence>              m_BootSequence;
+        std::unique_ptr<Assets::ShaderBoot>              m_ShaderBoot;           // while the shader step runs
+        std::vector<Assets::ContentRegistry::ClosureRow> m_SceneClosure;  // the first level's dependency closure
+        std::vector<Assets::ContentRegistry::ClosureRow> m_ClosurePolled; // its rows the boot waits for
+        bool                                             m_ClosureStarted = false;
+        void                                             BuildBootSequence();
+        void                                             FinishBoot();
+        void                                             ApplyPendingUICompositeResize();
 
         // The library the boot's "Indexing animation clips" stage fills (Assets::IndexAnimationClips).
         std::unique_ptr<Animation::AnimationLibrary> m_AnimationLibrary;
@@ -221,7 +264,8 @@ namespace Desert::Player
         /// Drawn while `m_Content.Loading()` — an opaque cover, the scene's splash sprite if it names
         /// one, and a moving strip. Returns nothing: it cannot fail, and a world with no splash is a
         /// legitimate game, so an empty cover is the correct answer rather than a refusal.
-        void DrawLoadingScreen( Graphic::Render2D::DrawList2D& dl, float w, float h );
+        // True when the start's phase label drew (the boot's progress; a later level load draws the strip).
+        bool DrawLoadingScreen( Graphic::Render2D::DrawList2D& dl, float w, float h );
 
         /// Everything that must happen exactly once, on the tick the gate opens: the game starts.
         void OnContentReady();
@@ -229,12 +273,30 @@ namespace Desert::Player
         // Counted in frames this host has PRESENTED, from 1. NOT part of the capture: the loading-state
         // log line reports it in every configuration, which is why it stays outside the guard below.
         uint32_t m_PresentedFrames = 0;
+        // Frames that showed the world (not the loading screen, not a startup movie): what --shot-frames counts.
+        uint32_t m_GameFrames     = 0;
+        bool     m_FrameShowsGame = false; // the frame being built / just presented is one of them
 
         // ===== Unattended capture of the PRESENTED frame (--shot / --shot-frames) =====
         // The copy is recorded into this frame's command buffer at the tail of OnUIRender and
         // collected in OnFramePresented. Absent from a Shipping build — see RuntimeShot.hpp.
 #if DESERT_DEV_INSTRUMENTS
-        bool m_ShotRecorded = false;
+        enum class BootShotState : uint8_t
+        {
+            Waiting,
+            Recorded,
+            Collected
+        };
+        bool          m_ShotRecorded      = false;
+        BootShotState m_BootShot          = BootShotState::Waiting;
+        bool          m_FrameIsLoading    = false; // this frame drew the loading screen through Render2D
+        bool          m_FrameLabelled     = false; // ... with the phase label
+        bool          m_BootReportWritten = false;
+        double        m_FirstPaintMs      = 0.0; // from the process start (RuntimeStartup::ProcessStart)
+        double        m_FirstLoadingMs    = 0.0;
+        int           m_ShotExitCode      = 0; // a failed loading shot or report fails the run at its close
+        [[nodiscard]] Common::BoolResultStr WriteCapturedFrame( const std::string& file );
+        void                                WriteBootReportIfAsked( double firstGameFrameMs );
         /// Recorded into the command buffer if this frame is the one asked for. Nothing otherwise.
         void RecordShotIfDue();
 #endif

@@ -60,6 +60,15 @@ namespace Desert::Graphic::PipelineBuilds
         bool                                  HoldsDriverSlot = false; // admitted through Admit, not yet finished
     };
 
+    // Where a compile waiting for a driver slot stands in its role's queue. A compile whose caller blocks on it
+    // (GraphicsPipeline::Create, the synchronous answer) goes first: the thread waiting for it is the window's,
+    // and the precompiles behind which it would otherwise queue are the ones nobody is waiting for yet.
+    enum class AdmitOrder : uint8_t
+    {
+        InTurn,     ///< behind the compiles of its role already waiting (CreateAsync)
+        CallerWaits ///< ahead of them: its caller is blocked until it lands (Create)
+    };
+
     class Tracker
     {
     public:
@@ -73,7 +82,8 @@ namespace Desert::Graphic::PipelineBuilds
         // before Material ones, oldest first within a role. It never blocks a worker, so the JobSystem keeps its
         // other workers for the frame and for the pipeline-cache write while the driver is busy.
         // An admitted compile frees its slot in OnFinished, which starts the next waiting one.
-        void Admit( uint64_t ticket, std::function<void()> start );
+        // @p order: CallerWaits puts it at the front of its role's queue (see AdmitOrder).
+        void Admit( uint64_t ticket, AdmitOrder order, std::function<void()> start );
         // The compile is done (built or failed): nothing of the pipeline's inputs is read any more.
         void OnFinished( uint64_t ticket );
 
@@ -90,9 +100,10 @@ namespace Desert::Graphic::PipelineBuilds
         // Blocks until no compile is running. Shader hot-reload calls it before it replaces a shader's
         // modules, which a running compile is still reading.
         void WaitIdle();
-        // Blocks until @p done is true; re-asked after every OnFinished (DeferredLighting's submit-then-wait).
-        // MAIN THREAD ONLY: it does not help the pool, so a JobSystem worker waiting here is the
-        // "body waits for an Async" cycle JobSystem.hpp forbids.
+        // Blocks until @p done is true; re-asked after every OnFinished. A synchronous Create (VulkanPipeline)
+        // waits here for its worker compile.
+        // NOT ON A JOBSYSTEM WORKER: it does not help the pool, so a worker waiting here is the "body waits for
+        // an Async" cycle JobSystem.hpp forbids.
         void WaitUntil( const std::function<bool()>& done );
 
         // What a content pipeline request cost the CALLING thread (the frame): spec checks, layout, state
