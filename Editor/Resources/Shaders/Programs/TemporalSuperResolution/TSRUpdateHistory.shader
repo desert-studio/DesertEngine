@@ -21,10 +21,10 @@ Shader "TSRUpdateHistory"
         //
         // THE CYCLE (GRASS-FLICKER-SRC, not UE): after the history colour is final, a pixel at rest through a whole
         // ViewFrame::NoiseCycleLength closes it into the exact mean of its filtered frames and holds that mean until
-        // the next cycle closes (Common/TemporalAntiFlicker.glslh, the functions TemporalAA.shader step 7 calls).
-        // REST IS ONE DEFINITION (GRASS-FLICKER-RESIDUE, View/TemporalSuperResolutionLayout.hpp): a pixel is at rest
-        // exactly when AntiFlickerCycleRest says so, as in the TAA resolve; TSR's shading rejection, parallax
-        // disocclusion and resurrection drive the running blend of a pixel NOT at rest and never enter the rest test.
+        // the next cycle closes (Common/TemporalAntiFlicker.glslh), under every method the chain resolves (TSR, TAA,
+        // TAAU: GRASS-TAA-ZERO). REST IS ONE DEFINITION (GRASS-FLICKER-RESIDUE,
+        // View/TemporalSuperResolutionLayout.hpp): a pixel is at rest exactly when AntiFlickerCycleRest says so;
+        // the shading rejection, parallax disocclusion and resurrection drive the running blend of a pixel NOT at rest and never enter the rest test.
         // Motion, a reset, leaving the screen or a change of the scene (it leaves the envelope) take the running path.
         //
         // TSR_UPDATE_QUALITY (r.TSR.History.UpdateQuality): 0 bilinear history and a plus-shaped clamp box; 1
@@ -44,7 +44,7 @@ Shader "TSRUpdateHistory"
 
         #include <Common/TSRCommon.glslh>
 
-        // THE CONVERGED HISTORY (TemporalAA.shader kMaxStillFrames). The frame's own weight is UE's
+        // THE CONVERGED HISTORY. The frame's own weight is UE's
         // 1 / r.TSR.History.SampleCount times kConvergedWeightScale: at UE's 16 samples the jittered current frame
         // carried the Halton phase into a camera pan (MOTION-K0 under TSR: the meadow wobbled with the jitter).
         // Only the frame's weight moves; the rejection clamps (WeightClampingRejection, the speed clamp, the
@@ -89,7 +89,7 @@ Shader "TSRUpdateHistory"
         layout(binding = 17, rgba16f) restrict uniform image2D CycleAccumTexture;
         layout(binding = 18, rgba16f) restrict uniform image2D CycleTravelTexture;
 
-        // 5-tap Catmull-Rom (the 4x4 kernel folded onto bilinear taps, corners dropped), as TemporalAA.shader.
+        // 5-tap Catmull-Rom (the 4x4 kernel folded onto bilinear taps, corners dropped).
         const bool kCompensatedHistory = true;
 
         vec3 SampleHistoryCatmullRom(texture2D history, vec2 uv)
@@ -115,7 +115,7 @@ Shader "TSRUpdateHistory"
             return max(result / weight, vec3(0.0)); // the negative lobes may undershoot
         }
 
-        // Catmull-Rom with its own resampling loss compensated (BFECC), as TemporalAA.shader.
+        // Catmull-Rom with its own resampling loss compensated (BFECC).
         void CompensatedWeights1D(float f, out float w[10])
         {
             const float c[4] = float[4](f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f),
@@ -386,7 +386,7 @@ Shader "TSRUpdateHistory"
             vec2       lumaBox;
             const vec3 filtered = TsrFilterInput(inputPixel, dInputKO, kernelInputToHistoryFactor, exposure, boxMin, boxMax,
                                                  lumaBox);
-            // THE CONVERGED BOX (TemporalAA.shader THE CONVERGED BOX): a history as valid as it gets clamps
+            // THE CONVERGED BOX: a history as valid as it gets clamps
             // against its box widened up to kConvergedBoxScale times - the box of one jittered frame moves with the
             // jitter's sample of every sub-pixel blade, and a converged history clamped to it carries that phase
             // into a pan. A rejection lowers the validity first, and the box narrows back with it.
@@ -445,8 +445,7 @@ Shader "TSRUpdateHistory"
 
             vec3 linearResult = result / exposure;
 
-            // THE CYCLE (GRASS-FLICKER-SRC; TemporalAA.shader step 7, the same functions of
-            // Common/TemporalAntiFlicker.glslh). The jitter and every per-frame noise repeat together every
+            // THE CYCLE (GRASS-FLICKER-SRC; Common/TemporalAntiFlicker.glslh). The jitter and every per-frame noise repeat together every
             // CycleLength frames, so a running mean of them never stands still; a pixel AT REST through a whole
             // cycle closes it into the exact mean, which stands as its history and output until the next cycle
             // closes. The envelope, the travel and the rest test are in the linear, pre-exposed space of the colour
@@ -457,7 +456,7 @@ Shader "TSRUpdateHistory"
             // colour, alignment and shifted box are not read here.
             // REST IS ONE DEFINITION (View/TemporalSuperResolutionLayout.hpp): the cycle is kept exactly while the
             // pixel is on screen with a valid history, and the pixel is at rest exactly when AntiFlickerCycleRest
-            // says so - the TAA resolve's expression. TSR's shading rejection, parallax disocclusion and resurrection
+            // says so. The chain's shading rejection, parallax disocclusion and resurrection
             // are left out on purpose: at zero velocity they measure the jitter on thin geometry, not a change of the
             // scene; a real change of a still pixel leaves the envelope and breaks rest through the shared test.
             const vec2  frameBox      = cycleLumaBox / exposure;

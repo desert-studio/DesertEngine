@@ -1228,8 +1228,6 @@ namespace Desert::Graphic
         // What the frame renders, handed to SceneViewState::BeginFrame as resolved: TAA stays TAA (its
         // PostProcess is None, so no FXAA/SMAA runs after it and the tonemap output is the final image).
         m_RenderedAntiAliasing = aa;
-        m_TemporalAAQuality    = static_cast<TemporalAAQuality>(
-             quality.As<int>( Common::Scalability::Parameter::TemporalAAQuality ) );
         ApplySceneSampleCount( static_cast<uint32_t>( aa.Samples ) );
         m_EnableSSAO = post.EnableSSAO;
         // The grass visibility buffer (FPS-GRASS-VISBUF): what the view's volume asks for (Core::GrassRasterPath),
@@ -1987,7 +1985,6 @@ namespace Desert::Graphic
         inputs.RenderScalePercent                = resolved.GetValue().Split.RenderScalePercent;
         inputs.AntiAliasing                      = m_RenderedAntiAliasing;
         inputs.Upscaler                          = resolved.GetValue().Upscaler; // the view's, not the setting's
-        inputs.Quality                           = m_TemporalAAQuality;
         inputs.Scalability                       = &m_Quality;
         inputs.TextureMipBias                    = TextureMipBiasOf( m_Quality );
         inputs.TimeSeconds                       = m_SceneTimeSeconds;
@@ -5680,8 +5677,9 @@ namespace Desert::Graphic
                 resolvedColor = added.GetValue().SceneColor;
                 m_ViewState.SetUpscalerHistory( added.GetValue().NewHistory );
             }
-            // Above 100 % the temporal output is at RenderExtent; the downsample brings it to OutputExtent, where
-            // the overlay target set and the post chain are.
+            // Above 100 % the temporal output is at RenderExtent (the chain under TAA resolves on the render grid,
+            // TsrResolveExtent); the downsample brings it to OutputExtent, where the overlay target set and the
+            // post chain are.
             if ( supersample )
             {
                 const Common::ResultStr<RDG::TextureRef> downsampled =

@@ -86,7 +86,7 @@ namespace Desert::Graphic
                       .PushConstantBytes = ShaderPush::BlockSize::Of<ShaderPush::DLSSRRGuides>().Bytes() } );
             return layout;
         }
-        // What the post chain reads after the temporal resolve (TemporalAA's output is the same).
+        // What the post chain reads after the temporal resolve (the engine's temporal chain writes the same).
         constexpr auto        kOutputFormat = Core::Formats::ImageFormat::RGBA16F;
         constexpr const char* kDlssOutputName = "DLSS.Output";
 
