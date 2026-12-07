@@ -140,12 +140,14 @@ namespace
              "  lwc-probe <entity UUID>       log how far the float render and physics paths put the\n"
              "                                entity from its world position ([LWC] line, mm)\n"
              "  quit [code]                   end the session with that exit status\n"
-             "  runtime-boot <frame> <deproj> [--scene <path>]\n"
+             "  runtime-boot <frame> <deproj> [--scene <path>] [--travel <scene>]\n"
              "                                no editor involved: start Runtime (beside this tool) on the\n"
              "                                project (relative = from the tree) with its user directory\n"
              "                                in DESERT_SHOT_DIR/runtime-user (empty = a cold start, the\n"
              "                                same again = warm); it writes <frame>.png (first game frame),\n"
              "                                <frame>_loading.png and <frame>.boot.txt (BootReport.hpp)\n"
+             "                                (--travel: then the level travel, <frame>_travel_loading.png\n"
+             "                                and <frame>_travel.png, the report with its travel timers)\n"
              "                                into DESERT_SHOT_DIR; prints the report. Refused when it\n"
              "                                exits non-zero or has not exited after 600 s\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
@@ -791,16 +793,31 @@ namespace
         return run;
     }
 
-    /// `runtime-boot <frame> <deproj> [--scene <path>]`: A CLIENT OPERATION, the editor is not asked. Runtime is
+    /// `runtime-boot <frame> <deproj> [--scene <path>] [--travel <scene>]`: A CLIENT OPERATION, the editor is not asked. Runtime is
     /// the binary beside this tool (build/Bin/<Config>/), the tree three levels above it; the frames and the
     /// report go to DESERT_SHOT_DIR under the step's frame name, where the scenario's `Тогда <frame>` and `Порог
     /// <frame> boot:<key>` find them.
     int RuntimeBoot( const std::vector<std::string>& rest )
     {
-        const bool shaped = rest.size() == 3 || ( rest.size() == 5 && rest[3] == "--scene" );
+        // The optional flags after <deproj>, in any order, each once and with its value.
+        std::string sceneArg;
+        std::string travelArg;
+        bool        shaped = rest.size() >= 3 && ( rest.size() - 3 ) % 2 == 0;
+        for ( size_t i = 3; shaped && i + 1 < rest.size(); i += 2 )
+        {
+            if ( rest[i + 1].empty() )
+                shaped = false;
+            else if ( rest[i] == "--scene" && sceneArg.empty() )
+                sceneArg = rest[i + 1];
+            else if ( rest[i] == "--travel" && travelArg.empty() )
+                travelArg = rest[i + 1];
+            else
+                shaped = false;
+        }
         if ( !shaped || rest[1].empty() )
         {
-            std::fprintf( stderr, "desertctl: runtime-boot needs <frame> <deproj> [--scene <path>].\n" );
+            std::fprintf( stderr,
+                          "desertctl: runtime-boot needs <frame> <deproj> [--scene <path>] [--travel <scene>].\n" );
             return kNoEditor;
         }
         const char* shotDir = std::getenv( "DESERT_SHOT_DIR" );
@@ -837,8 +854,11 @@ namespace
         const std::filesystem::path shot    = out / ( frame + ".png" );
         const std::filesystem::path loading = out / ( frame + "_loading.png" );
         const std::filesystem::path report  = out / ( frame + ".boot.txt" );
+        // The travel's frames: RuntimeTravelRequest::LoadingShot names the second `<stem>_loading`.
+        const std::filesystem::path travelShot    = out / ( frame + "_travel.png" );
+        const std::filesystem::path travelLoading = out / ( frame + "_travel_loading.png" );
         // An earlier run's files must not pass for this one's: the scenario indexes a frame that is on disk.
-        for ( const auto& stale : { shot, loading, report } )
+        for ( const auto& stale : { shot, loading, report, travelShot, travelLoading } )
             std::filesystem::remove( stale, error );
         const std::filesystem::path userDir = out / "runtime-user";
         if ( std::filesystem::create_directories( userDir, error ); error )
@@ -849,11 +869,16 @@ namespace
         }
 
         std::vector<std::filesystem::path> args{ "--project", project };
-        if ( rest.size() == 5 )
+        if ( !sceneArg.empty() )
         {
             args.emplace_back( "--scene" );
-            args.push_back( fromTree( rest[4] ) );
+            args.push_back( fromTree( sceneArg ) );
         }
+        // The travel's target as the world's travel takes it (LevelTravel::Open resolves it in the game).
+        if ( !travelArg.empty() )
+            for ( auto&& arg : std::initializer_list<std::filesystem::path>{ "--travel", travelArg, "--travel-shot",
+                                                                             travelShot } )
+                args.push_back( arg );
         for ( auto&& arg : std::initializer_list<std::filesystem::path>{
                    "--shot", shot, "--shot-frames", "1", "--boot-shot", loading, "--boot-report", report } )
             args.push_back( arg );

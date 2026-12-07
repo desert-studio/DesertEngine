@@ -51,6 +51,7 @@
 #include "MovieRender.hpp"
 #include "RuntimeLayer.hpp"
 #include "RuntimeShot.hpp"
+#include "RuntimeTravelRequest.hpp"
 #include <Engine/Audio/SoundClassRegistry.hpp>
 
 #include <cstdlib>
@@ -73,6 +74,7 @@ namespace Desert::Player
 #if DESERT_DEV_INSTRUMENTS
     static std::optional<MovieRenderRequest>
          s_Movie; // --render-movie: offline render of a level (MovieRender.hpp)
+    static RuntimeTravelRequest s_Travel; // --travel: the measured travel after the game shot (RuntimeTravelRequest.hpp)
 #endif
 
     class RuntimeApp : public Engine::Application
@@ -91,8 +93,8 @@ namespace Desert::Player
             // A movie is rendered on fixed time: frame N is at N / fps of world time on every run.
             if ( s_Movie.has_value() )
                 SetFixedDeltaTime( s_Movie->FrameStep() );
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, m_SoundClasses,
-                                                         m_Startup, this );
+            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, s_Travel,
+                                                         m_SoundClasses, m_Startup, this );
 #else
             auto layer =
                  std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, m_SoundClasses, m_Startup, this );
@@ -183,7 +185,7 @@ namespace Desert::Player
 static void RefuseDevelopmentFlags( int argc, char** argv )
 {
     static constexpr const char* kDevelopmentFlags[] = { "--shot", "--shot-frames", "--boot-report", "--boot-shot",
-                                                           "--render-movie" };
+                                                           "--render-movie", "--travel", "--travel-shot" };
     for ( int i = 1; i < argc; ++i )
         for ( const char* flag : kDevelopmentFlags )
             if ( std::strcmp( argv[i], flag ) == 0 )
@@ -269,6 +271,11 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     {
         FailStartup( parsed.GetError(), 2 );
     }
+    // THE MEASURED TRAVEL follows the game shot it needs, refused the same way (RuntimeTravelRequest.hpp).
+    if ( auto travel = Desert::Player::ParseRuntimeTravel( shotArgs, Desert::Player::RuntimeShot::Get() ); !travel )
+        FailStartup( travel.GetError(), 2 );
+    else
+        Desert::Player::s_Travel = travel.ExtractValue();
 #endif
 
     // THE MOVIE RENDER (UE Movie Render Queue): the level it names replaces --scene, and a malformed request is
@@ -513,6 +520,8 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     startup.Progress =
          std::make_unique<Desert::Core::StartupProgress>( std::move( plan ), startup.History, startup.ProcessStart );
     appInfo.Startup = startup.Progress.get();
+    // The application's boot cover counts its first picture (and the launch's first tip) from the same start.
+    appInfo.ProcessStart = startup.ProcessStart;
 
     return std::make_unique<Desert::Player::RuntimeApp>( appInfo, std::move( startup ) );
 }
