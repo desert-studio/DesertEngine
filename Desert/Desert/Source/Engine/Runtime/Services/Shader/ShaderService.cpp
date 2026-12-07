@@ -131,52 +131,35 @@ namespace Desert::Runtime
     Common::BoolResultStr ShaderService::Register( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset,
                                                    const ShaderFileBuild&                      built )
     {
-        if ( !shaderAsset->GetMetadata().IsValid() )
-        {
-            return Common::MakeError( "Shader asset is invalid" );
-        }
-        const Assets::AssetHandle handle = shaderAsset->GetMetadata().Handle;
-        const std::filesystem::path& file   = shaderAsset->GetMetadata().Filepath;
-        const std::string            stem   = file.stem().string();
+        auto prepared = Prepare( shaderAsset, built );
+        if ( !prepared )
+            return Common::MakeError( prepared.GetError() );
+        return Adopt( prepared.ExtractValue() );
+    }
+
+    Common::ResultStr<PreparedShader> ShaderService::Prepare( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset,
+                                                              const ShaderFileBuild& built ) const
+    {
+        if ( !shaderAsset || !shaderAsset->GetMetadata().IsValid() )
+            return Common::MakeError<PreparedShader>( "Shader asset is invalid" );
+        PreparedShader prepared;
+        prepared.Asset  = shaderAsset;
+        prepared.Handle = shaderAsset->GetMetadata().Handle;
+        prepared.File   = shaderAsset->GetMetadata().Filepath;
+        prepared.Stem   = prepared.File.stem().string();
+        const std::string& stem = prepared.Stem;
+        const std::filesystem::path& file = prepared.File;
 
         // ONE FILE PER PROGRAM NAME, AND THE ENGINE'S NAMES ARE THE ENGINE'S (UE: /Engine is fixed; a project
         // path naming what /Engine owns is refused). Programs are found by stem, so with two roots of the Shader
         // kind a project file named like an engine one would replace it. ClaimNameLocked is the one rule; it is
-        // asked here, before anything is compiled (a cheap refusal), and again inside every exclusive hold that
-        // writes the name (adopt), so two Registers of one stem racing through the compile cannot both win.
+        // asked here, before anything is created (a cheap refusal), and again inside the exclusive hold of Adopt,
+        // so two files of one stem prepared at once cannot both win.
         {
             const std::shared_lock check( m_Lock );
-            if ( auto claim = ClaimNameLocked( stem, handle, file ); !claim )
-                return Common::MakeError( claim.GetError() );
+            if ( auto claim = ClaimNameLocked( stem, prepared.Handle, file ); !claim )
+                return Common::MakeError<PreparedShader>( claim.GetError() );
         }
-        // The programs a write replaces or evicts leave the maps under the lock and are released after it
-        // (declared before every hold): a render worker holding one keeps its own reference.
-        std::vector<std::shared_ptr<Graphic::Shader>> replaced;
-        // The project file this engine file took its name from (ClaimNameLocked), logged after the hold.
-        std::string displaced;
-        // A (re-)registered file answers afresh: a refusal that named it, or named its name before it existed,
-        // is no longer the service's answer. Called inside the exclusive hold of the write it belongs to.
-        const auto adopt = [this, &handle, &stem, &file, &replaced, &displaced]() -> Common::BoolResultStr
-        {
-            auto claim = ClaimNameLocked( stem, handle, file );
-            if ( !claim )
-                return Common::MakeError( claim.GetError() );
-            if ( !claim.GetValue().IsNull() )
-                displaced = EvictLocked( claim.GetValue(), stem, replaced );
-            ForgetRefusalsOfLocked( handle );
-            ForgetRefusalsOfProgram( stem );
-            m_NameToHandleMap[stem] = handle;
-            m_ProgramFiles[handle]  = file;
-            return BOOLSUCCESS;
-        };
-        const auto reportDisplaced = [&displaced, &stem, &file]()
-        {
-            if ( !displaced.empty() )
-                LOG_ERROR( "[ShaderService] the engine program '{}' ({}) takes its name back from {}, which is "
-                           "refused: a project shader may not reuse an engine program's name; every material of "
-                           "that file refuses to draw until it is renamed",
-                           stem, file.generic_string(), displaced );
-        };
 
         // A MEDIUM PROGRAM IS SOURCE, NOT A PROGRAM. It declares no stages because it is compiled INTO
         // four other programs as the substitution for one of their includes; building a Shader object for
@@ -193,83 +176,53 @@ namespace Desert::Runtime
         // A PARTICLE FRAGMENT IS SOURCE TOO (VFX-04): a stack module or a compiled emitter stack, read by the
         // stack compiler and compiled into the simulation program. Registered by name so it can be found,
         // never built as a program — the "no compiled stages" complaint below would be a lie about it.
-        if ( IsParticleFragment( shaderAsset->GetShaderContent() ) )
+        const std::string& content = shaderAsset->GetShaderContent();
+        if ( IsParticleFragment( content ) )
         {
-            {
-                const std::unique_lock write( m_Lock );
-                if ( auto adopted = adopt(); !adopted )
-                    return adopted;
-            }
-            reportDisplaced();
-            LOG_INFO( "[ShaderService] '{}' is a Particle fragment; it compiles into the particle simulation "
-                      "rather than into a program of its own.",
-                      stem );
-            return BOOLSUCCESS;
+            prepared.Role = PreparedShader::Kind::ParticleFragment;
+            return Common::MakeSuccess( std::move( prepared ) );
         }
-
         // A DEFORM STAMP IS SOURCE TOO (DEFORM-FIELD): the shape of a deformation stamp, compiled into the field's
         // stamp program as the substitution for Deformation/DeformStampBody.glslh. Found by NAME (World.deform
         // names its stamp), never built as a program of its own.
-        if ( std::string stamp = StampOf( shaderAsset->GetShaderContent() ); !stamp.empty() )
+        if ( std::string stamp = StampOf( content ); !stamp.empty() )
         {
-            const std::size_t bytes = stamp.size();
-            {
-                const std::unique_lock write( m_Lock );
-                if ( auto adopted = adopt(); !adopted )
-                    return adopted;
-                m_Stamps[stem] = std::move( stamp );
-            }
-            reportDisplaced();
-            LOG_INFO( "[ShaderService] '{}' is a DeformStamp ({} bytes of authored source); it compiles into "
-                      "the deformation field's stamp program rather than into one of its own.",
-                      stem, bytes );
-            return BOOLSUCCESS;
+            prepared.Role   = PreparedShader::Kind::Stamp;
+            prepared.Source = std::move( stamp );
+            return Common::MakeSuccess( std::move( prepared ) );
         }
-
-        if ( ParsedMedium medium = MediumOf( shaderAsset->GetShaderContent() ); !medium.Body.empty() )
+        if ( ParsedMedium medium = MediumOf( content ); !medium.Body.empty() )
         {
-            const std::size_t bytes      = medium.Body.size();
-            const std::size_t properties = medium.Properties.size();
-            auto              schema =
+            prepared.Role   = PreparedShader::Kind::Medium;
+            prepared.Source = std::move( medium.Body );
+            prepared.Properties =
                  std::make_shared<const std::vector<Core::Formats::ShaderParam>>( std::move( medium.Properties ) );
-            {
-                const std::unique_lock write( m_Lock );
-                if ( auto adopted = adopt(); !adopted )
-                    return adopted;
-                m_Media[handle] = MediumEntry{ std::move( medium.Body ), std::move( schema ) };
-            }
-            reportDisplaced();
-            LOG_INFO( "[ShaderService] '{}' is a Volume medium ({} bytes of authored source, {} own "
-                      "propert(ies)); it compiles into the programs that sample the cloud field rather "
-                      "than into one of its own.",
-                      stem, bytes, properties );
-            return BOOLSUCCESS;
+            return Common::MakeSuccess( std::move( prepared ) );
         }
 
         // THE MAPS ARE THE CALLER'S (ShaderFileBuild): no map is built or read here. A program file the caller
         // built nothing for is the caller's defect, refused by name rather than compiled here behind its back.
         if ( !built.Program )
-            return Common::MakeFormattedError(
+            return Common::MakeFormattedError<PreparedShader>(
                  "ShaderService: '{}' ({}) is a program and its registration carries "
                  "no built program map (ShaderService::BuildShaderFile)",
                  stem, file.generic_string() );
-        // A map the build refused has nothing to publish: the object is made by the one path that keeps a build's
-        // reason in the program (Shader::Create, which builds again and fails with that reason), so
-        // GetCompileError and the complaint below name the real error. Broken files alone take it.
-        const auto programOf =
-             [&shaderAsset, handle]( const std::string& passName, const Core::ShaderMapOutcome& outcome )
+        // THE DEVICE HALF, ON THE CALLING THREAD (any: FinishVariant makes the same objects on a worker): the
+        // modules, the reflection and the set layouts of every program of the file. A map the build refused has
+        // nothing to publish: the object is made by the one path that keeps a build's reason in the program
+        // (Shader::Create, which builds again and fails with that reason), so GetCompileError and the complaint
+        // below name the real error. Broken files alone take it.
+        const auto programOf = [&shaderAsset, &prepared]( const std::string&            passName,
+                                                         const Core::ShaderMapOutcome& outcome )
         {
             auto program = outcome.Error.empty()
                                 ? Graphic::Shader::CreateFromShaderMap( shaderAsset, {}, passName, outcome.Map )
                                 : Graphic::Shader::Create( shaderAsset, {}, passName );
             // Whose the shader is, in the ledger — see Engine/Graphic/ResourceLedger.hpp.
-            program->ClaimOwnership( Graphic::ResourceOwner::AssetService, handle );
+            program->ClaimOwnership( Graphic::ResourceOwner::AssetService, prepared.Handle );
             return program;
         };
-
-        // EVERY PROGRAM OF THE FILE IS CREATED BEFORE THE LOCK (THREADS): the device half reads the map alone, and
-        // a render worker asking GetByName meanwhile is answered by the programs registered before this one.
-        const auto shader = programOf( {}, *built.Program );
+        prepared.Program = programOf( {}, *built.Program );
 
         // Registered either way, deliberately: a shader that fails to compile must keep its NAME, or the
         // material referencing it silently falls back to the standard one and the artist is told nothing.
@@ -285,7 +238,7 @@ namespace Desert::Runtime
         //   * ComputePipeline::Create              refuses to build, and its caller sees the reason;
         //   * VulkanPipeline::Invalidate           refuses to build, leaving the handle null;
         //   * VulkanRendererAPI::BindGraphicsPipeline  skips every draw through that null handle.
-        ReportUnbuiltProgram( *shader, shaderAsset->GetMetadata().Filepath );
+        ReportUnbuiltProgram( *prepared.Program, file );
 
         // DSL multi-pass shaders: every named pass is its own program, addressable as
         // "<Shader>/<Pass>" (e.g. GetByName("Unlit/Shadow")).
@@ -299,59 +252,122 @@ namespace Desert::Runtime
         // of it: that copy is empty until QualityBoot::Start, and a Register before it would drop every ray
         // tracing pass in silence. The device exists whenever a shader compiles (VulkanShader reads it).
         const auto device = EngineContext::GetInstance().GetDevice();
-        std::vector<std::pair<std::string, std::shared_ptr<Graphic::Shader>>> passes;
-        if ( device )
+        if ( !device )
         {
-            const bool rayTracingPipeline = Common::Scalability::CapabilityCatalog::Offers(
-                 device->GetCapabilities().Catalog.RayTracingModes,
-                 Common::Scalability::RayTracingMode::RayTracingPipeline );
-            const auto& rayTracingPasses = shader->GetProgramMeta().RayTracingPassNames;
-            for ( const auto& passName : shader->GetProgramMeta().PassNames )
-            {
-                if ( !rayTracingPipeline && std::find( rayTracingPasses.begin(), rayTracingPasses.end(),
-                                                       passName ) != rayTracingPasses.end() )
-                    continue;
-                if ( Core::Preprocess::IsDefaultProgramPass( shader->GetProgramMeta(), passName ) )
-                {
-                    passes.emplace_back( std::format( "{}/{}", shader->GetName(), passName ), shader );
-                    continue;
-                }
-                const auto passBuilt =
-                     std::find_if( built.Passes.begin(), built.Passes.end(),
-                                   [&passName]( const auto& pass ) { return pass.first == passName; } );
-                if ( passBuilt == built.Passes.end() )
-                    return Common::MakeFormattedError( "ShaderService: '{}' ({}) declares the pass '{}' and its "
-                                                       "registration carries no built map of it",
-                                                       stem, file.generic_string(), passName );
-                auto passShader = programOf( passName, passBuilt->second );
-                // Registered either way, for the default program's reason above, and complained about the same
-                // way.
-                ReportUnbuiltProgram( *passShader, shaderAsset->GetMetadata().Filepath );
-                std::string passKey = passShader->GetName();
-                passes.emplace_back( std::move( passKey ), std::move( passShader ) );
-            }
+            prepared.DeviceMissing = true;
+            return Common::MakeSuccess( std::move( prepared ) );
         }
+        const Graphic::Shader& shader             = *prepared.Program;
+        const bool             rayTracingPipeline = Common::Scalability::CapabilityCatalog::Offers(
+             device->GetCapabilities().Catalog.RayTracingModes,
+             Common::Scalability::RayTracingMode::RayTracingPipeline );
+        const auto& rayTracingPasses = shader.GetProgramMeta().RayTracingPassNames;
+        for ( const auto& passName : shader.GetProgramMeta().PassNames )
+        {
+            if ( !rayTracingPipeline &&
+                 std::find( rayTracingPasses.begin(), rayTracingPasses.end(), passName ) != rayTracingPasses.end() )
+                continue;
+            if ( Core::Preprocess::IsDefaultProgramPass( shader.GetProgramMeta(), passName ) )
+            {
+                prepared.Passes.emplace_back( std::format( "{}/{}", shader.GetName(), passName ), prepared.Program );
+                continue;
+            }
+            const auto passBuilt =
+                 std::find_if( built.Passes.begin(), built.Passes.end(),
+                               [&passName]( const auto& pass ) { return pass.first == passName; } );
+            if ( passBuilt == built.Passes.end() )
+                return Common::MakeFormattedError<PreparedShader>( "ShaderService: '{}' ({}) declares the pass '{}' "
+                                                                   "and its registration carries no built map of it",
+                                                                   stem, file.generic_string(), passName );
+            auto passShader = programOf( passName, passBuilt->second );
+            // Registered either way, for the default program's reason above, and complained about the same way.
+            ReportUnbuiltProgram( *passShader, file );
+            std::string passKey = passShader->GetName();
+            prepared.Passes.emplace_back( std::move( passKey ), std::move( passShader ) );
+        }
+        return Common::MakeSuccess( std::move( prepared ) );
+    }
 
-        // THE ADOPTION, EXCLUSIVE. The name is claimed again under this hold (adopt): another Register of the
-        // same stem may have won it during the compile above, and then this file is refused and its programs
-        // are released unused. The program's name is the file's stem (VulkanShader), so adopt writes it.
+    Common::BoolResultStr ShaderService::Adopt( PreparedShader prepared )
+    {
+        const Assets::AssetHandle    handle = prepared.Handle;
+        const std::filesystem::path& file   = prepared.File;
+        const std::string&           stem   = prepared.Stem;
+        // The programs a write replaces or evicts leave the maps under the lock and are released after it
+        // (declared before the hold): a render worker holding one keeps its own reference.
+        std::vector<std::shared_ptr<Graphic::Shader>> replaced;
+        // The project file this engine file took its name from (ClaimNameLocked), logged after the hold.
+        std::string displaced;
+        const std::size_t bytes      = prepared.Source.size();
+        const std::size_t properties = prepared.Properties ? prepared.Properties->size() : 0;
+
+        // THE ADOPTION, EXCLUSIVE, AND NO DEVICE CALL UNDER IT. The name is claimed again under this hold:
+        // another file of the same stem may have been adopted since Prepare asked, and then this file is refused
+        // and its programs are released unused. A (re-)registered file answers afresh: a refusal that named it,
+        // or named its name before it existed, is no longer the service's answer. The program's name is the
+        // file's stem (VulkanShader), so the hold writes it.
         {
             const std::unique_lock write( m_Lock );
-            if ( auto adopted = adopt(); !adopted )
-                return adopted;
-            if ( auto& slot = m_Shaders[handle]; slot != shader )
-                replaced.push_back( std::exchange( slot, shader ) );
-            // Kept so AcquireVariant can compile the SAME source under a substitution later. Weak: the
-            // asset manager owns the asset, and this service must not extend its life.
-            m_ShaderAssets[handle] = shaderAsset;
-            for ( auto& [passKey, passShader] : passes )
-                replaced.push_back( std::exchange( m_PassShaders[passKey], std::move( passShader ) ) );
+            auto                   claim = ClaimNameLocked( stem, handle, file );
+            if ( !claim )
+                return Common::MakeError( claim.GetError() );
+            if ( !claim.GetValue().IsNull() )
+                displaced = EvictLocked( claim.GetValue(), stem, replaced );
+            ForgetRefusalsOfLocked( handle );
+            ForgetRefusalsOfProgram( stem );
+            m_NameToHandleMap[stem] = handle;
+            m_ProgramFiles[handle]  = file;
+            switch ( prepared.Role )
+            {
+                case PreparedShader::Kind::ParticleFragment:
+                    break;
+                case PreparedShader::Kind::Stamp:
+                    m_Stamps[stem] = std::move( prepared.Source );
+                    break;
+                case PreparedShader::Kind::Medium:
+                    m_Media[handle] = MediumEntry{ std::move( prepared.Source ), std::move( prepared.Properties ) };
+                    break;
+                case PreparedShader::Kind::Program:
+                    if ( auto& slot = m_Shaders[handle]; slot != prepared.Program )
+                        replaced.push_back( std::exchange( slot, prepared.Program ) );
+                    // Kept so AcquireVariant can compile the SAME source under a substitution later. Weak: the
+                    // asset manager owns the asset, and this service must not extend its life.
+                    m_ShaderAssets[handle] = prepared.Asset;
+                    for ( auto& [passKey, passShader] : prepared.Passes )
+                        replaced.push_back( std::exchange( m_PassShaders[passKey], std::move( passShader ) ) );
+                    break;
+            }
         }
-        reportDisplaced();
+        if ( !displaced.empty() )
+            LOG_ERROR( "[ShaderService] the engine program '{}' ({}) takes its name back from {}, which is "
+                       "refused: a project shader may not reuse an engine program's name; every material of "
+                       "that file refuses to draw until it is renamed",
+                       stem, file.generic_string(), displaced );
 
-        if ( !device )
-            return Common::MakeFormattedError( "ShaderService: '{}' registered before the device exists",
-                                               shader->GetName() );
+        switch ( prepared.Role )
+        {
+            case PreparedShader::Kind::ParticleFragment:
+                LOG_INFO( "[ShaderService] '{}' is a Particle fragment; it compiles into the particle simulation "
+                          "rather than into a program of its own.",
+                          stem );
+                break;
+            case PreparedShader::Kind::Stamp:
+                LOG_INFO( "[ShaderService] '{}' is a DeformStamp ({} bytes of authored source); it compiles into "
+                          "the deformation field's stamp program rather than into one of its own.",
+                          stem, bytes );
+                break;
+            case PreparedShader::Kind::Medium:
+                LOG_INFO( "[ShaderService] '{}' is a Volume medium ({} bytes of authored source, {} own "
+                          "propert(ies)); it compiles into the programs that sample the cloud field rather "
+                          "than into one of its own.",
+                          stem, bytes, properties );
+                break;
+            case PreparedShader::Kind::Program:
+                if ( prepared.DeviceMissing )
+                    return Common::MakeFormattedError( "ShaderService: '{}' registered before the device exists",
+                                                       stem );
+                break;
+        }
         return BOOLSUCCESS;
     }
 

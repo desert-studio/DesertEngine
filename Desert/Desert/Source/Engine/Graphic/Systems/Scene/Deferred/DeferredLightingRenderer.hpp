@@ -21,6 +21,7 @@
 #include <Engine/Graphic/LightGrid.hpp>
 #include <Engine/Graphic/RenderMethods.hpp>
 
+#include <Common/Core/JobSystem.hpp>
 #include <Common/Core/Profiler.hpp>
 
 #include <glm/glm.hpp>
@@ -29,6 +30,8 @@
 
 #include <array>
 #include <bit>
+#include <chrono>
+#include <future>
 #include <format>
 #include <vector>
 #include <map>
@@ -165,6 +168,14 @@ namespace Desert::Graphic::System
 
     public:
         using RenderSystem::RenderSystem;
+        // The permutation compiles in flight read no member, but the slots they land in are this object's: waited,
+        // so none outlives the service it asks.
+        ~DeferredLightingRenderer() override
+        {
+            for ( VariantWave& wave : m_VariantWaves )
+                if ( wave.Shaders.valid() )
+                    wave.Shaders.wait();
+        }
 
         // The permutation of the direct-lighting program @p program (kCascadeProgram..kMegaLightsCascadeProgram;
         // each carries kDirectDefine, the shader without defines is the composite), cooked: ShippedByCook - the one
@@ -253,6 +264,17 @@ namespace Desert::Graphic::System
 
         virtual Common::BoolResultStr Initialize() override
         {
+            // THE STAGE'S SPLIT, SAID ONCE (LOADING-SCREEN D7): each creation below is timed and the one line at
+            // the end names them, so a cold run shows which step holds the renderer-build slice.
+            using Clock     = std::chrono::steady_clock;
+            auto       mark = Clock::now();
+            const auto lap  = [&mark]()
+            {
+                const auto   now = Clock::now();
+                const double ms  = std::chrono::duration<double, std::milli>( now - mark ).count();
+                mark             = now;
+                return ms;
+            };
             // The shader without defines is the composite; every direct program is a permutation of it.
             m_Composite.Shader = Runtime::FindShader( "DeferredLighting" );
             if ( !m_Composite.Shader )
@@ -270,6 +292,7 @@ namespace Desert::Graphic::System
             m_SettledGeneration = kNeverSettled;
             if ( const Common::BoolResultStr composite = BuildComposite(); !composite )
                 return Common::MakeError( std::format( "Deferred lighting: {}", composite.GetError() ) );
+            const double compositeMs = lap();
 
             m_GridShader = Runtime::FindShader( "LightGridBuild" );
             if ( !m_GridShader )
@@ -278,7 +301,8 @@ namespace Desert::Graphic::System
                  ComputePipeline::Create( { .Shader = m_GridShader, .DebugName = "LightGridBuild" } );
             if ( !gridPipeline )
                 return Common::MakeError( gridPipeline.GetError() );
-            m_GridPipeline = gridPipeline.GetValue();
+            m_GridPipeline      = gridPipeline.GetValue();
+            const double gridMs = lap();
 
             m_WorldViewShader = Runtime::FindShader( "LightGridWorldView" );
             if ( !m_WorldViewShader )
@@ -291,8 +315,13 @@ namespace Desert::Graphic::System
                  ComputePipeline::Create( { .Shader = m_ClassifyShader, .DebugName = "DeferredTileClassify" } );
             if ( !classifyPipeline )
                 return Common::MakeError( classifyPipeline.GetError() );
-            m_ClassifyPipeline = classifyPipeline.GetValue();
+            m_ClassifyPipeline      = classifyPipeline.GetValue();
+            const double classifyMs = lap();
             SubmitCompositeVariants();
+            const double permutationsMs = lap();
+            LOG_INFO( "[DeferredLighting] initialize: composite {:.1f} ms, light grid {:.1f} ms, tile classify "
+                      "{:.1f} ms, composite permutations queued {:.1f} ms",
+                      compositeMs, gridMs, classifyMs, permutationsMs );
             return BOOLSUCCESS;
         }
 
@@ -993,6 +1022,9 @@ namespace Desert::Graphic::System
             std::shared_ptr<GraphicsPipeline>         Pipeline;
             std::unique_ptr<MaterialDeferredLighting> Material;
             mutable ShaderBindingLayoutCache          Layout;
+            /// The ticket of this permutation's shader compile in flight (QueueVariant), 0 when none is: a landing
+            /// whose ticket is not this one is dropped (the slot was refused or queued again since).
+            std::uint64_t Queued = 0;
         };
         static constexpr std::size_t kCascadeProgram       = 0; // DeferredCascadeShadow
         static constexpr std::size_t kScreenMaskSunProgram = 1; // DeferredScreenShadowMask
@@ -1236,6 +1268,7 @@ namespace Desert::Graphic::System
         // refusal of any permutation is said and dropped, and the per-model list mask follows.
         void SettleLanded()
         {
+            LandVariants();
             const uint64_t generation = PipelineReadinessGeneration();
             if ( generation == m_SettledGeneration )
                 return;
@@ -1283,9 +1316,10 @@ namespace Desert::Graphic::System
             }
             return mask;
         }
-        // The tiled and per-model permutations of arm @p arm not yet submitted, acquired and submitted. One refused
-        // at submit is said here with its reason, one the driver refuses by SettleLanded; the view then draws the
-        // whole screen (TileClassifyReady is false for the arm) or the model's tiles mixed, the same picture.
+        // The tiled and per-model permutations of arm @p arm neither submitted nor queued, queued (QueueVariant).
+        // One refused at its landing is said there with its reason, one the driver refuses by SettleLanded; the
+        // view then draws the whole screen (TileClassifyReady is false for the arm) or the model's tiles mixed,
+        // the same picture.
         void SubmitArmVariants( const std::size_t arm )
         {
             const RenderTargetLayout direct{ .ColorFormats = { ViewTargetFormats::kDeferredDirectLighting },
@@ -1294,71 +1328,145 @@ namespace Desert::Graphic::System
             for ( std::size_t tiled = 0; tiled < kTiledClassCount; ++tiled )
             {
                 CompositeProgram& program = m_TiledPrograms[arm][tiled];
-                if ( program.Pipeline )
+                if ( program.Pipeline || program.Queued != 0 )
                     continue;
-                const std::string name = std::format( "{} {}", kProgramDebugNames[arm], kTiledDebugNames[tiled] );
-                const Core::ShaderVariant variant = TileVariant( ProgramVariant( arm ), tiled );
-                if ( const Common::BoolResultStr built = BuildVariant( program, variant, direct, name ); !built )
-                    LOG_ERROR( "Deferred lighting: {}: {} (the view draws this arm fullscreen)", name,
-                               built.GetError() );
+                QueueVariant( program, TileVariant( ProgramVariant( arm ), tiled ), direct,
+                              std::format( "{} {}", kProgramDebugNames[arm], kTiledDebugNames[tiled] ),
+                              "the view draws this arm fullscreen" );
             }
             // FPS-DIRECT-TILES: the folded permutation of every model.
             for ( const uint32_t model : TileModels() )
             {
                 CompositeProgram& program = m_ModelPrograms[arm][model];
-                if ( program.Pipeline )
+                if ( program.Pipeline || program.Queued != 0 )
                     continue;
-                const std::string         name    = std::format( "{} Model{}Tiles", kProgramDebugNames[arm], model );
-                const Core::ShaderVariant variant = ModelVariant( ProgramVariant( arm ), model );
-                if ( const Common::BoolResultStr built = BuildVariant( program, variant, direct, name ); !built )
-                    LOG_ERROR( "Deferred lighting: {}: {} (model {}'s tiles draw mixed)", name, built.GetError(),
-                               model );
+                QueueVariant( program, ModelVariant( ProgramVariant( arm ), model ), direct,
+                              std::format( "{} Model{}Tiles", kProgramDebugNames[arm], model ),
+                              "this model's tiles draw mixed" );
             }
+            LaunchVariants();
         }
         // The composite's tiled permutations and (FPS-DIRECT-TILES2: the composite draws the same lists, so a
-        // model's list needs its folded composite as well) its per-model ones, each not yet submitted.
+        // model's list needs its folded composite as well) its per-model ones, each neither submitted nor queued.
         void SubmitCompositeVariants()
         {
             for ( std::size_t tiled = 0; tiled < kTiledClassCount; ++tiled )
             {
                 CompositeProgram& composite = m_TiledComposite[tiled];
-                if ( composite.Pipeline )
+                if ( composite.Pipeline || composite.Queued != 0 )
                     continue;
-                const std::string name = std::format( "DeferredLighting Composite {}", kTiledDebugNames[tiled] );
-                const Core::ShaderVariant variant = TileVariant( Core::ShaderVariant{}, tiled );
-                if ( const Common::BoolResultStr built = BuildVariant( composite, variant, SceneTargetLayout(), name );
-                     !built )
-                    LOG_ERROR( "Deferred lighting: {}: {} (the view draws fullscreen)", name, built.GetError() );
+                QueueVariant( composite, TileVariant( Core::ShaderVariant{}, tiled ), SceneTargetLayout(),
+                              std::format( "DeferredLighting Composite {}", kTiledDebugNames[tiled] ),
+                              "the view draws fullscreen" );
             }
             for ( const uint32_t model : TileModels() )
             {
                 CompositeProgram& composite = m_ModelComposites[model];
-                if ( composite.Pipeline )
+                if ( composite.Pipeline || composite.Queued != 0 )
                     continue;
-                const std::string         name    = std::format( "DeferredLighting Composite Model{}Tiles", model );
-                const Core::ShaderVariant variant = ModelVariant( Core::ShaderVariant{}, model );
-                if ( const Common::BoolResultStr built = BuildVariant( composite, variant, SceneTargetLayout(), name );
-                     !built )
-                    LOG_ERROR( "Deferred lighting: {}: {} (model {}'s tiles draw mixed)", name, built.GetError(),
-                               model );
+                QueueVariant( composite, ModelVariant( Core::ShaderVariant{}, model ), SceneTargetLayout(),
+                              std::format( "DeferredLighting Composite Model{}Tiles", model ),
+                              "this model's tiles draw mixed" );
             }
+            LaunchVariants();
         }
-        Common::BoolResultStr BuildVariant( CompositeProgram& program, const Core::ShaderVariant& variant,
-                                            const RenderTargetLayout& targetLayout, const std::string_view name )
+        // A PERMUTATION'S SHADER IS COMPILED OFF THIS THREAD (LOADING-SCREEN D7: the composite's permutations were
+        // acquired one by one here, ~14 ms each cold, the renderer-build stage's longest slice). QueueVariant
+        // empties @p program, gives it a ticket and adds it to the next wave; LaunchVariants sends the wave to the
+        // JobSystem (ShaderService::AcquireVariant: any thread); the next frame's settle lands it (LandVariants):
+        // the pipeline of each answer is submitted (BuildPipeline, CreateAsync) and a refusal is said with
+        // @p consequence. Until then the slot is empty and the view draws as for one not built: fullscreen, or the
+        // model's tiles mixed - the same picture.
+        void QueueVariant( CompositeProgram& program, Core::ShaderVariant variant,
+                           const RenderTargetLayout& targetLayout, std::string name,
+                           const std::string_view consequence )
         {
-            program       = CompositeProgram{};
-            auto acquired = Runtime::AcquireShaderVariant( "DeferredLighting",
-                                                                                           variant );
-            if ( !acquired )
-                return Common::MakeError( std::string( acquired.GetError() ) );
-            program.Shader = acquired.ExtractValue();
-            return BuildPipeline( program, targetLayout, name );
+            program        = CompositeProgram{};
+            program.Queued = ++m_VariantTicket;
+            m_QueuedVariants.push_back( VariantRequest{ .Slot        = &program,
+                                                        .Ticket      = program.Queued,
+                                                        .Variant     = std::move( variant ),
+                                                        .Layout      = targetLayout,
+                                                        .Name        = std::move( name ),
+                                                        .Consequence = consequence } );
+        }
+        void LaunchVariants()
+        {
+            if ( m_QueuedVariants.empty() )
+                return;
+            std::vector<Core::ShaderVariant> variants;
+            variants.reserve( m_QueuedVariants.size() );
+            for ( const VariantRequest& request : m_QueuedVariants )
+                variants.push_back( request.Variant );
+            VariantWave wave;
+            wave.Requests = std::move( m_QueuedVariants );
+            m_QueuedVariants.clear();
+            wave.Shaders = ::Common::JobSystem::Get().Async(
+                 [variants = std::move( variants )]() noexcept -> std::vector<VariantAnswer>
+                 {
+                     std::vector<VariantAnswer> shaders;
+                     shaders.reserve( variants.size() );
+                     for ( const Core::ShaderVariant& variant : variants )
+                         shaders.push_back( Runtime::AcquireShaderVariant( "DeferredLighting", variant ) );
+                     return shaders;
+                 } );
+            m_VariantWaves.push_back( std::move( wave ) );
+        }
+        void LandVariants()
+        {
+            for ( auto wave = m_VariantWaves.begin(); wave != m_VariantWaves.end(); )
+            {
+                if ( wave->Shaders.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready )
+                {
+                    ++wave;
+                    continue;
+                }
+                std::vector<VariantAnswer> shaders = wave->Shaders.get();
+                for ( std::size_t i = 0; i < wave->Requests.size(); ++i )
+                {
+                    const VariantRequest& request = wave->Requests[i];
+                    CompositeProgram&     program = *request.Slot;
+                    if ( program.Queued != request.Ticket )
+                        continue;
+                    program.Queued                    = 0;
+                    const Common::BoolResultStr built = [&]() -> Common::BoolResultStr
+                    {
+                        if ( !shaders[i] )
+                            return Common::MakeError( shaders[i].GetError() );
+                        program.Shader = shaders[i].ExtractValue();
+                        return BuildPipeline( program, request.Layout, request.Name );
+                    }();
+                    if ( !built )
+                        LOG_ERROR( "Deferred lighting: {}: {} ({})", request.Name, built.GetError(),
+                                   request.Consequence );
+                }
+                wave = m_VariantWaves.erase( wave );
+            }
         }
         void RefuseProgram( const std::size_t index, const std::string_view reason )
         {
             for ( const Common::Scalability::ShadowMethod method : kProgramShadowMethods[index] )
                 AddRefusal( m_Refusals.Shadows, method, kProgramDebugNames[index], reason );
         }
+        // The permutation compiles (QueueVariant): the queued ones not yet launched, and the waves in flight.
+        using VariantAnswer = Common::ResultStr<std::shared_ptr<Shader>>;
+        struct VariantRequest
+        {
+            CompositeProgram*   Slot   = nullptr; // a member slot of this renderer (it is never moved)
+            std::uint64_t       Ticket = 0;
+            Core::ShaderVariant Variant;
+            RenderTargetLayout  Layout;
+            std::string         Name;
+            std::string_view    Consequence; // a literal: what the view draws while this one is refused
+        };
+        struct VariantWave
+        {
+            std::vector<VariantRequest>             Requests;
+            std::future<std::vector<VariantAnswer>> Shaders; // Shaders[i] answers Requests[i]
+        };
+        std::vector<VariantRequest>     m_QueuedVariants;
+        std::vector<VariantWave>        m_VariantWaves;
+        std::uint64_t                   m_VariantTicket = 0;
         std::array<CompositeProgram, 6> m_Programs; // "Deferred: Direct Lighting", one per shadow arm
         CompositeProgram                m_Composite; // "Deferred: Composite": the shader without defines
         ProgramRefusals                 m_Refusals;
