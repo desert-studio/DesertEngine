@@ -57,7 +57,7 @@
 Тогда-вид taa100_15 TAA 100 %, shot 15
 Когда run Anti-Aliasing "Anti-Aliasing: TSR"
 Когда frames 200
-Тогда-вид tsr100_0 TSR 100 %, shot 0
+Тогда-вид tsr100_0 TSR 100 %, shot 0: the grass at rest on TSR High is as sharp as on TAA beside it (taa100_0), without the soft veil of run scn-1206-212901
 Когда frames 1
 Тогда-вид tsr100_1 TSR 100 %, shot 1
 Когда frames 1
@@ -91,7 +91,7 @@
 Порог tsr100_15 flickerblock:tsr100_0 < 0.1
 Порог taa100_15 flickerblock:taa100_0 < 2
 # Moving camera and wind: every block below is ONE burst (`frames 16 --series <stem>`, Common/Core/FrameBurst.hpp) - the views are cut, the warm-up renders at the start pose, then 16 consecutive frames on a fixed step, so the blocks of a pair share the trajectory and the clock.
-# Glide (Camera.Glide 2.69, wind off). refglide (the last block: the longest step) is the reference of the glide: the same trajectory path-traced, 32 frames per pose; TAA is gated against it (flickerexcess). A moving camera's flickerblock is mostly true motion and the picture's sharpness, so TSR is gated against TAA on the same glide with the travel removed (flickermovedexcess, below). The taa100glide lines print TAA's numbers beside TSR's.
+# Glide (Camera.Glide 2.69, wind off). refglide (the last block: the longest step) is the reference of the glide: the same trajectory path-traced, 32 frames per pose; TAA is gated against it (flickerexcess). A moving camera's flickerblock is mostly true motion and the picture's sharpness, so TSR is gated against TAA on the same glide with the travel removed and at equal sharpness (flickermovedmatched, below). The taa100glide lines print TAA's numbers beside TSR's.
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -109,12 +109,12 @@
 Тогда-вид taa100glide_7 TAA 100 %, gliding camera, pose 7
 Тогда-вид taa100glide_8 TAA 100 %, gliding camera, pose 8
 Тогда-вид taa100glide_9 TAA 100 %, gliding camera, pose 9
-Тогда-вид taa100glide_10 TAA 100 %, gliding camera, pose 10
+Тогда-вид taa100glide_10 TAA 100 %, gliding camera, pose 10: the grass on TAA's glide is sharp, as in run scn-1206-212901, not blurred as in scn-1206-224501
 Тогда-вид taa100glide_11 TAA 100 %, gliding camera, pose 11
 Тогда-вид taa100glide_12 TAA 100 %, gliding camera, pose 12
 Тогда-вид taa100glide_13 TAA 100 %, gliding camera, pose 13
 Тогда-вид taa100glide_14 TAA 100 %, gliding camera, pose 14
-Тогда-вид taa100glide_15 TAA 100 %, gliding camera, pose 15
+Тогда-вид taa100glide_15 TAA 100 %, gliding camera, pose 15: at the picture sharpness of 2af2d3b4d the TAA series shimmers no more than it did then
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Position 0,250,2500
@@ -137,7 +137,7 @@
 Тогда-вид tsr100glide_12 TSR 100 %, gliding camera, pose 12
 Тогда-вид tsr100glide_13 TSR 100 %, gliding camera, pose 13
 Тогда-вид tsr100glide_14 TSR 100 %, gliding camera, pose 14
-Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, pose 15
+Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, pose 15: on TSR's glide the grass ripples no more than in TAA's series of the same path
 # Wind (the scene's wind source at its own speed, still camera): TSR must not flicker more than TAA under it (+10 %).
 Когда set 8180000000000004 WindSourceData.Speed 1500
 Когда --subject viewport set Camera.Spin 0
@@ -209,9 +209,11 @@
 Когда --subject viewport set Camera.Glide 0
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
-# TSR's glide is gated against TAA's on the same path with the travel removed (flickermovedexcess): today 0.445 (scn-1203-152826; design S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md D4, D5). The wind gate is TAA's wind number + 10 %.
+# Gates of the glide at equal sharpness (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D1, D2, D5). BFECC (78c047fa1) lifted TAA's glide sharpness from 21.1 to 41.1 and its flickerblock from 14.870 to 22.691: the same series blurred to 21.1 reads 17.135, so TAA's ceiling is stated at the old sharpness (flickerblockat) and the sharpness itself is gated beside it. TSR's glide over TAA's at equal sharpness (flickermovedmatched): 0.193 at base (High history 100 %), 1.347 on dev while High held a 200 % history. TSR at rest: sharp 54.2 at base, 44.2 with the 200 % history's soft resolve. The wind gate is TAA's wind number + 10 %.
 Порог refglide_15 mean > 2
-Порог tsr100glide_15 flickermovedexcess:tsr100glide_0,taa100glide <= 0.47
+Порог tsr100glide_15 flickermovedmatched:tsr100glide_0,taa100glide <= 0.47
 Порог taa100glide_11 flickerexcess:taa100glide_1,refglide < 0
-Порог taa100glide_15 flickerblock:taa100glide_0 < 17.9
+Порог taa100glide_15 flickerblockat:taa100glide_0,21.1 < 17.9
 Порог tsrwind_15 flickerblock:tsrwind_0 < 1.12
+Порог tsr100_0 sharp > 50
+Порог taa100glide_10 sharp > 35
