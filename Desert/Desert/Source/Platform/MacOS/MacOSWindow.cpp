@@ -12,6 +12,10 @@
 #include <Engine/Graphic/ViewMemory.hpp>
 #include <Engine/Graphic/RendererContext.hpp>
 #include <Engine/Graphic/Renderer.hpp>
+#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
+
+#include <glm/common.hpp>
+#include <glm/gtc/color_space.hpp>
 
 namespace Desert::Platform::MacOS
 {
@@ -107,14 +111,10 @@ namespace Desert::Platform::MacOS
                 // bottom. Four fifths of the work area is a window that is obviously not maximized and
                 // obviously still usable.
                 //
-                // ONLY A VISIBLE WINDOW IS ZOOMED AT CREATION. The hint makes GLFW call -zoom: (Cocoa) /
-                // create with WS_MAXIMIZE (Win32) on a window the editor keeps hidden behind its splash,
-                // and a zoom is a window-manager operation on a window that is not meant to be on screen
-                // yet. A hidden window keeps the restore size and is maximized by Show().
-                if ( m_Data.Specification.Visible )
-                    glfwWindowHint( GLFW_MAXIMIZED, GLFW_TRUE );
-                else
-                    m_MaximizeOnShow = true;
+                // NEVER ZOOMED AT CREATION. Every window is created hidden (Window.hpp) - behind the editor's
+                // splash or until the boot cover shows it - and a zoom is a window-manager operation on a window
+                // that is not on screen yet. It keeps the restore size and is maximized by Show().
+                m_MaximizeOnShow = true;
                 int wx, wy, ww, wh;
                 glfwGetMonitorWorkarea( monitor, &wx, &wy, &ww, &wh );
                 width  = (uint32_t)( ww * 4 / 5 );
@@ -125,9 +125,9 @@ namespace Desert::Platform::MacOS
             m_Data.Specification.Height = height;
         }
 
-        // Through the hint, so a hidden window is never on screen for even one frame; reset below with the
-        // other sticky hint.
-        glfwWindowHint( GLFW_VISIBLE, m_Data.Specification.Visible ? GLFW_TRUE : GLFW_FALSE );
+        // Hidden through the hint, so the window is never on screen for even one frame before Show / ShowCover;
+        // reset below with the other sticky hint.
+        glfwWindowHint( GLFW_VISIBLE, GLFW_FALSE );
         m_GLFWWindow =
              glfwCreateWindow( (int)width, (int)height, m_Data.Specification.Title.c_str(), nullptr, nullptr );
 
@@ -149,11 +149,11 @@ namespace Desert::Platform::MacOS
         if ( !wantsFrame && m_GLFWWindow )
         {
             glfwSetWindowAttrib( m_GLFWWindow, GLFW_DECORATED, GLFW_FALSE );
-            // Dropping the title bar grows the CONTENT rect (setStyleMask keeps the frame rect), and a
-            // window that was created maximized is no longer zoomed afterwards. Re-issue it so the
-            // OS's own maximized flag and the window agree from the first frame.
-            if ( fillsMonitor && !coverTaskbar && m_Data.Specification.Visible )
-                glfwMaximizeWindow( m_GLFWWindow );
+            // Dropping the title bar grows the CONTENT rect (setStyleMask keeps the frame rect); the zoom that
+            // fills the monitor is owed to Show(), on a window that is on screen, so the OS's own maximized flag
+            // and the window agree from the first frame.
+            if ( fillsMonitor && !coverTaskbar )
+                m_MaximizeOnShow = true;
         }
 
         if ( setPos && m_GLFWWindow )
@@ -315,9 +315,6 @@ namespace Desert::Platform::MacOS
 
         m_SwapChain = Graphic::SwapChain::Create( m_GLFWWindow );
 
-        if ( m_GLFWWindow && m_Data.Specification.Visible )
-            m_BootCover = Cocoa::InstallBootFrame( m_GLFWWindow );
-
         return Common::MakeSuccess( true );
     }
 
@@ -328,22 +325,51 @@ namespace Desert::Platform::MacOS
         Cocoa::KeepAlive();
     }
 
-    void MacOSWindow::PaintBootFrame( const std::string_view label )
+    // ON THE MAIN THREAD. The first call shows the window - created hidden - and lays the cover over its content
+    // area (a child of a hidden parent would be ordered on screen alone); every call swaps the picture and draws.
+    bool MacOSWindow::ShowCover( const UI::LoadingScreenPicture& picture )
     {
-        if ( m_SwapChainPresented.load( std::memory_order_acquire ) )
-            EndBootFrame();
-        if ( m_BootCover != nullptr )
-            Cocoa::PaintBootFrame( m_GLFWWindow, m_BootCover, label );
+        if ( m_GLFWWindow == nullptr || picture.Width == 0 || picture.Height == 0 ||
+             picture.Rgba.size() != size_t( picture.Width ) * picture.Height * 4u )
+        {
+            LOG_ERROR( "[Window] boot cover refused: a {}x{} picture with {} bytes", picture.Width, picture.Height,
+                       picture.Rgba.size() );
+            return false;
+        }
+        if ( m_Cover == nullptr )
+        {
+            if ( glfwGetWindowAttrib( m_GLFWWindow, GLFW_VISIBLE ) == GLFW_FALSE )
+                Show();
+            m_Cover = Cocoa::InstallCover( m_GLFWWindow );
+            if ( m_Cover == nullptr )
+                return false;
+        }
+        m_CoverWidth  = picture.Width;
+        m_CoverHeight = picture.Height;
+        Cocoa::ShowCoverPicture( m_GLFWWindow, m_Cover, picture );
+        return true;
     }
 
-    // ON THE MAIN THREAD: the cover comes off once the swapchain has presented (ProcessEvents, PaintBootFrame) and
-    // before the window dies.
-    void MacOSWindow::EndBootFrame()
+    // ON THE MAIN THREAD, every kBootCoverPeriodMs while the cover is held.
+    bool MacOSWindow::PaintCoverMotion( const std::span<const UI::LoadingRect> rects, const glm::vec4& accent )
     {
-        if ( m_BootCover == nullptr )
+        if ( m_Cover == nullptr )
+            return false;
+        const glm::vec3 srgb = glm::convertLinearToSRGB( glm::clamp( glm::vec3( accent ), 0.0f, 1.0f ) );
+        Cocoa::PaintCoverMotion( m_GLFWWindow, m_Cover, rects, m_CoverWidth, m_CoverHeight, srgb.r, srgb.g, srgb.b );
+        return true;
+    }
+
+    // ON THE MAIN THREAD: the cover comes off once the swapchain is about to present the same screen
+    // (BootCover::Release) and before the window dies; idempotent.
+    void MacOSWindow::EndCover()
+    {
+        if ( m_Cover == nullptr )
             return;
-        Cocoa::RemoveBootFrame( m_GLFWWindow, m_BootCover );
-        m_BootCover = nullptr;
+        Cocoa::RemoveCover( m_GLFWWindow, m_Cover );
+        m_Cover       = nullptr;
+        m_CoverWidth  = 0;
+        m_CoverHeight = 0;
     }
 
     MacOSWindow::MacOSWindow( const WindowSpecification& specification )
@@ -494,19 +520,12 @@ namespace Desert::Platform::MacOS
 
     void MacOSWindow::ProcessEvents()
     {
-        // The swapchain has presented: the cover comes off, on the main thread AppKit requires.
-        if ( m_SwapChainPresented.load( std::memory_order_acquire ) )
-            EndBootFrame();
         glfwPollEvents();
     }
 
     Common::BoolResultStr MacOSWindow::PresentFinalImage() const
     {
-        Common::BoolResultStr presented = Graphic::Renderer::GetInstance().PresentFinalImage();
-        // THE BOOT FRAME ENDS HERE: from the first present the swapchain owns the pixels (any presenting thread).
-        if ( presented.IsSuccess() )
-            m_SwapChainPresented.store( true, std::memory_order_release );
-        return presented;
+        return Graphic::Renderer::GetInstance().PresentFinalImage();
     }
 
     Common::BoolResultStr MacOSWindow::PrepareNextFrame( const Graphic::RendererContext& context ) const
@@ -526,7 +545,7 @@ namespace Desert::Platform::MacOS
         // window, then GLFW itself once no window is left.
         m_SwapChain.reset();
         // The cover is a child of the native window: taken off and released before the window dies.
-        EndBootFrame();
+        EndCover();
         if ( m_GLFWWindow != nullptr )
         {
             glfwDestroyWindow( m_GLFWWindow );

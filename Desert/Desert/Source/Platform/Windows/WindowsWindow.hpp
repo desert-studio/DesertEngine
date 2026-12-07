@@ -6,9 +6,10 @@
 
 #include <Common/Core/Events/WindowEvents.hpp>
 
-#include <atomic>
 #include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace Desert::Platform::Windows
 {
@@ -22,7 +23,9 @@ namespace Desert::Platform::Windows
 
         virtual void ProcessEvents() override;
         void         KeepAlive() override;
-        void         PaintBootFrame( std::string_view label ) override;
+        [[nodiscard]] bool ShowCover( const UI::LoadingScreenPicture& picture ) override;
+        [[nodiscard]] bool PaintCoverMotion( std::span<const UI::LoadingRect> rects, const glm::vec4& accent ) override;
+        void               EndCover() override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
         {
@@ -99,25 +102,29 @@ namespace Desert::Platform::Windows
         /// through the resize callback yet. See the definition for why one frame of staleness matters.
         void RefreshCachedSize();
 
-        // The boot frame's GDI painter (see BootFrame below): installed on the native window by Init, taken off on
-        // the window's thread once the swapchain has presented (ProcessEvents, PaintBootFrame, the destructor).
-        void InstallBootFrame();
-        void EndBootFrame();
+        // Puts the cover's window procedure in front of GLFW's (the first ShowCover); false when Win32 refused.
+        [[nodiscard]] bool InstallCover();
 
     public:
-        // THE BOOT FRAME (Window::PaintBootFrame) — the window procedure GLFW gave the native window, wrapped so
-        // that WM_PAINT is answered with black and the label while nothing else draws into the window. Win32
-        // types are held as integers so this header does not open <windows.h>; the definitions are in the .cpp.
-        // Public only for the window procedure in the .cpp, which reaches it through a window property.
-        struct BootFrame
+        // THE BOOT COVER (Window::ShowCover) - the window procedure GLFW gave the native window, wrapped so that
+        // WM_PAINT is answered with the loading-screen picture and the motion rects while nothing else draws into
+        // the window. Win32 types are held as integers so this header does not open <windows.h>; the painting is in
+        // the .cpp. Public only for the window procedure there, which reaches it through a window property. Window
+        // thread only: ShowCover, PaintCoverMotion, EndCover and the procedure all run on it.
+        struct CoverRect
         {
-            std::wstring Label;
-            intptr_t     PreviousProc = 0;       // GLFW's WNDPROC, given back by EndBootFrame
-            void*        Font         = nullptr; // HFONT made at install, deleted by EndBootFrame
-            bool         Installed    = false;
-            // Set by the first PresentFinalImage, on whichever thread presents (the render task): from then the
-            // swapchain owns the pixels, WM_PAINT goes straight to GLFW, and the window's thread unhooks.
-            std::atomic<bool> SwapChainPresented{ false };
+            int32_t X = 0, Y = 0, Width = 0, Height = 0;
+        };
+        struct Cover
+        {
+            intptr_t             PreviousProc = 0; // GLFW's WNDPROC, given back by EndCover
+            bool                 Installed    = false;
+            std::vector<uint8_t> Bgra;              // the picture, top-down BGRA8 (a GDI DIB's byte order)
+            int32_t              Width  = 0;        // picture pixels
+            int32_t              Height = 0;
+            std::vector<CoverRect> MotionAreas;     // the layout's Bar and Spinner, repainted on every motion step
+            std::vector<CoverRect> Motion;          // the motion rects last given, picture pixels
+            uint32_t               Accent = 0;      // COLORREF, sRGB
         };
 
     private:
@@ -137,7 +144,6 @@ namespace Desert::Platform::Windows
         // monitor-covering mode turns off; the windowed modes give the request back (SetWindowMode).
         bool                                m_RequestedFrame = true;
         std::shared_ptr<Graphic::SwapChain> m_SwapChain;
-        // Mutable for its one atomic: PresentFinalImage (const) says the swapchain has presented.
-        mutable BootFrame m_BootFrame;
+        Cover                               m_Cover;
     };
 } // namespace Desert::Platform::Windows

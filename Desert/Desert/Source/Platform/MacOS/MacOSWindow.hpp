@@ -6,8 +6,8 @@
 
 #include <Common/Core/Events/WindowEvents.hpp>
 
-#include <atomic>
-#include <string_view>
+#include <cstdint>
+#include <span>
 
 namespace Desert::Platform::MacOS
 {
@@ -21,7 +21,9 @@ namespace Desert::Platform::MacOS
 
         virtual void ProcessEvents() override;
         void         KeepAlive() override;
-        void         PaintBootFrame( std::string_view label ) override;
+        [[nodiscard]] bool ShowCover( const UI::LoadingScreenPicture& picture ) override;
+        [[nodiscard]] bool PaintCoverMotion( std::span<const UI::LoadingRect> rects, const glm::vec4& accent ) override;
+        void               EndCover() override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
         {
@@ -98,9 +100,6 @@ namespace Desert::Platform::MacOS
         /// through the resize callback yet. See the definition for why one frame of staleness matters.
         void RefreshCachedSize();
 
-        // Takes the boot frame's cover off (m_BootCover below); nothing when there is none.
-        void EndBootFrame();
-
     private:
         struct WindowData
         {
@@ -119,28 +118,31 @@ namespace Desert::Platform::MacOS
         bool                                m_RequestedFrame = true;
         std::shared_ptr<Graphic::SwapChain> m_SwapChain;
 
-        // THE BOOT FRAME (Window::PaintBootFrame): a borderless black child window with the label, laid over the
-        // content area by Init and taken off on the window's thread once the swapchain has presented. A child
-        // window and not a subview: the surface makes the content view host a CAMetalLayer, and a layer-hosting
-        // view does not show subviews. Only a window created visible gets one (a hidden window is the editor's,
-        // behind its own splash). The handle is the child NSWindow, retained by Cocoa::InstallBootFrame.
-        void* m_BootCover = nullptr;
-        // Set by the first PresentFinalImage on whichever thread presents (the render task).
-        mutable std::atomic<bool> m_SwapChainPresented{ false };
+        // THE BOOT COVER (Window::ShowCover): a borderless child window showing the loading-screen picture and the
+        // motion rects, laid over the content area by the first ShowCover and taken off by EndCover. A child window
+        // and not a subview: the surface makes the content view host a CAMetalLayer, and a layer-hosting view does
+        // not show subviews. The handle is the child NSWindow, retained by Cocoa::InstallCover. Main thread only.
+        void*    m_Cover        = nullptr;
+        uint32_t m_CoverWidth   = 0; // the picture's pixels, the space the motion rects are given in
+        uint32_t m_CoverHeight  = 0;
     };
 
-    // THE COCOA HALF OF THE BOOT FRAME AND THE KEEP-ALIVE (MacOSWindowCocoa.mm): AppKit is Objective-C, and this
+    // THE COCOA HALF OF THE BOOT COVER AND THE KEEP-ALIVE (MacOSWindowCocoa.mm): AppKit is Objective-C, and this
     // window's source is C++. Every function runs on the main thread, the one AppKit allows.
     namespace Cocoa
     {
-        /// Orders the boot frame's cover - a borderless black child window, the label centred above the bottom
-        /// tenth - over @p window's content area. Returns the retained child NSWindow; null, said in the log, when
-        /// AppKit gives no window to lay it over.
-        [[nodiscard]] void* InstallBootFrame( GLFWwindow* window );
-        /// Follows the content area, sets the label when it changed and draws the cover now.
-        void PaintBootFrame( GLFWwindow* window, void* cover, std::string_view label );
+        /// Orders the cover - a borderless child window whose content is the picture, stretched to it - over
+        /// @p window's content area. Returns the retained child NSWindow; null, said in the log, when AppKit gives
+        /// no window to lay it over.
+        [[nodiscard]] void* InstallCover( GLFWwindow* window );
+        /// Follows the content area, swaps the picture (straight RGBA8 sRGB, top row first) and draws now.
+        void ShowCoverPicture( GLFWwindow* window, void* cover, const UI::LoadingScreenPicture& picture );
+        /// Follows the content area, lays the motion rects (picture pixels of a pictureWidth x pictureHeight
+        /// picture) over the picture in the sRGB accent and draws now.
+        void PaintCoverMotion( GLFWwindow* window, void* cover, std::span<const UI::LoadingRect> rects,
+                               uint32_t pictureWidth, uint32_t pictureHeight, float red, float green, float blue );
         /// Takes the cover off and releases it; the swapchain's layer is what the content area shows from then.
-        void RemoveBootFrame( GLFWwindow* window, void* cover );
+        void RemoveCover( GLFWwindow* window, void* cover );
         /// [NSApp nextEventMatchingMask:… dequeue:NO]: the application answers, and no event is taken.
         void KeepAlive();
     } // namespace Cocoa

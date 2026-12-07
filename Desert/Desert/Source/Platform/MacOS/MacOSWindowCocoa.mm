@@ -2,8 +2,9 @@
 #include <Platform/MacOS/MacOSWindow.hpp>
 
 #include <Common/Core/Logger.hpp>
+#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
-#include <string>
+#include <cstring>
 
 #define GLFW_EXPOSE_NATIVE_COCOA
 #include <GLFW/glfw3native.h>
@@ -11,44 +12,51 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
-// THE COCOA HALF OF MacOSWindow's BOOT FRAME AND KEEP-ALIVE (RUNTIME-BOOT-SHOW). Written to compile with and
-// without ARC: an object kept across calls crosses as a CFBridgingRetain'd handle, and the one +1 of an alloc is
-// balanced under manual reference counting by autorelease.
+// THE COCOA HALF OF MacOSWindow's BOOT COVER AND KEEP-ALIVE (RUNTIME-BOOT-SHOW, LOADING-SCREEN). Written to
+// compile with and without ARC: an object kept across calls crosses as a CFBridgingRetain'd handle, and the one +1
+// of an alloc is balanced under manual reference counting by autorelease. Only AppKit and Foundation are linked
+// (Desert/Desert/CMakeLists.txt), so no CoreGraphics or QuartzCore function is called: the picture goes through
+// NSBitmapImageRep, the colours through NSColor.
 namespace Desert::Platform::MacOS::Cocoa
 {
     namespace
     {
-        // The label's size in points (AppKit scales points to the display).
-        constexpr CGFloat kBootFrameLabelPoints = 15.0;
-
         NSRect ContentRectOnScreen( NSWindow* parent )
         {
             return [parent contentRectForFrameRect:parent.frame];
         }
 
-        // The drawing reaches the screen now, not at the end of a run-loop turn this thread is not taking. Through the
-        // runtime, not the CATransaction symbol: QuartzCore is in the process (AppKit loads it) but not in this
-        // module's link (AppKit and Foundation, Desert/Desert/CMakeLists.txt).
+        // The drawing reaches the screen now, not at the end of a run-loop turn this thread is not taking. Through
+        // the runtime, not the CATransaction symbol: QuartzCore is in the process (AppKit loads it) but not in
+        // this module's link.
         void CommitDrawing()
         {
             [NSClassFromString( @"CATransaction" ) flush];
         }
 
-        NSTextField* LabelOf( NSWindow* cover )
+        NSImageView* PictureOf( NSWindow* cover )
         {
-            return (NSTextField*)cover.contentView.subviews.firstObject;
+            return (NSImageView*)cover.contentView;
+        }
+
+        // The cover follows the parent's content area (the maximize of the first show, a resize while the start
+        // runs).
+        void FollowContent( NSWindow* parent, NSWindow* cover )
+        {
+            const NSRect content = ContentRectOnScreen( parent );
+            if ( !NSEqualRects( cover.frame, content ) )
+                [cover setFrame:content display:NO];
         }
     } // namespace
 
-    void* InstallBootFrame( GLFWwindow* window )
+    void* InstallCover( GLFWwindow* window )
     {
         @autoreleasepool
         {
             NSWindow* const parent = glfwGetCocoaWindow( window );
             if ( parent == nil )
             {
-                LOG_ERROR( "[Window] boot frame not installed: GLFW gave no NSWindow; the window stays unpainted "
-                           "until the first present" );
+                LOG_ERROR( "[Window] boot cover not installed: GLFW gave no NSWindow" );
                 return nullptr;
             }
 
@@ -62,52 +70,116 @@ namespace Desert::Platform::MacOS::Cocoa
 #endif
             cover.releasedWhenClosed = NO;
             cover.opaque             = YES;
-            cover.backgroundColor    = [NSColor blackColor];
             cover.ignoresMouseEvents = YES; // clicks reach the window under it
             cover.hasShadow          = NO;
 
-            // The label centred above the bottom tenth, following the cover's width.
-            NSTextField* const label = [NSTextField labelWithString:@""];
-            label.font               = [NSFont systemFontOfSize:kBootFrameLabelPoints];
-            label.textColor          = [NSColor colorWithWhite:0.78 alpha:1.0];
-            label.alignment          = NSTextAlignmentCenter;
-            label.frame =
-                 NSMakeRect( 0.0, NSHeight( content ) / 10.0, NSWidth( content ), kBootFrameLabelPoints * 2.0 );
-            label.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
-            [cover.contentView addSubview:label];
+            // The picture fills the content area, stretched only between a resize and the recompose that follows
+            // it.
+            NSImageView* picture = [[NSImageView alloc]
+                 initWithFrame:NSMakeRect( 0.0, 0.0, NSWidth( content ), NSHeight( content ) )];
+#if !__has_feature( objc_arc )
+            [picture autorelease];
+#endif
+            picture.imageScaling     = NSImageScaleAxesIndependently;
+            picture.imageFrameStyle  = NSImageFrameNone;
+            picture.editable         = NO;
+            picture.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            cover.contentView        = picture;
 
             [parent addChildWindow:cover ordered:NSWindowAbove];
-            [cover displayIfNeeded];
-            CommitDrawing();
             return const_cast<void*>( CFBridgingRetain( cover ) );
         }
     }
 
-    void PaintBootFrame( GLFWwindow* window, void* cover, const std::string_view label )
+    void ShowCoverPicture( GLFWwindow* window, void* cover, const UI::LoadingScreenPicture& picture )
     {
         @autoreleasepool
         {
-            NSWindow* const parent = glfwGetCocoaWindow( window );
-            NSWindow* const frame  = (__bridge NSWindow*)cover;
+            NSWindow* const frame = (__bridge NSWindow*)cover;
+            FollowContent( glfwGetCocoaWindow( window ), frame );
 
-            // The cover follows the content area (a resize or a move of the window while the start runs).
-            const NSRect content = ContentRectOnScreen( parent );
-            if ( !NSEqualRects( frame.frame, content ) )
-                [frame setFrame:content display:NO];
+            const NSInteger   width  = static_cast<NSInteger>( picture.Width );
+            const NSInteger   height = static_cast<NSInteger>( picture.Height );
+            NSBitmapImageRep* rep    = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                            pixelsWide:width
+                                                                            pixelsHigh:height
+                                                                         bitsPerSample:8
+                                                                       samplesPerPixel:4
+                                                                              hasAlpha:YES
+                                                                              isPlanar:NO
+                                                                        colorSpaceName:NSDeviceRGBColorSpace
+                                                                           bytesPerRow:width * 4
+                                                                          bitsPerPixel:32];
+#if !__has_feature( objc_arc )
+            [rep autorelease];
+#endif
+            // Top row first in both; the picture is opaque, so straight and premultiplied alpha are the same
+            // bytes.
+            std::memcpy( rep.bitmapData, picture.Rgba.data(), picture.Rgba.size() );
+            NSBitmapImageRep* const srgb =
+                 [rep bitmapImageRepByRetaggingWithColorSpace:[NSColorSpace sRGBColorSpace]];
 
-            NSString* text = [NSString stringWithUTF8String:std::string( label ).c_str()];
-            if ( text == nil )
-                text = @"";
-            NSTextField* const field = LabelOf( frame );
-            if ( ![field.stringValue isEqualToString:text] )
-                field.stringValue = text;
+            NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize( width, height )];
+#if !__has_feature( objc_arc )
+            [image autorelease];
+#endif
+            [image addRepresentation:( srgb != nil ? srgb : rep )];
+            PictureOf( frame ).image = image;
 
             [frame displayIfNeeded];
             CommitDrawing();
         }
     }
 
-    void RemoveBootFrame( GLFWwindow* window, void* cover )
+    void PaintCoverMotion( GLFWwindow* window, void* cover, const std::span<const UI::LoadingRect> rects,
+                           const uint32_t pictureWidth, const uint32_t pictureHeight, const float red,
+                           const float green, const float blue )
+    {
+        @autoreleasepool
+        {
+            NSWindow* const frame = (__bridge NSWindow*)cover;
+            FollowContent( glfwGetCocoaWindow( window ), frame );
+
+            NSImageView* const picture = PictureOf( frame );
+            const NSRect       bounds  = picture.bounds;
+            const CGFloat      scaleX  = NSWidth( bounds ) / static_cast<CGFloat>( pictureWidth );
+            const CGFloat      scaleY  = NSHeight( bounds ) / static_cast<CGFloat>( pictureHeight );
+            NSColor* const     accent  = [NSColor colorWithSRGBRed:red green:green blue:blue alpha:1.0];
+
+            // One layer-backed subview per motion rect, reused from tick to tick; the extras go.
+            NSArray<NSView*>* const existing = [picture.subviews copy];
+#if !__has_feature( objc_arc )
+            [existing autorelease];
+#endif
+            for ( NSUInteger i = rects.size(); i < existing.count; ++i )
+                [existing[i] removeFromSuperview];
+            for ( size_t i = 0; i < rects.size(); ++i )
+            {
+                const UI::LoadingRect& rect = rects[i];
+                // Picture pixels, origin top-left, to the view's points, origin bottom-left.
+                const NSRect place =
+                     NSMakeRect( rect.X * scaleX, NSHeight( bounds ) - ( rect.Y + rect.Height ) * scaleY,
+                                 rect.Width * scaleX, rect.Height * scaleY );
+                NSView* fill = i < existing.count ? existing[i] : nil;
+                if ( fill == nil )
+                {
+                    fill = [[NSView alloc] initWithFrame:place];
+#if !__has_feature( objc_arc )
+                    [fill autorelease];
+#endif
+                    fill.wantsLayer = YES;
+                    [picture addSubview:fill];
+                }
+                fill.frame                 = place;
+                fill.layer.backgroundColor = accent.CGColor;
+            }
+
+            [frame displayIfNeeded];
+            CommitDrawing();
+        }
+    }
+
+    void RemoveCover( GLFWwindow* window, void* cover )
     {
         @autoreleasepool
         {

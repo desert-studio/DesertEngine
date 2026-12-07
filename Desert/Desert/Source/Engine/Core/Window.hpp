@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
-#include <string_view>
+
+#include <glm/vec4.hpp>
 
 #include <Common/Core/Events/EventTree.hpp>
 #include <Common/Core/ResultStr.hpp>
@@ -14,6 +16,12 @@ namespace Desert::Graphic
     class SwapChain;
     class RendererContext;
 }
+
+namespace Desert::UI
+{
+    struct LoadingRect;
+    struct LoadingScreenPicture;
+} // namespace Desert::UI
 
 namespace Desert
 {
@@ -50,11 +58,10 @@ namespace Desert
         bool       Decorated = true;
         WindowMode Mode      = WindowMode::Windowed;
         bool       VSync     = true;
-        // FALSE = CREATED HIDDEN, and nothing but `Window::Show` puts it on screen. The editor asks for it:
-        // a full-size window that is blank and not answering for the seconds its start takes is what its
-        // own splash exists to replace (Editor/Splash/SplashScreen.hpp), and the swapchain renders into a
-        // hidden window exactly as into a visible one. The packaged Runtime leaves it true.
-        bool Visible = true;
+        // NO VISIBILITY FIELD: every window is CREATED HIDDEN, and only `Window::Show` (the editor, from behind
+        // its splash) or `Window::ShowCover` (a game, with its authored loading screen already painted in it)
+        // puts it on screen. A window shown before it has anything to paint is the blank rectangle the cover
+        // exists to remove; the swapchain renders into a hidden window exactly as into a visible one.
     };
 
     class Window
@@ -75,13 +82,24 @@ namespace Desert
         // only.
         virtual void KeepAlive() = 0;
 
-        // THE BOOT FRAME: what the window shows before the swapchain has presented into it - black, with @p label
-        // centred near the bottom, drawn by the platform (Windows: GDI; macOS: AppKit), so the window is never the
-        // white, unpainted rectangle of the 12-07 start. Repaints when the label changed or the OS damaged the
-        // window; cheap to call every kKeepAlivePeriod. The boot frame ENDS AT THE SWAPCHAIN'S FIRST PRESENT: from
-        // then the swapchain owns the pixels and a call paints nothing over them. Callers: the Application's
-        // device bring-up and the Runtime's loading screen until its first present. The window's thread only.
-        virtual void PaintBootFrame( std::string_view label ) = 0;
+        // THE BOOT COVER (Core/BootCover.hpp; UE FWindowsPlatformSplash, showing the game's authored loading
+        // screen instead of a fixed bitmap). Before the swapchain presents, the platform paints the composed
+        // picture (Windows: GDI; macOS: a CGImage in a child window) and the motion over it, so the first thing
+        // on screen is the authored screen and never a black or white rectangle. The three calls are made by the
+        // Application's BootCoverHost alone, on the window's thread.
+        //
+        // Paints @p picture now, scaled to the client area when the sizes differ (a recompose at the new size
+        // follows), and SHOWS THE WINDOW on the first call: every window is created hidden, and the cover is
+        // what puts a game's window on screen. Returns whether the picture reached the window.
+        [[nodiscard]] virtual bool ShowCover( const UI::LoadingScreenPicture& picture ) = 0;
+        // Repaints only the motion areas of the shown picture (its layout's Bar and Spinner): the picture under
+        // them, then @p rects filled with @p accent (linear sRGB, as LoadingScreenSettings::Accent). Cheap
+        // enough for every kBootCoverPeriodMs. Returns whether anything was painted (false before ShowCover).
+        [[nodiscard]] virtual bool PaintCoverMotion( std::span<const UI::LoadingRect> rects,
+                                                     const glm::vec4&                 accent ) = 0;
+        // Takes the cover off: the swapchain owns the pixels from the caller's next present. Idempotent; the
+        // window's destructor ends a cover still up.
+        virtual void EndCover() = 0;
 
         // ===== The window's own frame, for an application that draws its title bar itself ==========
         //
@@ -167,8 +185,8 @@ namespace Desert
         // unless the project lets the game render at the native pixels (RendererSettings::GameViewportHighDPI).
         [[nodiscard]] virtual float GetContentScale() const = 0;
 
-        // Puts a window created with `Visible = false` on screen and gives it the focus. Called by the
-        // editor when its start is over — every stage run and the scene's content settled — immediately
+        // Puts the (hidden-created) window on screen and gives it the focus. Called by ShowCover's first paint,
+        // and by the editor when its start is over — every stage run and the scene's content settled — immediately
         // before the first frame a person is meant to see (EditorLayer::RevealWhenReady).
         virtual void Show() = 0;
 

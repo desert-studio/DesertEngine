@@ -11,8 +11,8 @@ namespace Desert::Core
         thread_local KeepAliveScope* t_Scope = nullptr;
     } // namespace
 
-    KeepAliveScope::KeepAliveScope( std::function<void()> keepAlive )
-         : m_KeepAlive( std::move( keepAlive ) ), m_Outer( t_Scope ), m_Last( std::chrono::steady_clock::now() )
+    KeepAliveScope::KeepAliveScope( std::function<void()> keepAlive, std::function<void()> paintDue )
+         : m_KeepAlive( std::move( keepAlive ) ), m_PaintDue( std::move( paintDue ) ), m_Outer( t_Scope )
     {
         t_Scope = this;
     }
@@ -28,17 +28,9 @@ namespace Desert::Core
         KeepAliveScope* const scope = t_Scope;
         if ( scope == nullptr )
             return;
-
-        // THE GAP ENDS HERE: the time since the previous beat is charged to the step that held the thread.
-        const auto   now   = std::chrono::steady_clock::now();
-        const double gapMs = std::chrono::duration<double, std::milli>( now - scope->m_Last ).count();
-        if ( gapMs > scope->m_Gaps.LongestMs )
-        {
-            scope->m_Gaps.LongestMs = gapMs;
-            scope->m_Gaps.LongestAt = scope->m_Step;
-        }
-        ++scope->m_Gaps.Beats;
-        scope->m_Last = now;
+        // The hook decides whether a repaint is due (its own period); most beats paint nothing.
+        if ( scope->m_PaintDue )
+            scope->m_PaintDue();
     }
 
     void KeepMainThreadAlive() noexcept
@@ -58,13 +50,9 @@ namespace Desert::Core
             scope->m_Step.assign( step );
     }
 
-    MainThreadGaps TakeMainThreadGaps() noexcept
+    std::string_view MainThreadStep() noexcept
     {
-        KeepAliveScope* const scope = t_Scope;
-        if ( scope == nullptr )
-            return {};
-        // TAKEN: the reader gets the gaps of its window (the boot) and the next reader starts from zero. The open
-        // gap keeps running from the last beat; taking is not a beat.
-        return std::exchange( scope->m_Gaps, MainThreadGaps{} );
+        const KeepAliveScope* const scope = t_Scope;
+        return scope != nullptr ? std::string_view( scope->m_Step ) : std::string_view{};
     }
 } // namespace Desert::Core

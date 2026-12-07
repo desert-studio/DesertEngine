@@ -14,9 +14,13 @@
 #include <Engine/Graphic/Renderer.hpp>
 
 #include <string>
-#include <string_view>
 
-// The native window behind GLFW's, for the boot frame's window procedure (glfwGetWin32Window). glfw3native.h opens
+#include <glm/common.hpp>
+#include <glm/gtc/color_space.hpp>
+
+#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
+
+// The native window behind GLFW's, for the boot cover's window procedure (glfwGetWin32Window). glfw3native.h opens
 // <windows.h> itself, after undoing glfw3.h's APIENTRY (the D3D12Present.cpp pattern).
 #ifndef GLFW_EXPOSE_NATIVE_WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -27,65 +31,102 @@ namespace Desert::Platform::Windows
 {
     namespace
     {
-        // The property the boot frame's procedure finds its state through (GLFW keeps its own under "GLFW").
-        constexpr wchar_t kBootFrameProperty[] = L"DesertBootFrame";
+        // The property the cover's procedure finds its state through (GLFW keeps its own under "GLFW").
+        constexpr wchar_t kCoverProperty[] = L"DesertBootCover";
 
-        // The label's pixel height at a content scale of 1; GDI draws it at the window's scale.
-        constexpr float kBootFrameLabelPixels = 20.0f;
-
-        std::wstring WidenUtf8( const std::string_view utf8 )
+        // A picture rect in client pixels: the picture is composed at the window's size, so this is 1:1 unless the
+        // window changed size since (the host recomposes then; until it does, the picture is stretched).
+        RECT ToClient( const WindowsWindow::CoverRect& rect, const WindowsWindow::Cover& cover, const RECT& client )
         {
-            if ( utf8.empty() )
-                return {};
-            const int count =
-                 MultiByteToWideChar( CP_UTF8, 0, utf8.data(), static_cast<int>( utf8.size() ), nullptr, 0 );
-            if ( count <= 0 )
-                return {};
-            std::wstring wide( static_cast<size_t>( count ), L' ' );
-            MultiByteToWideChar( CP_UTF8, 0, utf8.data(), static_cast<int>( utf8.size() ), wide.data(), count );
-            return wide;
+            const LONG clientW = client.right - client.left;
+            const LONG clientH = client.bottom - client.top;
+            const auto scaleX  = [&]( const int32_t x ) { return static_cast<LONG>( int64_t( x ) * clientW / cover.Width ); };
+            const auto scaleY  = [&]( const int32_t y ) { return static_cast<LONG>( int64_t( y ) * clientH / cover.Height ); };
+            return RECT{ scaleX( rect.X ), scaleY( rect.Y ), scaleX( rect.X + rect.Width ), scaleY( rect.Y + rect.Height ) };
         }
 
-        // THE BOOT FRAME'S WINDOW PROCEDURE, in front of GLFW's. Until the swapchain has presented, WM_PAINT is
-        // answered here - black over the client area and the label centred above the bottom tenth - because
-        // nothing else draws into the window (GLFW registers no background brush and swallows WM_ERASEBKGND).
-        // Every other message, and WM_PAINT once the swapchain owns the pixels, goes to GLFW's procedure
-        // unchanged. The property is set before this procedure is installed and removed after GLFW's is given
-        // back, so it is there whenever this runs.
-        LRESULT CALLBACK BootFrameProc( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
+        // Paints @p region of the client area (client pixels) in ONE BitBlt: the picture scaled to the client and the
+        // motion rects in the accent are composed off screen first, so the window never shows the picture under a
+        // bar that is about to be filled. Every paint of the cover - WM_PAINT and every motion step - goes here, so
+        // the two never disagree about a pixel.
+        bool PaintCoverRegion( const HDC target, const WindowsWindow::Cover& cover, const RECT& client, const RECT& region )
         {
-            auto* const frame = static_cast<WindowsWindow::BootFrame*>( GetPropW( hwnd, kBootFrameProperty ) );
-            if ( !frame->SwapChainPresented.load( std::memory_order_acquire ) )
+            const LONG width  = region.right - region.left;
+            const LONG height = region.bottom - region.top;
+            if ( width <= 0 || height <= 0 || cover.Width <= 0 || cover.Height <= 0 )
+                return false;
+
+            const HDC memory = CreateCompatibleDC( target );
+            if ( memory == nullptr )
+                return false;
+            const HBITMAP bitmap = CreateCompatibleBitmap( target, width, height );
+            if ( bitmap == nullptr )
             {
-                if ( message == WM_ERASEBKGND )
-                    return 1; // WM_PAINT fills the whole client area
-                if ( message == WM_PAINT )
-                {
-                    PAINTSTRUCT paint{};
-                    const HDC   dc     = BeginPaint( hwnd, &paint );
-                    RECT        client = {};
-                    GetClientRect( hwnd, &client );
-                    FillRect( dc, &client, static_cast<HBRUSH>( GetStockObject( BLACK_BRUSH ) ) );
-                    if ( !frame->Label.empty() )
-                    {
-                        SetBkMode( dc, TRANSPARENT );
-                        SetTextColor( dc, RGB( 200, 200, 200 ) );
-                        const HGDIOBJ previousFont = frame->Font != nullptr
-                                                          ? SelectObject( dc, static_cast<HFONT>( frame->Font ) )
-                                                          : nullptr;
-                        RECT          line         = client;
-                        line.bottom                = client.bottom - ( client.bottom - client.top ) / 10;
-                        DrawTextW( dc, frame->Label.c_str(), static_cast<int>( frame->Label.size() ), &line,
-                                   DT_CENTER | DT_BOTTOM | DT_SINGLELINE | DT_NOPREFIX );
-                        if ( previousFont != nullptr )
-                            SelectObject( dc, previousFont );
-                    }
-                    EndPaint( hwnd, &paint );
-                    return 0;
-                }
+                DeleteDC( memory );
+                return false;
             }
-            return CallWindowProcW( reinterpret_cast<WNDPROC>( frame->PreviousProc ), hwnd, message, wParam,
-                                    lParam );
+            const HGDIOBJ previous = SelectObject( memory, bitmap );
+
+            BITMAPINFO info{};
+            info.bmiHeader.biSize        = sizeof( BITMAPINFOHEADER );
+            info.bmiHeader.biWidth       = cover.Width;
+            info.bmiHeader.biHeight      = -cover.Height; // top-down, as the picture is stored
+            info.bmiHeader.biPlanes      = 1;
+            info.bmiHeader.biBitCount    = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            SetStretchBltMode( memory, COLORONCOLOR );
+            // The whole picture at the client's scale, shifted so the region's corner is the bitmap's origin; GDI
+            // clips the rest.
+            const int drawn =
+                 StretchDIBits( memory, -region.left, -region.top, client.right - client.left, client.bottom - client.top,
+                                0, 0, cover.Width, cover.Height, cover.Bgra.data(), &info, DIB_RGB_COLORS, SRCCOPY );
+
+            if ( !cover.Motion.empty() )
+            {
+                const HBRUSH accent = CreateSolidBrush( static_cast<COLORREF>( cover.Accent ) );
+                for ( const WindowsWindow::CoverRect& rect : cover.Motion )
+                {
+                    RECT fill = ToClient( rect, cover, client );
+                    OffsetRect( &fill, -region.left, -region.top );
+                    FillRect( memory, &fill, accent );
+                }
+                DeleteObject( accent );
+            }
+
+            const BOOL copied = BitBlt( target, region.left, region.top, width, height, memory, 0, 0, SRCCOPY );
+            SelectObject( memory, previous );
+            DeleteObject( bitmap );
+            DeleteDC( memory );
+            return drawn != 0 && copied != FALSE;
+        }
+
+        // THE COVER'S WINDOW PROCEDURE, in front of GLFW's while the cover is held. WM_PAINT is answered with the
+        // picture and the motion rects, WM_ERASEBKGND with "done" (the paint covers the whole client area, so the
+        // background is never filled first and the window never blinks). Every other message goes to GLFW's
+        // procedure unchanged. The property is set before this procedure is installed and removed after GLFW's is
+        // given back, so it is there whenever this runs.
+        LRESULT CALLBACK CoverProc( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
+        {
+            auto* const cover = static_cast<WindowsWindow::Cover*>( GetPropW( hwnd, kCoverProperty ) );
+            if ( message == WM_ERASEBKGND )
+                return 1;
+            if ( message == WM_PAINT )
+            {
+                PAINTSTRUCT paint{};
+                const HDC   dc     = BeginPaint( hwnd, &paint );
+                RECT        client = {};
+                GetClientRect( hwnd, &client );
+                PaintCoverRegion( dc, *cover, client, client );
+                EndPaint( hwnd, &paint );
+                return 0;
+            }
+            return CallWindowProcW( reinterpret_cast<WNDPROC>( cover->PreviousProc ), hwnd, message, wParam, lParam );
+        }
+
+        WindowsWindow::CoverRect ToCoverRect( const UI::LoadingRect& rect )
+        {
+            return WindowsWindow::CoverRect{ static_cast<int32_t>( rect.X ), static_cast<int32_t>( rect.Y ),
+                                             static_cast<int32_t>( rect.Width ), static_cast<int32_t>( rect.Height ) };
         }
     } // namespace
 
@@ -162,14 +203,10 @@ namespace Desert::Platform::Windows
                 // the size of the screen, which is not a restore. See the longer note in MacOSWindow::Init
                 // for the measurement, including the 28 px overhang the old value produced there.
                 //
-                // ONLY A VISIBLE WINDOW IS ZOOMED AT CREATION. The hint makes GLFW call -zoom: (Cocoa) /
-                // create with WS_MAXIMIZE (Win32) on a window the editor keeps hidden behind its splash,
-                // and a zoom is a window-manager operation on a window that is not meant to be on screen
-                // yet. A hidden window keeps the restore size and is maximized by Show().
-                if ( m_Data.Specification.Visible )
-                    glfwWindowHint( GLFW_MAXIMIZED, GLFW_TRUE );
-                else
-                    m_MaximizeOnShow = true;
+                // NEVER ZOOMED AT CREATION. Every window is created hidden (Window.hpp) - behind the editor's
+                // splash or until the boot cover shows it - and a zoom is a window-manager operation on a window
+                // that is not on screen yet. It keeps the restore size and is maximized by Show().
+                m_MaximizeOnShow = true;
                 int wx, wy, ww, wh;
                 glfwGetMonitorWorkarea( monitor, &wx, &wy, &ww, &wh );
                 width  = (uint32_t)( ww * 4 / 5 );
@@ -180,9 +217,9 @@ namespace Desert::Platform::Windows
             m_Data.Specification.Height = height;
         }
 
-        // Through the hint, so a hidden window is never on screen for even one frame; reset below with the
-        // other sticky hint.
-        glfwWindowHint( GLFW_VISIBLE, m_Data.Specification.Visible ? GLFW_TRUE : GLFW_FALSE );
+        // Hidden through the hint, so the window is never on screen for even one frame before Show / ShowCover;
+        // reset below with the other sticky hint.
+        glfwWindowHint( GLFW_VISIBLE, GLFW_FALSE );
         m_GLFWWindow =
              glfwCreateWindow( (int)width, (int)height, m_Data.Specification.Title.c_str(), nullptr, nullptr );
 
@@ -194,8 +231,8 @@ namespace Desert::Platform::Windows
         if ( !wantsFrame && m_GLFWWindow )
         {
             glfwSetWindowAttrib( m_GLFWWindow, GLFW_DECORATED, GLFW_FALSE );
-            if ( fillsMonitor && !coverTaskbar && m_Data.Specification.Visible )
-                glfwMaximizeWindow( m_GLFWWindow );
+            if ( fillsMonitor && !coverTaskbar )
+                m_MaximizeOnShow = true;
         }
 
         if ( setPos && m_GLFWWindow )
@@ -340,64 +377,106 @@ namespace Desert::Platform::Windows
 
         m_SwapChain = Graphic::SwapChain::Create( m_GLFWWindow );
 
-        if ( m_GLFWWindow )
-            InstallBootFrame();
-
         return Common::MakeSuccess( true );
     }
 
-    void WindowsWindow::InstallBootFrame()
+    bool WindowsWindow::InstallCover()
     {
         const HWND hwnd = glfwGetWin32Window( m_GLFWWindow );
-        // The label at the window's own scale in the shell's face; a font GDI refuses is said, and the label is
-        // then drawn in the DC's system font - still the stage, only plainer.
-        const int pixels = static_cast<int>( kBootFrameLabelPixels * GetContentScale() );
-        m_BootFrame.Font =
-             CreateFontW( -pixels, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                          CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI" );
-        if ( m_BootFrame.Font == nullptr )
-            LOG_WARN( "[Window] boot frame font not created (Win32 error {}): the label uses the system font",
-                      GetLastError() );
-
-        if ( !SetPropW( hwnd, kBootFrameProperty, &m_BootFrame ) )
+        if ( !SetPropW( hwnd, kCoverProperty, &m_Cover ) )
         {
-            LOG_ERROR( "[Window] boot frame not installed: SetPropW failed (Win32 error {}); the window stays "
-                       "unpainted until the first present",
-                       GetLastError() );
-            EndBootFrame();
-            return;
+            LOG_ERROR( "[Window] boot cover not installed: SetPropW failed (Win32 error {})", GetLastError() );
+            return false;
         }
-        m_BootFrame.PreviousProc =
-             SetWindowLongPtrW( hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>( &BootFrameProc ) );
-        if ( m_BootFrame.PreviousProc == 0 )
+        m_Cover.PreviousProc = SetWindowLongPtrW( hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>( &CoverProc ) );
+        if ( m_Cover.PreviousProc == 0 )
         {
-            LOG_ERROR( "[Window] boot frame not installed: SetWindowLongPtrW failed (Win32 error {}); the window "
-                       "stays unpainted until the first present",
+            LOG_ERROR( "[Window] boot cover not installed: SetWindowLongPtrW failed (Win32 error {})",
                        GetLastError() );
-            RemovePropW( hwnd, kBootFrameProperty );
-            EndBootFrame();
-            return;
+            RemovePropW( hwnd, kCoverProperty );
+            return false;
         }
-        m_BootFrame.Installed = true;
+        m_Cover.Installed = true;
+        return true;
     }
 
-    // ON THE WINDOW'S THREAD: GLFW's procedure is given back, then the property and the font go. Reached once the
-    // swapchain has presented (ProcessEvents, PaintBootFrame) and from the destructor before the window dies.
-    void WindowsWindow::EndBootFrame()
+    // ON THE WINDOW'S THREAD. The first call installs the procedure and SHOWS the window - created hidden, it goes on
+    // screen with the picture already in it, the WM_PAINT of the show answered by CoverProc - and every later call
+    // swaps the picture (a recompose at a new size or a new stage line) and repaints the whole client area.
+    bool WindowsWindow::ShowCover( const UI::LoadingScreenPicture& picture )
     {
-        if ( m_BootFrame.Installed )
+        if ( m_GLFWWindow == nullptr || picture.Width == 0 || picture.Height == 0 ||
+             picture.Rgba.size() != size_t( picture.Width ) * picture.Height * 4u )
+        {
+            LOG_ERROR( "[Window] boot cover refused: a {}x{} picture with {} bytes", picture.Width, picture.Height,
+                       picture.Rgba.size() );
+            return false;
+        }
+
+        // RGBA (the picture) to BGRA (a DIB): the same bytes with red and blue swapped.
+        m_Cover.Bgra.resize( picture.Rgba.size() );
+        for ( size_t i = 0; i < picture.Rgba.size(); i += 4 )
+        {
+            m_Cover.Bgra[i + 0] = picture.Rgba[i + 2];
+            m_Cover.Bgra[i + 1] = picture.Rgba[i + 1];
+            m_Cover.Bgra[i + 2] = picture.Rgba[i + 0];
+            m_Cover.Bgra[i + 3] = 255;
+        }
+        m_Cover.Width  = static_cast<int32_t>( picture.Width );
+        m_Cover.Height = static_cast<int32_t>( picture.Height );
+        m_Cover.MotionAreas.clear();
+        for ( const UI::LoadingRect& area : { picture.Layout.Bar, picture.Layout.Spinner } )
+            if ( area.Width > 0 && area.Height > 0 )
+                m_Cover.MotionAreas.push_back( ToCoverRect( area ) );
+
+        if ( !m_Cover.Installed && !InstallCover() )
+            return false;
+
+        const HWND hwnd = glfwGetWin32Window( m_GLFWWindow );
+        if ( !IsWindowVisible( hwnd ) )
+            Show();
+        InvalidateRect( hwnd, nullptr, FALSE );
+        // Paints now, through CoverProc, not at the next message pump: the thread may be inside a long wait.
+        return UpdateWindow( hwnd ) != FALSE;
+    }
+
+    // ON THE WINDOW'S THREAD, every kBootCoverPeriodMs while the cover is held: only the motion areas are repainted,
+    // each in one BitBlt (PaintCoverRegion), so the rest of the picture is never touched between two pictures.
+    bool WindowsWindow::PaintCoverMotion( const std::span<const UI::LoadingRect> rects, const glm::vec4& accent )
+    {
+        if ( !m_Cover.Installed )
+            return false;
+        m_Cover.Motion.clear();
+        for ( const UI::LoadingRect& rect : rects )
+            m_Cover.Motion.push_back( ToCoverRect( rect ) );
+        const glm::vec3 srgb = glm::convertLinearToSRGB( glm::clamp( glm::vec3( accent ), 0.0f, 1.0f ) );
+        const auto      byte = []( const float c ) { return static_cast<BYTE>( c * 255.0f + 0.5f ); };
+        m_Cover.Accent       = RGB( byte( srgb.r ), byte( srgb.g ), byte( srgb.b ) );
+
+        const HWND hwnd   = glfwGetWin32Window( m_GLFWWindow );
+        RECT       client = {};
+        GetClientRect( hwnd, &client );
+        const HDC dc = GetDC( hwnd );
+        if ( dc == nullptr )
+            return false;
+        bool painted = !m_Cover.MotionAreas.empty();
+        for ( const CoverRect& area : m_Cover.MotionAreas )
+            painted = PaintCoverRegion( dc, m_Cover, client, ToClient( area, m_Cover, client ) ) && painted;
+        ReleaseDC( hwnd, dc );
+        return painted;
+    }
+
+    // ON THE WINDOW'S THREAD: GLFW's procedure is given back and the picture freed. Called once the swapchain is about
+    // to present the same screen (BootCover::Release) and by the destructor before the window dies; idempotent.
+    void WindowsWindow::EndCover()
+    {
+        if ( m_Cover.Installed )
         {
             const HWND hwnd = glfwGetWin32Window( m_GLFWWindow );
-            SetWindowLongPtrW( hwnd, GWLP_WNDPROC, static_cast<LONG_PTR>( m_BootFrame.PreviousProc ) );
-            RemovePropW( hwnd, kBootFrameProperty );
-            m_BootFrame.Installed    = false;
-            m_BootFrame.PreviousProc = 0;
+            SetWindowLongPtrW( hwnd, GWLP_WNDPROC, static_cast<LONG_PTR>( m_Cover.PreviousProc ) );
+            RemovePropW( hwnd, kCoverProperty );
         }
-        if ( m_BootFrame.Font != nullptr )
-        {
-            DeleteObject( static_cast<HGDIOBJ>( m_BootFrame.Font ) );
-            m_BootFrame.Font = nullptr;
-        }
+        m_Cover = Cover{};
     }
 
     // PeekMessageW with PM_NOREMOVE is a call Windows counts as "the thread answers" (IsHungAppWindow: no message
@@ -408,25 +487,6 @@ namespace Desert::Platform::Windows
     {
         MSG message{};
         PeekMessageW( &message, nullptr, 0, 0, PM_NOREMOVE );
-    }
-
-    void WindowsWindow::PaintBootFrame( const std::string_view label )
-    {
-        if ( m_BootFrame.Installed && m_BootFrame.SwapChainPresented.load( std::memory_order_acquire ) )
-            EndBootFrame();
-        if ( !m_BootFrame.Installed )
-            return;
-
-        const HWND   hwnd = glfwGetWin32Window( m_GLFWWindow );
-        std::wstring wide = WidenUtf8( label );
-        if ( wide != m_BootFrame.Label )
-        {
-            m_BootFrame.Label = std::move( wide );
-            InvalidateRect( hwnd, nullptr, FALSE );
-        }
-        // Paints now, through BootFrameProc, whatever is invalid - a new label, the first show, a window uncovered
-        // or restored - and nothing when nothing is.
-        UpdateWindow( hwnd );
     }
 
     WindowsWindow::WindowsWindow( const WindowSpecification& specification )
@@ -574,19 +634,12 @@ namespace Desert::Platform::Windows
 
     void WindowsWindow::ProcessEvents()
     {
-        // The swapchain has presented: GLFW's procedure gets the window back, on the window's own thread.
-        if ( m_BootFrame.Installed && m_BootFrame.SwapChainPresented.load( std::memory_order_acquire ) )
-            EndBootFrame();
         glfwPollEvents();
     }
 
     Common::BoolResultStr WindowsWindow::PresentFinalImage() const
     {
-        Common::BoolResultStr presented = Graphic::Renderer::GetInstance().PresentFinalImage();
-        // THE BOOT FRAME ENDS HERE: from the first present the swapchain owns the pixels (any presenting thread).
-        if ( presented.IsSuccess() )
-            m_BootFrame.SwapChainPresented.store( true, std::memory_order_release );
-        return presented;
+        return Graphic::Renderer::GetInstance().PresentFinalImage();
     }
 
     Common::BoolResultStr WindowsWindow::PrepareNextFrame( const Graphic::RendererContext& context ) const
@@ -606,7 +659,7 @@ namespace Desert::Platform::Windows
         // window, then GLFW itself once no window is left.
         m_SwapChain.reset();
         // GLFW's procedure back before the window dies.
-        EndBootFrame();
+        EndCover();
         if ( m_GLFWWindow != nullptr )
         {
             glfwDestroyWindow( m_GLFWWindow );
