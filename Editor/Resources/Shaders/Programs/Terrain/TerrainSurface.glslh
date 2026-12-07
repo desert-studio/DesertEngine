@@ -172,8 +172,10 @@
             // RVT is the cache of EvaluateLandscapeLayers: read where its level is not coarser than the pixel,
             // blended over one level, per pixel nearer (UE: RVT Blend with material). The weightmap above stays per
             // pixel (the hole discard, the grass cover). The per-pixel blend's implicit-derivative fetches run in a
-            // branch that a quad may split only where the cache's share crosses 1 - 1/255, where that blend's weight
-            // is under 1/255.
+            // branch a quad splits only where the cache's share crosses 1 - 1/255: there a neighbour returned early,
+            // the per-pixel lane's mip is undefined, and its weight 1 - share is bounded by share's step between
+            // neighbouring pixels (about 0.03: log2 of their distance ratio at the 15 m crossing; the selection keeps
+            // level m0 + 1 resident with m0, so share does not jump) plus 1/255.
             TerrainLayer virtualLayer;
             float        virtualShare;
             if ( LandscapeVirtualEnabled() &&
