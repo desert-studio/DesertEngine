@@ -1,0 +1,15 @@
+# RUNTIME-BOOT: Runtime.exe boots FIELD_Barn (project default scene) from an empty, then a warm user directory
+Когда runtime-boot cold Projects/Desert/Desert.deproj
+Тогда cold_loading the Runtime loading screen: stage label, n/N and a progress bar over black
+Тогда cold the first game frame of FIELD_Barn: barn, field and sky, no loading screen
+Когда runtime-boot warm Projects/Desert/Desert.deproj
+Тогда warm_loading the warm loading screen: stage label, n/N and a progress bar
+Тогда warm the first game frame of FIELD_Barn, warm pipeline cache
+Порог cold boot:first-paint-ms <= 1000
+Порог cold boot:longest-gap-ms <= 100
+Порог cold boot:first-game-frame-ms <= 120000
+Порог cold boot:slowest-pipeline-ms <= 5000
+Порог warm boot:first-paint-ms <= 1000
+Порог warm boot:longest-gap-ms <= 100
+Порог warm boot:first-game-frame-ms <= 20000
+Порог warm boot:slowest-pipeline-ms <= 200

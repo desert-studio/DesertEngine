@@ -92,7 +92,44 @@ namespace
 namespace Desert::Runtime
 {
 
-    Common::BoolResultStr ShaderService::Register( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset )
+    bool ShaderService::IsProgramSource( const std::string& source )
+    {
+        return !IsParticleFragment( source ) && StampOf( source ).empty() && MediumOf( source ).Body.empty();
+    }
+
+    std::vector<Core::ShaderMapRequest> ShaderService::PassRequestsOf( const Core::ShaderMapRequest& program,
+                                                                       const Core::ShaderMap&        built )
+    {
+        std::vector<Core::ShaderMapRequest> passes;
+        for ( const auto& pass : built.Meta.PassNames )
+            if ( !Core::Preprocess::IsDefaultProgramPass( built.Meta, pass ) )
+                passes.push_back( { program.Source, program.Path, pass, program.Variant, program.Name } );
+        return passes;
+    }
+
+    ShaderFileBuild ShaderService::BuildShaderFile( const Assets::ShaderAsset& shaderAsset )
+    {
+        ShaderFileBuild    built;
+        const std::string& source = shaderAsset.GetShaderContent();
+        if ( !IsProgramSource( source ) )
+            return built;
+        const auto&                  path = shaderAsset.GetMetadata().Filepath;
+        const Core::ShaderMapRequest program{ source, path, {}, {}, path.stem().string() };
+        const auto                   outcomeOf = []( const Core::ShaderMapRequest& request )
+        {
+            auto map = Core::BuildShaderMap( request );
+            return map.IsSuccess() ? Core::ShaderMapOutcome{ map.ExtractValue(), {} }
+                                   : Core::ShaderMapOutcome{ {}, map.GetError() };
+        };
+        built.Program = outcomeOf( program );
+        if ( built.Program->Error.empty() )
+            for ( const auto& pass : PassRequestsOf( program, built.Program->Map ) )
+                built.Passes.emplace_back( pass.PassName, outcomeOf( pass ) );
+        return built;
+    }
+
+    Common::BoolResultStr ShaderService::Register( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset,
+                                                   const ShaderFileBuild&                      built )
     {
         if ( !shaderAsset->GetMetadata().IsValid() )
         {
@@ -209,11 +246,30 @@ namespace Desert::Runtime
             return BOOLSUCCESS;
         }
 
-        // EVERY PROGRAM OF THE FILE IS COMPILED BEFORE THE LOCK (THREADS): a compile reads the asset alone, and a
-        // render worker asking GetByName meanwhile is answered by the programs registered before this one.
-        const auto shader = Graphic::Shader::Create( shaderAsset );
-        // Whose the shader is, in the ledger — see Engine/Graphic/ResourceLedger.hpp.
-        shader->ClaimOwnership( Graphic::ResourceOwner::AssetService, handle );
+        // THE MAPS ARE THE CALLER'S (ShaderFileBuild): no map is built or read here. A program file the caller
+        // built nothing for is the caller's defect, refused by name rather than compiled here behind its back.
+        if ( !built.Program )
+            return Common::MakeFormattedError(
+                 "ShaderService: '{}' ({}) is a program and its registration carries "
+                 "no built program map (ShaderService::BuildShaderFile)",
+                 stem, file.generic_string() );
+        // A map the build refused has nothing to publish: the object is made by the one path that keeps a build's
+        // reason in the program (Shader::Create, which builds again and fails with that reason), so
+        // GetCompileError and the complaint below name the real error. Broken files alone take it.
+        const auto programOf =
+             [&shaderAsset, handle]( const std::string& passName, const Core::ShaderMapOutcome& outcome )
+        {
+            auto program = outcome.Error.empty()
+                                ? Graphic::Shader::CreateFromShaderMap( shaderAsset, {}, passName, outcome.Map )
+                                : Graphic::Shader::Create( shaderAsset, {}, passName );
+            // Whose the shader is, in the ledger — see Engine/Graphic/ResourceLedger.hpp.
+            program->ClaimOwnership( Graphic::ResourceOwner::AssetService, handle );
+            return program;
+        };
+
+        // EVERY PROGRAM OF THE FILE IS CREATED BEFORE THE LOCK (THREADS): the device half reads the map alone, and
+        // a render worker asking GetByName meanwhile is answered by the programs registered before this one.
+        const auto shader = programOf( {}, *built.Program );
 
         // Registered either way, deliberately: a shader that fails to compile must keep its NAME, or the
         // material referencing it silently falls back to the standard one and the artist is told nothing.
@@ -260,8 +316,14 @@ namespace Desert::Runtime
                     passes.emplace_back( std::format( "{}/{}", shader->GetName(), passName ), shader );
                     continue;
                 }
-                auto passShader = Graphic::Shader::Create( shaderAsset, {}, passName );
-                passShader->ClaimOwnership( Graphic::ResourceOwner::AssetService, handle );
+                const auto passBuilt =
+                     std::find_if( built.Passes.begin(), built.Passes.end(),
+                                   [&passName]( const auto& pass ) { return pass.first == passName; } );
+                if ( passBuilt == built.Passes.end() )
+                    return Common::MakeFormattedError( "ShaderService: '{}' ({}) declares the pass '{}' and its "
+                                                       "registration carries no built map of it",
+                                                       stem, file.generic_string(), passName );
+                auto passShader = programOf( passName, passBuilt->second );
                 // Registered either way, for the default program's reason above, and complained about the same
                 // way.
                 ReportUnbuiltProgram( *passShader, shaderAsset->GetMetadata().Filepath );
