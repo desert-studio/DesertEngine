@@ -90,11 +90,12 @@ namespace Desert::Graphic
     // history at the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage
     // formats Vulkan guarantees without shaderStorageImageExtendedFormats are used.
     //
-    // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage (100 on Low, Medium and High,
-    // 200 on Epic and Cinematic, as UE BaseScalability.ini; the Scalability table owns it) and TsrResurrection
+    // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage (100 on Low and Medium, 200 on
+    // High, Epic and Cinematic: the render-grid history loses the top band at every fractional reprojection and
+    // boils foliage on a turn, GRASS-FLICKER-FINAL D5; the Scalability table owns it) and TsrResurrection
     // change the history descs (recreated and reset); TsrHistoryUpdateQuality and TsrRejectionAntiAliasing select
-    // shader variants (one pipeline each, made on first use); TsrShadingRejectionFlickering and TsrReprojectionField
-    // are uniforms, as in UE.
+    // shader variants (one pipeline each, made on first use); TsrShadingRejectionFlickering and
+    // TsrReprojectionField are uniforms, as in UE.
     class TemporalSuperResolution final : public ITemporalUpscaler
     {
     public:
