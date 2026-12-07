@@ -5,7 +5,6 @@
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/Renderer.hpp>
-#include <Engine/Graphic/View/TemporalAA.hpp>
 #include <Engine/Graphic/View/TemporalSuperResolution.hpp>
 #if defined( DESERT_UPSCALER_DLSS )
 #include <Engine/Graphic/Upscalers/DLSS/DLSSUpscaler.hpp>
@@ -50,11 +49,12 @@ namespace Desert::Graphic
         {
             case TemporalMethod::None:
                 return nullptr;
+            // THE ONE TEMPORAL HISTORY CHAIN (GRASS-TAA-ZERO): TAA, TAAU and TSR are quality policies over the
+            // same passes (TemporalQualityOf), never a second resolve.
             case TemporalMethod::TAA:
             case TemporalMethod::TAAU:
-                return std::make_unique<TemporalAA>( method );
             case TemporalMethod::TSR:
-                return std::make_unique<TemporalSuperResolution>();
+                return std::make_unique<TemporalSuperResolution>( method );
             // A vendor method outside its SDK's build is never selected (SelectTemporalMethod reads
             // UpscalerBuild.hpp); null is "no implementation", which SceneViewState::BeginFrame names.
             case TemporalMethod::DLSS:

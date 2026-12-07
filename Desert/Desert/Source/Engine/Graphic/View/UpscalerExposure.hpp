@@ -16,8 +16,9 @@ namespace Desert::Graphic
     // THE EXPOSURE A VENDOR TEMPORAL UPSCALER TAKES (FSR 3.1 `exposure`; the same input DLSS and XeSS name). The
     // engine hands every ITemporalUpscaler the ADAPTED LUMINANCE (TemporalUpscalerInputs::Exposure, AutoExposure's
     // 1x1); a vendor SDK wants the MULTIPLIER it tonemaps its samples by. This pass turns one into the other, in
-    // the definition the engine's TAA already uses (TemporalAA.shader HdrWeight: exposure = 1 / adapted
-    // luminance), so a vendor resolve and ours weigh samples in one space. Vendor-neutral, so every vendor
+    // the definition of an exposure multiplier (exposure = 1 / adapted luminance). The engine's own temporal chain
+    // (TemporalSuperResolution, every engine method) weighs its samples by a constant instead (MakeTsrParams,
+    // WeightExposure) and never reads it. Vendor-neutral, so every vendor
     // implementation shares it instead of each writing its own.
     //
     // One compute node "UpscalerExposure" writing a 1x1 R32F transient (the returned ref). An object, not a free

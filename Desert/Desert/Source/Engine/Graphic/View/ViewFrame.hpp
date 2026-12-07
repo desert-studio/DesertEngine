@@ -70,8 +70,11 @@ namespace Desert::Graphic
     {
         None, // FXAA / SMAA / MSAA / None at any split (below 100 % the spatial upscale brings them to the
               // output): no jitter, no history, no temporal pass
-        TAA,  // AntiAliasingMethod::TAA at Native or Supersample: same-extent temporal resolve
-        TAAU, // AntiAliasingMethod::TAA below 100 %: the temporal resolve writes OutputExtent
+        // AntiAliasingMethod::TAA at Native or Supersample, and TAAU below 100 %: the engine's ONE temporal history
+        // chain (Graphic::TemporalSuperResolution) under the TAA quality preset (ReadTaaQuality: history at
+        // kTaaHistoryScreenPercentage, every rejection row at its lowest), never a resolve of its own.
+        TAA,  // Native: the chain writes OutputExtent; Supersample: RenderExtent, SupersampleResolve follows
+        TAAU, // below 100 %: the chain writes OutputExtent
         // The vendor methods. Each is one method at every split <= 100 % (its native AA at 100 %): one
         // SDK feature resolves either split (the upscale ratio is an argument), and its history is internal to the
         // SDK, carried per view as an ITemporalUpscalerHistory. Present only in a build that has the SDK
@@ -89,22 +92,6 @@ namespace Desert::Graphic
         // that also denoises: the view's noisy lighting signals reach it raw (ITemporalUpscaler::
         // TakesRawLightingSignals).
         DLSSRR,
-    };
-
-    // TAA QUALITY. Read by the TAA/TAAU resolve shader as the TAA_QUALITY shader variant (one pipeline per level):
-    // each level is a different history-rejection filter, never a different jitter length, so a quality change
-    // does not reset the history.
-    //   Low    — 5-tap plus neighbourhood min/max clamp, bilinear history fetch;
-    //   Medium — 3x3 YCoCg variance clip, bilinear history fetch;
-    //   High   — 3x3 YCoCg variance clip, 5-tap Catmull-Rom history fetch (UE r.TemporalAA.Quality 2).
-    // Its value comes from the SCAL1 parameter TemporalAAQuality (AntiAliasing group) — a row SCAL1 does not have
-    // yet; REMAINDER-TAA1-C0.md lists it for the lead. The AntiAliasingSamples value the SCAL1 table gives TAA
-    // levels has no reader under TAA and must not be read as a quality.
-    enum class TemporalAAQuality : uint8_t
-    {
-        Low = 0,
-        Medium,
-        High,
     };
 
     // PURE. From the path's effective method alone: TAA at Native/Supersample and TAAU at Upscale under
@@ -131,7 +118,7 @@ namespace Desert::Graphic
     //
     // Frames after which a view's frame repeats exactly at rest: the jitter sequence and the noise frame
     // (ViewFrame::NoiseIndex) are both periodic with it, so the mean over one cycle is a frame that stands
-    // (TAA's cycle accumulator, Programs/TemporalAA/TemporalAA.shader) and a replay from a cut draws the same
+    // (the temporal chain's cycle accumulator, Common/TemporalAntiFlicker.glslh) and a replay from a cut draws the same
     // samples. The smallest multiple of the jitter length that is at least kTemporalCycleMinFrames: every reader
     // that walks the noise frame modulo its own N (contact march 8, volumetric fog 16, the landscape virtual
     // texture's feedback phase 16, GTAO 24) visits each of its phases within one cycle. Jitter length 0 (method
@@ -282,16 +269,16 @@ namespace Desert::Graphic
         glm::mat4 PrevJitteredViewProjection{ 1.0f };
         glm::vec3 PrevCameraPosition{ 0.0f };
 
-        // Jitter of this frame and of the previous one (TAA removes the previous jitter when it samples history).
+        // Jitter of this frame and of the previous one (the temporal chain removes the previous jitter when it
+        // samples history).
         uint32_t  JitterIndex          = 0; // position in the sequence, < JitterSequenceLength (0 when length 0)
         uint32_t  JitterSequenceLength = 0; // TemporalJitterSequenceLength( Method, Split )
         glm::vec2 JitterPixels{ 0.0f };     // render pixels, [-0.5, 0.5)
         glm::vec2 JitterNdc{ 0.0f };
         glm::vec2 PrevJitterNdc{ 0.0f };
 
-        ResolutionSplit   Split;
-        TemporalMethod    Method  = TemporalMethod::None;
-        TemporalAAQuality Quality = TemporalAAQuality::Medium;
+        ResolutionSplit Split;
+        TemporalMethod  Method = TemporalMethod::None;
 
         // Texture LOD bias every material sampler adds: the quality's (ViewInputs::TextureMipBias, the mip the
         // streamer was asked for) plus, while a temporal method upscales (Split.Mode Upscale,
@@ -389,8 +376,7 @@ namespace Desert::Graphic
         // the camera's motion of a pixel nothing wrote velocity for (the far plane when no sky draws), which
         // Common/Velocity.glslh DesertCameraVelocityAtInfinity derives from it: motion blur's Flatten
         // (MotionBlurParams) and DLSS's Streamline constants
-        // (DLSSUpscaler, sl::Constants::clipToPrevClip) take it from here, TemporalAA.shader forms the same
-        // product from the camera block.
+        // (DLSSUpscaler, sl::Constants::clipToPrevClip) take it from here.
         [[nodiscard]] glm::mat4 ClipToPrevClip() const
         {
             return PrevViewProjection * InvViewProjection;

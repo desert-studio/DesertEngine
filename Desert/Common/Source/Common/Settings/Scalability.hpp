@@ -244,8 +244,9 @@ namespace Common::Scalability
                                  // to the view's MaterialMipBias and taken out of the streamed mip. 0..400
         TextureStreamingPoolMiB, // Textures: mip streaming pool budget (r.Streaming.PoolSize),
                                  // TextureService::UpdateStreaming
-        TemporalAAQuality,       // AntiAliasing: TAA/TAAU history quality 0..2 (Low/Medium/High), ViewInputs::
-                                 // Quality. Not AntiAliasing.Samples, which is MSAA-only.
+        TemporalAAQuality,       // AntiAliasing: the history kernel's quality of the TAA preset 0..2 (TAA and
+                                 // TAAU resolve through the TSR chain: ReadTaaQuality reads it as
+                                 // TsrQuality::HistoryUpdateQuality). Not AntiAliasing.Samples, MSAA-only.
         UpscalerSharpness,       // ResolutionScale: percent
         // GlobalIllumination: the budgets of the surface cache and the world radiance cache (GI-CACHE-IFACE,
         // Graphic/GlobalIllumination); the per-level values are UE's BaseScalability.ini
