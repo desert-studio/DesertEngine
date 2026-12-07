@@ -5,10 +5,13 @@ Shader "GrassEdgeComposite"
     Compute
     {
         // THE BLADE'S AREA OF A PIXEL (E. Persson, "Geometry Buffer Anti-Aliasing" and "Phone-wire AA", GPU Pro 3,
-        // 2012). The raster gave every pixel to one surface whole; the grass visibility resolve wrote, for each
-        // pixel a blade owns, where the blade's nearest edge runs and how opaque the blade is ("Grass.BladeEdge",
+        // 2012). The raster gave every pixel to one surface whole; the two grass visibility resolves wrote, for
+        // each pixel a grass surface owns - a blade (its strip outline or mask cut) or a masked mesh card (its mask
+        // cut, GRASS-FLICKER-FINAL) - where its nearest edge runs and how opaque it is ("Grass.BladeEdge",
         // Common/BladeEdgeCoverage.glslh - the format, every share and the order below are that file's, none is
-        // restated here). This pass turns the lit scene colour into the colour of the areas:
+        // restated here; "blade" below is any such owner). Nothing here tells a blade from a card: the pass reads
+        // the edge texels and the scene depth only. This pass turns the lit scene colour into the colour of the
+        // areas:
         //   a pixel a blade OWNS keeps BladeEdgeOwnShare of itself, the rest is what lies behind the blade;
         //   EVERY pixel then takes BladeEdgeNeighbourShare from each of its four neighbours whose blade's nearest
         //   edge faces it and stands in front of it (the raster missed this pixel's centre, the blade still
