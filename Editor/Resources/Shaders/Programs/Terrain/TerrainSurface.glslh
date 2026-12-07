@@ -192,11 +192,14 @@
             // Distance to the camera for the far tiling: from the view block's eye, as the ray tracing hit measures it.
             const float             dist = length( v_WorldPos - cameraUB.CameraPos );
             const LandscapeMaterial m    = TerrainMaterial();
-            // Pass 1 on every path, before the virtual texture's branch: the cache holds the blended layers but not
-            // their weights, and the grass cover reads the weights wherever the cache answers (the page render runs the
-            // same pass on the same maps, LandscapeVirtualTexturePage.shader). Its height fetches stay out of the branch
-            // a quad may split, so their implicit level is defined.
-            LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
+            // Pass 1 before the virtual texture's branch on a tile with grass cover: the cache holds the blended
+            // layers but not their weights, and the cover reads the weights wherever the cache answers (the page
+            // render runs the same pass on the same maps, LandscapeVirtualTexturePage.shader); its height fetches then
+            // stay out of the branch a quad may split. A tile with no cover (tile-uniform) runs it only where the
+            // per-pixel blend needs it.
+            const bool weightsAhead = LandscapeTileHasGrassCover( CurrentTerrain );
+            if ( weightsAhead )
+                LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
 #ifdef DESERT_TERRAIN_VIRTUAL_TEXTURE
             // RVT is the cache of EvaluateLandscapeLayers: read where its level is not coarser than the pixel,
             // blended over one level, per pixel nearer (UE: RVT Blend with material). The per-pixel blend's
@@ -212,12 +215,16 @@
             {
                 if ( virtualShare >= 1.0 - 1.0 / 255.0 )
                     return LandscapeSurfaceOf( virtualLayer, normalize( v_Normal ) );
+                if ( !weightsAhead )
+                    LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
                 const TerrainLayer perPixel = LandscapeLayersOfWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
                 return LandscapeSurfaceOf( virtualShare > 0.0 ? TerrainMixLayer( perPixel, virtualLayer, virtualShare )
                                                               : perPixel,
                                            normalize( v_Normal ) );
             }
 #endif
+            if ( !weightsAhead )
+                LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
             return LandscapeSurfaceOf( LandscapeLayersOfWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 ),
                                        normalize( v_Normal ) );
         }

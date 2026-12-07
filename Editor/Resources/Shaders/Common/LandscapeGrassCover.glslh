@@ -39,6 +39,16 @@ struct LandscapeGrassCover
     float Lai;        // the leaf area index of the layers' grass here
 };
 
+// Does any layer of tile @p t carry grass cover (LandscapeGrassCoverAt's tile-uniform test)? Where none does, nothing
+// reads the cover's weights.
+bool LandscapeTileHasGrassCover( TerrainInstance t )
+{
+    bool any = false;
+    for ( int i = 0; i < 8; ++i )
+        any = any || ( t.GrassCover[i].a > 0.0 && t.LayerColors[i].a >= 0.5 );
+    return any;
+}
+
 // The cover at a point of tile @p t with layer weights @p w0 / @p w1 - the BLENDED weights, the ones the ground's
 // albedo is blended by (LandscapeBlendedWeights): each layer's leaf area by its weight, where the weight grows grass at
 // all (above GrassCoverGrowth.x, the generator's own test), its looks weighted by it.
