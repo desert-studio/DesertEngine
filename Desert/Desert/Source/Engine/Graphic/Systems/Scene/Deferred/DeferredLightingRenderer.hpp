@@ -21,7 +21,6 @@
 #include <Engine/Graphic/LightGrid.hpp>
 #include <Engine/Graphic/RenderMethods.hpp>
 
-#include <Common/Core/JobSystem.hpp>
 #include <Common/Core/Profiler.hpp>
 
 #include <glm/glm.hpp>
@@ -1390,59 +1389,9 @@ namespace Desert::Graphic::System
                                                         .Name        = std::move( name ),
                                                         .Consequence = consequence } );
         }
-        void LaunchVariants()
-        {
-            if ( m_QueuedVariants.empty() )
-                return;
-            std::vector<Core::ShaderVariant> variants;
-            variants.reserve( m_QueuedVariants.size() );
-            for ( const VariantRequest& request : m_QueuedVariants )
-                variants.push_back( request.Variant );
-            VariantWave wave;
-            wave.Requests = std::move( m_QueuedVariants );
-            m_QueuedVariants.clear();
-            wave.Shaders = ::Common::JobSystem::Get().Async(
-                 [variants = std::move( variants )]() noexcept -> std::vector<VariantAnswer>
-                 {
-                     std::vector<VariantAnswer> shaders;
-                     shaders.reserve( variants.size() );
-                     for ( const Core::ShaderVariant& variant : variants )
-                         shaders.push_back( Runtime::AcquireShaderVariant( "DeferredLighting", variant ) );
-                     return shaders;
-                 } );
-            m_VariantWaves.push_back( std::move( wave ) );
-        }
-        void LandVariants()
-        {
-            for ( auto wave = m_VariantWaves.begin(); wave != m_VariantWaves.end(); )
-            {
-                if ( wave->Shaders.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready )
-                {
-                    ++wave;
-                    continue;
-                }
-                std::vector<VariantAnswer> shaders = wave->Shaders.get();
-                for ( std::size_t i = 0; i < wave->Requests.size(); ++i )
-                {
-                    const VariantRequest& request = wave->Requests[i];
-                    CompositeProgram&     program = *request.Slot;
-                    if ( program.Queued != request.Ticket )
-                        continue;
-                    program.Queued                    = 0;
-                    const Common::BoolResultStr built = [&]() -> Common::BoolResultStr
-                    {
-                        if ( !shaders[i] )
-                            return Common::MakeError( shaders[i].GetError() );
-                        program.Shader = shaders[i].ExtractValue();
-                        return BuildPipeline( program, request.Layout, request.Name );
-                    }();
-                    if ( !built )
-                        LOG_ERROR( "Deferred lighting: {}: {} ({})", request.Name, built.GetError(),
-                                   request.Consequence );
-                }
-                wave = m_VariantWaves.erase( wave );
-            }
-        }
+        // Defined in DeferredLightingRenderer.cpp (the JobSystem stays out of this header).
+        void LaunchVariants();
+        void LandVariants();
         void RefuseProgram( const std::size_t index, const std::string_view reason )
         {
             for ( const Common::Scalability::ShadowMethod method : kProgramShadowMethods[index] )
@@ -1450,6 +1399,11 @@ namespace Desert::Graphic::System
         }
         // The permutation compiles (QueueVariant): the queued ones not yet launched, and the waves in flight.
         using VariantAnswer = Common::ResultStr<std::shared_ptr<Shader>>;
+        struct VariantAnswers
+        {
+            std::vector<VariantAnswer> Shaders;
+            double                     WorkerMs = 0.0; // the wave's shader compiles, on the worker
+        };
         struct VariantRequest
         {
             CompositeProgram*   Slot   = nullptr; // a member slot of this renderer (it is never moved)
@@ -1462,7 +1416,7 @@ namespace Desert::Graphic::System
         struct VariantWave
         {
             std::vector<VariantRequest>             Requests;
-            std::future<std::vector<VariantAnswer>> Shaders; // Shaders[i] answers Requests[i]
+            std::future<VariantAnswers>             Shaders; // Shaders.get().Shaders[i] answers Requests[i]
         };
         std::vector<VariantRequest>     m_QueuedVariants;
         std::vector<VariantWave>        m_VariantWaves;
