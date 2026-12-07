@@ -3617,10 +3617,8 @@ namespace Desert::Graphic::System
         // revision only while no new snapshot can be allocated at that address — which holding it guarantees.
         std::vector<std::shared_ptr<const std::vector<glm::mat4>>> m_CascadeKeySnapshots;
         CascadeCacheState                                          m_CascadeCache[kCascadeViews];
-        // What was last printed per cascade view for the movable layer ("[Shadow] cascade ... movable key
-        // changed"): one line a change of reason. Written by PlanCascadeCache alone and reset by nothing - a reset
-        // of m_CascadeCache (drop, invalidate, quality change, attachments remade) changes the plan, never what
-        // was printed, so it lives beside the cache, not in it.
+        // The last movable-layer reason printed per cascade view (PlanCascadeCache only); a cache reset changes
+        // the plan, never what was printed, so it lives beside m_CascadeCache, not in it.
         std::array<std::string, kCascadeViews>                     m_CascadeMovableLogged;
         MeshRendererDetail::MeshDrawList                           m_CascadeMovableDraws[kCascadeViews];
         std::vector<std::weak_ptr<IShadowCaster>> m_ShadowCasters; // non-mesh casters, AddShadowCaster
