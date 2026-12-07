@@ -2137,7 +2137,7 @@ namespace Desert::Graphic::System
                     reason = "pose, transform or caster matrix";
                 else if ( hadMovable )
                     reason = "movers left";
-                if ( reason != state.MovableLogged )
+                if ( reason != m_CascadeMovableLogged[v] )
                 {
                     if ( !reason.empty() )
                     {
@@ -2150,7 +2150,7 @@ namespace Desert::Graphic::System
                         LOG_INFO( "[Shadow] cascade {}.{} movable key changed ({}); restore {}", v / kMaxCascades,
                                   v % kMaxCascades, reason, restored );
                     }
-                    state.MovableLogged = reason;
+                    m_CascadeMovableLogged[v] = reason;
                 }
             }
         }
