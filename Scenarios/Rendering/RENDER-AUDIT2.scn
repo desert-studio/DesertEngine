@@ -1,0 +1,66 @@
+# RENDER-AUDIT2 (S:/aftmp/DESIGN-RENDER-AUDIT2.md): the cascade plan's log memory leaves the cache state - one
+# `[Shadow] cascade ... movable key changed` line per change of reason per cascade view, never one per rendered frame.
+# Steps: MEM-BUDGET.scn up to rest_meadow. Reference frames: S:/DesertEngine-scratch/MEM-BUDGET/frames/scn-1204-110905.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+# The TSR still-field gate (TSR-REST's tsr100 block): the cuts must not make the resting meadow flicker.
+Когда frames 200
+Тогда-вид tsr100_0 the still TSR meadow, barn and sky, the same picture as tsr100_0 of the reference run.
+Когда frames 1
+Тогда-вид tsr100_1 TSR 100 %, shot 1
+Когда frames 1
+Тогда-вид tsr100_2 TSR 100 %, shot 2
+Когда frames 1
+Тогда-вид tsr100_3 TSR 100 %, shot 3
+Когда frames 1
+Тогда-вид tsr100_4 TSR 100 %, shot 4
+Когда frames 1
+Тогда-вид tsr100_5 TSR 100 %, shot 5
+Когда frames 1
+Тогда-вид tsr100_6 TSR 100 %, shot 6
+Когда frames 1
+Тогда-вид tsr100_7 TSR 100 %, shot 7
+Когда frames 1
+Тогда-вид tsr100_8 TSR 100 %, shot 8
+Когда frames 1
+Тогда-вид tsr100_9 TSR 100 %, shot 9
+Когда frames 1
+Тогда-вид tsr100_10 TSR 100 %, shot 10
+Когда frames 1
+Тогда-вид tsr100_11 TSR 100 %, shot 11
+Когда frames 1
+Тогда-вид tsr100_12 TSR 100 %, shot 12
+Когда frames 1
+Тогда-вид tsr100_13 TSR 100 %, shot 13
+Когда frames 1
+Тогда-вид tsr100_14 TSR 100 %, shot 14
+Когда frames 1
+Тогда-вид tsr100_15 the still meadow does not flicker over the 16 shots, the same picture as the reference tsr100_15.
+# Measured poses: frozen noise, the world steps only inside `frames N`.
+Мерило
+Когда frames 60
+Когда profile-dump
+Тогда-вид rest_meadow the same field, barn, sky and shadows as rest_meadow of the reference run, side by side; the editor.log of the run holds a `[Shadow] cascade … movable key changed` line only where a quality step or a cut changed the reason.
+Порог rest_meadow log-count:[Shadow] <= 200
+Порог tsr100_15 flickerblock:tsr100_0 < 1.49
