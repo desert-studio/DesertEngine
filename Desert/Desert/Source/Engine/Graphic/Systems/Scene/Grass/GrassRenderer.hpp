@@ -594,15 +594,14 @@ namespace Desert::Graphic::System
             uint64_t                                        DrawnCameraTriangles = 0u;
             GpuInstanceRefs                                 Refs;
             // GRASS-VIS, the camera's list (List not None: CameraIds / CameraArgs sized like FullIds / Args;
-            // PlanesAndHzb: Candidates / PostArgs too; otherwise one-word stand-ins the passes bind and never
-            // touch): CameraIds / CameraArgs the instances inside the camera's planes that last frame's HZB does
-            // not hide plus phase 2's, Candidates the hidden ones' spheres, rows and buckets (GRASS-MEM: ONE
-            // list a variety, RowBudget records - never the buckets' capacities summed), PostArgs phase 2's draw
-            // records.
+            // PlanesAndHzb: PostArgs too; otherwise a one-word stand-in the passes bind and never touch):
+            // CameraIds / CameraArgs the instances inside the camera's planes that last frame's HZB does not hide
+            // plus phase 2's, PostArgs phase 2's draw records. The hidden ones' candidates are the view's
+            // (MEM-BUDGET4 D2, m_ViewCandidates): the variety's share is its rows' (SetupFirst, RowBudget), so it
+            // holds no range of the candidates pool and a remade variety hands nothing out.
             CameraList                                      List = CameraList::Planes;
             PoolRange                                       CameraIds;  // of m_IdsPool
             PoolRange                                       CameraArgs; // of m_ArgsPool
-            PoolRange                                       Candidates; // of m_CandidatesPool (CPU-GRASS-POOL-1)
             PoolRange                                       PostArgs;   // of m_ArgsPool
             GpuInstanceRefs     CameraRefs; // phase 1's draws
             GpuInstanceRefs                                 PostRefs;   // phase 2's: CameraIds through PostArgs
@@ -849,8 +848,14 @@ namespace Desert::Graphic::System
         void ReadVarietyFeedback( VarietyPlan& plan ) const;
         // GRASS-STABLE: every plan's RowBudget, its share of the view's row budget (ViewRowBudget x its
         // VarietyRowWeight over the plans'), and its RowBase in m_ViewRows, handed out here once per Foliage
-        // tier. Render thread, PrepareFrame, before any PrepareVariety.
-        void AssignRowBudgets( std::vector<VarietyPlan>& plans );
+        // tier, with the view's candidates (m_ViewCandidates) when @p list tests the HZB. Render thread,
+        // PrepareFrame, before any PrepareVariety.
+        void AssignRowBudgets( std::vector<VarietyPlan>& plans, CameraList list );
+        // MEM-BUDGET4 D2: @p gpu's share of the view's candidates (m_ViewCandidates) - RowBudget records from its
+        // first row (SetupFirst), as its Instances are of m_ViewRows; the view's stand-in while it holds no
+        // candidate rows (no HZB tested at this tier: the passes bind it and never touch it); empty while the
+        // view holds no range at all.
+        [[nodiscard]] PoolRange ViewCandidatesOf( const VarietyGpu& gpu ) const noexcept;
         // The GPU objects PrepareVariety decided on: a (re)build's blade shape buffer and its data, a mesh
         // variety's section visibility tables. False: the variety is not drawn this frame.
         [[nodiscard]] bool CommitVarietyObjects( const VarietyPlan& plan );
@@ -995,6 +1000,17 @@ namespace Desert::Graphic::System
         // pool may grow (CommitListPools says any other).
         PoolRange m_ViewRows;
         uint32_t  m_ViewRowsHeld   = 0u;
+        // MEM-BUDGET4 D2 (UE Nanite MaxCandidateClusters: one candidate buffer a view, never one per list): the
+        // camera list's candidates (kCandidateBytes a row: a hidden instance's sphere, row and bucket), one range
+        // of m_CandidatesPool, a record per row of m_ViewRows (m_ViewCandidateRows) from the first frame the view
+        // tests the HZB until its Foliage tier changes (AssignRowBudgets); a view that has not tested it at this
+        // tier holds a 16-byte stand-in (m_ViewCandidateRows 0). Given back on a new tier or with the view's
+        // renderer. A variety's candidates are its rows' share of it (ViewCandidatesOf), so a remade variety
+        // never grows the pool. m_ViewCandidatesHanded: this frame handed it out - the one frame the candidates
+        // pool may grow (CommitListPools says any other).
+        PoolRange m_ViewCandidates;
+        uint32_t  m_ViewCandidateRows     = 0u;
+        bool      m_ViewCandidatesHanded = false;
         // GRASS-MEM: the near traced discs' sum AssignRowBudgets last said passed kGrassTraceRowBudget (0: none) -
         // the cut is said once per sum, not every frame.
         uint64_t m_TraceNearRowsSaid = 0u;
@@ -1095,7 +1111,8 @@ namespace Desert::Graphic::System
         // Makes (once per view and Foliage tier: one record a row of m_ViewRows) and imports the setup records;
         // m_BladeSetupAddress 0 on failure.
         [[nodiscard]] Common::BoolResultStr CommitBladeSetup( RDG::Builder& graph );
-        // CPU-GRASS-POOL-1: the pooled kinds (VarietyGpu::Candidates), committed by CommitListPools.
+        // CPU-GRASS-POOL-1: the view's candidates or their stand-in (m_ViewCandidates), committed by
+        // CommitListPools.
         BufferPool m_CandidatesPool{ "GrassCandidates", 7u };
         // CPU-GRASS-POOL-5: the rows, the id lists and the draw records of every variety (VarietyGpu::Instances,
         // FullIds / CameraIds / CascadeIds, Args / CameraArgs / PostArgs / CascadeArgs), committed by AddFrame

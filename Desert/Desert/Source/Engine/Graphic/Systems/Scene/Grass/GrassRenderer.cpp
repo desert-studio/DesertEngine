@@ -347,11 +347,14 @@ namespace Desert::Graphic::System
         // view of it, never a range of the pool of its own, so a share that moves (the plan's set of varieties)
         // moves the rows inside the fixed range and hands out nothing (a moved Instances is a new law generation,
         // LawKey: its address and room). No range (it was refused, logged there) or no share: no rows to law.
-        if ( m_ViewRows.Bytes == 0u || plan.RowBudget == 0u )
+        // MEM-BUDGET4 D2: the candidates are the same share of the view's (ViewCandidatesOf), handed out with
+        // the rows; a view that holds no candidates (refused, logged there) draws no grass either.
+        if ( m_ViewRows.Bytes == 0u || m_ViewCandidates.Bytes == 0u || plan.RowBudget == 0u )
             return nullptr;
         gpu.Instances = PoolRange{ m_ViewRows.Offset + uint64_t{ plan.RowBase } * sizeof( glm::mat4 ),
                                    uint64_t{ plan.RowBudget } * sizeof( glm::mat4 ) };
-        // GRASS-MEM: every list and the candidates are RowBudget records (below), so a moved share remakes them;
+        // GRASS-MEM: every list is RowBudget records (below), so a moved share remakes them (the candidates move
+        // with the rows, ViewCandidatesOf);
         // GRASS-GPU-BASES: and a moved share of the traced rows remakes TraceIds, TraceRows ids. Nothing else of
         // the frame (no bucket's count, no lens) sizes a list.
         const bool rowsMoved = gpu.RowBudget != plan.RowBudget;
@@ -426,10 +429,10 @@ namespace Desert::Graphic::System
                 return nullptr;
             }
             // The camera's list (GRASS-VIS): the same records and bucket table, its own counts and firsts (the
-            // camera's prefix, GRASS-GPU-BASES); CameraArgs adds
-            // the phase words, and only an HZB-tested list has candidates and phase 2's records (PlanesAndHzb).
-            // What this frame's list does not use is a one-word stand-in (the passes bind it, Hzb.w / Mode.y keep
-            // it idle).
+            // camera's prefix, GRASS-GPU-BASES); CameraArgs adds the phase words, and only an HZB-tested list has
+            // phase 2's records (PlanesAndHzb); its candidates are its rows' share of the view's (MEM-BUDGET4 D2,
+            // ViewCandidatesOf). What this frame's list does not use is a one-word stand-in (the passes bind it,
+            // Hzb.w / Mode.y keep it idle).
             {
                 // GRASS-GPU-BASES: RowBudget ids a list - the law's rows, each in at most one bucket of it.
                 const uint64_t idBytes = uint64_t{ std::max( gpu.RowBudget, 1u ) } * kGrassIdBytes;
@@ -462,33 +465,9 @@ namespace Desert::Graphic::System
                 }
             }
             if ( volumes.List == CameraList::PlanesAndHzb )
-            {
-                // GRASS-MEM (UE Nanite: one candidate buffer a view, MaxCandidateClusters, never one per list):
-                // ONE list a variety, RowBudget records - a law row is a candidate at most once a frame, and the
-                // record names its bucket (GrassCull.shader CullInstance), so the candidates never cost the
-                // buckets' capacities summed (each up to RowBudget: 32 bytes x 32.7M slots for 4.19M rows).
-                const uint64_t candidateBytes = uint64_t{ gpu.RowBudget } * kCandidateBytes;
-                if ( !m_CandidatesPool.Allocate( gpu.Candidates, candidateBytes ) )
-                {
-                    LOG_ERROR(
-                         "[Grass] the camera list's candidates ({} bytes; the pool of every variety's at most "
-                         "a storage buffer's 4 GB) were not handed out",
-                         candidateBytes );
-                    return refuse();
-                }
                 gpu.PostArgsWords.assign( args.begin(), args.end() );
-            }
             else
-            {
-                // A one-word stand-in the passes bind and never touch.
-                if ( !m_CandidatesPool.Allocate( gpu.Candidates, 16u ) )
-                {
-                    LOG_ERROR( "[Grass] the camera list's candidate stand-in was not handed out (the pool is at a "
-                               "storage buffer's 4 GB)" );
-                    return refuse();
-                }
-                gpu.PostArgsWords.assign( 4u, 0u );
-            }
+                gpu.PostArgsWords.assign( 4u, 0u ); // a one-word stand-in the passes bind and never touch
             if ( !m_ArgsPool.Allocate( gpu.PostArgs, gpu.PostArgsWords.size() * 4u ) )
             {
                 LOG_ERROR( "[Grass] the camera list's phase-2 records were not handed out (the args pool is at a "
@@ -1058,6 +1037,7 @@ namespace Desert::Graphic::System
         m_FrameCut         = 0u;
         m_FrameDropped     = {};
         m_ViewRowsHanded   = false;
+        m_ViewCandidatesHanded = false;
         m_Settling         = false;
         m_FrameTested      = testsHzb;
         m_FrameNeutral   = occlusion.Neutral;
@@ -1107,10 +1087,10 @@ namespace Desert::Graphic::System
                 ReadVarietyFeedback( plan );
             }
         }
-        AssignRowBudgets( framePlan.Varieties );
+        AssignRowBudgets( framePlan.Varieties, framePlan.Volumes.List );
     }
 
-    void GrassRenderer::AssignRowBudgets( std::vector<VarietyPlan>& plans )
+    void GrassRenderer::AssignRowBudgets( std::vector<VarietyPlan>& plans, const CameraList list )
     {
         // GRASS-STABLE, THE VIEW'S ROW BUDGET (UE r.Nanite.MaxVisibleClusters: one fixed capacity per view; the
         // design's rejected alternative, sizing by the GPU's count, lagged FramesInFlight frames and cut the field
@@ -1136,6 +1116,31 @@ namespace Desert::Graphic::System
             else
             {
                 m_ViewRowsHeld = viewRows;
+            }
+        }
+        // MEM-BUDGET4 D2 (UE Nanite MaxCandidateClusters): the camera list's candidates are the view's too, one
+        // record a row, handed out here the first frame the view tests the HZB and kept until its tier changes
+        // (a frame without the HZB keeps them, so a flicker of the HZB never remakes the pool); a view that has
+        // not tested it at this tier holds a 16-byte stand-in. Allocate of a new size releases the old range
+        // first; a variety's are its rows' share (ViewCandidatesOf), so remaking a variety hands nothing out.
+        const uint32_t candidateRows =
+             list == CameraList::PlanesAndHzb || m_ViewCandidateRows == viewRows ? viewRows : 0u;
+        if ( m_ViewCandidates.Bytes == 0u || m_ViewCandidateRows != candidateRows )
+        {
+            const uint64_t candidateBytes =
+                 candidateRows == 0u ? uint64_t{ 16u } : uint64_t{ candidateRows } * kCandidateBytes;
+            m_ViewCandidateRows    = 0u;
+            m_ViewCandidatesHanded = true; // a refusal below may still have moved the pool's end
+            if ( !m_CandidatesPool.Allocate( m_ViewCandidates, candidateBytes ) )
+            {
+                LOG_ERROR( "[Grass] the view's {} camera candidates ({} bytes, one a row of the Foliage tier's row "
+                           "budget, or the stand-in of a view without an HZB) were not handed out (the candidates "
+                           "pool is at a storage buffer's 4 GB): no grass is drawn; asked anew next frame",
+                           candidateRows, candidateBytes );
+            }
+            else
+            {
+                m_ViewCandidateRows = candidateRows;
             }
         }
         uint64_t weights = 0u;
@@ -1193,6 +1198,19 @@ namespace Desert::Graphic::System
             if ( rest != 0u )
                 plan.TraceRows += static_cast<uint32_t>( std::min( rest, spare * rest / restRows ) );
         }
+    }
+
+    GrassRenderer::PoolRange GrassRenderer::ViewCandidatesOf( const VarietyGpu& gpu ) const noexcept
+    {
+        // The rows' share (AssignRowBudgets: SetupFirst = RowBase, the shares sum to at most the view's rows),
+        // at kCandidateBytes a row instead of a mat4. A view without candidate rows tests no HZB this frame, so
+        // no variety's list is PlanesAndHzb and the stand-in is bound and never touched.
+        if ( m_ViewCandidates.Bytes == 0u || gpu.RowBudget == 0u )
+            return PoolRange{};
+        if ( m_ViewCandidateRows == 0u )
+            return m_ViewCandidates;
+        return PoolRange{ m_ViewCandidates.Offset + uint64_t{ gpu.SetupFirst } * kCandidateBytes,
+                          uint64_t{ gpu.RowBudget } * kCandidateBytes };
     }
 
     void GrassRenderer::PlanFrame() noexcept

@@ -137,8 +137,10 @@ namespace Desert::Graphic::System
                 row.TilePool     = split( m_SegmentTablesPool.Address( gpu->TilePool ) );
                 row.Feedback     = split( m_FeedbackPool.Address( gpu->Feedback ) );
                 row.StatsMark    = gpu->StatsMark;
-                // CPU-GRASS-POOL-1: the pooled kinds, at the variety's range of their pool.
-                if ( gpu->Candidates.Bytes == 0u || gpu->Instances.Bytes == 0u || gpu->Args.Bytes == 0u ||
+                // CPU-GRASS-POOL-1: the pooled kinds, at the variety's range of their pool; MEM-BUDGET4 D2: the
+                // candidates at its rows' share of the view's (ViewCandidatesOf).
+                const PoolRange candidates = ViewCandidatesOf( *gpu );
+                if ( candidates.Bytes == 0u || gpu->Instances.Bytes == 0u || gpu->Args.Bytes == 0u ||
                      gpu->TraceArgs.Bytes == 0u || gpu->TraceIds.Bytes == 0u )
                     return Common::MakeError( "a variety's pool range was not handed out" );
                 // CPU-GRASS-POOL-5: the rows, ids and records at their ranges; the bases make the ids GrassCull
@@ -160,7 +162,7 @@ namespace Desert::Graphic::System
                 row.FullIdsBase    = static_cast<uint32_t>( gpu->FullIds.Offset / kGrassIdBytes );
                 row.CameraIdsBase  = static_cast<uint32_t>( gpu->CameraIds.Offset / kGrassIdBytes );
                 row.CascadeIdsBase = static_cast<uint32_t>( gpu->CascadeIds.Offset / kGrassIdBytes );
-                row.Candidates = split( m_CandidatesPool.Address( gpu->Candidates ) );
+                row.Candidates = split( m_CandidatesPool.Address( candidates ) );
                 uint32_t flags = 0u;
                 if ( gpu->Shape )
                     flags = kRowBlade;
@@ -476,7 +478,7 @@ namespace Desert::Graphic::System
                  pass.Read( m_FrameDispatch, RDG::Access::IndirectArgs );
                  pass.Read( m_InstancesPool.Ref(), RDG::Access::StorageRead ); // the candidates' law rows (setup)
                  pass.Read( m_CandidatesPool.Ref(),
-                            RDG::Access::StorageRead ); // every variety's (CPU-GRASS-POOL-1)
+                            RDG::Access::StorageRead ); // the view's candidates (m_ViewCandidates)
                  // Every list's ids and records are ranges of one pool each (CPU-GRASS-POOL-5): the full
                  // list's counts are read and the camera list's written in the same buffer, one access.
                  if ( !m_FrameCull.empty() )
