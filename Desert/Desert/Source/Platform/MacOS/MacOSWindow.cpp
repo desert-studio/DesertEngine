@@ -315,7 +315,35 @@ namespace Desert::Platform::MacOS
 
         m_SwapChain = Graphic::SwapChain::Create( m_GLFWWindow );
 
+        if ( m_GLFWWindow && m_Data.Specification.Visible )
+            m_BootCover = Cocoa::InstallBootFrame( m_GLFWWindow );
+
         return Common::MakeSuccess( true );
+    }
+
+    // The application answers the window server and no event is taken off the queue: no GLFW callback runs and no
+    // engine event is routed (Window::KeepAlive).
+    void MacOSWindow::KeepAlive()
+    {
+        Cocoa::KeepAlive();
+    }
+
+    void MacOSWindow::PaintBootFrame( const std::string_view label )
+    {
+        if ( m_SwapChainPresented.load( std::memory_order_acquire ) )
+            EndBootFrame();
+        if ( m_BootCover != nullptr )
+            Cocoa::PaintBootFrame( m_GLFWWindow, m_BootCover, label );
+    }
+
+    // ON THE MAIN THREAD: the cover comes off once the swapchain has presented (ProcessEvents, PaintBootFrame) and
+    // before the window dies.
+    void MacOSWindow::EndBootFrame()
+    {
+        if ( m_BootCover == nullptr )
+            return;
+        Cocoa::RemoveBootFrame( m_GLFWWindow, m_BootCover );
+        m_BootCover = nullptr;
     }
 
     MacOSWindow::MacOSWindow( const WindowSpecification& specification )
@@ -466,12 +494,19 @@ namespace Desert::Platform::MacOS
 
     void MacOSWindow::ProcessEvents()
     {
+        // The swapchain has presented: the cover comes off, on the main thread AppKit requires.
+        if ( m_SwapChainPresented.load( std::memory_order_acquire ) )
+            EndBootFrame();
         glfwPollEvents();
     }
 
     Common::BoolResultStr MacOSWindow::PresentFinalImage() const
     {
-        return Graphic::Renderer::GetInstance().PresentFinalImage();
+        Common::BoolResultStr presented = Graphic::Renderer::GetInstance().PresentFinalImage();
+        // THE BOOT FRAME ENDS HERE: from the first present the swapchain owns the pixels (any presenting thread).
+        if ( presented.IsSuccess() )
+            m_SwapChainPresented.store( true, std::memory_order_release );
+        return presented;
     }
 
     Common::BoolResultStr MacOSWindow::PrepareNextFrame( const Graphic::RendererContext& context ) const
@@ -490,6 +525,8 @@ namespace Desert::Platform::MacOS
         // FROM this native window, so they go first (Vulkan forbids a surface outliving its window), then the
         // window, then GLFW itself once no window is left.
         m_SwapChain.reset();
+        // The cover is a child of the native window: taken off and released before the window dies.
+        EndBootFrame();
         if ( m_GLFWWindow != nullptr )
         {
             glfwDestroyWindow( m_GLFWWindow );

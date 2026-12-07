@@ -24,6 +24,7 @@
 #include <Engine/Core/Window.hpp>
 #include <Engine/Core/DisplaySettings.hpp>
 #include <Engine/Core/FramePacer.hpp>
+#include <Engine/Core/MainThreadKeepAlive.hpp>
 #include <Engine/Core/Device.hpp>
 
 #include <Engine/Core/WindowCloseGate.hpp>
@@ -255,6 +256,11 @@ namespace Desert::Engine
         std::shared_ptr<Window> m_Window;
         float                   m_ExcludedSeconds = 0.0f; // ExcludeFromNextTimestep, consumed by the next frame
         FramePacer              m_FramePacer;
+
+    private:
+        // The main thread's keep-alive (MainThreadKeepAlive.hpp): installed once the window exists, its hook the
+        // window's KeepAlive. Declared after m_Window so that it dies first - the hook holds the raw window.
+        std::optional<Core::KeepAliveScope> m_KeepAlive;
     };
 
     Application* CreateApplicaton( int argc, char** argv );

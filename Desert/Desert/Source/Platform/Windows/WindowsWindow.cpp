@@ -13,8 +13,81 @@
 #include <Engine/Graphic/RendererContext.hpp>
 #include <Engine/Graphic/Renderer.hpp>
 
+#include <string>
+#include <string_view>
+
+// The native window behind GLFW's, for the boot frame's window procedure (glfwGetWin32Window). glfw3native.h opens
+// <windows.h> itself, after undoing glfw3.h's APIENTRY (the D3D12Present.cpp pattern).
+#ifndef GLFW_EXPOSE_NATIVE_WIN32
+#define GLFW_EXPOSE_NATIVE_WIN32
+#endif
+#include <GLFW/glfw3native.h>
+
 namespace Desert::Platform::Windows
 {
+    namespace
+    {
+        // The property the boot frame's procedure finds its state through (GLFW keeps its own under "GLFW").
+        constexpr wchar_t kBootFrameProperty[] = L"DesertBootFrame";
+
+        // The label's pixel height at a content scale of 1; GDI draws it at the window's scale.
+        constexpr float kBootFrameLabelPixels = 20.0f;
+
+        std::wstring WidenUtf8( const std::string_view utf8 )
+        {
+            if ( utf8.empty() )
+                return {};
+            const int count =
+                 MultiByteToWideChar( CP_UTF8, 0, utf8.data(), static_cast<int>( utf8.size() ), nullptr, 0 );
+            if ( count <= 0 )
+                return {};
+            std::wstring wide( static_cast<size_t>( count ), L' ' );
+            MultiByteToWideChar( CP_UTF8, 0, utf8.data(), static_cast<int>( utf8.size() ), wide.data(), count );
+            return wide;
+        }
+
+        // THE BOOT FRAME'S WINDOW PROCEDURE, in front of GLFW's. Until the swapchain has presented, WM_PAINT is
+        // answered here - black over the client area and the label centred above the bottom tenth - because
+        // nothing else draws into the window (GLFW registers no background brush and swallows WM_ERASEBKGND).
+        // Every other message, and WM_PAINT once the swapchain owns the pixels, goes to GLFW's procedure
+        // unchanged. The property is set before this procedure is installed and removed after GLFW's is given
+        // back, so it is there whenever this runs.
+        LRESULT CALLBACK BootFrameProc( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
+        {
+            auto* const frame = static_cast<WindowsWindow::BootFrame*>( GetPropW( hwnd, kBootFrameProperty ) );
+            if ( !frame->SwapChainPresented.load( std::memory_order_acquire ) )
+            {
+                if ( message == WM_ERASEBKGND )
+                    return 1; // WM_PAINT fills the whole client area
+                if ( message == WM_PAINT )
+                {
+                    PAINTSTRUCT paint{};
+                    const HDC   dc     = BeginPaint( hwnd, &paint );
+                    RECT        client = {};
+                    GetClientRect( hwnd, &client );
+                    FillRect( dc, &client, static_cast<HBRUSH>( GetStockObject( BLACK_BRUSH ) ) );
+                    if ( !frame->Label.empty() )
+                    {
+                        SetBkMode( dc, TRANSPARENT );
+                        SetTextColor( dc, RGB( 200, 200, 200 ) );
+                        const HGDIOBJ previousFont = frame->Font != nullptr
+                                                          ? SelectObject( dc, static_cast<HFONT>( frame->Font ) )
+                                                          : nullptr;
+                        RECT          line         = client;
+                        line.bottom                = client.bottom - ( client.bottom - client.top ) / 10;
+                        DrawTextW( dc, frame->Label.c_str(), static_cast<int>( frame->Label.size() ), &line,
+                                   DT_CENTER | DT_BOTTOM | DT_SINGLELINE | DT_NOPREFIX );
+                        if ( previousFont != nullptr )
+                            SelectObject( dc, previousFont );
+                    }
+                    EndPaint( hwnd, &paint );
+                    return 0;
+                }
+            }
+            return CallWindowProcW( reinterpret_cast<WNDPROC>( frame->PreviousProc ), hwnd, message, wParam,
+                                    lParam );
+        }
+    } // namespace
 
     static void GLFWErrorCallback( int error, const char* description )
     {
@@ -267,7 +340,93 @@ namespace Desert::Platform::Windows
 
         m_SwapChain = Graphic::SwapChain::Create( m_GLFWWindow );
 
+        if ( m_GLFWWindow )
+            InstallBootFrame();
+
         return Common::MakeSuccess( true );
+    }
+
+    void WindowsWindow::InstallBootFrame()
+    {
+        const HWND hwnd = glfwGetWin32Window( m_GLFWWindow );
+        // The label at the window's own scale in the shell's face; a font GDI refuses is said, and the label is
+        // then drawn in the DC's system font - still the stage, only plainer.
+        const int pixels = static_cast<int>( kBootFrameLabelPixels * GetContentScale() );
+        m_BootFrame.Font =
+             CreateFontW( -pixels, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                          CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI" );
+        if ( m_BootFrame.Font == nullptr )
+            LOG_WARN( "[Window] boot frame font not created (Win32 error {}): the label uses the system font",
+                      GetLastError() );
+
+        if ( !SetPropW( hwnd, kBootFrameProperty, &m_BootFrame ) )
+        {
+            LOG_ERROR( "[Window] boot frame not installed: SetPropW failed (Win32 error {}); the window stays "
+                       "unpainted until the first present",
+                       GetLastError() );
+            EndBootFrame();
+            return;
+        }
+        m_BootFrame.PreviousProc =
+             SetWindowLongPtrW( hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>( &BootFrameProc ) );
+        if ( m_BootFrame.PreviousProc == 0 )
+        {
+            LOG_ERROR( "[Window] boot frame not installed: SetWindowLongPtrW failed (Win32 error {}); the window "
+                       "stays unpainted until the first present",
+                       GetLastError() );
+            RemovePropW( hwnd, kBootFrameProperty );
+            EndBootFrame();
+            return;
+        }
+        m_BootFrame.Installed = true;
+    }
+
+    // ON THE WINDOW'S THREAD: GLFW's procedure is given back, then the property and the font go. Reached once the
+    // swapchain has presented (ProcessEvents, PaintBootFrame) and from the destructor before the window dies.
+    void WindowsWindow::EndBootFrame()
+    {
+        if ( m_BootFrame.Installed )
+        {
+            const HWND hwnd = glfwGetWin32Window( m_GLFWWindow );
+            SetWindowLongPtrW( hwnd, GWLP_WNDPROC, static_cast<LONG_PTR>( m_BootFrame.PreviousProc ) );
+            RemovePropW( hwnd, kBootFrameProperty );
+            m_BootFrame.Installed    = false;
+            m_BootFrame.PreviousProc = 0;
+        }
+        if ( m_BootFrame.Font != nullptr )
+        {
+            DeleteObject( static_cast<HGDIOBJ>( m_BootFrame.Font ) );
+            m_BootFrame.Font = nullptr;
+        }
+    }
+
+    // PeekMessageW with PM_NOREMOVE is a call Windows counts as "the thread answers" (IsHungAppWindow: no message
+    // retrieved for 5 s) and it takes nothing off the queue, so no GLFW callback runs and no engine event is
+    // routed. What Win32 does inside any PeekMessage - handing over a message another thread SENT to this one -
+    // is the OS's contract, not a dispatch of ours.
+    void WindowsWindow::KeepAlive()
+    {
+        MSG message{};
+        PeekMessageW( &message, nullptr, 0, 0, PM_NOREMOVE );
+    }
+
+    void WindowsWindow::PaintBootFrame( const std::string_view label )
+    {
+        if ( m_BootFrame.Installed && m_BootFrame.SwapChainPresented.load( std::memory_order_acquire ) )
+            EndBootFrame();
+        if ( !m_BootFrame.Installed )
+            return;
+
+        const HWND   hwnd = glfwGetWin32Window( m_GLFWWindow );
+        std::wstring wide = WidenUtf8( label );
+        if ( wide != m_BootFrame.Label )
+        {
+            m_BootFrame.Label = std::move( wide );
+            InvalidateRect( hwnd, nullptr, FALSE );
+        }
+        // Paints now, through BootFrameProc, whatever is invalid - a new label, the first show, a window uncovered
+        // or restored - and nothing when nothing is.
+        UpdateWindow( hwnd );
     }
 
     WindowsWindow::WindowsWindow( const WindowSpecification& specification )
@@ -415,12 +574,19 @@ namespace Desert::Platform::Windows
 
     void WindowsWindow::ProcessEvents()
     {
+        // The swapchain has presented: GLFW's procedure gets the window back, on the window's own thread.
+        if ( m_BootFrame.Installed && m_BootFrame.SwapChainPresented.load( std::memory_order_acquire ) )
+            EndBootFrame();
         glfwPollEvents();
     }
 
     Common::BoolResultStr WindowsWindow::PresentFinalImage() const
     {
-        return Graphic::Renderer::GetInstance().PresentFinalImage();
+        Common::BoolResultStr presented = Graphic::Renderer::GetInstance().PresentFinalImage();
+        // THE BOOT FRAME ENDS HERE: from the first present the swapchain owns the pixels (any presenting thread).
+        if ( presented.IsSuccess() )
+            m_BootFrame.SwapChainPresented.store( true, std::memory_order_release );
+        return presented;
     }
 
     Common::BoolResultStr WindowsWindow::PrepareNextFrame( const Graphic::RendererContext& context ) const
@@ -439,6 +605,8 @@ namespace Desert::Platform::Windows
         // FROM this native window, so they go first (Vulkan forbids a surface outliving its window), then the
         // window, then GLFW itself once no window is left.
         m_SwapChain.reset();
+        // GLFW's procedure back before the window dies.
+        EndBootFrame();
         if ( m_GLFWWindow != nullptr )
         {
             glfwDestroyWindow( m_GLFWWindow );

@@ -6,6 +6,9 @@
 
 #include <Common/Core/Events/WindowEvents.hpp>
 
+#include <atomic>
+#include <string_view>
+
 namespace Desert::Platform::MacOS
 {
     class MacOSWindow : public Desert::Window
@@ -17,6 +20,8 @@ namespace Desert::Platform::MacOS
         virtual Common::ResultStr<bool> Init() override;
 
         virtual void ProcessEvents() override;
+        void         KeepAlive() override;
+        void         PaintBootFrame( std::string_view label ) override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
         {
@@ -93,6 +98,9 @@ namespace Desert::Platform::MacOS
         /// through the resize callback yet. See the definition for why one frame of staleness matters.
         void RefreshCachedSize();
 
+        // Takes the boot frame's cover off (m_BootCover below); nothing when there is none.
+        void EndBootFrame();
+
     private:
         struct WindowData
         {
@@ -110,5 +118,30 @@ namespace Desert::Platform::MacOS
         // monitor-covering mode turns off; the windowed modes give the request back (SetWindowMode).
         bool                                m_RequestedFrame = true;
         std::shared_ptr<Graphic::SwapChain> m_SwapChain;
+
+        // THE BOOT FRAME (Window::PaintBootFrame): a borderless black child window with the label, laid over the
+        // content area by Init and taken off on the window's thread once the swapchain has presented. A child
+        // window and not a subview: the surface makes the content view host a CAMetalLayer, and a layer-hosting
+        // view does not show subviews. Only a window created visible gets one (a hidden window is the editor's,
+        // behind its own splash). The handle is the child NSWindow, retained by Cocoa::InstallBootFrame.
+        void* m_BootCover = nullptr;
+        // Set by the first PresentFinalImage on whichever thread presents (the render task).
+        mutable std::atomic<bool> m_SwapChainPresented{ false };
     };
+
+    // THE COCOA HALF OF THE BOOT FRAME AND THE KEEP-ALIVE (MacOSWindowCocoa.mm): AppKit is Objective-C, and this
+    // window's source is C++. Every function runs on the main thread, the one AppKit allows.
+    namespace Cocoa
+    {
+        /// Orders the boot frame's cover - a borderless black child window, the label centred above the bottom
+        /// tenth - over @p window's content area. Returns the retained child NSWindow; null, said in the log, when
+        /// AppKit gives no window to lay it over.
+        [[nodiscard]] void* InstallBootFrame( GLFWwindow* window );
+        /// Follows the content area, sets the label when it changed and draws the cover now.
+        void PaintBootFrame( GLFWwindow* window, void* cover, std::string_view label );
+        /// Takes the cover off and releases it; the swapchain's layer is what the content area shows from then.
+        void RemoveBootFrame( GLFWwindow* window, void* cover );
+        /// [NSApp nextEventMatchingMask:… dequeue:NO]: the application answers, and no event is taken.
+        void KeepAlive();
+    } // namespace Cocoa
 } // namespace Desert::Platform::MacOS

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include <Common/Core/Events/EventTree.hpp>
 #include <Common/Core/ResultStr.hpp>
@@ -63,6 +64,24 @@ namespace Desert
         virtual Common::ResultStr<bool> Init() = 0;
 
         virtual void ProcessEvents() = 0;
+
+        // ===== The window before the swapchain presents (RUNTIME-BOOT-SHOW) ===============================
+
+        // THE THREAD LIVES AND NOTHING IS DELIVERED (Core/MainThreadKeepAlive.hpp). Tells the OS the window's
+        // thread is alive without taking a message off the queue: no input or posted message is dispatched, so a
+        // wait deep inside a render system's constructor is not re-entered by a resize or a close; those events
+        // wait for ProcessEvents (Windows still hands over a message another thread SENDS, as any message wait
+        // does). Caller: the Application's KeepAliveScope hook (Core::KeepMainThreadAlive). The window's thread
+        // only.
+        virtual void KeepAlive() = 0;
+
+        // THE BOOT FRAME: what the window shows before the swapchain has presented into it - black, with @p label
+        // centred near the bottom, drawn by the platform (Windows: GDI; macOS: AppKit), so the window is never the
+        // white, unpainted rectangle of the 12-07 start. Repaints when the label changed or the OS damaged the
+        // window; cheap to call every kKeepAlivePeriod. The boot frame ENDS AT THE SWAPCHAIN'S FIRST PRESENT: from
+        // then the swapchain owns the pixels and a call paints nothing over them. Callers: the Application's
+        // device bring-up and the Runtime's loading screen until its first present. The window's thread only.
+        virtual void PaintBootFrame( std::string_view label ) = 0;
 
         // ===== The window's own frame, for an application that draws its title bar itself ==========
         //
