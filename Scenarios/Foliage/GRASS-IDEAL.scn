@@ -75,7 +75,7 @@
 Тогда-вид tsr200pan_12 TSR with a 200 % history, camera turn, pose 12
 Тогда-вид tsr200pan_13 TSR with a 200 % history, camera turn, pose 13
 Тогда-вид tsr200pan_14 TSR with a 200 % history, camera turn, pose 14
-Тогда-вид tsr200pan_15 TSR with a 200 % history, camera turn, pose 15: the far grass in the turn does not shimmer: the series runs as evenly as TAA's series brought to the same sharpness
+Тогда-вид tsr200pan_15 TSR with a 200 % history, camera turn, pose 15: the far grass in the turn does not shimmer; the turn's drift is gated in GRASS-FINAL.scn (flickermovedlag against gt200)
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
@@ -96,7 +96,7 @@
 Тогда-вид tsrpan_12 TSR at the High tier's own history, camera turn, pose 12
 Тогда-вид tsrpan_13 TSR at the High tier's own history, camera turn, pose 13
 Тогда-вид tsrpan_14 TSR at the High tier's own history, camera turn, pose 14
-Тогда-вид tsrpan_15 TSR at the High tier's own history, camera turn, pose 15: on High the turn has no ripple beyond TAA's series of the same sharpness, and the grass is sharper than before BFECC
+Тогда-вид tsrpan_15 TSR at the High tier's own history, camera turn, pose 15: on High the grass is sharper than before BFECC; the turn's drift is gated in GRASS-FINAL.scn (flickermovedlag against gt200)
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
