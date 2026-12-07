@@ -570,8 +570,10 @@ namespace Desert::Graphic::System
         // resident tiles, their slots and their BuiltNear are what that walk read: it frees none, builds none
         // (every tile it wants still has no slot: dropped again) and culls the same tiles in the same order. Its
         // table stands as written (the header, no frees, no builds, TileCulls tiles nearest first); nothing is
-        // uploaded for it (AddFrame writes the table only on a frame that frees or builds).
-        if ( sameWalk && !gpu.PoolFresh && gpu.TileWalkSettled )
+        // uploaded for it (AddFrame writes the table only on a frame that frees or builds). GRASS-CUT-SETTLE D3:
+        // never while the build quota is latched (TileBuildQuota) - short tiles are still being built, and the
+        // walk that latches or drops it runs every frame until none is left.
+        if ( sameWalk && !gpu.PoolFresh && gpu.TileWalkSettled && gpu.TileBuildQuota == 0u )
         {
             gpu.TileFrees  = 0u;
             gpu.TileBuilds = 0u;
@@ -601,11 +603,16 @@ namespace Desert::Graphic::System
             return nullptr;
         };
 
-        // THE BUILDS (UE grass.MaxCreatePerFrame, nearest first): a tile within the radius that is missing, stale,
-        // nearer than it was built for (its far draws were not kept), or past twice what it was built for (it
-        // holds several times the instances it needs). A tile is built for builtFor( its nearest ).
+        // THE BUILDS (UE grass.MaxCreatePerFrame): a tile within the radius that draws short of what the view
+        // keeps (missing, stale, nearer than it was built for: its far draws were not kept) or holds several times
+        // the instances it needs (past twice what it was built for). A tile is built for builtFor( its nearest ).
+        // GRASS-CUT-SETTLE D3: the short tiles go first, nearest first; the rest take what the quota leaves.
+        // shortBuildable: the short tiles a coming frame CAN build - every resident one, and the missing ones up
+        // to the free slots (each takes one; the rest are dropped below).
         std::vector<TileWant>& wanted = m_TileWants;
         wanted.clear();
+        uint32_t shortResident = 0u;
+        uint32_t shortMissing  = 0u;
         for ( int32_t z = atZ - reach; z <= atZ + reach; ++z )
             for ( int32_t x = atX - reach; x <= atX + reach; ++x )
             {
@@ -613,18 +620,34 @@ namespace Desert::Graphic::System
                 if ( nearest > radius )
                     continue;
                 const VarietyGpu::ResidentTile* found = residentAt( x, z );
-                if ( found == nullptr || found->Stale || nearest < found->BuiltNear ||
-                     nearest > 2.0f * ( found->BuiltNear + side ) )
-                    wanted.push_back( { nearest, x, z } );
+                const bool drawsShort = found == nullptr || found->Stale || nearest < found->BuiltNear;
+                if ( !drawsShort && nearest <= 2.0f * ( found->BuiltNear + side ) )
+                    continue;
+                wanted.push_back( { nearest, x, z, drawsShort } );
+                if ( drawsShort && found == nullptr )
+                    ++shortMissing;
+                else if ( drawsShort )
+                    ++shortResident;
             }
-        std::sort( wanted.begin(), wanted.end(),
-                   []( const TileWant& a, const TileWant& b ) { return a.Nearest < b.Nearest; } );
+        std::sort( wanted.begin(), wanted.end(), []( const TileWant& a, const TileWant& b )
+                   { return a.Short != b.Short ? a.Short : a.Nearest < b.Nearest; } );
+        const uint32_t shortBuildable =
+             shortResident + std::min( shortMissing, static_cast<uint32_t>( gpu.FreeSlots.size() ) );
+        // THE LATCH (VarietyGpu::TileBuildQuota): a jump of the eye raises it to ceil(short / kGrassSettleFrames),
+        // it holds while any short tile is left - each frame builds at least a kGrassSettleFrames-th of the short
+        // tiles the largest jump left, so they are gone within kGrassSettleFrames frames of the last one - and it
+        // falls to none with them, the walking quota (kGrassTileBuildsPerFrame) again.
+        if ( shortBuildable == 0u )
+            gpu.TileBuildQuota = 0u;
+        else
+            gpu.TileBuildQuota =
+                 std::max( gpu.TileBuildQuota, ( shortBuildable + kGrassSettleFrames - 1u ) / kGrassSettleFrames );
+        const std::size_t quota = std::max( kGrassTileBuildsPerFrame, gpu.TileBuildQuota );
         // GRASS-STABLE (UE grass.MaxCreatePerFrame; Nanite: past the fixed capacity is dropped, never waited for):
-        // a tile that draws short of what the view keeps (missing, stale, approached) settles the view
-        // (InstancesSettling) only while a coming frame CAN build it - it holds a slot already, or a slot is free
-        // for it - and the builds per frame have not reached it yet. A missing tile with no free slot is dropped
-        // and counted (TilesDropped), never waited for: the pool's slots are the field's ceiling. So the gate
-        // clears within ceil(the tiles it can build / kGrassTileBuildsPerFrame) frames of a cut.
+        // a tile that draws short settles the view (InstancesSettling) only while a coming frame CAN build it - it
+        // holds a slot already, or a slot is free for it - and this frame's quota has not reached it. A missing
+        // tile with no free slot is dropped and counted (TilesDropped), never waited for: the pool's slots are the
+        // field's ceiling. So the gate clears within kGrassSettleFrames frames of the eye's last jump.
         bool                     pending = false;
         uint32_t                 dropped = 0u;
         std::vector<glm::uvec4>& builds  = m_TileBuildScratch;
@@ -632,15 +655,14 @@ namespace Desert::Graphic::System
         for ( const TileWant& want : wanted )
         {
             VarietyGpu::ResidentTile* found = residentAt( want.X, want.Z );
-            const bool drawsShort           = found == nullptr || found->Stale || want.Nearest < found->BuiltNear;
             if ( found == nullptr && gpu.FreeSlots.empty() )
             {
                 ++dropped;
                 continue;
             }
-            if ( builds.size() == kGrassTileBuildsPerFrame )
+            if ( builds.size() == quota )
             {
-                pending = pending || drawsShort;
+                pending = pending || want.Short;
                 continue;
             }
             if ( found == nullptr )
