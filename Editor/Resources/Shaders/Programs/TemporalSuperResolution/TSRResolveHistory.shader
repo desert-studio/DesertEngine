@@ -3,49 +3,48 @@ Shader "TSRResolveHistory"
 {
     Compute
     {
-        // TSR.ResolveHistory. Ported from UE 5.8 Engine/Shaders/Private/TemporalSuperResolution/TSRResolveHistory.usf
-        // in what it computes: the output pixel as the tone-weighted (HdrWeight) average of the history pixels
-        // around it under UE's 1 - 1.9 x^2 + 0.905 x^4 kernel one OUTPUT pixel wide, adapted: a 4x4 history
-        // footprint (the history is at most 2x the output, r.TSR.History.ScreenPercentage <= 200), no sharpening, no
-        // output mips. Only added when the history is larger than the output (TSR_WRITE_OUTPUT 0 in UpdateHistory).
+        // TSR.ResolveHistory, the row half of the separable history -> output resolve. Takes from UE 5.8
+        // Engine/Shaders/Private/TemporalSuperResolution/TSRResolveHistory.usf what it computes - the output pixel as
+        // the tone-weighted (HdrWeight) average of the history pixels around it - with this engine's kernel
+        // (Common/TSRResolveKernel.glslh, its owner) instead of UE's Mitchell-Netravali; no sharpening, no output
+        // mips. Only added when the history is larger than the output (TSR_WRITE_OUTPUT 0 in UpdateHistory).
+        // One lane per texel of TSR.ResolveRows (Output width x History height): kTsrResolveTaps history texels of
+        // its row, written as the transient's numerator and denominator (the format is the kernel header's).
         LocalSize(8, 8, 1);
 
+        #extension GL_EXT_samplerless_texture_functions : require // texelFetch, no sampler
         #include <Common/TSRCommon.glslh>
+        #include <Common/TSRResolveKernel.glslh>
 
-        // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
-        // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
-        Uniform(4) sampler LinearClampSampler;
-        Uniform(2) texture2D CurrentHistoryTexture;  // this frame's TSR.History.Color, HistoryExtent
-        #define CurrentHistoryTexture sampler2D(CurrentHistoryTexture, LinearClampSampler)
-        layout(binding = 3, rgba16f) restrict writeonly uniform image2D OutputTexture;
+        Uniform(2) texture2D CurrentHistoryTexture; // this frame's TSR.History.Color, HistoryExtent
+        layout(binding = 3, rgba16f) restrict writeonly uniform image2D ResolveRowsTexture; // TSR.ResolveRows
 
         void main()
         {
-            const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-            if (any(greaterThanEqual(pixel, ivec2(OutputSize))))
+            const ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+            if (texel.x >= int(OutputSize.x) || texel.y >= int(HistorySize.y))
                 return;
 
-            const float exposure      = TsrExposure();
-            const vec2  historyPos    = (vec2(pixel) + 0.5) / OutputSize * HistorySize;
-            const ivec2 base          = ivec2(floor(historyPos - 0.5)) - 1;
-            const vec2  historyToOutput = OutputSize / HistorySize;
+            const float exposure        = TsrExposure();
+            const float historyX        = (float(texel.x) + 0.5) / OutputSize.x * HistorySize.x;
+            const int   first           = TsrResolveFirstTap(historyX);
+            const float historyToOutput = OutputSize.x / HistorySize.x;
+            const int   lastColumn      = int(HistorySize.x) - 1;
 
-            vec3  sum       = vec3(0.0);
-            float weightSum = 0.0;
-            for (int y = 0; y < 4; ++y)
+            vec3  numerator   = vec3(0.0);
+            float denominator = 0.0;
+            float kernelSum   = 0.0;
+            for (int i = 0; i < kTsrResolveTaps; ++i)
             {
-                for (int x = 0; x < 4; ++x)
-                {
-                    const ivec2 q = clamp(base + ivec2(x, y), ivec2(0), ivec2(HistorySize) - 1);
-                    const vec2  d = ((vec2(base + ivec2(x, y)) + 0.5) - historyPos) * historyToOutput;
-                    const vec3  c = texelFetch(CurrentHistoryTexture, q, 0).rgb * exposure;
-                    const float w = TsrSampleWeight(1.0, d, 0.0) * TsrHdrWeight(c);
-                    sum += c * w;
-                    weightSum += w;
-                }
+                const int   x = first + i;
+                const float k = TsrResolveKernel((float(x) + 0.5 - historyX) * historyToOutput);
+                const vec3  c = texelFetch(CurrentHistoryTexture, ivec2(clamp(x, 0, lastColumn), texel.y), 0).rgb * exposure;
+                const float w = TsrHdrWeight(c);
+                numerator += c * (k * w);
+                denominator += k * w;
+                kernelSum += k;
             }
-            const vec3 nearest = texelFetch(CurrentHistoryTexture, clamp(ivec2(historyPos), ivec2(0), ivec2(HistorySize) - 1), 0).rgb;
-            imageStore(OutputTexture, pixel, vec4(weightSum > 0.0 ? sum / (weightSum * exposure) : nearest, 1.0));
+            imageStore(ResolveRowsTexture, texel, vec4(numerator, denominator) / kernelSum);
         }
     }
 }
