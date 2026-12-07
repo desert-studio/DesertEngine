@@ -1087,6 +1087,15 @@ namespace Desert::Graphic::API::Vulkan
         info.minLod            = 0.0f;
         info.maxLod            = VK_LOD_CLAMP_NONE;
         info.borderColor       = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+        // The description's anisotropy is a ceiling, narrowed to the resolved level: Scalability::Resolve already
+        // narrowed that to CapabilityCatalog::AnisotropyLevels, which is {1} on a device without
+        // samplerAnisotropy, so a level above 1 means the device runs it. A nearest minification has no footprint
+        // to stretch.
+        const int level =
+             std::min<int>( static_cast<int>( desc.MaxAnisotropy ), Graphic::RenderConfig::AnisotropyLevel() );
+        const bool aniso = level > 1 && desc.MinFilter == RDG::SamplerFilter::Linear;
+        info.anisotropyEnable  = aniso ? VK_TRUE : VK_FALSE;
+        info.maxAnisotropy     = aniso ? static_cast<float>( level ) : 1.0f;
         return info;
     }
 
