@@ -13,6 +13,8 @@
 #include <type_traits>
 #include <vector>
 
+#include <Common/Core/Memory/HostHeap.hpp>
+
 namespace Common
 {
     // Small-buffer callable for the job queue: closures up to kInlineSize bytes live INLINE in the
@@ -310,7 +312,17 @@ namespace Common
         // caller, Jolt's barrier). Idempotent; never from a worker, which would join itself.
         void Shutdown() noexcept;
 
+        // The serial of the last host-heap trim raised on this pool (Common/Core/Memory/HostHeap.hpp), 0 before the
+        // first: what the memory readout prints beside the heap's committed bytes.
+        [[nodiscard]] uint64_t HostHeapTrimSerial() const noexcept;
+
     private:
+        // THE ONE WAY A TRIM REACHES THE WORKERS (MEM-BUDGET4 D9): TrimHostHeap raises it, nothing else may. Under
+        // m_Mutex the serial is bumped and every parked worker is woken; each worker compares the serial with the
+        // last one it collected for and collects once, outside the lock, before it next parks. Returns the serial.
+        friend uint64_t Memory::TrimHostHeap( JobSystem& jobs ) noexcept;
+        uint64_t        RaiseHostHeapTrim() noexcept;
+
         JobSystem();
         void WorkerLoop( size_t index ) noexcept; // named "Job Worker #index"
 
@@ -369,6 +381,7 @@ namespace Common
         JobRing                 m_Queues[kPriorityCount]; // indexed by JobPriority; under m_Mutex
         size_t                  m_Sleeping = 0;           // workers parked in m_CV.wait; under m_Mutex
         bool                    m_Stop     = false;       // under m_Mutex
+        uint64_t                m_HostHeapTrim = 0;       // RaiseHostHeapTrim's serial; under m_Mutex
 
         // Jobs executing / of them Background. Raised under m_Mutex when a job is taken (the Background cap is
         // checked there); lowered WITHOUT it when a job ends, so a job's completion takes no lock unless a

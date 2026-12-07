@@ -3,6 +3,7 @@
 #include <Common/Core/CrashHandler.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Common/Core/EngineThread.hpp>
+#include <Common/Core/Memory/HostHeap.hpp>
 
 // Optick is on the shipping link line and contributes nothing to it, because after the two guards below
 // no translation unit in this engine references a single Optick symbol — the profiling macros are empty
@@ -155,6 +156,8 @@ namespace Common
         OPTICK_THREAD( "JobSystem Worker" );
 #endif
         bool afterHigh = false;
+        // The last host-heap trim this worker collected for (m_HostHeapTrim): this thread's own, so no lock.
+        uint64_t trimmed = 0;
         for ( ;; )
         {
             if ( afterHigh )
@@ -171,6 +174,18 @@ namespace Common
                 size_t from = NextQueueLocked();
                 while ( from == kPriorityCount && !m_Stop )
                 {
+                    // A TRIM THIS WORKER HAS NOT COLLECTED FOR (HostHeap.hpp): mimalloc returns a thread's free
+                    // pages only from that thread, so it collects before it parks - outside the lock, the
+                    // collection is the slow part - and reads the queues again, as after a wake.
+                    if ( trimmed != m_HostHeapTrim )
+                    {
+                        trimmed = m_HostHeapTrim;
+                        lk.unlock();
+                        Memory::CollectHostHeapOfThisThread();
+                        lk.lock();
+                        from = NextQueueLocked();
+                        continue;
+                    }
                     ++m_Sleeping;
                     m_CV.wait( lk );
                     --m_Sleeping;
@@ -222,6 +237,25 @@ namespace Common
             if ( backgroundWaits )
                 m_CV.notify_one();
         }
+    }
+
+    uint64_t JobSystem::RaiseHostHeapTrim() noexcept
+    {
+        uint64_t serial = 0;
+        {
+            const std::lock_guard<std::mutex> lk( m_Mutex );
+            serial = ++m_HostHeapTrim;
+        }
+        // Every worker, once: a parked one wakes, sees the new serial and collects; a running one collects when it
+        // next finds the queues empty. A spurious wake of a worker that already collected parks it again.
+        m_CV.notify_all();
+        return serial;
+    }
+
+    uint64_t JobSystem::HostHeapTrimSerial() const noexcept
+    {
+        const std::lock_guard<std::mutex> lk( m_Mutex );
+        return m_HostHeapTrim;
     }
 
     void JobSystem::SpinForHighWork() const noexcept

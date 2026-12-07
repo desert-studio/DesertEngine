@@ -98,6 +98,8 @@ set(DESERT_SOURCES
     "Core/Memory/Buffer.hpp"
     "Core/Memory/CommandBuffer.hpp"
     "Core/Memory/FrameArena.hpp"
+    "Core/Memory/HostHeap.cpp"
+    "Core/Memory/HostHeap.hpp"
     "Core/Memory/HostMemoryTag.cpp"
     "Core/Memory/HostMemoryTag.hpp"
     "Core/Memory/not_null.hpp"
