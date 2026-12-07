@@ -34,13 +34,18 @@ namespace Desert::Core
         const std::array<std::string, kBootReportKeys.size()> values = {
              Milliseconds( report.FirstPaintMs ),
              Milliseconds( report.FirstLoadingMs ),
+             Milliseconds( report.LoadingLagMs ),
+             Milliseconds( report.CoverHandoffMs ),
              Milliseconds( report.FirstGameFrameMs ),
              Milliseconds( report.LongestGapMs ),
              Token( report.LongestGapAt ),
              Milliseconds( report.SlowestPipelineMs ),
              Token( report.SlowestPipeline ),
              std::to_string( report.PipelinesCreated ),
-             std::to_string( report.PipelinesCacheHit ) };
+             std::to_string( report.PipelinesCacheHit ),
+             Milliseconds( report.TravelLoadingMs ),
+             Milliseconds( report.TravelGapMs ),
+             Milliseconds( report.TravelFrameMs ) };
 
         std::string text;
         for ( std::size_t i = 0; i < kBootReportKeys.size(); ++i )
