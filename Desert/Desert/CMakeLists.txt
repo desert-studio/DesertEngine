@@ -66,8 +66,6 @@ desert_unity_exclude(REASON "anonymous-namespace kGroupSize / GroupCount() also 
     "${_postprocessing}/LightShaftRenderer.cpp")
 desert_unity_exclude(REASON "anonymous-namespace FloorDiv() also in Landscape/Private/LandscapeBrush.cpp"
     "${DESERT_ROOT}/Desert/Landscape/Source/Landscape/Private/LandscapeEditCache.cpp")
-desert_unity_exclude(REASON "anonymous-namespace kColorHistory / kHistoryCount also in Graphic/View/TemporalAA.cpp"
-    "${_source}/Engine/Graphic/View/TemporalSuperResolution.cpp")
 
 function(_desert_engine_module_library name)
     set(target "Desert${name}")
