@@ -23,8 +23,8 @@ namespace Desert::Platform::Windows
 
         virtual void ProcessEvents() override;
         void         KeepAlive() override;
-        [[nodiscard]] bool ShowCover( const UI::LoadingScreenPicture& picture ) override;
-        [[nodiscard]] bool PaintCoverMotion( std::span<const UI::LoadingRect> rects, const glm::vec4& accent ) override;
+        [[nodiscard]] bool ShowCover( const CoverPicture& picture ) override;
+        [[nodiscard]] bool PaintCoverMotion( std::span<const CoverRect> rects, const glm::vec4& accent ) override;
         void               EndCover() override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
@@ -111,10 +111,6 @@ namespace Desert::Platform::Windows
         // the window. Win32 types are held as integers so this header does not open <windows.h>; the painting is in
         // the .cpp. Public only for the window procedure there, which reaches it through a window property. Window
         // thread only: ShowCover, PaintCoverMotion, EndCover and the procedure all run on it.
-        struct CoverRect
-        {
-            int32_t X = 0, Y = 0, Width = 0, Height = 0;
-        };
         struct Cover
         {
             intptr_t             PreviousProc = 0; // GLFW's WNDPROC, given back by EndCover

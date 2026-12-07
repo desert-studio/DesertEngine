@@ -12,7 +12,6 @@
 #include <Engine/Graphic/ViewMemory.hpp>
 #include <Engine/Graphic/RendererContext.hpp>
 #include <Engine/Graphic/Renderer.hpp>
-#include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
 #include <glm/common.hpp>
 #include <glm/gtc/color_space.hpp>
@@ -327,7 +326,7 @@ namespace Desert::Platform::MacOS
 
     // ON THE MAIN THREAD. The first call shows the window - created hidden - and lays the cover over its content
     // area (a child of a hidden parent would be ordered on screen alone); every call swaps the picture and draws.
-    bool MacOSWindow::ShowCover( const UI::LoadingScreenPicture& picture )
+    bool MacOSWindow::ShowCover( const CoverPicture& picture )
     {
         if ( m_GLFWWindow == nullptr || picture.Width == 0 || picture.Height == 0 ||
              picture.Rgba.size() != size_t( picture.Width ) * picture.Height * 4u )
@@ -351,7 +350,7 @@ namespace Desert::Platform::MacOS
     }
 
     // ON THE MAIN THREAD, every kBootCoverPeriodMs while the cover is held.
-    bool MacOSWindow::PaintCoverMotion( const std::span<const UI::LoadingRect> rects, const glm::vec4& accent )
+    bool MacOSWindow::PaintCoverMotion( const std::span<const CoverRect> rects, const glm::vec4& accent )
     {
         if ( m_Cover == nullptr )
             return false;
