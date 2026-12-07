@@ -324,11 +324,11 @@ namespace Desert::Core
 
         // Scene-wide settings via the generic reflection serializer (no hand-written mirror struct).
         //
-        // WITH THE ASSET RESOLVER, on the same terms every component gets one. SceneSettings owns one
-        // AssetHandle — SplashSprite, the image the standalone Runtime shows while this scene loads — and
-        // without a resolver here it was written as a raw 64-bit number and read back through a double,
-        // which rounds every handle above 2^53. It was the last field in the engine still taking that
-        // path.
+        // WITH THE ASSET RESOLVER, on the same terms every component gets one. SceneSettings owns
+        // AssetHandles (DefaultPawn, PlayerController, WorldParameters), and without a resolver here a handle
+        // was written as a raw 64-bit number and read back through a double, which rounds every handle above
+        // 2^53. The loading-screen art (LoadingScreen) is not a handle: it is {Guid, Path} text, because the
+        // boot cover reads it before the registry exists.
         if ( const auto* st = Reflection::ReflectionRegistry::Get().Find( "SceneSettings" ) )
         {
             auto resolver = Serialize::MakeAssetResolver( *m_AssetManager );

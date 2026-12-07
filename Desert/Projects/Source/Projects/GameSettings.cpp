@@ -3,6 +3,8 @@
 #include "ProjectContext.hpp"
 
 #include <Common/Core/Logger.hpp>
+// LoadingScreenSettings::Accent is a glm::vec4: its JSON form ([r, g, b, a]) is this reflector's.
+#include <Common/Core/Serialization/GlmReflection.hpp>
 #include <Common/Json/Json.hpp>
 
 #include <filesystem>

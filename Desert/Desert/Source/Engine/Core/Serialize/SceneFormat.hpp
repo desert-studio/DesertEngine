@@ -157,7 +157,11 @@ namespace Desert::Core
     // v80 (MIG-BISTRO): the WaterBody block v2 / v3 upgrade - TargetWaveMaskDepth (the depth transform derives the
     // damping) and FallFoam (the plunge boil) are dropped (Core/SceneUpgrade/Steps/V80WaterBodyRetiredKeys.hpp,
     // MigrateWaterBodyRetiredKeysV79ToV80).
-    inline constexpr int kSceneVersion = 80;
+    // v81 (LOADING-SCREEN): SceneSettings SplashSprite / SplashDuration / SplashFade are one LoadingScreen
+    // (Project::LoadingScreenOverride); a stated sprite becomes the override's Background, the duration its
+    // MinimumSeconds, the fade its FadeOut (Core/SceneUpgrade/Steps/V81LoadingScreen.hpp, MigrateLoadingScreenV80ToV81,
+    // run on the settings block by Tools/SceneMigrator).
+    inline constexpr int kSceneVersion = 81;
 
     // The reflected asset-reference format's own generation, stated under Assets::kAssetRefSchemaTag (its steps:
     // Core/SceneUpgrade/Steps/AssetRef1ReflectedRefs.hpp, MigrateReflectedAssetRefsV0ToV1). v1 (STATICMESH-FORMAT):
