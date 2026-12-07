@@ -122,7 +122,8 @@
 # Gates (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md, its Приёмка; numbers of the band-limited instrument on scn-1207-112724 / scn-1207-112418, the former bicubic one in brackets). tsr200pan over taapan at equal sharpness -0.0671 / -0.0667 (0.9167; 2.0635 before the resolve): the 200 % series changes no more than TAA's on the same poses. Its settled part (poses 10-15, matched at 13) over taapan 0.3446 / 0.3441 (1.1081; 2.46 before the resolve; the open remainder D6) and over tsrpan -0.2335 / -0.2336 (0.7843): the 200 % history is no less stable than the 100 % one. tsrpan over taapan 0.4561 (0.3525 under 0.47), gated at 0.47 x 0.5390 / 0.4563 = 0.555 -> 0.56. The instrument's floor, flickermovedrigid at the turn's 0.443 px per frame: 0.3160 on tsr200pan_10 and 0.3159 on taapan_10 (4.03 and 2.07 under the bicubic compensation; theory 1/3, two 8-bit roundings). Sharpness: tsr200pan_10 41.3 today, 33.1 | 38.3 far | near (the converged reference 43.3 | 48.3); tsr200still_0 44.2 today (TAA 52.1); tsrpan_10 39.2 and taapan_10 38.3 with BFECC (29.1 and 27.6 without). halo of tsr200still_0 against taastill_0: 0.016 today, TSR 100 % at base 0.16.
 Порог tsrpan_15 flickermovedmatched:tsrpan_0,taapan <= 0.56
 Порог tsr200pan_15 flickermovedmatched:tsr200pan_0,taapan <= 0
-Порог tsr200pan_15 flickermovedmatched:tsr200pan_10,taapan <= 0.4
+# Shelf resolve kernel (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-3.md, scn-1207-143303): settled tsr200pan over taapan 0.1276 (0.3446 before), whole series -0.3023, over tsrpan -0.4749; absolute flickermoved tsr200pan 1.353 under taapan 1.405 (1.819 before). Sharpness tsr200pan_10 49.55, 40.23 | 48.54 far | near; tsr200still_0 51.18; halo 0.478. Settled gated at 0.2.
+Порог tsr200pan_15 flickermovedmatched:tsr200pan_10,taapan <= 0.2
 Порог tsr200pan_15 flickermovedmatched:tsr200pan_10,tsrpan <= 0
 Порог tsr200pan_10 flickermovedrigid:0.443,0 < 0.4
 Порог taapan_10 flickermovedrigid:0.443,0 < 0.4
