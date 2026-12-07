@@ -584,7 +584,8 @@ MOVED_RIGID_FRAMES = 4         # frames of flickermovedrigid's rigidly shifted s
 MOVED_RIGID_PAD = 64           # px of mirrored border about the frame before flickermovedrigid's Fourier shift
 MOVED_MARGIN = MOVED_REACH + 1 + MOVED_KERNEL // MOVED_UPSAMPLE  # px about the window: integer + fractional reach + taps
 LAG_COLUMNS = (Fraction(1, 3), Fraction(2, 3))  # the lag kinds' window: the centre third of the columns (comment below)
-LAG_BAND_MIN_ROWS = 32  # rows: flickermovedlagexcessband's smallest band (two MOVED_BLOCK heights)
+LAG_BAND_MIN_ROWS = 4 * MOVED_BLOCK  # rows: flickermovedlagexcessband's smallest band, moved_window's own floor (its
+# centre half starts at (H / 4) snapped down to MOVED_BLOCK, which must be >= MOVED_MARGIN > 0: H / 4 >= MOVED_BLOCK)
 
 
 def moved_window(img, name):
