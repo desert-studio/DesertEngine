@@ -263,11 +263,17 @@ namespace Desert::Engine
         // gives the content view its layer, which AppKit allows on the main thread only).
         reachedPhase.store( 2, std::memory_order_relaxed );
         followPhases();
+        // The one start step left holding the main thread: measured as a gap of its own (a beat on each side, its
+        // own step name), so the boot report says what it cost against the keep-alive's bound.
+        Core::NoteMainThreadBeat();
+        Core::SetMainThreadStep( "swap chain" );
         {
             const Core::ScopedWorkItem swapChainItem( startupSink, "swap chain" );
             auto                       swapChainResult = m_Window->SetupSwapChain( m_Device );
             DESERT_VERIFY( swapChainResult.IsSuccess(), "Failed to setup SwapChain" );
         }
+        Core::NoteMainThreadBeat();
+        Core::SetMainThreadStep( bootPhases[followedPhase].Label );
         const Core::ScopedWorkItem rendererItem( startupSink, "renderer" );
 
         // 7. Initialize Global Renderer - off the main thread again (the BRDF LUT, the fallback textures),
