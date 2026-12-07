@@ -22,8 +22,8 @@ Shader "Terrain"
         // too). Each input has its blend type (UE's ELandscapeLayerBlendType: 0 LB_WeightBlend, 1 LB_HeightBlend,
         // 2 LB_AlphaBlend), its maps sampled with world-aligned UVs at its tile size (cm per repeat) and its
         // Tint, and its share of the macro hue rotation (HueVariation: 1 = MacroHueStrength in full, 0 = the
-        // layer keeps its own colour, e.g. a stone path); TerrainSurface.glslh. A layer no input names, or whose input has no albedo map, draws its
-        // LayerUsageDebugColor, flat.
+        // layer keeps its own colour, e.g. a stone path); TerrainSurface.glslh. A layer no input names, or whose
+        // input has no albedo map, draws its LayerUsageDebugColor, flat.
         Float       FarTilingDistance ("Far Tiling Distance (cm)", Range(100,100000), Category("Layers")) = 3000
         Float       FarTilingScale ("Far Tiling Scale", Range(1,16), Category("Layers")) = 4
         Float       MacroVariationSize ("Macro Variation Size (cm)", Range(100,100000), Category("Layers")) = 6000
