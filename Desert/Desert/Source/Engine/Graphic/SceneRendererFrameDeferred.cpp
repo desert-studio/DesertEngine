@@ -125,7 +125,10 @@ namespace Desert::Graphic
             auto* mesh = it.get();
             if ( mesh != nullptr )
             {
-                view.ShadowCascades = mesh->AcquireCascadeMaps( graph );
+                // A path-traced frame reads no cascade (m_FrameCascades): it binds the far-plane stand-in, and the
+                // array ReleaseUnread gave back is not made again until a raster frame.
+                if ( !PathTraced( m_RenderMethods ) )
+                    view.ShadowCascades = mesh->AcquireCascadeMaps( graph );
                 if ( const auto atlas = mesh->GetLocalShadowAtlasImage() )
                     view.LocalShadowAtlas = textures.Import( atlas, "LocalShadow.Atlas" );
                 if ( const auto rain = mesh->GetRainOcclusionImage() )
@@ -486,35 +489,6 @@ namespace Desert::Graphic
                m_ViewProfile.GlobalIllumination;
     }
 
-    void SceneRendererImpl::ReleaseUnreadGICaches()
-    {
-        // THE VIEW'S GI CACHES LIVE WHILE ITS FRAMES READ THEM (MEM-BUDGET2 D17; UE: Lumen's view state is dropped
-        // when the view stops running Lumen). The last frame's methods are still the members (BeginScene resolves
-        // them after this call, OnUpdate's LowerPathTracingForFrame lowered them): a path-traced frame read none of
-        // these caches (AddFrameTracedGIUpdate did not run), any other read what RadianceCacheRuns and its gather
-        // said. Called from BeginScene after JoinViews: no view job reads or makes a cache, and the profiler's
-        // getters (GetRadianceCacheUpdateCounts, the screen-probe counters) read on this same game thread. The
-        // images and buffers go through the deferred deletion queue (frames in flight keep them); the next frame
-        // that reads a cache makes it again.
-        const bool cacheRuns           = !PathTraced( m_RenderMethods ) && RadianceCacheRuns();
-        const bool probesRun           = cacheRuns && m_GIPipeline.ScreenProbes;
-        const bool fieldRuns           = cacheRuns && !m_GIPipeline.ScreenProbes;
-        const bool dropCache           = !cacheRuns && m_RadianceCache != nullptr;
-        const bool dropScreenProbes    = !probesRun && m_ScreenProbeGather != nullptr;
-        const bool dropIrradianceField = !fieldRuns && m_IrradianceFieldGather != nullptr;
-        if ( !dropCache && !dropScreenProbes && !dropIrradianceField )
-            return;
-        if ( dropCache )
-            m_RadianceCache.reset();
-        if ( dropScreenProbes )
-            m_ScreenProbeGather.reset();
-        if ( dropIrradianceField )
-            m_IrradianceFieldGather.reset();
-        LOG_INFO( "[SceneRenderer] {}: GI caches released, no longer read:{}{}{}", m_ViewResources.GetName(),
-                  dropCache ? " radiance cache" : "", dropScreenProbes ? " screen probes" : "",
-                  dropIrradianceField ? " irradiance field" : "" );
-    }
-
     void SceneRendererImpl::AddFrameReflectionCaptureUpdate( RDG::Builder& graph, FrameTextures& textures,
                                                              const bool tracedGI )
     {
@@ -564,38 +538,13 @@ namespace Desert::Graphic
             refuse( std::format( "RadianceCache: not updated: {}", missing ) );
             return std::nullopt;
         }
-        if ( !m_RadianceCache )
+        // The caches are made on the game thread at BeginScene (MakeReadGICaches), never here: the view task only
+        // reads them. Missing means one refused its methods there (logged); the next BeginScene resolves without them.
+        if ( !m_RadianceCache || ( m_GIPipeline.ScreenProbes ? !m_ScreenProbeGather : !m_IrradianceFieldGather ) )
         {
-            auto cache = std::make_unique<GlobalIllumination::WorldRadianceCache>();
-            if ( const auto initialized = cache->Initialize(); !initialized )
-            {
-                RefuseProgramMethods( GlobalIllumination::kCacheGIMethods, "RadianceCache",
-                                      initialized.GetError() );
-                return std::nullopt;
-            }
-            m_RadianceCache = std::move( cache );
-        }
-        if ( m_GIPipeline.ScreenProbes && !m_ScreenProbeGather )
-        {
-            auto gather = std::make_unique<GlobalIllumination::ScreenProbeGather>();
-            if ( const auto initialized = gather->Initialize(); !initialized )
-            {
-                RefuseProgramMethods( GlobalIllumination::kScreenProbeGIMethods, "ScreenProbes",
-                                      initialized.GetError() );
-                return std::nullopt;
-            }
-            m_ScreenProbeGather = std::move( gather );
-        }
-        if ( !m_GIPipeline.ScreenProbes && !m_IrradianceFieldGather )
-        {
-            auto gather = std::make_unique<GlobalIllumination::IrradianceFieldGather>();
-            if ( const auto initialized = gather->Initialize(); !initialized )
-            {
-                RefuseProgramMethods( GlobalIllumination::kIrradianceFieldGIMethods, "IrradianceField",
-                                      initialized.GetError() );
-                return std::nullopt;
-            }
-            m_IrradianceFieldGather = std::move( gather );
+            refuse( "RadianceCache: not updated: a GI cache of this frame's methods was not made at BeginScene (its "
+                    "methods were refused there)" );
+            return std::nullopt;
         }
         // The Trace programs of this frame's tracer, asked before the update so the one that does not build
         // refuses the GI methods of that tracer alone (the update and the gather ask again, cached).

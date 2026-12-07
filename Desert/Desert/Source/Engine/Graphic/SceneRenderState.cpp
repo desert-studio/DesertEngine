@@ -12,6 +12,7 @@
 #include <Engine/Graphic/Systems/Scene/Skybox/SceneAtmosphere.hpp>
 #include <Engine/Graphic/Systems/Scene/Skybox/SceneSkyLight.hpp>
 #include <Engine/Graphic/ViewSettings.hpp>
+#include <Engine/Graphic/API/UnreadRelease.hpp>
 #include <Common/Core/Core.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Common/Core/Profiler.hpp>
@@ -77,15 +78,19 @@ namespace Desert::Graphic
     {
         if ( m_SurfaceCacheUnreadFrames.load( std::memory_order_relaxed ) < kSurfaceCacheUnreadFrames )
             return;
-        // The frames in flight still read its atlases (Clear's reason): no job reads m_SurfaceCache past the
-        // join, and the parked one dies once those frames retired (BeginFrame collects).
+        // No job reads m_SurfaceCache past the join, and no frame read it for kSurfaceCacheUnreadFrames frames:
+        // its atlases are destroyed at once (Graphic::ReleaseUnreadNow), not parked for the frames in flight
+        // (MEM-BUDGET4 D3) - parked, they stayed resident beside whatever the next frames made.
         ::Desert::Engine::RenderTask::Get().JoinOnGameThread();
         ::Desert::Engine::RenderTask::CheckRenderStateWrite( "Scene: surface cache released (unread)" );
-        m_RetiringSurfaceCaches.Park( std::move( m_SurfaceCache ), absoluteFrame );
-        m_SurfaceCache = std::make_unique<SurfaceCache::SurfaceCacheRenderer>( m_Ledger );
+        const Graphic::UnreadRelease released = Graphic::ReleaseUnreadNow(
+             [this] { m_SurfaceCache = std::make_unique<SurfaceCache::SurfaceCacheRenderer>( m_Ledger ); } );
         m_SurfaceCacheUnreadFrames.store( 0, std::memory_order_relaxed );
-        LOG_INFO( "[SceneRenderState] surface cache released: no view read it for {} frames",
-                  kSurfaceCacheUnreadFrames );
+        constexpr double MB = 1024.0 * 1024.0;
+        LOG_INFO( "[SceneRenderState] surface cache released at frame {}: no view read it for {} frames; owed "
+                  "{:.1f} -> {:.1f} MB ({} destroyed)",
+                  absoluteFrame, kSurfaceCacheUnreadFrames, static_cast<double>( released.OwedBefore ) / MB,
+                  static_cast<double>( released.OwedAfter ) / MB, released.Destroyed );
     }
 
     void SceneRenderState::RenderReflectionCaptures( const Core::Scene&                           scene,
