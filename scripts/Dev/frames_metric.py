@@ -71,6 +71,9 @@ the printed number itself. METRIC is one of:
   sharp                       mean |4 L - up - down - left - right| of FRAME.png's luminance (0.299, 0.587, 0.114; 8-bit
                               levels) over the centre half (rows H/4..3H/4, columns W/4..3W/4): the picture's sharpness
   sharpband:<r0>,<r1>         the same over rows r0 H..r1 H, columns W/8..7W/8 (crawl.py's far 0.02,0.30, near 0.55,0.95)
+  sharpband:<x0>,<y0>,<x1>,<y1>
+                              the same over the box x0 W..x1 W, y0 H..y1 H (fractions of the width and height from the
+                              top-left; the path of FIELD_Barn's ring_s is 0.70,0.20,0.95,0.95)
   bandstep:<x0>,<y0>,<x1>,<y1>
                               the sharpest step down a column band (fractions of the width and height from the
                               top-left): FRAME.png's Rec.709 luma (as p5, 0-255) averaged over the columns x0 W..x1 W
@@ -809,42 +812,49 @@ def laplacian(lum):
     return float(abs(4 * lum[1:-1, 1:-1] - lum[:-2, 1:-1] - lum[2:, 1:-1] - lum[1:-1, :-2] - lum[1:-1, 2:]).mean())
 
 
-def sharp_of(rgb, rows=None):
+def sharp_of(rgb, box=None):
     """`sharp` of an RGB frame array: the Laplacian of its luminance (0-255 levels) over the centre half (rows H/4 ..
-    3H/4, columns W/4 .. 3W/4); with rows = (r0, r1), `sharpband`: rows r0 H .. r1 H, columns W/8 .. 7W/8 (crawl.py's
-    far 0.02-0.30 and near 0.55-0.95 bands)."""
+    3H/4, columns W/4 .. 3W/4); with box = (x0, y0, x1, y1), `sharpband`: columns x0 W .. x1 W, rows y0 H .. y1 H
+    (fractions from the top-left; the two-number band r0, r1 is the box (1/8, r0, 7/8, r1), crawl.py's far 0.02-0.30
+    and near 0.55-0.95 bands)."""
     import numpy as np
     lum = np.asarray(luma(rgb), dtype=np.float64)
     h, w = lum.shape
-    if rows is None:
+    if box is None:
         part = lum[h // 4:3 * h // 4, w // 4:3 * w // 4]
     else:
-        part = lum[int(rows[0] * h):int(rows[1] * h), w // 8:w - w // 8]
+        # the right edge counts from the right (W - int((1 - x1) W)), so the band's 7W/8 stays W - W // 8 exactly
+        part = lum[int(box[1] * h):int(box[3] * h), int(box[0] * w):w - int((1.0 - box[2]) * w)]
     if part.shape[0] < 3 or part.shape[1] < 3:
         raise Refused(f"a {w}x{h} frame holds no 3x3 neighbourhood in the measured region")
     return laplacian(part)
 
 
 def sharp_metric(run, frame, kind, arg):
-    """sharp / sharpband:<r0>,<r1> of FRAME.png."""
+    """sharp / sharpband:<r0>,<r1> / sharpband:<x0>,<y0>,<x1>,<y1> of FRAME.png."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from frames_triage import load
-    rows = None
+    box = None
     if kind == "sharp":
         if arg:
             raise Refused("metric «sharp» takes no argument")
     else:
         try:
-            rows = tuple(float(v) for v in arg.split(","))
+            values = tuple(float(v) for v in arg.split(","))
         except ValueError:
-            rows = ()
-        if len(rows) != 2 or not 0.0 <= rows[0] < rows[1] <= 1.0:
-            raise Refused(f"metric «sharpband:{arg}» needs sharpband:<r0>,<r1>, 0 <= r0 < r1 <= 1 (fractions of the "
-                          "height from the top)")
+            values = ()
+        if len(values) == 2:
+            box = (0.125, values[0], 0.875, values[1])
+        elif len(values) == 4:
+            box = values
+        if box is None or not (0.0 <= box[0] < box[2] <= 1.0 and 0.0 <= box[1] < box[3] <= 1.0):
+            raise Refused(f"metric «sharpband:{arg}» needs sharpband:<r0>,<r1> (rows, 0 <= r0 < r1 <= 1, columns "
+                          "W/8..7W/8) or sharpband:<x0>,<y0>,<x1>,<y1> (a box, 0 <= x0 < x1 <= 1, 0 <= y0 < y1 <= 1); "
+                          "fractions of the width and height from the top-left")
     path = os.path.join(run, frame + ".png")
     if not os.path.isfile(path):
         raise Refused(f"{path} does not exist")
-    return sharp_of(load(path), rows)
+    return sharp_of(load(path), box)
 
 
 def gaussian(rgb, sigma):

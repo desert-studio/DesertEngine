@@ -1,0 +1,29 @@
+# GROUND-QUALITY: the stony_dirt_path layer of FIELD_Barn against Poly Haven's render of stony_dirt_path (https://polyhaven.com/a/stony_dirt_path, 2170 x 2170 mm). The camera stands as ring_s of Scenarios/Foliage/GRASS-DOME.scn (3.2 m over the ground, FOV 60, pitched down), so GRASS-DOME runs are the frames before (red scn-1207-181114: sharpband box 23.84, albedo 8.33). The path is the box x 0.70-0.95, y 0.20-0.95 (2.3-24 m); sharpband:<x0>,<y0>,<x1>,<y1> = mean |Laplacian| of the luminance over that box (scripts/Dev/frames_metric.py). ring_s_flat is the D8 experiment: displacement off (DicingRate 0), compared to ring_s with frames_triage --region 0.70,0.20,0.95,0.95 against the noise 1.07.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce --gpu-profile
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 60
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position -600,920,1800
+Когда --subject viewport set Camera.Direction 0,-0.5,1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure false
+Когда frames 200
+Когда profile-dump
+Тогда-вид ring_s тропа справа от ног до 24 м — отдельные камни 2–8 см со светлой гранью к солнцу и тенью с другой стороны, сухая земля между ними, как на рендере Poly Haven; в 2–10 м камни того же размера, что у эталона (тайл 217 см), а не увеличенные в 4 раза; нет горизонтального смаза и пятнистой «каши»; нигде нет линии или ступени, где ближний попиксельный грунт переходит в RVT.
+Порог ring_s sharpband:0.70,0.20,0.95,0.95 >= 36
+Порог ring_s profile:gpu-ms:TerrainGBuffer <= 0.6
+Когда frames 1
+Тогда-вид ring_s2 тот же вид кадром позже — шум ring_s.
+Когда run View "View mode: Albedo"
+Когда frames 200
+Тогда-вид ring_s_albedo в Albedo видны отдельные камни тропы, цвет земли тот же на всех расстояниях, без ступени на переходе к RVT.
+Порог ring_s_albedo sharpband:0.70,0.20,0.95,0.95 >= 12.5
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: ViewDistance.DisplacementDicingRate 0"
+Когда frames 200
+Тогда-вид ring_s_flat смещение выключено (DicingRate 0) — опыт D8: если тропа заметно площе ring_s (frames_triage в боксе выше шума 1.07), смещение даёт рельеф, иначе рельеф несут только нормали.
+Когда run Quality "Quality: ViewDistance.DisplacementDicingRate Level"
+Когда --subject viewport set Camera.Direction 0.05,-1,0.3
+Когда frames 200
+Тогда-вид path_down тропа прямо вниз у ног — камни резкие, крупность как у эталона, рельеф читается по нормалям.
