@@ -102,6 +102,6 @@
 Порог kf_63 sparkle:kf < 50
 Порог pan_15 flickermovedexcess:pan_0,refpan < 0
 Порог pan_15 flickermovedat:pan_0,27.4 < 1.6
-Порог pan_10 sharp > 33
+Порог pan_15 sharp > 33
 Порог tsrglide_15 flickermovedmatched:tsrglide_0,taaglide <= 0.47
 Порог refpan_15 mean > 2
