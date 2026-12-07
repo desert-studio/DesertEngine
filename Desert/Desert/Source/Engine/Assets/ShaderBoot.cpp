@@ -231,8 +231,10 @@ namespace Desert::Assets
                 const auto& request = programs.Requests[i];
                 auto&       outcome = programs.Outcomes[i];
                 if ( !outcome.Error.empty() )
+                {
                     LOG_ERROR( "[BootContent] shader '{}' ({}) did not build: {}", request.Name,
                                request.Path.generic_string(), outcome.Error );
+                }
                 else
                     for ( auto& pass : Runtime::ShaderService::PassRequestsOf( request, outcome.Map ) )
                     {
@@ -294,8 +296,10 @@ namespace Desert::Assets
                 // A refusal (a program name another file already owns) is said here, naming the file, and the
                 // program is not counted: the ready line counts what was registered, nothing else.
                 if ( auto registered = service.Register( shader, Builds[i] ); !registered )
+                {
                     LOG_ERROR( "[BootContent] shader {} not registered: {}",
                                shader->GetMetadata().Filepath.generic_string(), registered.GetError() );
+                }
                 else
                     ++Registered;
                 Builds[i] = {}; // published: the maps' SPIR-V is the modules' now

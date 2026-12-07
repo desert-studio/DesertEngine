@@ -136,7 +136,7 @@ namespace Desert::Core
                 if ( impl.Worker->wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready )
                 {
                     NoteMainThreadBeat();
-                    return false;
+                    return Common::MakeSuccess( false );
                 }
                 Common::BoolResultStr result = impl.Worker->get();
                 impl.Worker.reset();
@@ -156,17 +156,17 @@ namespace Desert::Core
                 if ( !result )
                     return impl.Fail( result.GetError() );
                 if ( result.GetValue() == StepState::More )
-                    return false;
+                    return Common::MakeSuccess( false );
             }
 
             const BootClock::time_point now = BootClock::now();
             impl.EndStep( now );
             if ( impl.Current < impl.Steps.size() && now >= deadline )
-                return false;
+                return Common::MakeSuccess( false );
         }
 
         impl.Close( BootClock::now() );
-        return true;
+        return Common::MakeSuccess( true );
     }
 
     bool BootSequence::Finished() const
