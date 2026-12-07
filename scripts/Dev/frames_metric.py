@@ -43,6 +43,18 @@ the printed number itself. METRIC is one of:
                               gaussian sigma for all its frames, bisection over 0..3 px, rounded to 8 bits) until its
                               frame two thirds along (10 of 0..15) reads the other's `sharp` (TSR's pan or glide over
                               TAA's on the same path)
+  flickermovedlag:<first>,<n> the drift of a turn: moved_pair (as flickermoved) over the pairs n frames apart,
+                              <stem>_<i> against <stem>_<i-n> from <first> to FRAME, on the centre third of the
+                              columns only (there a yaw turn's travel over n frames is a whole number of pixels to
+                              within 5.4 % at FOV 70: n = 9 is 3.97 px at Camera.Spin 0.02); a converged series reads
+                              the ruler's floor, a resolve whose picture drifts reads the drift. A block of n frames or
+                              fewer is refused
+  flickermovedlagexcess:<first>,<n>,<ref>
+                              flickermovedlag of <first> to FRAME minus flickermovedlag of the block <ref>_<i> on the
+                              same indices times sharp(series) / sharp(ref), both on the same centre-third window of
+                              the frame two thirds along (10 of 0..15): the drift a resolve adds over the same poses
+                              held until converged at the same render resolution (gt200, gttaa), at its own contrast;
+                              a missing reference frame is refused
   flickermovedrigid:<dx>,<dy> the instrument's own floor on FRAME's spectrum: FRAME's luminance shifted rigidly (a
                               Fourier shift, 64 px mirrored borders) by i (dx, dy) px, i = 0..3, each rounded to 8
                               bits, and flickermoved of those four; a series that only travelled, so a compensation
@@ -124,6 +136,7 @@ import math
 import os
 import re
 import sys
+from fractions import Fraction
 
 DUMP_BEGIN = "[Profiler] ---- per-pass breakdown"
 GPU_SYSTEM_TABLE = "GPU per system"  # the header of the per-system table that follows «GPU per pass» in a dump
@@ -558,6 +571,7 @@ MOVED_PAD = 32         # px of mirrored border about the frame before its FFT up
 MOVED_RIGID_FRAMES = 4         # frames of flickermovedrigid's rigidly shifted series (three pairs)
 MOVED_RIGID_PAD = 64           # px of mirrored border about the frame before flickermovedrigid's Fourier shift
 MOVED_MARGIN = MOVED_REACH + 1 + MOVED_KERNEL // MOVED_UPSAMPLE  # px about the window: integer + fractional reach + taps
+LAG_COLUMNS = (Fraction(1, 3), Fraction(2, 3))  # the lag kinds' window: the centre third of the columns (comment below)
 
 
 def moved_window(img, name):
@@ -684,10 +698,24 @@ def luma(rgb):
     return Image.fromarray(np.asarray(rgb, dtype=np.uint8), "RGB").convert("L")
 
 
-def moved_series(frames, names):
-    """flickermoved of a block: the mean of moved_pair over its consecutive pairs (RGB frame arrays)."""
-    lumas = [luma(f) for f in frames]
-    pairs = [moved_pair(lumas[i], lumas[i - 1], names[i], names[i - 1]) for i in range(1, len(frames))]
+def column_window(frames, columns):
+    """RGB frame arrays cut to the columns floor(c0 W) .. floor(c1 W) of their width W, columns = (c0, c1) as
+    Fractions (exact: LAG_COLUMNS of a 1787 px frame are 595 .. 1191); None keeps the whole frames."""
+    if columns is None:
+        return frames
+    w = frames[0].shape[1]
+    c0, c1 = (math.floor(c * w) for c in columns)
+    return [f[:, c0:c1] for f in frames]
+
+
+def moved_series(frames, names, lag=1, columns=None):
+    """The mean of moved_pair over the pairs of a block (RGB frame arrays) `lag` frames apart, frame i against frame
+    i - lag, on column_window(frames, columns): flickermoved is lag 1 on the whole frames, flickermovedlag lag n on
+    LAG_COLUMNS."""
+    if not 1 <= lag < len(frames):
+        raise Refused(f"the block {names[0]} .. {names[-1]} ({len(frames)} frames) holds no pair {lag} frames apart")
+    lumas = [luma(f) for f in column_window(frames, columns)]
+    pairs = [moved_pair(lumas[i], lumas[i - lag], names[i], names[i - lag]) for i in range(lag, len(frames))]
     return sum(pairs) / len(pairs)
 
 
@@ -747,6 +775,16 @@ def rigid_metric(run, frame, arg):
 # one blurred down), and an absolute ceiling is gated at a stated sharpness, with a sharpness gate beside it. The
 # instrument itself has no floor that depends on the spectrum (S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md D1, Q5); the
 # matching stays because the amplitude of a ripple grows with the contrast of the detail it moves, not because of a floor.
+# Lag 1 reads sharpness, not drift (design S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1, Q2): the converged reference of
+# GRASS-ZERO read 5.130 against 1.233 for the realtime pan it bounds, and at equal sharpness the pan still read calmer
+# than its converged reference (flickermovedmatched -1.76, -1.91; scn-1207-131145, 145216). The lag kinds (flickermovedlag, flickermovedlagexcess) read drift: frame i
+# against frame i - n, n = 9 at a Spin 0.02 turn = 3.97 px at the frame centre, a whole number of pixels, where a
+# converged series reads the ruler's floor (0.035-0.039 per unit of sharp: bare ground and the held reference alike)
+# and a resolve whose picture drifts reads the drift. Only on LAG_COLUMNS, the centre third: off the centre a yaw turn
+# travels further (5.9 px at the edge at FOV 70), the travel is fractional again and the meter's own resampling
+# inflates a converged series - the held reference reads 2.201 on the centre third and 3.329 on the whole frame, while
+# realtime series move by under 5 % (scn-1207-145216, scn-1207-143303). The centre third keeps the travel within
+# 5.4 % of the centre's.
 MATCH_SIGMA_MAX = 3.0   # px: the widest gaussian the matching tries
 MATCH_STEPS = 20        # bisection steps of the gaussian's sigma over 0..MATCH_SIGMA_MAX
 MATCH_AT = 2.0 / 3.0    # the series' frame whose sharpness is matched: two thirds along it (10 of 0..15)
@@ -887,6 +925,57 @@ def moved_matched_metric(run, frame, arg):
         moved_series(theirs, [f"{ref}_{i}.png" for i in indexes])
 
 
+def lag_args(kind, arg, with_ref):
+    """(first, n, ref stem or None) of flickermovedlag:<first>,<n> / flickermovedlagexcess:<first>,<n>,<ref>."""
+    parts = arg.split(",")
+    usage = f"{kind}:<first>,<n>" + (",<ref stem>" if with_ref else "")
+    if len(parts) != (3 if with_ref else 2) or not parts[0] or not parts[1].isdigit() or int(parts[1]) < 1 \
+            or (with_ref and (not parts[2] or parts[2].rpartition("_")[2].isdigit())):
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}: n >= 1 frames apart"
+                      + ("; the reference is a stem, it takes the indices of <first>" if with_ref else ""))
+    return parts[0], int(parts[1]), parts[2] if with_ref else None
+
+
+def lag_block(run, stem, start, last, n, kind):
+    """The block <stem>_<start> .. <stem>_<last> (RGB arrays) and its frame names; a block of n frames or fewer holds
+    no pair n apart and is Refused, a missing frame is Refused by load_series."""
+    if last - start < n:
+        raise Refused(f"{kind} at lag {n} needs {n + 1} frames or more; {stem}_{start} .. {stem}_{last} holds "
+                      f"{last - start + 1}")
+    return load_series(run, stem, start, last), [f"{stem}_{i}.png" for i in range(start, last + 1)]
+
+
+def lag_metric(run, frame, arg):
+    """flickermovedlag:<first>,<n>: moved_series of <first> .. FRAME at lag n on LAG_COLUMNS."""
+    kind = "flickermovedlag"
+    first, n, _ = lag_args(kind, arg, False)
+    stem, start, last = block_indexes(frame, first, kind)
+    frames, names = lag_block(run, stem, start, last, n, kind)
+    return moved_series(frames, names, n, LAG_COLUMNS)
+
+
+def lag_excess_metric(run, frame, arg):
+    """flickermovedlagexcess:<first>,<n>,<ref>: flickermovedlag of <first> .. FRAME minus flickermovedlag of <ref> on
+    the same indices scaled by sharp(series) / sharp(ref), both sharp on LAG_COLUMNS of the frame two thirds along:
+    the reference's drift brought to the series' contrast (a ripple's amplitude grows with the contrast it moves)."""
+    kind = "flickermovedlagexcess"
+    first, n, ref = lag_args(kind, arg, True)
+    stem, start, last = block_indexes(frame, first, kind)
+    if ref == stem:
+        raise Refused(f"{kind} of block {stem} against itself is always 0")
+    mine, mine_names = lag_block(run, stem, start, last, n, kind)
+    theirs, theirs_names = lag_block(run, ref, start, last, n, kind)
+    if mine[0].shape != theirs[0].shape:
+        raise Refused(f"{ref}_{start}.png has another size than {stem}_{start}.png")
+    at = matched_index(start, last) - start
+    mine_sharp = sharp_of(column_window([mine[at]], LAG_COLUMNS)[0])
+    theirs_sharp = sharp_of(column_window([theirs[at]], LAG_COLUMNS)[0])
+    if theirs_sharp <= 0.0:
+        raise Refused(f"{ref}_{start + at}.png reads sharp 0 on the centre third: a flat reference scales nothing")
+    return moved_series(mine, mine_names, n, LAG_COLUMNS) - \
+        moved_series(theirs, theirs_names, n, LAG_COLUMNS) * mine_sharp / theirs_sharp
+
+
 def halo_metric(run, frame, arg):
     """halo:<ref>: the mean over FRAME of how far its luminance leaves the 3x3 range of <ref>'s (same run, same view):
     max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), 0-255 levels. Ringing of a resolve (bright and dark rims along
@@ -1025,6 +1114,10 @@ def measure(run, frame, metric, k, root):
         return moved_matched_metric(run, frame, arg)
     if kind == "flickermovedrigid":
         return rigid_metric(run, frame, arg)
+    if kind == "flickermovedlag":
+        return lag_metric(run, frame, arg)
+    if kind == "flickermovedlagexcess":
+        return lag_excess_metric(run, frame, arg)
     if kind in ("flickerblockat", "flickermovedat"):
         return at_metric(run, frame, arg, kind)
     if kind in ("sharp", "sharpband"):
@@ -1044,7 +1137,8 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickerblockat:, flickermovedat:, "
+                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
+                  "flickermovedlagexcess:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, fly:, lwc:, settle:after-cut)")
 
