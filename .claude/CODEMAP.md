@@ -119,7 +119,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Graphic/Systems/Scene/Weather` — 3 files, 215 lines: RainStreakRenderer, RainStreaksFrameInputs, RainStreaksShaderParameters
 - `Graphic/Upscalers/DLSS` — 2 files, 828 lines: DLSSUpscaler, Guides
 - `Graphic/Upscalers/FSR` — 2 files, 494 lines: Fsr3Upscaler
-- `Graphic/View` — 29 files, 6,970 lines: BladeEdgeComposite, DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, … (+26)
+- `Graphic/View` — 29 files, 7,017 lines: BladeEdgeComposite, DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, … (+26)
 - `Graphic/VirtualGeometry` — 9 files, 2,878 lines: ClusterCandidates, ClusterCullResult, ClusterCullView, ClusterCutCount, ClusterCutCounts, ClusterLodMeasure, ClusterView, ClusterViewDraw, Entry, GpuVirtualMesh, GrassVisibilitySections, RasterBins, … (+10)
 - `Input` — 11 files, 1,481 lines: ActionRuntime, ActiveContext, EnhancedInputPlayerComponent, EnhancedInputPlayerData, EnhancedInputSubsystem, InputKey, KeyState, LocalPlayerInput, MappingRuntime, RawInputFrame, TriggerEvents, TriggerRuntime, … (+2)
 - `Libraries` — 34 files, 3,871 lines: AnimatorLibrary, AudioLibrary, CharacterLibrary, DebugDrawLibrary, DeformCall, EntityLibrary, GameModeLibrary, GameplayDebuggerLibrary, HitResult, InputLibrary, LanguageInfo, LevelLibrary, … (+15)
@@ -314,7 +314,7 @@ Per directory: files, lines, the classes its headers declare.
 - `.` — 8 files, 3,064 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, RuntimeLayer, RuntimeShot
 
 ## Shaders — `Editor/Resources/Shaders`
-- `Common` — 166 files, 26,342 lines
+- `Common` — 167 files, 26,438 lines
 - `Deformation` — 4 files, 164 lines
 - `Editor` — 1 files, 135 lines
 - `Generated` — 3 files, 205 lines
@@ -363,7 +363,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Programs/Surface` — 12 files, 1,219 lines
 - `Programs/SurfaceCache` — 12 files, 818 lines
 - `Programs/TemporalAA` — 7 files, 1,148 lines
-- `Programs/TemporalSuperResolution` — 10 files, 2,630 lines
+- `Programs/TemporalSuperResolution` — 11 files, 2,683 lines
 - `Programs/Terrain` — 18 files, 2,827 lines
 - `Programs/Text` — 3 files, 141 lines
 - `Programs/Toon` — 2 files, 177 lines
