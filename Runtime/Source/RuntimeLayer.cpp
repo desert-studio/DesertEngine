@@ -1022,8 +1022,9 @@ namespace Desert::Player
             m_BootReportWritten = true;
             WriteBootReportIfAsked( MsSince( m_Startup.ProcessStart ) );
         }
-        if ( !shot.Active() || !m_ShotRecorded )
+        if ( !shot.Active() || !m_ShotRecorded || m_ShotCollected )
             return;
+        m_ShotCollected = true;
 
         int exitCode = m_ShotExitCode;
         if ( const auto written = WriteCapturedFrame( shot.Output ); !written )

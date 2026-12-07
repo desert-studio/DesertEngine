@@ -288,6 +288,7 @@ namespace Desert::Player
             Collected
         };
         bool          m_ShotRecorded      = false;
+        bool          m_ShotCollected     = false; ///< written once; the frames presented before Close lands skip it
         BootShotState m_BootShot          = BootShotState::Waiting;
         bool          m_FrameIsLoading    = false; // this frame drew the loading screen through Render2D
         bool          m_FrameLabelled     = false; // ... with the phase label
