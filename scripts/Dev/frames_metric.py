@@ -80,6 +80,11 @@ the printed number itself. METRIC is one of:
                               per row; with a band of b = max(2, round(40 H / 1080)) rows, the largest
                               |mean(rows y-b..y-1) - mean(rows y..y+b-1)| over y in [y0 H + b, y1 H - b). A line across
                               the view (a ring on the ground) reads its step; a smooth field reads its natural bands
+  hueband:<x0>,<y0>,<x1>,<y1> the hue drift down a box (fractions as bandstep): FRAME.png's stored values over 255 to
+                              YIQ (I = 0.596 R - 0.274 G - 0.322 B, Q = 0.211 R - 0.523 G + 0.312 B); the box cut in
+                              bands of b rows (b as bandstep) from y0 H; per band with >= 200 pixels of I > 0.02 the
+                              mean atan2(Q, I); the result max - min over those bands, in radians. A path of one brown
+                              from the feet to the far end reads ~0; a hue rotated by distance or patch reads its range
   halo:<frame>                mean over FRAME.png of max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), Lref the
                               luminance of <frame> of the same run: the ringing (bright and dark rims) a resolve adds
                               outside the local range of a reference view
@@ -1096,6 +1101,51 @@ def bandstep_metric(run, frame, arg):
     return float(np.abs(above - below).max())
 
 
+# hueband: a pixel counts when its YIQ I (stored 0-255 values over 255) exceeds this - the warm side, where the hue
+# angle atan2(Q, I) is defined and stays inside (-pi/2, pi/2), so a plain mean of angles does not wrap.
+HUEBAND_MIN_I = 0.02
+# hueband: a band reads only with at least this many such pixels; a band of sky or blades alone is skipped.
+HUEBAND_MIN_PIXELS = 200
+# YIQ rows of the stored R, G, B (NTSC; the same matrix LandscapeSurface.glslh rotates the macro hue with).
+YIQ_I = (0.596, -0.274, -0.322)
+YIQ_Q = (0.211, -0.523, 0.312)
+
+
+def hueband_metric(run, frame, arg):
+    """hueband:x0,y0,x1,y1 - the spread of the mean YIQ hue angle between bands of rows of FRAME.png's box."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load, np
+
+    usage = "metric «hueband» needs a region: hueband:<x0>,<y0>,<x1>,<y1> (fractions of the frame, x0 < x1, y0 < y1)"
+    try:
+        x0, y0, x1, y1 = (float(v) for v in arg.split(","))
+    except ValueError:
+        raise Refused(usage)
+    if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+        raise Refused(f"{usage}; got {arg}")
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    rgb = load(path).astype(np.float64) / 255.0
+    h, w = rgb.shape[0], rgb.shape[1]
+    band = max(2, int(round(40.0 * h / 1080.0)))
+    c0, c1 = int(round(x0 * w)), int(round(x1 * w))
+    r0, r1 = int(round(y0 * h)), int(round(y1 * h))
+    box = rgb[r0:r1, c0:c1, :3]
+    i = box @ np.array(YIQ_I)
+    q = box @ np.array(YIQ_Q)
+    angles = []
+    for top in range(0, r1 - r0 - band + 1, band):
+        bi, bq = i[top:top + band], q[top:top + band]
+        warm = bi > HUEBAND_MIN_I
+        if int(warm.sum()) >= HUEBAND_MIN_PIXELS:
+            angles.append(float(np.arctan2(bq[warm], bi[warm]).mean()))
+    if len(angles) < 2:
+        raise Refused(f"hueband:{arg} on a {w}x{h} frame holds {len(angles)} band(s) of {band} rows with "
+                      f">= {HUEBAND_MIN_PIXELS} pixels of I > {HUEBAND_MIN_I}; a spread needs two")
+    return float(max(angles) - min(angles))
+
+
 def editor_log_lines(run):
     """RUN_DIR/editor.log's lines; a run without one cannot be measured."""
     path = os.path.join(run, "editor.log")
@@ -1222,6 +1272,8 @@ def measure(run, frame, metric, k, root):
         return halo_metric(run, frame, arg)
     if kind == "bandstep":
         return bandstep_metric(run, frame, arg)
+    if kind == "hueband":
+        return hueband_metric(run, frame, arg)
     if kind == "sparkle":
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
@@ -1237,7 +1289,7 @@ def measure(run, frame, metric, k, root):
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
-                  "sharp, sharpband:, bandstep:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, fly:, lwc:, settle:after-cut)")
 
 

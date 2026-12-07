@@ -49,7 +49,7 @@
         },
         {
             "Name": "DisplacementMagnitude",
-            "Value": [20.0, 0.0, 0.0, 0.0]
+            "Value": [0.0, 0.0, 0.0, 0.0]
         },
         {
             "Name": "DisplacementCenter",
@@ -80,6 +80,10 @@
             "Value": [1.0, 0.0, 0.0, 0.0]
         },
         {
+            "Name": "Layer0HueVariation",
+            "Value": [1.0, 0.0, 0.0, 0.0]
+        },
+        {
             "Name": "Layer1Blend",
             "Value": [0.0, 0.0, 0.0, 0.0]
         },
@@ -93,6 +97,10 @@
         },
         {
             "Name": "Layer1NormalStrength",
+            "Value": [1.0, 0.0, 0.0, 0.0]
+        },
+        {
+            "Name": "Layer1HueVariation",
             "Value": [1.0, 0.0, 0.0, 0.0]
         },
         {
@@ -110,6 +118,10 @@
         {
             "Name": "Layer2NormalStrength",
             "Value": [1.0, 0.0, 0.0, 0.0]
+        },
+        {
+            "Name": "Layer2HueVariation",
+            "Value": [0.0, 0.0, 0.0, 0.0]
         }
     ],
     "Textures": [
