@@ -30,8 +30,9 @@ the printed number itself. METRIC is one of:
   flickermoved:<first>        the change of a block that its travel does not explain, 0-255: per consecutive pair
                               (<first> to FRAME, as flickerblock), each 16 px block of the centre half of the earlier
                               frame's luminance is moved onto the later one by the shift with the least mean |delta|
-                              (integer within 6 px, then quarter-pixel within 3/4 px); the mean over blocks and pairs
-                              of what is left. A blade that only travelled reads ~0, a still TSR 1.6, a pan 1.45
+                              (integer within 6 px, then a continuous shift within 1 px on a 2x band-limited
+                              upsample); the mean over blocks and pairs of what is left. A frame that only travelled
+                              reads 0.32 (8-bit rounding)
   flickermovedexcess:<first>,<ref>
                               flickermoved of <first> to FRAME minus flickermoved of the block <ref>_<i> on the same
                               indices: the travel-compensated change a series adds over a series of the same path
@@ -42,6 +43,10 @@ the printed number itself. METRIC is one of:
                               gaussian sigma for all its frames, bisection over 0..3 px, rounded to 8 bits) until its
                               frame two thirds along (10 of 0..15) reads the other's `sharp` (TSR's pan or glide over
                               TAA's on the same path)
+  flickermovedrigid:<dx>,<dy> the instrument's own floor on FRAME's spectrum: FRAME's luminance shifted rigidly (a
+                              Fourier shift, 64 px mirrored borders) by i (dx, dy) px, i = 0..3, each rounded to 8
+                              bits, and flickermoved of those four; a series that only travelled, so a compensation
+                              without band loss reads the rounding alone (0.316 at 0.443,0 on TSR 200 % and TAA alike)
   flickerblockat:<first>,<s>  flickerblock of <first> to FRAME blurred the same way until its frame two thirds along
   flickermovedat:<first>,<s>  reads sharp <s>, and flickermoved of it: an absolute ceiling stated at a sharpness, so a
                               sharper resolve is not read as a less stable one; a block softer than <s> is refused
@@ -115,6 +120,7 @@ the run's editor.log (1 = the first); play_scenario passes the count of dumps ta
 Prints the number alone and exits 0; prints `frames_metric: <reason>` and exits 2 when it cannot be measured.
 The image numbers are frames_triage.py's own (`load`, `delta`): one definition of mean/max |delta| for triage and gate.
 """
+import math
 import os
 import re
 import sys
@@ -536,18 +542,27 @@ def excess_metric(run, frame, arg, kind, block):
 
 
 # flickermoved: the change of a burst after its travel is removed, as a codec's motion search splits it (design
-# S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md; prototype S:/aftmp/GRASS-CLOSE/moved.py: pan 1.452, refpan 6.336, a still
-# TSR 1.58-1.63, a still TAA 0.06-0.085 on scn-1203-160732 / TSR-REST scn-1203-152826).
-MOVED_BLOCK = 16     # px: one shift per block of this size; the measured window is the centre half snapped to it
-MOVED_REACH = 6      # px: the integer search reaches this far each way (the pan travels 0.41 px/frame)
-MOVED_UPSAMPLE = 4   # the refinement's bicubic upsample: quarter-pixel steps
-MOVED_SUBSTEPS = 3   # quarter-pixel steps each way around the integer shift (within 3/4 px)
-MOVED_MARGIN = MOVED_REACH + 2  # px of the frame kept about the window: the search and the 2x2 refinement taps stay inside
+# S:/aftmp/DESIGN-GRASS-FLICKER-CLOSE.md). The travel is compensated without losing band (design
+# S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md D1, prototype S:/aftmp/GRASS-IDEAL-ROOT-2/moved_pair_proto.py): the earlier
+# frame is upsampled 2x by zero-padding its spectrum (exact for a signal band-limited to Nyquist; Shannon), and each
+# block is resampled at a continuous shift by a Lanczos kernel on that doubled grid, whose content lies under half its
+# Nyquist where the kernel is flat (Turkowski, Graphics Gems I, 1990; a codec's 6/8-tap sub-pixel search). A frame
+# shifted rigidly by 0.443 px reads 0.316 (two independent 8-bit roundings, theory 1/3) on any spectrum: TSR 200 %
+# and TAA frames read 0.3160 and 0.3159 here, 2.93 and 2.07 under the former bicubic 4x compensation.
+MOVED_BLOCK = 16       # px: one shift per block of this size; the measured window is the centre half snapped to it
+MOVED_REACH = 6        # px: the integer search reaches this far each way (the pan travels 0.41 px/frame)
+MOVED_UPSAMPLE = 2     # the refinement's spectral upsample: sample UPSAMPLE * i of the result lies on pixel i
+MOVED_KERNEL = 8       # the Lanczos half-width in texels of the upsampled grid
+MOVED_LEVELS = 7       # pattern-search levels of the fractional shift: steps 1/2 .. 1/128 px
+MOVED_PAD = 32         # px of mirrored border about the frame before its FFT upsample
+MOVED_RIGID_FRAMES = 4         # frames of flickermovedrigid's rigidly shifted series (three pairs)
+MOVED_RIGID_PAD = 64           # px of mirrored border about the frame before flickermovedrigid's Fourier shift
+MOVED_MARGIN = MOVED_REACH + 1 + MOVED_KERNEL // MOVED_UPSAMPLE  # px about the window: integer + fractional reach + taps
 
 
 def moved_window(img, name):
-    """Luminance 0-255 (a Pillow "L" image) of the centre half of frame `name` with MOVED_MARGIN px about it, the
-    window's size (width, height) in px, and the frame's own size."""
+    """The centre half of frame `name` (a Pillow "L" image) snapped to MOVED_BLOCK: (x0, y0, width, height) in px;
+    a frame whose centre half holds no block, or has less than MOVED_MARGIN px about it, is Refused."""
     w, h = img.size
     x0, y0 = (w // 4) // MOVED_BLOCK * MOVED_BLOCK, (h // 4) // MOVED_BLOCK * MOVED_BLOCK
     ww, hh = (w // 2) // MOVED_BLOCK * MOVED_BLOCK, (h // 2) // MOVED_BLOCK * MOVED_BLOCK
@@ -556,53 +571,108 @@ def moved_window(img, name):
     m = MOVED_MARGIN
     if x0 < m or y0 < m:
         raise Refused(f"{name} is {w}x{h}: the motion search would reach {m} px past its centre half, outside the frame")
-    return img.crop((x0 - m, y0 - m, x0 + ww + m, y0 + hh + m)), (ww, hh), (w, h)
+    return x0, y0, ww, hh
+
+
+def band_limited_upsample(lum):
+    """MOVED_UPSAMPLE x upsample of a luminance array by zero-padding its spectrum (MOVED_PAD px mirrored borders):
+    exact interpolation of a signal band-limited to Nyquist; sample MOVED_UPSAMPLE * i of the result lies on pixel i.
+    At an even size the Nyquist row and column are halved and mirrored, so the result stays real and symmetric."""
+    import numpy as np
+    up, pad = MOVED_UPSAMPLE, MOVED_PAD
+    p = np.pad(lum.astype(np.float64), pad, mode="reflect")
+    h, w = p.shape
+    spectrum = np.fft.fftshift(np.fft.fft2(p))
+    grid = np.zeros((h * up, w * up), dtype=np.complex128)
+    y0, x0 = (h * up) // 2 - h // 2, (w * up) // 2 - w // 2
+    grid[y0:y0 + h, x0:x0 + w] = spectrum
+    if h % 2 == 0:
+        grid[y0, :] *= 0.5
+        grid[y0 + h, x0:x0 + w] = grid[y0, x0:x0 + w]
+    if w % 2 == 0:
+        grid[:, x0] *= 0.5
+        grid[:, x0 + w] = grid[:, x0]
+    big = np.fft.ifft2(np.fft.ifftshift(grid)).real * (up * up)
+    return big[pad * up:(h - pad) * up, pad * up:(w - pad) * up].astype(np.float32)
 
 
 def moved_pair(cur_luma, prev_luma, cur_name, prev_name):
     """The mean over MOVED_BLOCK blocks of the least mean |difference| left when each block of the earlier frame is
-    moved onto the later one (both Pillow "L" images): the integer shift within MOVED_REACH px, then quarter-pixel
-    steps within 3/4 px on a bicubic MOVED_UPSAMPLE x upsample (a sample is the mean of the 2x2 upsampled texels
-    about the shifted pixel centre)."""
+    moved onto the later one (both Pillow "L" images): the integer shift within MOVED_REACH px by the least mean
+    |difference|, then a continuous shift within 1 px about it by a pattern search (MOVED_LEVELS levels) that resamples
+    the block by a separable Lanczos-MOVED_KERNEL on the earlier frame's band-limited MOVED_UPSAMPLE x upsample,
+    clamped to 0..255."""
     import numpy as np
-    from PIL import Image
-    cur_img, (ww, hh), cur_size = moved_window(cur_luma, cur_name)
-    prev_img, _, prev_size = moved_window(prev_luma, prev_name)
-    if cur_size != prev_size:
-        raise Refused(f"{prev_name} is {prev_size[0]}x{prev_size[1]}, {cur_name} is {cur_size[0]}x{cur_size[1]}")
-    m, bs, up = MOVED_MARGIN, MOVED_BLOCK, MOVED_UPSAMPLE
-    cur = np.asarray(cur_img, dtype=np.float32)[m:m + hh, m:m + ww]
-    prev = np.asarray(prev_img, dtype=np.float32)
+    x0, y0, ww, hh = moved_window(cur_luma, cur_name)
+    moved_window(prev_luma, prev_name)
+    if cur_luma.size != prev_luma.size:
+        raise Refused(f"{prev_name} is {prev_luma.width}x{prev_luma.height}, {cur_name} is "
+                      f"{cur_luma.width}x{cur_luma.height}")
+    bs, up, kernel = MOVED_BLOCK, MOVED_UPSAMPLE, MOVED_KERNEL
+    cur = np.asarray(cur_luma, dtype=np.float32)[y0:y0 + hh, x0:x0 + ww]
+    prev = np.asarray(prev_luma, dtype=np.float32)
     hb, wb = hh // bs, ww // bs
     best = np.full((hb, wb), np.inf, dtype=np.float32)
     by = np.zeros((hb, wb), dtype=np.int32)
     bx = np.zeros((hb, wb), dtype=np.int32)
     for dy in range(-MOVED_REACH, MOVED_REACH + 1):
         for dx in range(-MOVED_REACH, MOVED_REACH + 1):
-            sad = np.abs(prev[m + dy:m + dy + hh, m + dx:m + dx + ww] - cur).reshape(hb, bs, wb, bs).mean((1, 3))
+            sad = np.abs(prev[y0 + dy:y0 + dy + hh, x0 + dx:x0 + dx + ww] - cur).reshape(hb, bs, wb, bs).mean((1, 3))
             better = sad < best
             best = np.where(better, sad, best)
             by[better] = dy
             bx[better] = dx
-    # A 4x bicubic sample at index UP*i + (UP-1)/2 lies at source pixel centre i (Pillow resamples about centres), so
-    # the mean of the 2x2 upsampled texels at UP*i + 1 and + 2 is the pixel centre, shifted by the quarter steps q.
-    big = np.asarray(prev_img.resize((prev_img.width * up, prev_img.height * up), Image.BICUBIC), dtype=np.float32)
-    idx = np.arange(bs) * up
-    least = best.copy()
-    for j in range(hb):
-        for i in range(wb):
-            c = cur[j * bs:(j + 1) * bs, i * bs:(i + 1) * bs]
-            oy = (m + j * bs + by[j, i]) * up
-            ox = (m + i * bs + bx[j, i]) * up
-            for qy in range(-MOVED_SUBSTEPS, MOVED_SUBSTEPS + 1):
-                rows0 = big[oy + qy + 1 + idx]
-                rows1 = big[oy + qy + 2 + idx]
-                for qx in range(-MOVED_SUBSTEPS, MOVED_SUBSTEPS + 1):
-                    cols = ox + qx + idx
-                    s = (rows0[:, cols + 1] + rows0[:, cols + 2] + rows1[:, cols + 1] + rows1[:, cols + 2]) * 0.25
-                    v = float(np.abs(s - c).mean())
-                    if v < least[j, i]:
-                        least[j, i] = v
+    # Each block's texels on the doubled grid, about its integer shift: up + kernel texels each side hold a shift
+    # within 1 px plus the kernel. Sample up * i of the doubled grid lies on source pixel i.
+    big = band_limited_upsample(prev)
+    nb = hb * wb
+    jj, ii = np.divmod(np.arange(nb), wb)
+    oy = (y0 + jj * bs + by.ravel()) * up
+    ox = (x0 + ii * bs + bx.ravel()) * up
+    keep = up + kernel
+    size = bs * up + 2 * keep
+    ry = oy[:, None] - keep + np.arange(size)[None, :]
+    rx = ox[:, None] - keep + np.arange(size)[None, :]
+    patch = big[ry[:, :, None], rx[:, None, :]]
+    blocks = cur.reshape(hb, bs, wb, bs).transpose(0, 2, 1, 3).reshape(nb, bs, bs)
+    taps = 2 * kernel + 1 + 2 * up                       # holds the kernel for any shift within 1 px
+    rows = np.arange(bs)[:, None]
+    cols = rows * up + np.arange(taps)[None, :]
+    offsets = (np.arange(taps) - taps // 2)[None, :]     # doubled-grid texels about the unshifted sample
+
+    def weights(frac):
+        """Per block, the (bs, size) matrix that resamples its patch at the fractional shift `frac` px: separable
+        Lanczos sinc(k) sinc(k / kernel), |k| < kernel, normalised to sum 1."""
+        k = offsets - frac[:, None] * up
+        wt = np.sinc(k) * np.sinc(k / kernel) * (np.abs(k) < kernel)
+        wt /= wt.sum(1, keepdims=True)
+        mat = np.zeros((nb, bs, size), dtype=np.float32)
+        mat[:, rows, cols] = wt[:, None, :]
+        return mat
+
+    def residual(fy, fx):
+        moved = np.clip(weights(fy) @ patch @ weights(fx).transpose(0, 2, 1), 0.0, 255.0)
+        return np.abs(moved - blocks).mean((1, 2)).astype(np.float64)
+
+    # Pattern search from the integer shift: the 8 neighbours at steps 1/2 .. 1/2^MOVED_LEVELS px, within 1 px.
+    fy = np.zeros(nb)
+    fx = np.zeros(nb)
+    least = residual(fy, fx)
+    step = 0.5
+    for _ in range(MOVED_LEVELS):
+        cy, cx = fy.copy(), fx.copy()
+        for sy in (-1, 0, 1):
+            for sx in (-1, 0, 1):
+                if sy == 0 and sx == 0:
+                    continue
+                ty = np.clip(cy + sy * step, -1.0, 1.0)
+                tx = np.clip(cx + sx * step, -1.0, 1.0)
+                v = residual(ty, tx)
+                better = v < least
+                least = np.where(better, v, least)
+                fy = np.where(better, ty, fy)
+                fx = np.where(better, tx, fx)
+        step *= 0.5
     return float(least.mean())
 
 
@@ -632,10 +702,51 @@ def moved_excess_metric(run, frame, arg):
     return excess_metric(run, frame, arg, "flickermovedexcess", lambda f, s: moved_metric(run, f, s))
 
 
+def rigid_series(rgb, dx, dy):
+    """MOVED_RIGID_FRAMES Pillow "L" images of an RGB frame array's luminance shifted rigidly by i (dx, dy) px, i = 0,
+    1, ...: a Fourier shift (MOVED_RIGID_PAD px mirrored borders), each frame rounded to 8 bits and clamped to 0..255.
+    A series that only travelled, by construction."""
+    import numpy as np
+    from PIL import Image
+    pad = MOVED_RIGID_PAD
+    p = np.pad(np.asarray(luma(rgb), dtype=np.float64), pad, mode="reflect")
+    h, w = p.shape
+    spectrum = np.fft.fft2(p)
+    kx = np.fft.fftfreq(w)[None, :]
+    ky = np.fft.fftfreq(h)[:, None]
+    frames = []
+    for i in range(MOVED_RIGID_FRAMES):
+        shifted = np.fft.ifft2(spectrum * np.exp(-2j * np.pi * (kx * i * dx + ky * i * dy))).real[pad:-pad, pad:-pad]
+        frames.append(Image.fromarray(np.clip(np.rint(shifted), 0, 255).astype(np.uint8), "L"))
+    return frames
+
+
+def rigid_metric(run, frame, arg):
+    """flickermovedrigid:<dx>,<dy>: the instrument's own floor on FRAME's spectrum, moved_pair over the consecutive
+    pairs of rigid_series(FRAME, dx, dy), averaged; a correct compensation reads the 8-bit rounding (~1/3) alone."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load
+    try:
+        dx, dy = (float(v) for v in arg.split(","))
+    except ValueError:
+        dx = dy = float("nan")
+    if not (math.isfinite(dx) and math.isfinite(dy)):
+        raise Refused(f"metric «flickermovedrigid:{arg}» needs flickermovedrigid:<dx>,<dy> (px per frame)")
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    frames = rigid_series(load(path), dx, dy)
+    names = [f"{frame}.png shifted {i} x ({dx:g}, {dy:g}) px" for i in range(len(frames))]
+    pairs = [moved_pair(frames[i], frames[i - 1], names[i], names[i - 1]) for i in range(1, len(frames))]
+    return sum(pairs) / len(pairs)
+
+
 # Sharpness and matched-sharpness numbers (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D1, D5-D7). A block number of a
 # moving series (flickerblock, flickermoved) grows with the picture's sharpness as much as with its instability: a
 # sharper resolve of the same path reads higher. So a series is gated against another at EQUAL sharpness (the sharper
-# one blurred down), and an absolute ceiling is gated at a stated sharpness, with a sharpness gate beside it.
+# one blurred down), and an absolute ceiling is gated at a stated sharpness, with a sharpness gate beside it. The
+# instrument itself has no floor that depends on the spectrum (S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md D1, Q5); the
+# matching stays because the amplitude of a ripple grows with the contrast of the detail it moves, not because of a floor.
 MATCH_SIGMA_MAX = 3.0   # px: the widest gaussian the matching tries
 MATCH_STEPS = 20        # bisection steps of the gaussian's sigma over 0..MATCH_SIGMA_MAX
 MATCH_AT = 2.0 / 3.0    # the series' frame whose sharpness is matched: two thirds along it (10 of 0..15)
@@ -912,6 +1023,8 @@ def measure(run, frame, metric, k, root):
         return moved_excess_metric(run, frame, arg)
     if kind == "flickermovedmatched":
         return moved_matched_metric(run, frame, arg)
+    if kind == "flickermovedrigid":
+        return rigid_metric(run, frame, arg)
     if kind in ("flickerblockat", "flickermovedat"):
         return at_metric(run, frame, arg, kind)
     if kind in ("sharp", "sharpband"):
@@ -931,7 +1044,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickerblockat:, flickermovedat:, "
+                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, fly:, lwc:, settle:after-cut)")
 
