@@ -209,9 +209,9 @@
 Когда --subject viewport set Camera.Glide 0
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда run Quality "Quality: Reflections.Method Level"
-# Gates of the glide at equal sharpness (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D1, D2, D5). BFECC (78c047fa1) lifted TAA's glide sharpness from 21.1 to 41.1 and its flickerblock from 14.870 to 22.691: the same series blurred to 21.1 reads 17.135, so TAA's ceiling is stated at the old sharpness (flickerblockat) and the sharpness itself is gated beside it. TSR's glide over TAA's at equal sharpness (flickermovedmatched): 0.193 at base (High history 100 %), 1.347 on dev while High held a 200 % history. TSR at rest: sharp 54.2 at base, 44.2 with the 200 % history's soft resolve. The wind gate is TAA's wind number + 10 %.
+# Gates of the glide at equal sharpness (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D1, D2, D5). BFECC (78c047fa1) lifted TAA's glide sharpness from 21.1 to 41.1 and its flickerblock from 14.870 to 22.691: the same series blurred to 21.1 reads 17.135, so TAA's ceiling is stated at the old sharpness (flickerblockat) and the sharpness itself is gated beside it. TSR's glide over TAA's at equal sharpness (flickermovedmatched): 0.193 at base (High history 100 %), 1.347 on dev while High held a 200 % history (bicubic instrument); with the band-limited compensation (S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md) 0.5390 on scn-1207-105617 where the bicubic one read 0.4563 under 0.47, so the gate is 0.47 x 0.5390 / 0.4563 = 0.555 -> 0.56, the same margin. TSR at rest: sharp 54.2 at base, 44.2 with the 200 % history's soft resolve. The wind gate is TAA's wind number + 10 %.
 Порог refglide_15 mean > 2
-Порог tsr100glide_15 flickermovedmatched:tsr100glide_0,taa100glide <= 0.47
+Порог tsr100glide_15 flickermovedmatched:tsr100glide_0,taa100glide <= 0.56
 Порог taa100glide_11 flickerexcess:taa100glide_1,refglide < 0
 Порог taa100glide_15 flickerblockat:taa100glide_0,21.1 < 17.9
 Порог tsrwind_15 flickerblock:tsrwind_0 < 1.12
