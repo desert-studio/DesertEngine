@@ -125,7 +125,7 @@ namespace Desert::Graphic
              extent.Height != depthExtent.Height )
             return Common::MakeFormattedError<RDG::TextureRef>(
                  "{}: the scene colour is {}x{} in format {}, the scene depth is {}x{}, Grass.BladeEdge is {}x{}; "
-                 "the pass composites ViewTargetFormats::kSceneColor at the one extent the blades resolved at",
+                 "the pass composites ViewTargetFormats::kSceneColor at the one extent the grass resolved at",
                  kCompositePassName, extent.Width, extent.Height, static_cast<int>( colorDesc.GetValue().Format ),
                  depthExtent.Width, depthExtent.Height, edgeExtent.Width, edgeExtent.Height );
 
