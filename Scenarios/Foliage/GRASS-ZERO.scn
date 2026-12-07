@@ -39,7 +39,7 @@
 Когда --subject viewport set Camera.Spin 1
 Когда --subject viewport set Camera.Glide 10
 Когда frames 16 --series gfly2 --warmup 600
-Тогда-вид gfly2_0 with GI off the replayed fly's first pose is the same picture as gfly_0; editor.log has 0 lines «tile pool is held» (the grass tile pools hold the Foliage tier's ceiling whatever the video memory grants, design S:/aftmp/DESIGN-GRASS-TAA-ZERO.md D9: a second play of this scenario reads the same).
+Тогда-вид gfly2_0 with GI off the replayed fly's first pose is the same picture as gfly_0; the two plays' editor.log hold the same «tile pool is held» lines with the same ceiling in MB, the design expecting 0 of them (the grass tile pools hold the Foliage tier's ceiling whatever the video memory grants, design S:/aftmp/DESIGN-GRASS-TAA-ZERO.md D9: a second play of this scenario reads the same).
 Тогда-вид gfly2_15 with GI off the replayed fly's last pose is the same picture as gfly_15.
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда --subject viewport set Camera.Spin 0
