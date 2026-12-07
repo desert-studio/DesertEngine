@@ -1304,6 +1304,13 @@ namespace Desert::Player
 
     Common::BoolResultStr RuntimeLayer::WriteCapturedFrame( const std::string& file )
     {
+        // The capture's own write (the device idle, the PNG) is the measuring tool's time, not the game's: the gap
+        // between presents restarts when it ends, on every return.
+        struct RestartGap
+        {
+            Core::StartupClock::time_point& At;
+            ~RestartGap() { At = Core::StartupClock::now(); }
+        } restartGap{ m_LastPresentAt };
         const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
         if ( !swapChain )
             return Common::MakeError( "the swapchain went away before the captured frame could be collected" );
@@ -1347,18 +1354,18 @@ namespace Desert::Player
         report.LoadingLagMs       = std::max( 0.0, report.FirstLoadingMs - report.FirstPaintMs );
         report.CoverHandoffMs     = m_CoverHandoffMs;
         report.FirstGameFrameMs   = m_FirstGameFrameMs;
-        // THE LONGEST GAP: the cover's paints while it was held, this host's presents after it, the larger.
-        const double coverGap = m_Cover != nullptr ? m_Cover->LongestPaintGapMs() : 0.0;
-        if ( m_Cover != nullptr && coverGap >= m_HostGapMs )
+        // THE LONGEST GAP: the cover's paints while it was held, this host's presents after it, the larger - the
+        // BOOT's, frozen at the first write (the first game frame): a travel's rewrite reports its own gap apart.
+        if ( !m_BootGap )
         {
-            report.LongestGapMs = coverGap;
-            report.LongestGapAt = m_Cover->LongestPaintGapAt();
+            const double coverGap = m_Cover != nullptr ? m_Cover->LongestPaintGapMs() : 0.0;
+            if ( m_Cover != nullptr && coverGap >= m_HostGapMs )
+                m_BootGap.emplace( coverGap, m_Cover->LongestPaintGapAt() );
+            else
+                m_BootGap.emplace( m_HostGapMs, m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt );
         }
-        else
-        {
-            report.LongestGapMs = m_HostGapMs;
-            report.LongestGapAt = m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt;
-        }
+        report.LongestGapMs = m_BootGap->first;
+        report.LongestGapAt = m_BootGap->second;
         const Graphic::PipelineBuilds::CompileStats pipelines = Graphic::PipelineBuilds::ReadCompileStats();
         report.SlowestPipelineMs = pipelines.SlowestMs;
         report.SlowestPipeline   = pipelines.Slowest;

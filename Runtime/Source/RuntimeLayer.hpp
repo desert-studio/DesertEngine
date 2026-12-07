@@ -370,6 +370,7 @@ namespace Desert::Player
         Core::StartupClock::time_point                m_LastPresentAt{}; // every present's, for the gaps
         double      m_HostGapMs = 0.0; // the longest gap between this host's presents before the first game frame
         std::string m_HostGapAt;       // ... and the step it fell in
+        std::optional<std::pair<double, std::string>> m_BootGap; // the report's longest gap, frozen at its first write
         double m_TravelLoadingMs = 0.0, m_TravelGapMs = 0.0, m_TravelFrameMs = 0.0;
         [[nodiscard]] Common::BoolResultStr WriteCapturedFrame( const std::string& file );
         void                                WriteBootReportIfAsked();
