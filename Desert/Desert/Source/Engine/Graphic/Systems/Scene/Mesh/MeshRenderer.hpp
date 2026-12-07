@@ -3163,20 +3163,17 @@ namespace Desert::Graphic::System
         // This frame's EarlyZPass (SetEarlyZPass); the half being built is the builders' DrawBuildMode.
         ::Common::Scalability::EarlyZPassMode m_EarlyZPass = ::Common::Scalability::EarlyZPassMode::Masked;
         // GRASS-VIS's two pass states (carriers: CellPipeline swaps in the section's cell): the visibility raster
-        // (the masked prepass's depth state with depth writes off) and the resolve (the G-buffer's instanced state,
-        // CullMode None - a full-screen triangle). Null: no grass visibility path, the sections keep the G-buffer.
+        // (the masked prepass's depth state with depth writes off) and the resolve (the G-buffer's instanced
+        // state, CullMode None - a full-screen triangle, on GrassBladeResolveLayout: the G-buffer's slots plus
+        // "Grass.BladeEdge", which both grass resolves bind and both their cells write - GRASS-FLICKER-FINAL).
+        // Null: no grass visibility path, the sections keep the G-buffer.
         std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityPipeline;
         std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityResolvePipeline;
-        // GRASS-ROOT: the BLADES' resolve state - the same state on GrassBladeResolveLayout (the G-buffer's slots
-        // plus "Grass.BladeEdge", which "Grass: Visibility Resolve" alone binds and the (GrassBlade x
-        // VisibilityResolve) cells alone write). m_InstancedVisibilityResolvePipeline stays the mesh grass's, on
-        // GBufferLayout. Made and refused together with the three above.
-        std::shared_ptr<GraphicsPipeline> m_GrassBladeVisibilityResolvePipeline;
-        // The resolve carrier of a section of @p path: one per pass, as each pass has its own targets.
-        [[nodiscard]] GraphicsPipeline* GrassVisibilityResolveCarrier( const MeshVertexPath path ) const
+        // The resolve carrier of a section of either grass path: the one state both resolve passes draw with, as
+        // both have the same targets (SceneRenderer::AddFrameGrassVisibilityResolve).
+        [[nodiscard]] GraphicsPipeline* GrassVisibilityResolveCarrier( const MeshVertexPath ) const
         {
-            return path == MeshVertexPath::GrassBlade ? m_GrassBladeVisibilityResolvePipeline.get()
-                                                      : m_InstancedVisibilityResolvePipeline.get();
+            return m_InstancedVisibilityResolvePipeline.get();
         }
         // FPS-GRASS-VIS: the raster's state for an OPAQUE cell (no clip): the same test WITH depth writes, so a
         // blade behind one already rastered is rejected by early-Z before its fragment runs (UE: HW-raster
