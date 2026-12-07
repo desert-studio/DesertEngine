@@ -296,25 +296,8 @@ namespace Desert::Graphic::System
             instance.LayerAlphaBlend = t.Weights.AlphaBlend;
             instance.GrassCover      = t.Weights.GrassCover;
             instance.GrassCoverLight = t.Weights.GrassCoverLight;
-            // The far cover's distances as the tile states them (GRASS-VIS-17): the authored Start /
-            // EndCullDistance and the floor's width per pixel. The view's half - the Foliage quality and the lens
-            // - is the view block's CameraUB::GrassLens, applied in the shader, so this row does not follow the
-            // camera's lens.
-            instance.GrassCoverRange = t.Weights.GrassCoverRange;
-            for ( size_t c = 0; c < t.Weights.GrassCoverFloorWidth.size(); ++c )
-                instance.GrassCoverFloorWidth[c / World::Landscape::kLandscapeWeightmapChannels]
-                                             [static_cast<glm::length_t>(
-                                                  c % World::Landscape::kLandscapeWeightmapChannels )] =
-                     t.Weights.GrassCoverFloorWidth[c];
-            for ( size_t c = 0; c < t.Weights.GrassCoverWiden.size(); ++c )
-                instance.GrassCoverWiden[c /
-                                         World::Landscape::kLandscapeWeightmapChannels][static_cast<glm::length_t>(
-                     c % World::Landscape::kLandscapeWeightmapChannels )] = t.Weights.GrassCoverWiden[c];
-            for ( size_t c = 0; c < t.Weights.GrassCoverFarLodRadius.size(); ++c )
-                instance.GrassCoverFarLodRadius[c / World::Landscape::kLandscapeWeightmapChannels]
-                                               [static_cast<glm::length_t>(
-                                                    c % World::Landscape::kLandscapeWeightmapChannels )] =
-                     t.Weights.GrassCoverFarLodRadius[c];
+            // GRASS-DOME: the cover's growth (lowest weight, opacity) - no distance, lens or quality term.
+            instance.GrassCoverGrowth = t.Weights.GrassCoverGrowth;
             // Each channel's material input, matched by its layer's NAME (UE's LayerBlend LayerName), and the
             // ground's by the root's first layer's.
             for ( size_t c = 0; c < t.Weights.LayerNames.size(); ++c )
