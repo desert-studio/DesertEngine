@@ -3626,6 +3626,17 @@ namespace Desert::Graphic::System
         if ( maskedPending && IsVirtualShadowView( c ) )
             m_VsmCastersPending = true;
     }
+    void MeshRenderer::ReleaseCascadeMaps()
+    {
+        // The next AcquireCascadeMaps makes the array again and rebuilds every fitted cascade into it from its
+        // cache (the caches stay: they are what makes the return cheap).
+        m_CascadeMaps      = RDG::ExternalTexture{};
+        m_CascadeMapsBuilt = false;
+    }
+    bool MeshRenderer::HoldsCascadeMaps() const
+    {
+        return m_CascadeMapsBuilt;
+    }
     RDG::TextureRef MeshRenderer::AcquireCascadeMaps( RDG::Builder& graph )
     {
         if ( m_Shadow.CascadeCount == 0 || !m_CascadeStaticFB[0] )

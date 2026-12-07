@@ -139,6 +139,7 @@
 #include <Engine/Graphic/Systems/Scene/Translucency/RayTracedTranslucency.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/ForwardPrepassStats.hpp>
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
+#include <Engine/Graphic/API/UnreadRelease.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
 #include <Engine/Graphic/PrimitiveReadout.hpp>
@@ -274,6 +275,9 @@ namespace Desert::Graphic
         {
             return m_Systems.VolumetricCloud ? &m_Systems.VolumetricCloud->LastMarchCounters() : nullptr;
         }
+        // The GI cache getters below read pointers only the game thread changes - BeginScene's transition
+        // (ReleaseUnread, MakeReadGICaches) and ReleaseWorldResources, both with the render task joined - never a
+        // view task: a reader on the game thread between frames sees the cache the next frame records with.
 #if DESERT_DEV_INSTRUMENTS
         [[nodiscard]] const GlobalIllumination::ScreenProbeMissReasons* GetScreenProbeMissReasons() const override
         {
@@ -1292,8 +1296,21 @@ namespace Desert::Graphic
         // Whether this frame updates and reads the world radiance cache: the GI pipeline (m_GIPipeline) runs it —
         // either tracer — on the Deferred path (its reader is the deferred composite).
         [[nodiscard]] bool RadianceCacheRuns() const;
-        // Resets the GI caches the last frame did not read; BeginScene's game-thread half, after JoinViews.
-        void ReleaseUnreadGICaches();
+        // THE TRANSITION GIVES BACK BEFORE IT CREATES (MEM-BUDGET4 D1, D4). BeginScene, after the frame's methods
+        // are resolved: what they do not read - the GI caches, the surface cache's view of them, the raster
+        // shadows when PathTraced, the path tracer's targets when not - is released and destroyed at once
+        // (Graphic::ReleaseUnreadNow), then the host heap trimmed; one log line with what each owner gave back.
+        // Nothing to give back: no join, no idle. Then makes the GI caches the frame reads (MakeReadGICaches).
+        void ReleaseUnread();
+        // ReleaseUnread's release, for the owners it found held and unread (each flag: that owner drops).
+        void ReleaseNow( bool dropCache, bool dropScreenProbes, bool dropIrradianceField, bool dropVirtualShadows,
+                         bool dropCascades, bool dropPathTracer );
+        // A transition's host heap trim (Common::Memory::TrimHostHeap) and its one log line: @p what was released.
+        void TrimAndLogRelease( std::string_view what, const UnreadRelease& released );
+        // Makes the GI caches the frame's methods read (RadianceCacheRuns), on the game thread after ReleaseUnread:
+        // the view task only reads them (AddFrameTracedGIUpdate). A cache that fails to initialize refuses its
+        // methods (RefuseProgramMethods), as a program failure does.
+        void MakeReadGICaches();
         // The screen probe gather runs this frame with its short-range AO: its contact occlusion replaces SSAO,
         // which is then not computed at all (UE: SSAO is off under Lumen, r.Lumen.DiffuseIndirect.SSAO 0).
         [[nodiscard]] bool ScreenProbeAOReplacesSSAO() const;

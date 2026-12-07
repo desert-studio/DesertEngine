@@ -230,6 +230,18 @@ namespace Desert::Graphic::System
         return true;
     }
 
+    void VirtualShadowMapRenderer::ReleaseTargets()
+    {
+        // Zero pages is the state before the first frame: the next frame that rasterizes VSM shadows finds
+        // m_PhysicalPages unlike its budget, makes the pool, table and owners again and resets every cached
+        // page (AcquirePersistent's `made`).
+        m_Pool          = {};
+        m_PageTable     = {};
+        m_Owners        = {};
+        m_PhysicalPages = 0;
+        m_LocalViews    = 0;
+    }
+
     uint32_t VirtualShadowMapRenderer::PlaceLocalLights( const std::span<const VirtualShadowMapLocalLight> locals,
                                                          const glm::vec3& camera, const float pixelFootprint,
                                                          const float lodBias, const uint64_t frameIndex,

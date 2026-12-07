@@ -13,6 +13,8 @@
 #include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Utilities/ProcessMemory.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
+#include <Engine/Graphic/DeviceLost.hpp>
+#include <Engine/Graphic/API/UnreadRelease.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRenderGraph.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanFrameLoop.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
@@ -21,6 +23,7 @@
 #include <limits>
 #include <mutex>
 #include <string_view>
+#include <thread>
 
 #include <algorithm>
 #include <cstdlib>
@@ -419,9 +422,10 @@ namespace Desert::Graphic::API::Vulkan
 
     void VulkanAllocator::RT_DestroyBuffer( VkBuffer buffer, VmaAllocation allocation )
     {
-        if ( !buffer || !allocation ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !buffer || !allocation )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_BufferDeletionQueue.push_back( { buffer, allocation, queuedFrame } );
         m_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
     }
@@ -697,26 +701,29 @@ namespace Desert::Graphic::API::Vulkan
     void VulkanAllocator::RT_DestroyImage( VkImage image, VmaAllocation allocation, VkImageView imageView,
                                            const std::vector<VkImageView>& mipImageViews )
     {
-        if ( !image || !allocation ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !image || !allocation )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_ImageDeletionQueue.push_back( { image, allocation, imageView, mipImageViews, queuedFrame } );
         m_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
     }
 
     void VulkanAllocator::RT_DestroyFramebuffer( VkFramebuffer framebuffer )
     {
-        if ( !framebuffer ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !framebuffer )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_FramebufferDeletionQueue.push_back( { framebuffer, queuedFrame } );
     }
 
     void VulkanAllocator::RT_DestroyRenderPass( VkRenderPass renderPass )
     {
-        if ( !renderPass ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !renderPass )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_RenderPassDeletionQueue.push_back( { renderPass, queuedFrame } );
     }
 
@@ -724,8 +731,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( queryPool == VK_NULL_HANDLE )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_QueryPoolDeletionQueue.push_back( { queryPool, queuedFrame } );
     }
 
@@ -733,8 +740,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( pipeline == VK_NULL_HANDLE && layout == VK_NULL_HANDLE )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_PipelineDeletionQueue.push_back( { pipeline, layout, queuedFrame } );
     }
 
@@ -743,8 +750,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( accelerationStructure == VK_NULL_HANDLE || destroy == nullptr )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_AccelerationStructureDeletionQueue.push_back( { accelerationStructure, destroy, queuedFrame } );
     }
 
@@ -752,8 +759,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( descriptorPool == VK_NULL_HANDLE )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_DescriptorPoolDeletionQueue.push_back( { descriptorPool, queuedFrame, {} } );
     }
 
@@ -761,8 +768,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( !destroy )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_HostObjectDeletionQueue.push_back( { std::move( destroy ), queuedFrame } );
     }
 
@@ -770,8 +777,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( !retire )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_ServiceRetireQueue.push_back( { std::move( retire ), queuedFrame } );
     }
 
@@ -801,8 +808,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( pool == VK_NULL_HANDLE || sets.empty() )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_DescriptorPoolDeletionQueue.push_back( { pool, queuedFrame, std::move( sets ) } );
     }
 
@@ -1056,6 +1063,54 @@ namespace Desert::Graphic::API::Vulkan
         return total;
     }
 
+    uint64_t VulkanAllocator::QueuedFrameLocked() const
+    {
+        if ( m_UnreadReleaseThread != std::thread::id{} && m_UnreadReleaseThread == std::this_thread::get_id() )
+            return m_UnreadReleaseFrame;
+        return Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+    }
+
+    Graphic::UnreadRelease VulkanAllocator::ReleaseUnreadNow( const std::function<void()>& release )
+    {
+        // WHY current - 1 AND NOT "EVERYTHING" (DrainDeletionQueue). The device idles first: every SUBMITTED frame
+        // is finished. But the current frame is not submitted: another view of it may have recorded already (a
+        // reflection capture before the main view) with an object its owner dropped since, queued at `current`.
+        // That entry must wait for the per-frame drain. What @p release drops the caller proves unread by any
+        // recording of the current frame (UnreadRelease.hpp), so it is tagged as queued by the frame before -
+        // finished, by the idle - and destroyed here with everything older.
+        Graphic::UnreadRelease result;
+        result.OwedBefore = m_OwedBytes.load( std::memory_order_relaxed );
+        if ( Graphic::DeviceLost::AllowWork() )
+            EngineContext::GetInstance().GetDevice()->WaitIdle();
+        const uint64_t current   = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        const uint64_t lastFrame = current > 0 ? current - 1 : 0;
+        const auto     tagThread = [this, lastFrame]( std::thread::id thread )
+        {
+            const std::lock_guard lock( m_DeletionMutex );
+            m_UnreadReleaseThread = thread;
+            m_UnreadReleaseFrame  = lastFrame;
+        };
+        tagThread( std::this_thread::get_id() );
+        release();
+        tagThread( std::thread::id{} );
+        // On the submit thread, in queue order (ProcessDeletionQueue has why), tagged too: a host-object destroy
+        // there queues further objects, which the next pass must take. Repeated until a pass finds nothing.
+        std::size_t destroyed = 0;
+        VulkanFrameLoop::DeferRelease(
+             [this, lastFrame, &destroyed, &tagThread]()
+             {
+                 tagThread( std::this_thread::get_id() );
+                 const auto take = [lastFrame]( uint64_t queued ) { return queued <= lastFrame; };
+                 for ( std::size_t pass = DestroyQueued( take ); pass > 0; pass = DestroyQueued( take ) )
+                     destroyed += pass;
+                 tagThread( std::thread::id{} );
+             } );
+        VulkanFrameLoop::DrainSubmitThread();
+        result.Destroyed = destroyed;
+        result.OwedAfter = m_OwedBytes.load( std::memory_order_relaxed );
+        return result;
+    }
+
     template <typename TakeFrame>
     std::size_t VulkanAllocator::DestroyQueued( const TakeFrame& takeFrame )
     {
@@ -1272,5 +1327,10 @@ namespace Desert::Graphic
         if ( !read )
             return Common::MakeError<Owners>( "vmaBuildStatsString returned no detailed map" );
         return Common::MakeSuccess( owners );
+    }
+
+    UnreadRelease ReleaseUnreadNow( const std::function<void()>& release )
+    {
+        return API::Vulkan::VulkanAllocator::Current().ReleaseUnreadNow( release );
     }
 } // namespace Desert::Graphic

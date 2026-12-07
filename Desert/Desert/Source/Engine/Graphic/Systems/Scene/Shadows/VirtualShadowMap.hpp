@@ -357,6 +357,14 @@ namespace Desert::Graphic::System
         {
             return m_PageStats;
         }
+        // THE TRANSITION'S RELEASE (MEM-BUDGET4 D4): a view whose lighting no longer rasterizes shadows (PathTraced)
+        // gives the physical pool, the page table and the owners back; the first raster frame after makes them
+        // again and every cached page with them. Game thread, render task joined, through Graphic::ReleaseUnreadNow.
+        void ReleaseTargets();
+        [[nodiscard]] bool HoldsTargets() const
+        {
+            return m_PhysicalPages != 0;
+        }
 
     private:
         enum Kernel : uint32_t
