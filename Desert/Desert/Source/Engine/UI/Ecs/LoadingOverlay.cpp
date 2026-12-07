@@ -1,5 +1,6 @@
 #include <Engine/UI/Ecs/LoadingOverlay.hpp>
 
+#include <Engine/Core/StartupProgress.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/Font/FontService.hpp>
 #include <Render2DCore/Text/Utf8.hpp>
@@ -36,18 +37,18 @@ namespace Desert::UI
         // The label in the project's default UI font, through the same font service and glyph atlas a UI Text
         // element draws with (UICanvasRenderer2D.cpp, the Text branch). Centred on @p centreX, baseline-free:
         // the glyph boxes are placed from the pen as that branch places them. Draws nothing when the service
-        // or its default font is not up — the strip below still moves, so the wait is never a still frame.
-        void DrawLabel( Graphic::Render2D::DrawList2D& dl, const std::string& text, float centreX, float top,
+        // or its default font is not up, and says so: false.
+        bool DrawLabel( Graphic::Render2D::DrawList2D& dl, const std::string& text, float centreX, float top,
                         float sizePx )
         {
             auto* fonts = Runtime::ResourceRegistry::GetFontService();
             if ( fonts == nullptr )
-                return;
+                return false;
             const std::uint64_t handle = fonts->DefaultFontHandle();
             fonts->RequestGlyphs( handle, Text::Utf8Decode( text ) );
             Runtime::Font* font = fonts->Get( handle, Text::kDefaultBakePixelHeight );
             if ( font == nullptr || !font->Atlas || !font->Baked.Valid() || font->Baked.PixelHeight <= 0.0f )
-                return;
+                return false;
             const Text::BakedFont& baked = font->Baked;
             const float            scale = sizePx / baked.PixelHeight;
 
@@ -74,17 +75,46 @@ namespace Desert::UI
                 }
                 pen += g.Advance * scale;
             }
+            return true;
         }
     } // namespace
 
-    void DrawStreamingWaitOverlay( Graphic::Render2D::DrawList2D& dl, float width, float height,
+    bool DrawLoadingProgress( Graphic::Render2D::DrawList2D& dl, float width, float height,
+                              const Core::StartupView& view )
+    {
+        const float sizePx = std::max( 14.0f, height * 0.03f );
+        const float trackW = width * 0.34f;
+        const float x0     = ( width - trackW ) * 0.5f;
+        const float y0     = height * 0.82f;
+        const float thick  = std::max( 3.0f, height * 0.005f );
+
+        // The bar: the model's Fraction (StartupProgress rule 5: it never jumps, never stalls, 1 only at Finish).
+        const float fraction = std::clamp( static_cast<float>( view.Fraction ), 0.0f, 1.0f );
+        dl.AddRectFilled( { x0, y0 }, { x0 + trackW, y0 + thick }, glm::vec4( 1.0f, 1.0f, 1.0f, 0.16f ) );
+        dl.AddRectFilled( { x0, y0 }, { x0 + trackW * fraction, y0 + thick }, glm::vec4( 1.0f, 1.0f, 1.0f, 0.85f ) );
+
+        // The phase, then "n/N" and the time left from this machine's previous starts.
+        const bool  labelled = DrawLabel( dl, view.Phase, width * 0.5f, y0 - sizePx * 2.6f, sizePx );
+        std::string detail   = fmt::format( "{}/{}", view.PhaseNumber, view.PhaseCount );
+        if ( view.Finished )
+            detail += "  ·  ready";
+        else if ( view.EtaKnown )
+            detail += "  ·  about " + Core::FormatDuration( view.EtaSeconds ) + " left";
+        else
+            detail += "  ·  longer than expected";
+        const bool detailed = DrawLabel( dl, detail, width * 0.5f, y0 + thick + sizePx * 0.5f, sizePx * 0.7f );
+        return labelled && detailed;
+    }
+
+    bool DrawStreamingWaitOverlay( Graphic::Render2D::DrawList2D& dl, float width, float height,
                                    std::uint32_t frame )
     {
         // DIMMED, NOT OPAQUE: unlike a level switch there is no previous level to hide — what is behind is the
         // world the player is in, with its far cells on their HLODs, and the dim says "not playable yet".
         dl.AddRectFilled( { 0.0f, 0.0f }, { width, height }, glm::vec4( 0.0f, 0.0f, 0.0f, 0.72f ) );
         const float sizePx = std::max( 14.0f, height * 0.045f );
-        DrawLabel( dl, "Loading…", width * 0.5f, height * 0.82f - sizePx * 2.2f, sizePx );
+        const bool labelled = DrawLabel( dl, "Loading…", width * 0.5f, height * 0.82f - sizePx * 2.2f, sizePx );
         DrawLoadingStrip( dl, width, height, frame );
+        return labelled;
     }
 } // namespace Desert::UI
