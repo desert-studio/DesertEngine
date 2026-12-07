@@ -1,0 +1,132 @@
+# GRASS-IDEAL: the target numbers of the FIELD_Barn meadow in motion on three series of one pan path, TSR with a 200 % history (Epic and Cinematic), TSR High (100 %) and TAA, plus a still view of each 200 % resolve against TAA. Wind 0, Resolution 100 %. Design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md (D7): stability is gated at equal sharpness against TAA's series of the same path (flickermovedmatched), sharpness by sharp / sharpband (crawl.py's far 0.02-0.30 and near 0.55-0.95 bands; the converged reference S:/aftmp/MOTION/hr/gt_taa/k0_10.png reads 43.3 | 48.3), ringing by halo against taastill_0. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; every burst writes every frame of its series.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series taastill --warmup 200
+Тогда-вид taastill_0 TAA, still camera, shot 0
+Тогда-вид taastill_1 TAA, still camera, shot 1
+Тогда-вид taastill_2 TAA, still camera, shot 2
+Тогда-вид taastill_3 TAA, still camera, shot 3
+Тогда-вид taastill_4 TAA, still camera, shot 4
+Тогда-вид taastill_5 TAA, still camera, shot 5
+Тогда-вид taastill_6 TAA, still camera, shot 6
+Тогда-вид taastill_7 TAA, still camera, shot 7
+Тогда-вид taastill_8 TAA, still camera, shot 8
+Тогда-вид taastill_9 TAA, still camera, shot 9
+Тогда-вид taastill_10 TAA, still camera, shot 10
+Тогда-вид taastill_11 TAA, still camera, shot 11
+Тогда-вид taastill_12 TAA, still camera, shot 12
+Тогда-вид taastill_13 TAA, still camera, shot 13
+Тогда-вид taastill_14 TAA, still camera, shot 14
+Тогда-вид taastill_15 TAA, still camera, shot 15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда frames 16 --series tsr200still --warmup 200
+Тогда-вид tsr200still_0 TSR with a 200 % history, still camera, shot 0: in the still view on the 200 % history the blades read one by one, as on taastill_0, without bright or dark rims along the stems against the sky
+Тогда-вид tsr200still_1 TSR with a 200 % history, still camera, shot 1
+Тогда-вид tsr200still_2 TSR with a 200 % history, still camera, shot 2
+Тогда-вид tsr200still_3 TSR with a 200 % history, still camera, shot 3
+Тогда-вид tsr200still_4 TSR with a 200 % history, still camera, shot 4
+Тогда-вид tsr200still_5 TSR with a 200 % history, still camera, shot 5
+Тогда-вид tsr200still_6 TSR with a 200 % history, still camera, shot 6
+Тогда-вид tsr200still_7 TSR with a 200 % history, still camera, shot 7
+Тогда-вид tsr200still_8 TSR with a 200 % history, still camera, shot 8
+Тогда-вид tsr200still_9 TSR with a 200 % history, still camera, shot 9
+Тогда-вид tsr200still_10 TSR with a 200 % history, still camera, shot 10
+Тогда-вид tsr200still_11 TSR with a 200 % history, still camera, shot 11
+Тогда-вид tsr200still_12 TSR with a 200 % history, still camera, shot 12
+Тогда-вид tsr200still_13 TSR with a 200 % history, still camera, shot 13
+Тогда-вид tsr200still_14 TSR with a 200 % history, still camera, shot 14
+Тогда-вид tsr200still_15 TSR with a 200 % history, still camera, shot 15
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series tsr200pan --warmup 60
+Тогда-вид tsr200pan_0 TSR with a 200 % history, camera turn, pose 0
+Тогда-вид tsr200pan_1 TSR with a 200 % history, camera turn, pose 1
+Тогда-вид tsr200pan_2 TSR with a 200 % history, camera turn, pose 2
+Тогда-вид tsr200pan_3 TSR with a 200 % history, camera turn, pose 3
+Тогда-вид tsr200pan_4 TSR with a 200 % history, camera turn, pose 4
+Тогда-вид tsr200pan_5 TSR with a 200 % history, camera turn, pose 5
+Тогда-вид tsr200pan_6 TSR with a 200 % history, camera turn, pose 6
+Тогда-вид tsr200pan_7 TSR with a 200 % history, camera turn, pose 7
+Тогда-вид tsr200pan_8 TSR with a 200 % history, camera turn, pose 8
+Тогда-вид tsr200pan_9 TSR with a 200 % history, camera turn, pose 9
+Тогда-вид tsr200pan_10 TSR with a 200 % history, camera turn, pose 10: in the camera turn the far and the near grass are as sharp as on the converged frame S:/aftmp/MOTION/hr/gt_taa/k0_10.png; the picture does not soften as the motion starts
+Тогда-вид tsr200pan_11 TSR with a 200 % history, camera turn, pose 11
+Тогда-вид tsr200pan_12 TSR with a 200 % history, camera turn, pose 12
+Тогда-вид tsr200pan_13 TSR with a 200 % history, camera turn, pose 13
+Тогда-вид tsr200pan_14 TSR with a 200 % history, camera turn, pose 14
+Тогда-вид tsr200pan_15 TSR with a 200 % history, camera turn, pose 15: the far grass in the turn does not shimmer: the series runs as evenly as TAA's series brought to the same sharpness
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series tsrpan --warmup 60
+Тогда-вид tsrpan_0 TSR High (100 % history), camera turn, pose 0
+Тогда-вид tsrpan_1 TSR High (100 % history), camera turn, pose 1
+Тогда-вид tsrpan_2 TSR High (100 % history), camera turn, pose 2
+Тогда-вид tsrpan_3 TSR High (100 % history), camera turn, pose 3
+Тогда-вид tsrpan_4 TSR High (100 % history), camera turn, pose 4
+Тогда-вид tsrpan_5 TSR High (100 % history), camera turn, pose 5
+Тогда-вид tsrpan_6 TSR High (100 % history), camera turn, pose 6
+Тогда-вид tsrpan_7 TSR High (100 % history), camera turn, pose 7
+Тогда-вид tsrpan_8 TSR High (100 % history), camera turn, pose 8
+Тогда-вид tsrpan_9 TSR High (100 % history), camera turn, pose 9
+Тогда-вид tsrpan_10 TSR High (100 % history), camera turn, pose 10
+Тогда-вид tsrpan_11 TSR High (100 % history), camera turn, pose 11
+Тогда-вид tsrpan_12 TSR High (100 % history), camera turn, pose 12
+Тогда-вид tsrpan_13 TSR High (100 % history), camera turn, pose 13
+Тогда-вид tsrpan_14 TSR High (100 % history), camera turn, pose 14
+Тогда-вид tsrpan_15 TSR High (100 % history), camera turn, pose 15: on High the turn has no ripple, and the grass is sharper than before BFECC
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series taapan --warmup 60
+Тогда-вид taapan_0 TAA, camera turn, pose 0
+Тогда-вид taapan_1 TAA, camera turn, pose 1
+Тогда-вид taapan_2 TAA, camera turn, pose 2
+Тогда-вид taapan_3 TAA, camera turn, pose 3
+Тогда-вид taapan_4 TAA, camera turn, pose 4
+Тогда-вид taapan_5 TAA, camera turn, pose 5
+Тогда-вид taapan_6 TAA, camera turn, pose 6
+Тогда-вид taapan_7 TAA, camera turn, pose 7
+Тогда-вид taapan_8 TAA, camera turn, pose 8
+Тогда-вид taapan_9 TAA, camera turn, pose 9
+Тогда-вид taapan_10 TAA, camera turn, pose 10: TAA in the turn holds the sharpness of BFECC
+Тогда-вид taapan_11 TAA, camera turn, pose 11
+Тогда-вид taapan_12 TAA, camera turn, pose 12
+Тогда-вид taapan_13 TAA, camera turn, pose 13
+Тогда-вид taapan_14 TAA, camera turn, pose 14
+Тогда-вид taapan_15 TAA, camera turn, pose 15
+Когда --subject viewport set Camera.Spin 0
+# Gates (design D7, its Приёмка): today = the series S:/aftmp/MOTION/hr/tsr200bf_cur, tsrbf_cur, bf_cur of the same path. tsrpan over taapan at equal sharpness 0.283; tsr200pan 1.550 today, the gate is that minus half the 200 % history's share (1.550 - 1.267 / 2). Sharpness: tsr200pan_10 41.3 today, 33.1 | 38.3 far | near (the converged reference 43.3 | 48.3); tsr200still_0 44.2 today (TAA 52.1); tsrpan_10 39.2 and taapan_10 38.3 with BFECC (29.1 and 27.6 without). halo of tsr200still_0 against taastill_0: 0.016 today, TSR 100 % at base 0.16.
+Порог tsrpan_15 flickermovedmatched:tsrpan_0,taapan <= 0.47
+Порог tsr200pan_15 flickermovedmatched:tsr200pan_0,taapan <= 0.9
+Порог tsr200pan_10 sharp > 47
+Порог tsr200pan_10 sharpband:0.02,0.30 > 39
+Порог tsr200pan_10 sharpband:0.55,0.95 > 44
+Порог tsr200still_0 sharp > 50
+Порог tsr200still_0 halo:taastill_0 < 0.65
+Порог tsr200still_15 flickerblock:tsr200still_0 < 0.1
+Порог tsrpan_10 sharp > 35
+Порог taapan_10 sharp > 33

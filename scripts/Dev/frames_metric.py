@@ -35,7 +35,22 @@ the printed number itself. METRIC is one of:
   flickermovedexcess:<first>,<ref>
                               flickermoved of <first> to FRAME minus flickermoved of the block <ref>_<i> on the same
                               indices: the travel-compensated change a series adds over a series of the same path
-                              (the pan over its supersampled replay, TSR's glide over TAA's); under 0 = calmer than it
+                              (the pan over its supersampled replay); under 0 = calmer than it. Between two resolves
+                              of different sharpness it measures the sharpness: use flickermovedmatched
+  flickermovedmatched:<first>,<ref>
+                              flickermovedexcess at EQUAL sharpness: the sharper of the two blocks is blurred (one
+                              gaussian sigma for all its frames, bisection over 0..3 px, rounded to 8 bits) until its
+                              frame two thirds along (10 of 0..15) reads the other's `sharp` (TSR's pan or glide over
+                              TAA's on the same path)
+  flickerblockat:<first>,<s>  flickerblock of <first> to FRAME blurred the same way until its frame two thirds along
+  flickermovedat:<first>,<s>  reads sharp <s>, and flickermoved of it: an absolute ceiling stated at a sharpness, so a
+                              sharper resolve is not read as a less stable one; a block softer than <s> is refused
+  sharp                       mean |4 L - up - down - left - right| of FRAME.png's luminance (0.299, 0.587, 0.114; 8-bit
+                              levels) over the centre half (rows H/4..3H/4, columns W/4..3W/4): the picture's sharpness
+  sharpband:<r0>,<r1>         the same over rows r0 H..r1 H, columns W/8..7W/8 (crawl.py's far 0.02,0.30, near 0.55,0.95)
+  halo:<frame>                mean over FRAME.png of max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), Lref the
+                              luminance of <frame> of the same run: the ringing (bright and dark rims) a resolve adds
+                              outside the local range of a reference view
   sparkle:<stem>[_<first>]    one-frame flashes of a burst, <stem>_<first> (default 0) to FRAME: per frame, the
                               pixels brighter than BOTH motion-compensated neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
@@ -479,10 +494,32 @@ def block_indexes(frame, first, kind):
     return stem, start, last
 
 
-def block_metric(run, frame, first, root, kind):
-    stem, start, last = block_indexes(frame, first, kind)
-    pairs = [image_metric(run, f"{stem}_{i}", "flicker", f"{stem}_{i - 1}", root) for i in range(start + 1, last + 1)]
+def load_series(run, stem, start, last):
+    """The frames <stem>_<start> .. <stem>_<last> of the run as int16 RGB arrays (frames_triage.load), all one size."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load  # exits 2 with its own reason when numpy/Pillow are missing
+    frames = []
+    for i in range(start, last + 1):
+        path = os.path.join(run, f"{stem}_{i}.png")
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist: the block is not whole")
+        frames.append(load(path))
+        if frames[-1].shape != frames[0].shape:
+            raise Refused(f"{path} has another size than {stem}_{start}.png")
+    return frames
+
+
+def block_flicker(frames, kind):
+    """flickerblock (mean) or flickerblockmin (least) of mean |delta| (frames_triage.delta) over consecutive pairs."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import delta
+    pairs = [delta(frames[i], frames[i - 1])[0] for i in range(1, len(frames))]
     return min(pairs) if kind == "flickerblockmin" else sum(pairs) / len(pairs)
+
+
+def block_metric(run, frame, first, kind):
+    stem, start, last = block_indexes(frame, first, kind)
+    return block_flicker(load_series(run, stem, start, last), kind)
 
 
 def excess_metric(run, frame, arg, kind, block):
@@ -508,34 +545,31 @@ MOVED_SUBSTEPS = 3   # quarter-pixel steps each way around the integer shift (wi
 MOVED_MARGIN = MOVED_REACH + 2  # px of the frame kept about the window: the search and the 2x2 refinement taps stay inside
 
 
-def moved_window(path):
-    """Luminance 0-255 of the centre half of the frame at `path` with MOVED_MARGIN px about it, the window's size
-    (width, height) in px, and the frame's own size."""
-    from PIL import Image
-    if not os.path.isfile(path):
-        raise Refused(f"{path} does not exist")
-    img = Image.open(path).convert("L")
+def moved_window(img, name):
+    """Luminance 0-255 (a Pillow "L" image) of the centre half of frame `name` with MOVED_MARGIN px about it, the
+    window's size (width, height) in px, and the frame's own size."""
     w, h = img.size
     x0, y0 = (w // 4) // MOVED_BLOCK * MOVED_BLOCK, (h // 4) // MOVED_BLOCK * MOVED_BLOCK
     ww, hh = (w // 2) // MOVED_BLOCK * MOVED_BLOCK, (h // 2) // MOVED_BLOCK * MOVED_BLOCK
     if ww == 0 or hh == 0:
-        raise Refused(f"{path} is {w}x{h}: its centre half holds no {MOVED_BLOCK} px block")
+        raise Refused(f"{name} is {w}x{h}: its centre half holds no {MOVED_BLOCK} px block")
     m = MOVED_MARGIN
     if x0 < m or y0 < m:
-        raise Refused(f"{path} is {w}x{h}: the motion search would reach {m} px past its centre half, outside the frame")
+        raise Refused(f"{name} is {w}x{h}: the motion search would reach {m} px past its centre half, outside the frame")
     return img.crop((x0 - m, y0 - m, x0 + ww + m, y0 + hh + m)), (ww, hh), (w, h)
 
 
-def moved_pair(cur_path, prev_path):
-    """The mean over MOVED_BLOCK blocks of the least mean |difference| left when each block of `prev_path` is moved
-    onto `cur_path`: the integer shift within MOVED_REACH px, then quarter-pixel steps within 3/4 px on a bicubic
-    MOVED_UPSAMPLE x upsample (a sample is the mean of the 2x2 upsampled texels about the shifted pixel centre)."""
+def moved_pair(cur_luma, prev_luma, cur_name, prev_name):
+    """The mean over MOVED_BLOCK blocks of the least mean |difference| left when each block of the earlier frame is
+    moved onto the later one (both Pillow "L" images): the integer shift within MOVED_REACH px, then quarter-pixel
+    steps within 3/4 px on a bicubic MOVED_UPSAMPLE x upsample (a sample is the mean of the 2x2 upsampled texels
+    about the shifted pixel centre)."""
     import numpy as np
     from PIL import Image
-    cur_img, (ww, hh), cur_size = moved_window(cur_path)
-    prev_img, _, prev_size = moved_window(prev_path)
+    cur_img, (ww, hh), cur_size = moved_window(cur_luma, cur_name)
+    prev_img, _, prev_size = moved_window(prev_luma, prev_name)
     if cur_size != prev_size:
-        raise Refused(f"{prev_path} is {prev_size[0]}x{prev_size[1]}, {cur_path} is {cur_size[0]}x{cur_size[1]}")
+        raise Refused(f"{prev_name} is {prev_size[0]}x{prev_size[1]}, {cur_name} is {cur_size[0]}x{cur_size[1]}")
     m, bs, up = MOVED_MARGIN, MOVED_BLOCK, MOVED_UPSAMPLE
     cur = np.asarray(cur_img, dtype=np.float32)[m:m + hh, m:m + ww]
     prev = np.asarray(prev_img, dtype=np.float32)
@@ -572,17 +606,200 @@ def moved_pair(cur_path, prev_path):
     return float(least.mean())
 
 
+def luma(rgb):
+    """The Pillow "L" image of an RGB frame array (ITU-R 601: 0.299, 0.587, 0.114, rounded to 8 bits): the luminance
+    every motion and sharpness number reads, the same as opening the PNG as "L"."""
+    import numpy as np
+    from PIL import Image
+    return Image.fromarray(np.asarray(rgb, dtype=np.uint8), "RGB").convert("L")
+
+
+def moved_series(frames, names):
+    """flickermoved of a block: the mean of moved_pair over its consecutive pairs (RGB frame arrays)."""
+    lumas = [luma(f) for f in frames]
+    pairs = [moved_pair(lumas[i], lumas[i - 1], names[i], names[i - 1]) for i in range(1, len(frames))]
+    return sum(pairs) / len(pairs)
+
+
 def moved_metric(run, frame, first):
     """flickermoved: the mean of moved_pair over the consecutive pairs <stem>_<first + 1> .. FRAME."""
     stem, start, last = block_indexes(frame, first, "flickermoved")
-    pairs = [moved_pair(os.path.join(run, f"{stem}_{i}.png"), os.path.join(run, f"{stem}_{i - 1}.png"))
-             for i in range(start + 1, last + 1)]
-    return sum(pairs) / len(pairs)
+    return moved_series(load_series(run, stem, start, last), [f"{stem}_{i}.png" for i in range(start, last + 1)])
 
 
 def moved_excess_metric(run, frame, arg):
     """flickermovedexcess: flickermoved of <first> to FRAME minus flickermoved of <ref stem> on the same indexes."""
     return excess_metric(run, frame, arg, "flickermovedexcess", lambda f, s: moved_metric(run, f, s))
+
+
+# Sharpness and matched-sharpness numbers (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D1, D5-D7). A block number of a
+# moving series (flickerblock, flickermoved) grows with the picture's sharpness as much as with its instability: a
+# sharper resolve of the same path reads higher. So a series is gated against another at EQUAL sharpness (the sharper
+# one blurred down), and an absolute ceiling is gated at a stated sharpness, with a sharpness gate beside it.
+MATCH_SIGMA_MAX = 3.0   # px: the widest gaussian the matching tries
+MATCH_STEPS = 20        # bisection steps of the gaussian's sigma over 0..MATCH_SIGMA_MAX
+MATCH_AT = 2.0 / 3.0    # the series' frame whose sharpness is matched: two thirds along it (10 of 0..15)
+
+
+def laplacian(lum):
+    """Mean |4 L - up - down - left - right| over the interior of a luminance array (crawl.py's `lap`)."""
+    return float(abs(4 * lum[1:-1, 1:-1] - lum[:-2, 1:-1] - lum[2:, 1:-1] - lum[1:-1, :-2] - lum[1:-1, 2:]).mean())
+
+
+def sharp_of(rgb, rows=None):
+    """`sharp` of an RGB frame array: the Laplacian of its luminance (0-255 levels) over the centre half (rows H/4 ..
+    3H/4, columns W/4 .. 3W/4); with rows = (r0, r1), `sharpband`: rows r0 H .. r1 H, columns W/8 .. 7W/8 (crawl.py's
+    far 0.02-0.30 and near 0.55-0.95 bands)."""
+    import numpy as np
+    lum = np.asarray(luma(rgb), dtype=np.float64)
+    h, w = lum.shape
+    if rows is None:
+        part = lum[h // 4:3 * h // 4, w // 4:3 * w // 4]
+    else:
+        part = lum[int(rows[0] * h):int(rows[1] * h), w // 8:w - w // 8]
+    if part.shape[0] < 3 or part.shape[1] < 3:
+        raise Refused(f"a {w}x{h} frame holds no 3x3 neighbourhood in the measured region")
+    return laplacian(part)
+
+
+def sharp_metric(run, frame, kind, arg):
+    """sharp / sharpband:<r0>,<r1> of FRAME.png."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load
+    rows = None
+    if kind == "sharp":
+        if arg:
+            raise Refused("metric «sharp» takes no argument")
+    else:
+        try:
+            rows = tuple(float(v) for v in arg.split(","))
+        except ValueError:
+            rows = ()
+        if len(rows) != 2 or not 0.0 <= rows[0] < rows[1] <= 1.0:
+            raise Refused(f"metric «sharpband:{arg}» needs sharpband:<r0>,<r1>, 0 <= r0 < r1 <= 1 (fractions of the "
+                          "height from the top)")
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    return sharp_of(load(path), rows)
+
+
+def gaussian(rgb, sigma):
+    """An RGB frame array blurred by a separable gaussian of `sigma` px (radius 4 sigma, mirrored edges, as
+    scipy.ndimage.gaussian_filter), rounded back to 8-bit levels: what a softer resolve of the same frame would store."""
+    import numpy as np
+    if sigma <= 0.0:
+        return rgb
+    r = max(1, int(4.0 * sigma + 0.5))
+    x = np.arange(-r, r + 1, dtype=np.float64)
+    k = np.exp(-0.5 * (x / sigma) ** 2)
+    k /= k.sum()
+    f = np.asarray(rgb, dtype=np.float64)
+    h, w = f.shape[:2]
+    p = np.pad(f, ((r, r), (0, 0), (0, 0)), mode="symmetric")
+    f = sum(k[i] * p[i:i + h] for i in range(2 * r + 1))
+    p = np.pad(f, ((0, 0), (r, r), (0, 0)), mode="symmetric")
+    f = sum(k[i] * p[:, i:i + w] for i in range(2 * r + 1))
+    return np.clip(np.rint(f), 0, 255).astype(np.int16)
+
+
+def matched_index(start, last):
+    """The index of the frame two thirds along the block <start> .. <last> (10 of 0..15)."""
+    return start + int(round((last - start) * MATCH_AT))
+
+
+def sigma_to(rgb, target, name):
+    """The gaussian sigma (bisection over 0..MATCH_SIGMA_MAX, MATCH_STEPS steps) that brings sharp(rgb) down to
+    `target`; a frame softer than the target, or sharper even at the widest sigma, is Refused with both numbers."""
+    have = sharp_of(rgb)
+    if have < target:
+        raise Refused(f"{name} has sharp {have:.4g}, softer than the {target:.4g} it is to be measured at")
+    widest = sharp_of(gaussian(rgb, MATCH_SIGMA_MAX))
+    if widest > target:
+        raise Refused(f"{name} has sharp {have:.4g}; even a gaussian of {MATCH_SIGMA_MAX} px leaves {widest:.4g}, "
+                      f"over the {target:.4g} it is to be measured at")
+    lo, hi = 0.0, MATCH_SIGMA_MAX
+    for _ in range(MATCH_STEPS):
+        mid = 0.5 * (lo + hi)
+        if sharp_of(gaussian(rgb, mid)) > target:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def at_metric(run, frame, arg, kind):
+    """flickerblockat / flickermovedat: the block <first> .. FRAME blurred (one sigma for every frame) until its
+    frame two thirds along reads sharp <sharp>, then flickerblock / flickermoved of it."""
+    first, _, level = arg.partition(",")
+    try:
+        target = float(level)
+    except ValueError:
+        target = -1.0
+    if not first or target <= 0.0:
+        raise Refused(f"metric «{kind}» needs {kind}:<first>,<sharp> (sharp > 0)")
+    stem, start, last = block_indexes(frame, first, kind)
+    frames = load_series(run, stem, start, last)
+    at = matched_index(start, last)
+    sigma = sigma_to(frames[at - start], target, f"{stem}_{at}.png")
+    frames = [gaussian(f, sigma) for f in frames]
+    if kind == "flickerblockat":
+        return block_flicker(frames, "flickerblock")
+    return moved_series(frames, [f"{stem}_{i}.png (blurred {sigma:.3f} px)" for i in range(start, last + 1)])
+
+
+def moved_matched_metric(run, frame, arg):
+    """flickermovedmatched: flickermoved of <first> .. FRAME minus flickermoved of <ref stem> on the same indexes, the
+    sharper of the two blocks blurred (one sigma for all its frames) to the other's sharpness at the frame two thirds
+    along."""
+    kind = "flickermovedmatched"
+    first, _, ref = arg.partition(",")
+    if not first or not ref or "," in ref or ref.rpartition("_")[2].isdigit():
+        raise Refused(f"metric «{kind}» needs {kind}:<first>,<ref stem> (the reference takes the indices of <first>)")
+    stem, start, last = block_indexes(frame, first, kind)
+    if ref == stem:
+        raise Refused(f"{kind} of block {stem} against itself is always 0")
+    mine = load_series(run, stem, start, last)
+    theirs = load_series(run, ref, start, last)
+    if mine[0].shape != theirs[0].shape:
+        raise Refused(f"{ref}_{start}.png has another size than {stem}_{start}.png")
+    at = matched_index(start, last) - start
+    mine_sharp, theirs_sharp = sharp_of(mine[at]), sharp_of(theirs[at])
+    if mine_sharp > theirs_sharp:
+        sigma = sigma_to(mine[at], theirs_sharp, f"{stem}_{start + at}.png")
+        mine = [gaussian(f, sigma) for f in mine]
+    elif theirs_sharp > mine_sharp:
+        sigma = sigma_to(theirs[at], mine_sharp, f"{ref}_{start + at}.png")
+        theirs = [gaussian(f, sigma) for f in theirs]
+    indexes = range(start, last + 1)
+    return moved_series(mine, [f"{stem}_{i}.png" for i in indexes]) - \
+        moved_series(theirs, [f"{ref}_{i}.png" for i in indexes])
+
+
+def halo_metric(run, frame, arg):
+    """halo:<ref>: the mean over FRAME of how far its luminance leaves the 3x3 range of <ref>'s (same run, same view):
+    max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), 0-255 levels. Ringing of a resolve (bright and dark rims along
+    blades against the sky) reads here; a resolve within the reference's local range reads ~0."""
+    import numpy as np
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load
+    if not arg:
+        raise Refused("metric «halo» needs an argument: halo:<frame>")
+    if arg == frame:
+        raise Refused(f"halo of {frame} against itself is always 0")
+    paths = [os.path.join(run, name + ".png") for name in (frame, arg)]
+    for path in paths:
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist")
+    lum, ref = (np.asarray(luma(load(path)), dtype=np.float64) for path in paths)
+    if lum.shape != ref.shape:
+        raise Refused(f"{paths[1]} has another size than {frame}.png")
+    h, w = ref.shape
+    p = np.pad(ref, 1, mode="edge")
+    near = np.stack([p[dy:dy + h, dx:dx + w] for dy in range(3) for dx in range(3)])
+    over = np.maximum(lum - near.max(axis=0), 0.0)
+    under = np.maximum(near.min(axis=0) - lum, 0.0)
+    return float((over + under).mean())
 
 
 def editor_log_lines(run):
@@ -684,15 +901,23 @@ def measure(run, frame, metric, k, root):
     if kind in ("flickerblock", "flickerblockmin"):
         if not arg:
             raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
-        return block_metric(run, frame, arg, root, kind)
+        return block_metric(run, frame, arg, kind)
     if kind == "flickerexcess":
-        return excess_metric(run, frame, arg, kind, lambda f, s: block_metric(run, f, s, root, "flickerblock"))
+        return excess_metric(run, frame, arg, kind, lambda f, s: block_metric(run, f, s, "flickerblock"))
     if kind == "flickermoved":
         if not arg:
             raise Refused("metric «flickermoved» needs an argument: flickermoved:<first>")
         return moved_metric(run, frame, arg)
     if kind == "flickermovedexcess":
         return moved_excess_metric(run, frame, arg)
+    if kind == "flickermovedmatched":
+        return moved_matched_metric(run, frame, arg)
+    if kind in ("flickerblockat", "flickermovedat"):
+        return at_metric(run, frame, arg, kind)
+    if kind in ("sharp", "sharpband"):
+        return sharp_metric(run, frame, kind, arg)
+    if kind == "halo":
+        return halo_metric(run, frame, arg)
     if kind == "sparkle":
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
@@ -706,7 +931,8 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, flickermoved:, flickermovedexcess:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickerblockat:, flickermovedat:, "
+                  "sharp, sharpband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, fly:, lwc:, settle:after-cut)")
 
 
