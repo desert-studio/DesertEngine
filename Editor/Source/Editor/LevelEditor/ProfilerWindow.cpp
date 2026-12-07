@@ -119,47 +119,48 @@ namespace Desert::Editor
                       m.Level, m.WetTexels );
         }
 
-        // MEM-BUDGET D3: the dump's three memory totals, the numbers the goal gates (frames_metric.py
-        // profile:vma-mb, profile:process-peak-mb, profile:host-mb). VMA: the bytes its live allocations hold in
-        // every heap (the census's «VMA allocations»), not the driver usage the device-local line reads, which
-        // saturates at the budget under spill. Process peak: the footprint's high-water mark since the process
-        // started (Common/Utilities/ProcessMemory.hpp ProcessFootprint::Peak). Host: operator new's live bytes,
-        // every tag (Common/Core/Memory/HostMemoryTag.hpp). A value the platform cannot read is printed
-        // `unknown (<why>)`, which the metric refuses, never a 0.
+        // MEM-BUDGET2 D1/D3/D4: the dump's memory lines, the numbers the goal gates (frames_metric.py profile:vma-mb,
+        // blocks-mb, owed-mb, mem-<owner>-mb, host-<kind>-mb, process-peak-mb, host-mb). VMA: the LAST CLOSED MEMORY
+        // WINDOW (MemoryWindow.hpp) - the high-water of the allocator's live allocations over the `frames` step's
+        // counted frames and its split by owner, taken while their transients were placed - never an instant read
+        // here, between two steps, after the transient heaps were freed. Process peak: the footprint's high-water
+        // mark (ProcessFootprint::Peak). Host: operator new's live bytes, and the process's committed memory by
+        // region kind (ReadHostRegions). A value nobody measured is printed `unknown (<why>)`, which the metric
+        // refuses, never a 0.
         void LogMemoryTotals()
         {
-            constexpr double MB = 1024.0 * 1024.0;
-            std::string      vma;
-            const VmaAllocator allocator = Graphic::API::Vulkan::VulkanAllocator::GetVMAAllocator();
-            const VkPhysicalDeviceMemoryProperties* props = nullptr;
-            if ( allocator != VK_NULL_HANDLE )
-                vmaGetMemoryProperties( allocator, &props );
-            if ( props == nullptr )
-                vma = "vma unknown (no VMA allocator)";
-            else
-            {
-                std::vector<VmaBudget> budgets( props->memoryHeapCount );
-                vmaGetHeapBudgets( allocator, budgets.data() );
-                uint64_t allocations = 0;
-                uint64_t blocks      = 0;
-                for ( const VmaBudget& budget : budgets )
-                {
-                    allocations += budget.statistics.allocationBytes;
-                    blocks += budget.statistics.blockBytes;
-                }
-                vma = std::format( "vma {:.0f} MB (blocks {:.0f} MB)", static_cast<double>( allocations ) / MB,
-                                   static_cast<double>( blocks ) / MB );
-            }
+            constexpr double                        MB        = 1024.0 * 1024.0;
             const ::Common::Utils::ProcessFootprint footprint = ::Common::Utils::ReadProcessFootprint();
             const std::string peak = footprint.Known ? std::format( "process peak {:.0f} MB (resident high-water)",
                                                                     static_cast<double>( footprint.Peak ) / MB )
                                                      : std::string( "process peak unknown (the footprint query failed)" );
             const ::Common::Memory::HostMemorySnapshot host = ::Common::Memory::ReadHostMemory();
-            LOG_INFO( "[Profiler] memory: {}, {}, host tagged {:.0f} MB (operator new live; Untagged {:.0f} MB)", vma,
-                      peak, static_cast<double>( host.TaggedLiveBytes ) / MB,
-                      static_cast<double>(
-                           host.Rows[static_cast<std::size_t>( ::Common::Memory::HostMemoryTag::Untagged )].LiveBytes ) /
-                           MB );
+            const std::string hostTagged = std::format(
+                 "host tagged {:.0f} MB (operator new live; Untagged {:.0f} MB)",
+                 static_cast<double>( host.TaggedLiveBytes ) / MB,
+                 static_cast<double>(
+                      host.Rows[static_cast<std::size_t>( ::Common::Memory::HostMemoryTag::Untagged )].LiveBytes ) /
+                      MB );
+            const Graphic::MemoryWindow window = Graphic::MemoryWatch::LastWindow();
+            if ( !window.Closed )
+            {
+                LOG_ERROR( "[Profiler] memory: vma unknown (no counted frame closed a memory window: run `frames N` "
+                           "before the dump), {}, {}",
+                           peak, hostTagged );
+            }
+            else
+            {
+                LOG_INFO( "[Profiler] memory: vma {:.0f} MB (blocks {:.0f} MB) over {} counted frame(s), last {:.0f} MB, "
+                          "owed {:.0f} MB, {}, {}",
+                          static_cast<double>( window.AllocatedPeak ) / MB, static_cast<double>( window.BlocksPeak ) / MB,
+                          window.Frames, static_cast<double>( window.AllocatedLast ) / MB,
+                          static_cast<double>( window.OwedPeak ) / MB, peak, hostTagged );
+                for ( std::size_t owner = 0; owner < Graphic::kMemoryOwnerCount; ++owner )
+                    LOG_INFO( "[Profiler] memory window: {} {:.1f} MB", Graphic::kMemoryOwnerKeys[owner],
+                              static_cast<double>( window.Owners[owner] ) / MB );
+            }
+            for ( const std::string& row : ::Common::Utils::ReadHostRegions().Rows() )
+                LOG_INFO( "[Profiler] {}", row );
         }
     } // namespace
 

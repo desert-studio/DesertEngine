@@ -77,7 +77,6 @@ namespace Desert::Graphic
              { SceneViewSlot::DeformationFieldParams, kDeformationFieldParamsBlockName, kBuf },
              { SceneViewSlot::WaterCausticsFrame, kSceneViewWaterCausticsFrameName, kBuf },
              { SceneViewSlot::LandscapeVirtualPageTable, kLandscapeVirtualPageTableName, kBuf },
-             { SceneViewSlot::LandscapeVirtualFeedback, kLandscapeVirtualFeedbackName, kBuf },
              { SceneViewSlot::GpuSceneInstances, SceneResources::kGpuSceneInstances.Name, kBuf },
              { SceneViewSlot::GpuSceneVisibleInstances, SceneResources::kGpuSceneVisibleInstances.Name, kBuf },
              { SceneViewSlot::GpuSceneDrawSlots, SceneResources::kGpuSceneDrawSlots.Name, kBuf },

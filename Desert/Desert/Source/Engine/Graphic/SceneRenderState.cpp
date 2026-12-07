@@ -13,6 +13,7 @@
 #include <Engine/Graphic/Systems/Scene/Skybox/SceneSkyLight.hpp>
 #include <Engine/Graphic/ViewSettings.hpp>
 #include <Common/Core/Core.hpp>
+#include <Common/Core/Logger.hpp>
 #include <Common/Core/Profiler.hpp>
 
 namespace Desert::Graphic
@@ -38,6 +39,7 @@ namespace Desert::Graphic
         // the family before any view renders): the frame's view origins and the scene's budget and card tracer are
         // stated before the first view opens, so the one update the first view to reach the cache runs captures
         // the cards in front of every viewport, not its own.
+        ReleaseSurfaceCacheIfUnread( absoluteFrame );
         ::Desert::Engine::RenderTask::Get().AfterViews(
              [this, absoluteFrame, framesInFlight]()
              {
@@ -45,6 +47,16 @@ namespace Desert::Graphic
                  m_RetiringSurfaceCaches.Collect( absoluteFrame, framesInFlight );
                  m_RetiringReflectionCaptures.Collect( absoluteFrame, framesInFlight );
                  m_RetiringSkyLights.Collect( absoluteFrame, framesInFlight );
+                 // Whether the views read the surface cache: the one update of a frame that read it ran in this
+                 // frame or, when the command runs before this frame's views, in the last one.
+                 const SurfaceCache::SurfaceCacheRenderer& cache = *m_SurfaceCache;
+                 const bool read = cache.UpdatedIn( absoluteFrame ) ||
+                                   ( absoluteFrame > 0 && cache.UpdatedIn( absoluteFrame - 1u ) );
+                 const bool holds = cache.IsInitialized() || cache.IsConfigured();
+                 if ( read || !holds )
+                     m_SurfaceCacheUnreadFrames.store( 0, std::memory_order_relaxed );
+                 else
+                     m_SurfaceCacheUnreadFrames.fetch_add( 1, std::memory_order_relaxed );
              } );
         // The registry is read HERE, on the game thread (the scene's unbound volumes); the command takes the
         // values. The cache outlives the command: a Clear parks it (m_RetiringSurfaceCaches) for frames.
@@ -59,6 +71,21 @@ namespace Desert::Graphic
                                                                             deferred );
                                                          return BOOLSUCCESS;
                                                      } );
+    }
+
+    void SceneRenderState::ReleaseSurfaceCacheIfUnread( const std::uint64_t absoluteFrame )
+    {
+        if ( m_SurfaceCacheUnreadFrames.load( std::memory_order_relaxed ) < kSurfaceCacheUnreadFrames )
+            return;
+        // The frames in flight still read its atlases (Clear's reason): no job reads m_SurfaceCache past the
+        // join, and the parked one dies once those frames retired (BeginFrame collects).
+        ::Desert::Engine::RenderTask::Get().JoinOnGameThread();
+        ::Desert::Engine::RenderTask::CheckRenderStateWrite( "Scene: surface cache released (unread)" );
+        m_RetiringSurfaceCaches.Park( std::move( m_SurfaceCache ), absoluteFrame );
+        m_SurfaceCache = std::make_unique<SurfaceCache::SurfaceCacheRenderer>( m_Ledger );
+        m_SurfaceCacheUnreadFrames.store( 0, std::memory_order_relaxed );
+        LOG_INFO( "[SceneRenderState] surface cache released: no view read it for {} frames",
+                  kSurfaceCacheUnreadFrames );
     }
 
     void SceneRenderState::RenderReflectionCaptures( const Core::Scene&                           scene,
@@ -101,6 +128,7 @@ namespace Desert::Graphic
         // collects).
         m_RetiringSurfaceCaches.Park( std::move( m_SurfaceCache ), clearFrame );
         m_SurfaceCache = std::make_unique<SurfaceCache::SurfaceCacheRenderer>( m_Ledger );
+        m_SurfaceCacheUnreadFrames.store( 0, std::memory_order_relaxed );
         // THE SKY LIGHT IS THE WORLD'S (UE: FScene's SkyLight). Kept, the next world inherited the old world's
         // captured cube and stamps: its first capture was the deferred, time-sliced one ("the sun is 172 deg from
         // the captured one"), and for its 54 frames and the settle every GI miss read the old world's sky

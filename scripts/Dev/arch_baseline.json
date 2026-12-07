@@ -6,7 +6,8 @@
   "BINT-STATE: header state moved to its owner .cpp and AssetEviction/Input/EngineContext re-placed - the same entries under new keys; every rule total equal or lower (layer-matrix 264 -> 195)",
   "BINT-RC relocations, totals unchanged: the image service static moved with Runtime::GetImageService from ResourceRegistry.cpp into ImageService.cpp (RenderCore); the ordering touch in ResourceRegistry.cpp now calls that free function; MacOSDisplayLuminance's existing edge to DisplayOutput.hpp now lands on RenderCore instead of Renderer (one layer lower)",
   "BINT-ENG-A: the one VideoService instance moved from ResourceRegistry.cpp (Engine) into the Media module that holds its code, so no Engine-owned destructor runs in an unloaded DLL; hidden_statics total unchanged",
-  "BINT-ENG-C: the one FoliageTypeService instance moved with Runtime::GetFoliageTypeService from ResourceRegistry.cpp (Engine) into FoliageTypeService.cpp (Foliage), bound and cleared through ModuleHooks().Services; hidden_statics total unchanged"
+  "BINT-ENG-C: the one FoliageTypeService instance moved with Runtime::GetFoliageTypeService from ResourceRegistry.cpp (Engine) into FoliageTypeService.cpp (Foliage), bound and cleared through ModuleHooks().Services; hidden_statics total unchanged",
+  "MEM-BUDGET2-A: eight MemoryReadout g_ atomics folded into one WatchState g_Watch (8 -> 1 namespace-state entries)"
  ],
  "content-name": {
   "Desert/Common/Source/Common/Core/Constants.hpp:\"The engine directory is set once at process start (editor: Sandbox.hpp, tools: \"": 1
@@ -469,7 +470,7 @@
   "Desert/Desert/Source/Engine/Assets/AssetEviction.cpp:\"' has a read in flight (or a completion not yet pumped). Releasing it would throw \"": 1,
   "Desert/Desert/Source/Engine/Core/ShaderCompiler/ShaderDxilHlsl.cpp:catch ( const spirv_cross::CompilerError& error )": 1,
   "Desert/Desert/Source/Engine/ECS/AnimationComponent.hpp:* reference is a NAME. Rebuilding it per frame would throw away the animator's live control poses": 1,
-  "Desert/Desert/Source/Engine/EntryPoint.hpp:* point of the throw, without unwinding first \u2014 the standard permits either and libc++ chooses this": 1,
+  "Desert/Desert/Source/Engine/EntryPoint.hpp:* point of the throw, without unwinding first — the standard permits either and libc++ chooses this": 1,
   "Desert/Desert/Source/Engine/EntryPoint.hpp:std::fprintf( stderr, \"an exception reached a noexcept frame (engine code does not throw)\\n\" );": 1,
   "Desert/Desert/Source/Engine/Geometry/ShapeGenerators.hpp:throw std::bad_alloc();": 1,
   "Desert/Desert/Source/Engine/Geometry/VoxelBlockout.cpp:throw std::bad_alloc();": 1,
@@ -1041,14 +1042,7 @@
   "Desert/Desert/Source/Engine/Graphic/DrawCounters.cpp:PassCounters g_PassRecording{};": 1,
   "Desert/Desert/Source/Engine/Graphic/DrawCounters.cpp:std::recursive_mutex g_Lock;": 1,
   "Desert/Desert/Source/Engine/Graphic/DrawCounters.cpp:thread_local uint32_t g_ActivePass = kCountedMeshPasses;": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_BaselineDeviceUsage{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_BaselineResident{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_Frames{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_LastBindless{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_LastDeviceBudget{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_LastDeviceUsage{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_PeakDeviceUsage{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:std::atomic<uint64_t> g_PeakResident{ 0 };": 1,
+  "Desert/Desert/Source/Engine/Graphic/MemoryReadout.cpp:WatchState g_Watch;": 1,
   "Desert/Desert/Source/Engine/Graphic/Pipeline.cpp:std::atomic<uint64_t> g_PipelineRebuildEpoch{ 0 };": 1,
   "Desert/Desert/Source/Engine/Graphic/ViewBudgetGate.cpp:std::atomic<bool> g_CeilingLogged{ false };": 1,
   "Desert/Desert/Source/Engine/Graphic/ViewBudgetGate.cpp:std::atomic<uint64_t> g_OverrideMiB{ 0 };": 1,

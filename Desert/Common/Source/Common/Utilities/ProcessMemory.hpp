@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Common::Utils
@@ -73,7 +76,7 @@ namespace Common::Utils
 
     struct FootprintBreakdown
     {
-        /// False where the platform has no region walk here (only macOS has one). Then Kinds is empty and a
+        /// False where the platform has no region walk here (macOS and Windows have one). Then Kinds is empty and a
         /// report must say "unknown".
         bool                       Known = false;
         std::vector<FootprintKind> Kinds;      ///< largest first
@@ -89,6 +92,41 @@ namespace Common::Utils
 
     /// Walks the whole address space: tens of milliseconds, for a census, never per frame.
     [[nodiscard]] FootprintBreakdown ReadFootprintBreakdown();
+
+    // THE HOST SIDE BY OWNER (MEM-BUDGET2 D4): the process's committed memory by the kind of region charging it,
+    // and the two heaps the engine itself feeds. Read by the profile dump (one `memory host: <key> <MB> MB` row
+    // each, frames_metric.py profile:host-<key>-mb) and at every census, the boot one included.
+    //   private        committed private regions (VirtualQuery MEM_PRIVATE): heaps, stacks, driver host memory
+    //   mapped         committed mapped views (MEM_MAPPED): file mappings, shared driver allocations
+    //   image          committed image regions (MEM_IMAGE): the executable and its DLLs
+    //   heap-committed what mimalloc has committed from the OS (mi_stats_get_json "committed" current)
+    //   new-live       operator new's live bytes, every tag (Common/Core/Memory/HostMemoryTag.hpp)
+    enum class HostRegionKind : uint8_t
+    {
+        Private,
+        Mapped,
+        Image,
+        HeapCommitted,
+        NewLive,
+        Count
+    };
+    inline constexpr std::size_t kHostRegionKindCount = static_cast<std::size_t>( HostRegionKind::Count );
+    inline constexpr std::array<std::string_view, kHostRegionKindCount> kHostRegionKeys{
+         "private", "mapped", "image", "heap-committed", "new-live" };
+
+    struct HostRegions
+    {
+        /// Bytes by kind; empty where this platform or process cannot read the kind, and then Unknown says why.
+        std::array<std::optional<uint64_t>, kHostRegionKindCount> Bytes{};
+        std::array<std::string, kHostRegionKindCount>             Unknown{};
+
+        /// One `memory host: <key> <MB> MB` (or `memory host: <key> unknown (<why>)`) line per kind, in order.
+        [[nodiscard]] std::vector<std::string> Rows() const;
+    };
+
+    /// A walk of the address space (Windows; no other platform has this one, and says so per kind) and two
+    /// counters. Milliseconds: a dump's or a census's read, never a frame's.
+    [[nodiscard]] HostRegions ReadHostRegions();
 
     /**
      * @brief WHICH HEAP SERVES `new` AND `malloc` IN THIS PROCESS (DESERT_MIMALLOC, ThirdParty/Mimalloc.cmake).

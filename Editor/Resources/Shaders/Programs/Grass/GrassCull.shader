@@ -1373,7 +1373,7 @@ Shader "GrassCull"
                 quads       = GrassPoolSegment( pool, record );
                 quad        = GrassSegmentRecord( record ) * kGrassTilePoolWords;
                 head0       = quads.Quads[quad];
-                passes      = unpackUnorm2x16( head0.w ).x < cut;
+                passes      = GrassRecordFade( head0 ) < cut;
             }
             barrier();
             // The run before the cut: up to its last record whose fade draw passes the cut.
@@ -1405,7 +1405,8 @@ Shader "GrassCull"
             mat4              instance = mat4( 0.0 );
             if ( i < lawed && passes )
             {
-                TileRecord tile = GrassUnpackRecord( head0, quads.Quads[quad + 1u], quads.Quads[quad + 2u] );
+                // MEM-BUDGET2 D11: the record's root is relative to its chunk's root box (lo .. hi, the build's).
+                TileRecord tile = GrassUnpackRecord( head0, quads.Quads[quad + 1u], lo, hi );
                 vec3       scale;
                 uint       b;
                 if ( GrassViewLaw( p, args, tile, eyes, scale, b, older ) )

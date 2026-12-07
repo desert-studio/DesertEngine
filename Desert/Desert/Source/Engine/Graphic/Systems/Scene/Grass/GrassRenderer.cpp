@@ -1029,7 +1029,13 @@ namespace Desert::Graphic::System
         m_FrameCull.clear();
         m_FrameTileFree.clear();
         m_FrameTileBuild.clear();
-        m_FrameTilePoolCap.reset();
+        DeclareTilePoolBudget();
+        // MEM-BUDGET2 D12: a pool its live ranges left under 3/4 of its room packs them now, before this frame's
+        // Allocates and before anything reads an Offset (AssignRowBudgets, PlanFrame's PrepareVariety); its next
+        // Commit remakes it at the live bytes.
+        for ( BufferPool* pool : { &m_InstancesPool, &m_IdsPool, &m_ArgsPool, &m_CandidatesPool, &m_TileWordsPool,
+                                   &m_ParamsPool, &m_ChunksPool, &m_SegmentTablesPool, &m_FeedbackPool } )
+            pool->Repack();
         m_TileTableImage.clear();
         // GRASS-STABLE, THE DROP STAT: the last frame's records dropped past the row budgets (read-back stats) and
         // tiles dropped for want of a slot, said once a frame when they change - a stat, never a size or a gate.

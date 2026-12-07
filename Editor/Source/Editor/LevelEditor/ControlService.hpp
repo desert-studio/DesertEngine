@@ -103,7 +103,9 @@ namespace Desert::Editor
         [[nodiscard]] std::optional<bool> DrivenPreviewCounting() const;
 
         // UNDER THE MEASURE (`measure on`), a frame outside `frames N` of a settled editor is not built: the layer
-        // skips TickWorlds and the viewport keeps the last counted frame. False outside the measure and in Play.
+        // skips TickWorlds and the viewport keeps the last counted frame. False outside the measure and in Play,
+        // and false while any entry the last built frame decides is raised (kDecidedByTheFrame in the .cpp): only
+        // a built frame can lower it, so such a frame is always followed by one.
         [[nodiscard]] bool MeasureHoldsFrame() const;
         // View 0 must make its linear capture (SceneRenderer::RequestLinearCapture) this frame: under the measure,
         // or while a `shot.viewport` with `hdr` is in flight.
@@ -115,6 +117,8 @@ namespace Desert::Editor
         // Sampled after the deferred queues have drained and BEFORE the scene is rendered — "was anything
         // outstanding while this frame was being made". Judged later, by the gate, at OnFramePresented.
         // Also called once at the end of OnAttach: an unsampled census must not read as a settled editor.
+        // It never writes the entries the frame decides (Displacement, SubsurfaceHistory, MaterialPipelines,
+        // GrassInstances): their one writer is OnFramePresented, and the fresh census carries them over unchanged.
         // @p startupLoading is the layer's start-up staging or content settle, still running.
         // @p hlodBuild: a Build HLODs started by a command - still baking, its progress and its outcome
         // (WorldPartitionPanel::TickBuild).
@@ -173,6 +177,8 @@ namespace Desert::Editor
         // whose own pipeline was on a worker (SceneWorkspace::MaterialPipelinesCompiling).
         // @p grassInstancesSettling: the presented frame drew grass whose instance buffers may be truncated
         // (SceneWorkspace::GrassInstancesSettling).
+        // These four are the frame's own verdict and this is their only writer: they stay in the live census
+        // until the next frame is announced (SampleFrameQuiescence carries them, MeasureHoldsFrame reads them).
         // @p built: the presented frame (CaptureBuiltFrame at its end). The gate judges its serial and the
         // quiescence sampled while it was built, never the serial or the census of the frame being built now.
         [[nodiscard]] std::optional<int32_t> OnFramePresented( const BuiltFrame& built,
@@ -323,7 +329,9 @@ namespace Desert::Editor
         uint64_t m_ControlInFlightClient = 0;
 
         // The outstanding work sampled while THIS frame was being built. Not read at the moment the gate
-        // judges it: by then the answer has moved on, and the question is about the picture.
+        // judges it: by then the answer has moved on, and the question is about the picture. Two writers, one per
+        // entry: SampleFrameQuiescence the entries known before the frame, OnFramePresented the four the last
+        // built frame decides (kDecidedByTheFrame), which the sampler carries over and never writes.
         Control::EditorQuiescence m_FrameQuiescence;
 
         // Frames presented since the layer attached. The gate's clock — deliberately the channel's own count
@@ -351,13 +359,14 @@ namespace Desert::Editor
         // every frame it renders): constructed on the burst's cut frame, it turns Runtime::TextureService's
         // blocking streaming on, so every frame of the burst, warm-up included, samples the mips the fit granted
         // to the frames played and never the ones the wall clock happened to deliver; its destruction turns it
-        // off. The one owner of the pair: a finished, refused or abandoned burst - every path that ends m_Burst -
-        // destroys it, so no path leaves the streamer blocked. Move-only, and not assignable: the old burst is
-        // reset before the new one is built, so two owners never hold the streamer at once.
+        // off. Counted holders (MEM-BUDGET2 D2): a burst and `measure on` each hold one, the first holder turns
+        // blocking on and the last one released turns it off, so ending a burst inside a measured stretch does not
+        // let the streamer go under the measure. Every path that ends m_Burst or m_MeasureStreaming destroys its
+        // block, so no path leaves the streamer blocked. Move-only, and not assignable.
         class StreamingBlock
         {
         public:
-            explicit StreamingBlock( Runtime::TextureService& textures );
+            StreamingBlock( Runtime::TextureService& textures, uint32_t& holders );
             StreamingBlock( StreamingBlock&& other ) noexcept;
             StreamingBlock( const StreamingBlock& )            = delete;
             StreamingBlock& operator=( const StreamingBlock& ) = delete;
@@ -366,7 +375,11 @@ namespace Desert::Editor
 
         private:
             Runtime::TextureService* m_Textures = nullptr; // null once moved from
+            uint32_t*                m_Holders  = nullptr; // ControlService::m_StreamingHolders
         };
+        // The holders of the texture streamer's blocking (StreamingBlock); declared before both holders, so it
+        // outlives them.
+        uint32_t m_StreamingHolders = 0;
 
         // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first
         // frame (the frame its request ran on, after the cut), Play's simulated seconds at that frame (empty
@@ -382,10 +395,17 @@ namespace Desert::Editor
             std::string           Error;
         };
         std::optional<RunningBurst> m_Burst;
+        // `measure on` to `measure off`: the streamer settles every move before a frame is drawn, so the textures
+        // ReleaseWorldResources dropped are back, whole, before a counted frame or a dump reads them (MEM-BUDGET2 D2).
+        std::optional<StreamingBlock> m_MeasureStreaming;
+        // MEM-BUDGET2 D1: the `frames` step's last counted frame was built on the last update; the next update's
+        // ServiceChannel closes the memory window first, before any request can read it.
+        bool m_MemoryWindowClosing = false;
 
         // Decided in ServiceChannel after this frame's request. m_FrameCounted: this frame is inside `frames N` (a
         // burst's frames included). m_FrameAdvances: the preview clock and the camera drive step on it (a counted
-        // frame; inside a burst only a pose's first).
+        // frame; inside a burst only a pose's first). An uncounted frame is built unless MeasureHoldsFrame holds
+        // it, which it never does on an unsettled census.
         bool m_FrameCounted  = false;
         bool m_FrameAdvances = false;
 

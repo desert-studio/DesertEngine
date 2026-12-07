@@ -55,26 +55,24 @@ namespace Desert::Graphic::System
         return segments * kGrassTileSegmentBytes;
     }
 
-    uint64_t GrassRenderer::TilePoolCap()
+    uint64_t GrassRenderer::TilePoolCap() const
     {
-        if ( m_FrameTilePoolCap )
-            return *m_FrameTilePoolCap;
-        const std::shared_ptr<Engine::Device> device = EngineContext::GetInstance().GetDevice();
-        if ( !device )
-            return 0u;
-        const Engine::DeviceMemoryReport report = device->QueryMemory();
-        uint64_t                         local  = 0u;
-        for ( const Engine::DeviceMemoryHeap& heap : report.Heaps )
-        {
-            if ( !heap.DeviceLocal )
-                continue;
-            if ( report.BudgetKnown )
-                local += heap.Budget;
-            else
-                local += heap.Size;
-        }
-        m_FrameTilePoolCap = static_cast<uint64_t>( static_cast<double>( local ) * kGrassTilePoolBudgetShare );
-        return *m_FrameTilePoolCap;
+        return std::min( TilePoolCeilingRecords( m_Quality ) * kGrassTileRecordBytes, m_TilePoolBudget.Grant() );
+    }
+
+    void GrassRenderer::DeclareTilePoolBudget()
+    {
+        const uint64_t desired = TilePoolCeilingRecords( m_Quality ) * kGrassTileRecordBytes;
+        const uint64_t minimum = std::min( uint64_t{ ViewRowBudget( m_Quality ) } * kGrassTileRecordBytes, desired );
+        uint64_t       held    = 0u;
+        for ( const TileSegment& segment : m_TileSegments )
+            if ( segment.Buffer )
+                held += kGrassTileSegmentBytes;
+        const std::array<uint64_t, 3> declared{ minimum, desired, held };
+        if ( declared == m_TilePoolDeclared )
+            return;
+        m_TilePoolBudget.Declare( minimum, desired, held );
+        m_TilePoolDeclared = declared;
     }
 
     bool GrassRenderer::TakeTileSegment( uint32_t& index )
@@ -257,9 +255,9 @@ namespace Desert::Graphic::System
             done = Common::MakeError( "the tile feedback was not made" );
         if ( done && ( !m_TileTable || m_TileTableRoom < entries ) )
         {
-            // Half again over this frame's entries, so the table is rarely remade (per frame in flight, written
-            // whole every tile frame: nothing in it is kept).
-            const uint32_t room = std::max( entries + entries / 2u, 64u );
+            // This frame's entries (MEM-BUDGET2 D12: no reserve; per frame in flight, written whole every tile
+            // frame: nothing in it is kept).
+            const uint32_t room = std::max( entries, 64u );
             m_TileTable         = ShaderResources::StorageBuffer::Create(
                  "GrassTileTable", room * static_cast<uint32_t>( sizeof( glm::uvec4 ) ), 12 );
             m_TileTableRoom = 0u;
@@ -395,7 +393,7 @@ namespace Desert::Graphic::System
         // pool and owed the old one's deletion for FramesInFlight frames). A build that ran out of pages (the bound
         // is three deviations) grows it by a segment and resets it on the same buffers: every tile is built again,
         // as the tiles that found no page hold none. It never passes its room (every slot's tile at its most
-        // pages) nor the grass pools' share of the device-local budget (TilePoolCap): a pool held there keeps its
+        // pages) nor the tile pools' ceiling (TilePoolCap, MEM-BUDGET2 D10): a pool held there keeps its
         // pages, and a build that finds none stays unbuilt (logged once). A new placement, grid or more slots make
         // the pool anew.
         const bool     fresh = !gpu.TilePoolMade || gpu.PlacementKey != placement || gpu.TileSide != side ||
@@ -418,9 +416,9 @@ namespace Desert::Graphic::System
             {
                 if ( !gpu.TilePoolCapped )
                 {
-                    LOG_INFO( "[Grass] a variety's tile pool is held at {} of the {} pages it wants: the grass pools "
-                              "hold {:.0f} MB of their {:.0f} MB share of the device-local budget; builds that find "
-                              "no page stay unbuilt",
+                    LOG_INFO( "[Grass] a variety's tile pool is held at {} of the {} pages it wants: the tile pools "
+                              "hold {:.0f} MB of their {:.0f} MB ceiling (the Foliage tier's records, or less the "
+                              "video memory grants); builds that find no page stay unbuilt",
                               std::max( held, most ), pages, static_cast<double>( others ) / ( 1024.0 * 1024.0 ),
                               static_cast<double>( cap ) / ( 1024.0 * 1024.0 ) );
                 }
@@ -462,12 +460,17 @@ namespace Desert::Graphic::System
             // device-local storage buffers the GPU alone writes (StorageBuffer::CreateDeviceLocal): kept across
             // graphs and frames, read by address where a pass covers many varieties. The old words are released
             // once no frame in flight holds them; the segments go back to the shared ones (CPU-GRASS-POOL-2), the
-            // words are a new range of the shared words pool (CPU-GRASS-POOL-3; this frame's Init writes them).
+            // words are a range of the shared words pool (CPU-GRASS-POOL-3; this frame's Init writes them) - the
+            // one held when its size is unchanged (MEM-BUDGET2 D12, BufferPool::Allocate), as are the table and
+            // the chunks (written whole this frame).
             ReleaseTileSegments( gpu );
-            m_SegmentTablesPool.Release( gpu.TilePool );
-            m_TileWordsPool.Release( gpu.TileWords );
-            m_ChunksPool.Release( gpu.Chunks );
             gpu.ChunkInit.clear();
+            const auto releaseRanges = [this, &gpu]
+            {
+                m_SegmentTablesPool.Release( gpu.TilePool );
+                m_TileWordsPool.Release( gpu.TileWords );
+                m_ChunksPool.Release( gpu.Chunks );
+            };
             const uint64_t wordBytes =
                  ( 1u + static_cast<uint64_t>( room ) + static_cast<uint64_t>( slots ) * kGrassTileHeaderWords ) * 4u;
             if ( wordBytes > UINT32_MAX )
@@ -475,6 +478,7 @@ namespace Desert::Graphic::System
                 LOG_ERROR( "[Grass] a variety's tile pool words ({} bytes) exceed a storage buffer's 4 GB; no tile is "
                            "built",
                            wordBytes );
+                releaseRanges();
                 return false;
             }
             // CPU-GRASS-POOL-7: the segment table is a range of the shared tables pool, written whole by
@@ -503,6 +507,7 @@ namespace Desert::Graphic::System
             {
                 LOG_ERROR( "[Grass] a variety's chunks ({}) exceed a storage buffer's 4 GB; no tile is built",
                            chunkCount );
+                releaseRanges();
                 return false;
             }
             // CPU-GRASS-POOL-7: a range of the shared chunks pool; its words (ChunkInit) are uploaded by

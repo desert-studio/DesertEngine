@@ -1,5 +1,14 @@
 #include "ProcessMemory.hpp"
 
+#include <Common/Core/Memory/HostMemoryTag.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <optional>
+#include <string_view>
+#include <vector>
+
 // THE PLATFORM IS SELECTED BY THE COMPILER'S OWN MACROS, NOT BY `DESERT_PLATFORM_*`, and `Core.hpp`
 // records why in the comment above DESERT_DEBUG_BREAK: "every project file in the tree carries its own
 // filter system:* defines { DESERT_PLATFORM_* } block, and any target that forgets one — every test
@@ -27,6 +36,77 @@
 #include <malloc/malloc.h>
 #elif defined( __linux__ )
 #include <cstdio>
+#endif
+
+#if defined( _WIN32 )
+namespace Common::Utils
+{
+    namespace
+    {
+        // @p visit( region ) for every committed region of the address space (VirtualQuery, low to high).
+        template <typename Visit>
+        void WalkCommittedRegions( Visit&& visit )
+        {
+            MEMORY_BASIC_INFORMATION region{};
+            const char*              at = nullptr;
+            while ( ::VirtualQuery( at, &region, sizeof( region ) ) == sizeof( region ) )
+            {
+                if ( region.State == MEM_COMMIT )
+                    visit( region );
+                const char* next = static_cast<const char*>( region.BaseAddress ) + region.RegionSize;
+                if ( next <= at )
+                    break;
+                at = next;
+            }
+        }
+
+        struct MimallocHeap
+        {
+            uint64_t Committed = 0;
+            uint64_t Reserved  = 0;
+        };
+
+        // The "current" figure of @p key's object in mimalloc's JSON statistics ({"total","peak","current"}).
+        std::optional<uint64_t> JsonCurrent( const std::string_view json, const std::string_view key )
+        {
+            const std::size_t at = json.find( key );
+            if ( at == std::string_view::npos )
+                return std::nullopt;
+            const std::size_t current = json.find( "\"current\"", at );
+            const std::size_t close   = json.find( '}', at );
+            if ( current == std::string_view::npos || current > close )
+                return std::nullopt;
+            std::size_t digit = json.find_first_of( "0123456789", current + 9 );
+            uint64_t    value = 0;
+            for ( ; digit < json.size() && json[digit] >= '0' && json[digit] <= '9'; ++digit )
+                value = value * 10 + static_cast<uint64_t>( json[digit] - '0' );
+            return value;
+        }
+
+        // mimalloc's own committed and reserved bytes, from the DLL when it is loaded (no link against it: the
+        // same GetProcAddress seam ReadProcessAllocator uses). Empty without mimalloc or its JSON statistics.
+        std::optional<MimallocHeap> ReadMimallocHeap()
+        {
+            const HMODULE mimalloc = ::GetModuleHandleW( L"mimalloc.dll" );
+            if ( mimalloc == nullptr )
+                return std::nullopt;
+            using StatsJsonFn    = char*( __cdecl* )( std::size_t, char* );
+            const FARPROC symbol = ::GetProcAddress( mimalloc, "mi_stats_get_json" );
+            if ( symbol == nullptr )
+                return std::nullopt;
+            std::vector<char> buffer( 64u * 1024u, '\0' );
+            const char*       json = reinterpret_cast<StatsJsonFn>( symbol )( buffer.size(), buffer.data() );
+            if ( json == nullptr )
+                return std::nullopt;
+            const std::string_view        text( json );
+            const std::optional<uint64_t> committed = JsonCurrent( text, "\"committed\"" );
+            const std::optional<uint64_t> reserved  = JsonCurrent( text, "\"reserved\"" );
+            if ( !committed )
+                return std::nullopt;
+            return MimallocHeap{ .Committed = *committed, .Reserved = reserved.value_or( 0 ) };
+        }
+    } // namespace
+} // namespace Common::Utils
 #endif
 
 #include <algorithm>
@@ -125,6 +205,7 @@ namespace Common::Utils
     {
         if ( !Known )
             return "footprint by region kind: unknown (no region walk on this platform)";
+        // The kinds below are the walk's; the owner rows (ReadHostRegions) follow, so a census names both.
         constexpr double MB  = 1024.0 * 1024.0;
         std::string      out = std::format( "footprint {:.1f} MB by region kind (dirty + compressed):",
                                             static_cast<double>( footprint ) / MB );
@@ -240,7 +321,87 @@ namespace Common::Utils
                 out.HeapAllocated += stats.size_allocated;
             }
         out.Known = true;
+#elif defined( _WIN32 )
+        // MEM-BUDGET2 D4: the committed regions by type and protection, the Windows walk the census had none of.
+        std::array<FootprintKind, 5> kinds{};
+        kinds[0].Name = "private read-write";
+        kinds[1].Name = "private executable";
+        kinds[2].Name = "private other";
+        kinds[3].Name = "mapped";
+        kinds[4].Name = "image";
+        WalkCommittedRegions(
+             [&kinds]( const MEMORY_BASIC_INFORMATION& region )
+             {
+                 constexpr DWORD kExecutable =
+                      PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+                 std::size_t at = 4;
+                 if ( region.Type == MEM_PRIVATE )
+                     at = ( region.Protect & kExecutable ) != 0                   ? 1
+                          : ( region.Protect & ( PAGE_READWRITE | PAGE_WRITECOPY ) ) != 0 ? 0
+                                                                                   : 2;
+                 else if ( region.Type == MEM_MAPPED )
+                     at = 3;
+                 ++kinds[at].Regions;
+                 kinds[at].Bytes += static_cast<uint64_t>( region.RegionSize );
+             } );
+        std::ranges::sort( kinds, []( const FootprintKind& a, const FootprintKind& b ) { return a.Bytes > b.Bytes; } );
+        for ( const FootprintKind& kind : kinds )
+        {
+            out.Walked += kind.Bytes;
+            out.Kinds.push_back( kind );
+        }
+        if ( const std::optional<MimallocHeap> heap = ReadMimallocHeap() )
+        {
+            out.HeapInUse     = heap->Committed;
+            out.HeapAllocated = heap->Reserved;
+        }
+        out.Known = true;
 #endif
+        return out;
+    }
+
+    std::vector<std::string> HostRegions::Rows() const
+    {
+        std::vector<std::string> rows;
+        for ( std::size_t kind = 0; kind < kHostRegionKindCount; ++kind )
+            rows.push_back( Bytes[kind] ? std::format( "memory host: {} {:.1f} MB", kHostRegionKeys[kind],
+                                                       static_cast<double>( *Bytes[kind] ) / ( 1024.0 * 1024.0 ) )
+                                        : std::format( "memory host: {} unknown ({})", kHostRegionKeys[kind],
+                                                       Unknown[kind] ) );
+        return rows;
+    }
+
+    HostRegions ReadHostRegions()
+    {
+        HostRegions out;
+        const auto  set = [&out]( const HostRegionKind kind, const uint64_t bytes )
+        { out.Bytes[static_cast<std::size_t>( kind )] = bytes; };
+        const auto unknown = [&out]( const HostRegionKind kind, std::string why )
+        { out.Unknown[static_cast<std::size_t>( kind )] = std::move( why ); };
+#if defined( _WIN32 )
+        uint64_t privateBytes = 0;
+        uint64_t mappedBytes  = 0;
+        uint64_t imageBytes   = 0;
+        WalkCommittedRegions(
+             [&]( const MEMORY_BASIC_INFORMATION& region )
+             {
+                 const auto bytes = static_cast<uint64_t>( region.RegionSize );
+                 ( region.Type == MEM_PRIVATE ? privateBytes : region.Type == MEM_MAPPED ? mappedBytes : imageBytes ) +=
+                      bytes;
+             } );
+        set( HostRegionKind::Private, privateBytes );
+        set( HostRegionKind::Mapped, mappedBytes );
+        set( HostRegionKind::Image, imageBytes );
+        if ( const std::optional<MimallocHeap> heap = ReadMimallocHeap() )
+            set( HostRegionKind::HeapCommitted, heap->Committed );
+        else
+            unknown( HostRegionKind::HeapCommitted, "mimalloc is not loaded or has no mi_stats_get_json" );
+#else
+        for ( const HostRegionKind kind : { HostRegionKind::Private, HostRegionKind::Mapped, HostRegionKind::Image,
+                                            HostRegionKind::HeapCommitted } )
+            unknown( kind, "no region walk by owner on this platform" );
+#endif
+        set( HostRegionKind::NewLive, ::Common::Memory::ReadHostMemory().TaggedLiveBytes );
         return out;
     }
 
