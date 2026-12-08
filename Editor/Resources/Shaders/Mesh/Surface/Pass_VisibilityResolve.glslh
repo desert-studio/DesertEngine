@@ -5,9 +5,10 @@
 // whose word (Common/VisibilityBuffer.glslh) names a row of THIS variety (Blade.Visibility.x, + its RowBudget) rebuilds
 // the blade triangle that won it - from the blade's setup record (FPS-GRASS-RESOLVE-2, "Grass: Blade Setup": the
 // raster's BladeCurveAt with its wind, evaluated once a blade; BladeCurvePoint places the corners) - takes the perspective-correct barycentrics of the pixel centre, evaluates the surface ONCE and
-// writes the texel through the G-buffer's one writer (GBufferOutputs.glslh). The blade resolve writes one value more,
-// alone (GRASS-ROOT): the blade's edge at the pixel, oBladeEdge (Common/BladeEdgeCoverage.glslh; the mesh grass and
-// virtual-geometry mains below write none - their passes hold no such target). No depth is written here
+// writes the texel through the G-buffer's one writer (GBufferOutputs.glslh). Both grass mains write one value more
+// (GRASS-ROOT, GRASS-FLICKER-FINAL): the grass edge at the pixel, oBladeEdge (Common/BladeEdgeCoverage.glslh) - the
+// blade main its rebuilt outline, the mesh grass (Instanced) main its card's mask cut; the virtual-geometry main
+// below writes none, its pass holds no such target. No depth is written here
 // (FPS-GRASS-RESOLVE, UE Nanite's material pass): the pass's depth target is the material depth
 // ("Grass: Visibility Material Depth", Common/VisibilityTiles.glslh DesertVisibilityMaterialDepth), tested EQUAL
 // against the section's own value before this stage runs, so another section's pixel and a pixel a nearer mesh
@@ -143,6 +144,29 @@ vec3 VisibilityUnitTurn( const vec3 v0, const vec3 v1, const vec3 v2, const vec3
     return ( dv - u * dot( u, dv ) ) / length( v );
 }
 
+#if defined( DESERT_SURFACE_MASKED ) && !defined( DESERT_SURFACE_VIRTUAL_GEOMETRY )
+// THE MASK'S CUT AT THE PIXEL (GRASS-ROOT; the mesh grass card too, GRASS-FLICKER-FINAL). A grass surface's
+// geometry holds every texel the mask can keep and so is wider than the grass its opacity draws - a blade's strip
+// stands on the card's hull (GrassBladeHull.glslh), a mesh card's quads carry the clump's or flower's texture whole:
+// inside it the grass ends where the mask falls under the clip value, and that line, not the triangle's side, is the
+// outline the eye sees. The vector from the pixel centre to it, in render pixels, by the mask's first order (GBAA's
+// distance to an alpha-tested edge, ( mask - clip ) / |grad mask| against the gradient): the mask at the pixel
+// (@p i) and at the surface's input one pixel over in x (@p ix) and y (@p iy), each fetched as the surface's own
+// maps are (SurfaceTypes.glslh SurfaceSampleMaterial: the pixel's analytic footprint) through the one generated
+// DesertSurfaceOpacityMask - the textured and the computed form alike. The clip value is the dither's mean draw
+// (DESERT_SURFACE_CLIP_THRESHOLD_AT): a dithering material's cut wanders around it with the frame phase, and the
+// edge must stand. A mask flat across the pixel has no cut within reach.
+vec2 BladeMaskEdgeOffset( const SurfaceInput i, const SurfaceInput ix, const SurfaceInput iy )
+{
+    const float mask  = DesertSurfaceOpacityMask( i );
+    const vec2  slope = vec2( DesertSurfaceOpacityMask( ix ), DesertSurfaceOpacityMask( iy ) ) - vec2( mask );
+    const float steep = dot( slope, slope );
+    if ( steep < 1.0e-8 )
+        return vec2( 2.0 * kBladeEdgeReach );
+    return -slope * ( max( mask - DESERT_SURFACE_CLIP_THRESHOLD_AT( 0.5 ), 0.0 ) / steep );
+}
+#endif
+
 #ifdef DESERT_SURFACE_PATH_GrassBlade
 // THE BLADE'S EDGE AT THE PIXEL (GRASS-ROOT; Common/BladeEdgeCoverage.glslh, E. Persson's GBAA: the edge is
 // antialiased from the distance the geometry itself knows). The blade resolve is the one stage that holds the blade
@@ -218,28 +242,6 @@ vec2 BladeSilhouetteOffset( const vec2 pixel, const vec4 left0, const vec4 left1
         nearest = BladeNearerOffset( nearest, BladeEdgeToSegment( pixel, cutAt[0], cutAt[1] ) );
     return nearest;
 }
-
-#ifdef DESERT_SURFACE_MASKED
-// THE MASK'S CUT AT THE PIXEL. The strip stands on the card's hull, which holds every texel the mask can keep and
-// so is wider than the blade the card's opacity draws (GrassBladeHull.glslh): inside the strip the blade ends where
-// the mask falls under the clip value, and that line, not the strip's side, is the outline the eye sees. The vector
-// from the pixel centre to it, in render pixels, by the mask's first order (GBAA's distance to an alpha-tested
-// edge, ( mask - clip ) / |grad mask| against the gradient): the mask at the pixel (@p i) and at the surface's
-// input one pixel over in x (@p ix) and y (@p iy), each fetched as the surface's own maps are (SurfaceTypes.glslh
-// SurfaceSampleMaterial: the pixel's analytic footprint) through the one generated DesertSurfaceOpacityMask - the
-// textured and the computed form alike. The clip value is the dither's mean draw (DESERT_SURFACE_CLIP_THRESHOLD_AT):
-// a dithering material's cut wanders around it with the frame phase, and the edge must stand. A mask flat across
-// the pixel has no cut within reach.
-vec2 BladeMaskEdgeOffset( const SurfaceInput i, const SurfaceInput ix, const SurfaceInput iy )
-{
-    const float mask  = DesertSurfaceOpacityMask( i );
-    const vec2  slope = vec2( DesertSurfaceOpacityMask( ix ), DesertSurfaceOpacityMask( iy ) ) - vec2( mask );
-    const float steep = dot( slope, slope );
-    if ( steep < 1.0e-8 )
-        return vec2( 2.0 * kBladeEdgeReach );
-    return -slope * ( max( mask - DESERT_SURFACE_CLIP_THRESHOLD_AT( 0.5 ), 0.0 ) / steep );
-}
-#endif
 
 void main()
 {
@@ -667,5 +669,25 @@ void main()
                         ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_CONTACT_SHADOW ) == 0u, true,
                         ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT ) != 0u,
                         ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_DECALS ) == 0u );
+
+    // GRASS-FLICKER-FINAL: the card's edge at this pixel, in the blade's texel (Common/BladeEdgeCoverage.glslh), so
+    // "Grass: Edge Composite" gives a clump or flower the area of its pixel a blade gets. A masked card's outline is
+    // its mask's cut (BladeMaskEdgeOffset above): the surface's input one pixel over in x and in y - what the triangle
+    // interpolates, moved by the barycentrics' change across the pixel, as the blade main builds it. The card is
+    // drawn at its own width (no thin floor): opacity 1. An unmasked card has no cut inside its triangles: no edge.
+#ifdef DESERT_SURFACE_MASKED
+    SurfaceInput ix = i, iy = i;
+    ix.WorldPosition += dbdx.x * world[0] + dbdx.y * world[1] + dbdx.z * world[2];
+    iy.WorldPosition += dbdy.x * world[0] + dbdy.y * world[1] + dbdy.z * world[2];
+    ix.UV0           += g_DesertVisibilityUVdx;
+    iy.UV0           += g_DesertVisibilityUVdy;
+    ix.UV1           += dbdx.x * uv1[0] + dbdx.y * uv1[1] + dbdx.z * uv1[2];
+    iy.UV1           += dbdy.x * uv1[0] + dbdy.y * uv1[1] + dbdy.z * uv1[2];
+    ix.VertexColor   += dbdx.x * colour[0] + dbdx.y * colour[1] + dbdx.z * colour[2];
+    iy.VertexColor   += dbdy.x * colour[0] + dbdy.y * colour[1] + dbdy.z * colour[2];
+    oBladeEdge = BladeEdgeEncode( BladeMaskEdgeOffset( i, ix, iy ), 1.0 );
+#else
+    oBladeEdge = kBladeEdgeNone;
+#endif
 }
 #endif

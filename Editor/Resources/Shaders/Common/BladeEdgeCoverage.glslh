@@ -4,10 +4,12 @@
 // GPU Pro 3: a thin primitive is drawn at least a pixel wide and pays for the width with opacity, its edge is
 // antialiased from the distance the geometry itself knows, not from samples).
 //
-// A grass blade's coverage of a pixel is a value of the frame, never a share of the frames: the visibility resolve
-// rebuilds the blade that owns a pixel (Mesh/Surface/Pass_VisibilityResolve.glslh), so it knows where the blade's
-// two sides run on the screen and how much wider than the blade the strip was drawn. It writes that here; one pass
-// before every anti-aliasing method ("Grass: Edge Composite") turns it into the blade's exact area of the pixel.
+// A grass surface's coverage of a pixel is a value of the frame, never a share of the frames: the grass visibility
+// resolves rebuild the grass that owns a pixel (Mesh/Surface/Pass_VisibilityResolve.glslh), so they know where its
+// outline runs on the screen - a blade's two sides and how much wider than the blade the strip was drawn, a mesh
+// card's (a clump's, a flower's) mask cut (GRASS-FLICKER-FINAL). They write that here; one pass before every
+// anti-aliasing method ("Grass: Edge Composite") turns it into the grass's exact area of the pixel. "Blade" below
+// names any grass surface that owns a pixel, blade or card: the texel and every share are the same for both.
 // Nothing in this file reads a frame index, a jitter or a noise: the same pose gives the same texel.
 //
 // THE ORDER. The texel says where a blade's edge runs, not what stands in front of the blade: a nearer blade, a
@@ -15,19 +17,22 @@
 // share below and applies BladeEdgeInFront: a blade's area shows only over a surface behind the blade.
 //
 // The texel (the target "Grass.BladeEdge", R8G8B8A8_UNORM at the render size, cleared to kBladeEdgeNone):
-//   rg  the vector from the pixel centre to the nearest point of the owning blade's silhouette, in render pixels,
-//       each axis in [-kBladeEdgeReach, kBladeEdgeReach]; the centre is inside the blade, so the vector points OUT
-//       of the blade, at the pixel the blade shares its edge with;
-//   b   the blade's opacity: true width / drawn width (1 where the blade stands at or above the view's thin floor,
-//       Mesh/Surface/GrassBladeHull.glslh BladeFloorCoverage);
-//   a   1 where a blade owns the pixel, 0 everywhere else (the composite leaves such a pixel as it is unless a
-//       neighbour's blade in front of it reaches into it).
+//   rg  the vector from the pixel centre to the nearest point of the owning grass's outline, in render pixels,
+//       each axis in [-kBladeEdgeReach, kBladeEdgeReach]: a blade's strip silhouette or mask cut, a masked card's
+//       mask cut; the centre is inside the grass, so the vector points OUT of it, at the pixel it shares its edge
+//       with;
+//   b   the opacity: a blade's true width / drawn width (1 where the blade stands at or above the view's thin floor,
+//       Mesh/Surface/GrassBladeHull.glslh BladeFloorCoverage); 1 for a card, drawn at its own width;
+//   a   1 where a blade or a masked card owns the pixel, 0 everywhere else - an unmasked card writes kBladeEdgeNone,
+//       it has no cut inside its triangles (the composite leaves such a pixel as it is unless a neighbour's grass in
+//       front of it reaches into it).
 //
-// The target is the LAST colour attachment of the pass "Grass: Visibility Resolve": output location 6, right after
-// oThinGeometryCoverage (location 5, Mesh/Surface/GBufferOutputs.glslh). No other pass binds it as an attachment;
-// the frame graph clears it to kBladeEdgeNone before the resolve.
+// The target is the LAST colour attachment of both grass resolve passes, "Grass: Visibility Resolve" and the mesh
+// grass resolve (Graphic::GrassBladeResolveLayout): output location 6, right after oThinGeometryCoverage (location
+// 5, Mesh/Surface/GBufferOutputs.glslh). No other pass binds it as an attachment; the frame graph clears it to
+// kBladeEdgeNone in the first of the two that runs and the other loads it.
 //
-// Writer: the grass visibility resolve only. Reader: Programs/Grass/GrassEdgeComposite.shader only.
+// Writers: the two grass visibility resolves only. Reader: Programs/Grass/GrassEdgeComposite.shader only.
 
 const float kBladeEdgeReach = 1.0;                        // pixels: farther edges do not touch this pixel or its neighbour
 const vec4  kBladeEdgeNone  = vec4( 128.0 / 255.0, 128.0 / 255.0, 1.0, 0.0 );
