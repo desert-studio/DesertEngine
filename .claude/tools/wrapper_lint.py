@@ -8,7 +8,11 @@ Checks, over CLAUDE.md, .claude/*.md, .claude/agents/*.md, .claude/skills/*/SKIL
   2. every document is within limits.DOC_BUDGET (lines, characters); a skill or an agent file without a budget is an error;
   3. no stale fact (limits-free list STALE below: dead build systems, dead scripts, section numbers of deleted files);
   4. no rule text twice: a line of limits.DUP_LINE_CHARS characters or more may appear in ONE document only;
-  5. every `limits.NAME`, skill name, `.claude/tools/x`, `scripts/...` path a document names exists.
+  5. every `limits.NAME`, skill name, `.claude/tools/x`, `scripts/...` path a document names exists;
+  6. a document names a constant, never its value: `limits.NAME (3)` / `limits.NAME = 3` next to the name is an error;
+  7. every `skills:` entry of an agent exists, and every skill is loaded by an agent or named in CLAUDE.md;
+  8. no origin/int/* branch (a batch branch stays local: LEAD_PROTOCOL «Ветки»);
+  9. the memory index (limits.MEMORY_INDEX) holds owner preferences: no OUTDATED entry, at most one READ FIRST line.
 Exit 0 and one line when clean; exit 1 and one line per defect otherwise. --quiet-ok prints nothing when clean
 (SessionStart). --repo DIR: where to look for files this tree does not carry (the staging copy F:/aftmp/WRAPPER
 holds only the changed files; the rest is looked up in the repository).
@@ -38,6 +42,8 @@ STALE = [(re.compile(p, re.I), why) for p, why in (
     (r"§\s*\d", "a section number; documents are named by topic («Heading»), numbers rot"),
     (r"ДВА ПАРАМЕТРА ВСЕГДА", "banner repeated per file; the rule lives in desert-engine-architecture / -look"),
     (r"(?<![\w/])/tmp/|/private/tmp", "a temp path of another machine; use the scratch directory"),
+    (r"SPEND_RULES", "SPEND_RULES.md is deleted (audit 12-08): numbers are in limits.py, the brief carries its spend lines"),
+    (r"lander", "the lander agent is replaced by .claude/tools/land_batch.py (audit 12-08)"),
 )]
 # Exempt: the history file, and the programs whose job is to name these things (the guards quote what they refuse,
 # studio.py migrate deletes the old scripts, format_on_edit.py owns the formatter's paths).
@@ -50,6 +56,7 @@ DOC_STALE = [(re.compile(p), why) for p, why in (
 )]
 REF_LIMIT = re.compile(r"\blimits\.([A-Z][A-Z0-9_]+)\b")
 REF_SKILL = re.compile(r"\bdesert-engine-[a-z]+\b")
+VALUE_NEAR = re.compile(r"limits\.([A-Z][A-Z0-9_]+)\s*(?:\(|=|:|—)?\s*(?:=\s*)?(\d+(?:\.\d+)?)")
 REF_PATH = re.compile(r"(?<![\w/.~-])((?:\.claude/tools|scripts/(?:Dev|CI|MacOS))/[A-Za-z0-9_]+\.(?:py|sh))\b")
 
 
@@ -157,6 +164,44 @@ def main():
                 if not exists(path, repo):
                     bad.append(f"{r}: names {path}, which does not exist")
 
+        if p.endswith(".md"):
+            for name, number in VALUE_NEAR.findall(text):
+                value = getattr(limits, name, None)
+                values = value if isinstance(value, (tuple, list)) else (value,)
+                if any(isinstance(v, (int, float)) and float(number) == float(v) for v in values):
+                    bad.append(f"{r}: writes the value {number} next to limits.{name} — name the constant only (values rot)")
+
+    skills = {os.path.basename(os.path.dirname(p)) for p in doc if p.endswith("/SKILL.md")}
+    loaded = set()
+    for p in doc:
+        if "/.claude/agents/" in p:
+            m = re.search(r"^skills:\s*(.+)$", read(p), re.M)
+            for name in (m.group(1).replace(",", " ").split() if m else []):
+                loaded.add(name)
+                if name not in skills and not exists(f".claude/skills/{name}/SKILL.md", repo):
+                    bad.append(f"{rel(p)}: skills: names {name}, which does not exist")
+    claude_md = read(ROOT + "/CLAUDE.md") if os.path.isfile(ROOT + "/CLAUDE.md") else ""
+    for name in sorted(skills - loaded):
+        if name not in claude_md:
+            bad.append(f".claude/skills/{name}: no agent loads it and CLAUDE.md does not name it — nobody reads it")
+
+    import subprocess
+    try:
+        refs = subprocess.run(["git", "-C", repo or ROOT, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/int/"],
+                              capture_output=True, text=True, timeout=20).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        refs = []
+    if refs:
+        bad.append(f"origin has int/* branches ({' '.join(refs[:4])}{' …' if len(refs) > 4 else ''}): a batch branch stays "
+                   "local — git push origin --delete <branch> after the batch lands")
+
+    if os.path.isfile(limits.MEMORY_INDEX):
+        mem = read(limits.MEMORY_INDEX)
+        if "OUTDATED" in mem:
+            bad.append(f"{limits.MEMORY_INDEX}: an OUTDATED entry — delete it (memory = owner preferences, not history)")
+        if mem.count("READ FIRST") > 1:
+            bad.append(f"{limits.MEMORY_INDEX}: {mem.count('READ FIRST')} READ FIRST lines — keep the newest; work state is studio.py digest")
+
     if bad:
         print(f"[wrapper_lint] {len(bad)} defect(s) in the wrapper's own documents — fix before the next launch:")
         print("\n".join("  " + b for b in bad[:40]))
@@ -165,7 +210,7 @@ def main():
         return 1
     if "--quiet-ok" not in sys.argv:
         print(f"[wrapper_lint] OK: {len(doc)} documents within budget, {len(py)} programs compile, "
-              "no stale fact, no rule text in two files")
+              "no stale fact, no rule text in two files, no value beside a constant, every skill read, no origin/int/*, memory clean")
     return 0
 
 

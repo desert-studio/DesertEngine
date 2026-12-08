@@ -2,7 +2,8 @@
 """limits — the ONLY place where the wrapper's numbers and paths live.
 
 Every hook and tool imports this module; every document names a constant (`limits.MAX_AGENTS`), never its value.
-The values are the owner's: change one only on the owner's word, with the date in the comment.
+The values are the lead's (owner 12-01): the lead changes one with the date and the reason in its comment; the owner's
+word on a number overrides it.
 `python .claude/tools/limits.py` prints the table (the lead's and an agent's way to read a limit).
 """
 import os
@@ -63,29 +64,30 @@ RUNS_KEEP = 200           # finished runs kept in pipeline.json
 # on every call of every run; a document that has no budget only grows (run 2 of the wrapper audit, 11-26).
 DOC_BUDGET = {            # path: (lines, characters)
     "CLAUDE.md": (30, 3100),
-    ".claude/LEAD_PROTOCOL.md": (175, 19000),
+    ".claude/LEAD_PROTOCOL.md": (144, 12700),
     ".claude/LESSONS.md": (120, 16000),
     ".claude/skills/desert-engine-architecture/SKILL.md": (40, 4000),
     ".claude/skills/desert-engine-look/SKILL.md": (30, 2500),
-    ".claude/skills/desert-engine-spec/SKILL.md": (50, 4500),
     ".claude/GOALS.md": (90, 16000),
-    ".claude/skills/desert-engine-feature/SKILL.md": (40, 4800),
-    ".claude/skills/desert-engine-contract/SKILL.md": (90, 9600),
-    ".claude/skills/desert-engine-dev/SKILL.md": (70, 7800),
+    ".claude/skills/desert-engine-lead/SKILL.md": (95, 11000),  # audit 12-08: feature + spec + gauntlet, loaded by the lead only
+    ".claude/skills/desert-engine-dev/SKILL.md": (72, 8700),
     ".claude/skills/desert-engine-verify/SKILL.md": (70, 7800),
-    ".claude/skills/desert-engine-gauntlet/SKILL.md": (55, 4800),
     ".claude/skills/desert-engine-debuggers/SKILL.md": (45, 4800),
-    ".claude/SPEND_RULES.md": (30, 4000),
     "agent": (40, 4000),      # every .claude/agents/*.md
 }
 DUP_LINE_CHARS = 60       # a normalised line this long may appear in ONE document only
 NOT_IN_DEV_LINES = 5      # branches not_in_dev prints at session start (the rest: --all)
 
 # ---- machine ------------------------------------------------------------------------------------------------------
+SCENARIO_START_S = 900       # audit 12-08: an editor that opens no control socket this long after its own start is hung:
+                             # play_scenario takes its stacks and a minidump (hang_stacks.py) instead of waiting forever
 MIN_FREE_DISK_GB = 15     # free space on the disk of WORKTREE_ROOT below which nothing is launched or planned
 BLANK_FRAME_BYTES = 30000
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Claude Code's auto-memory index of this repository: owner preferences only (audit 12-08), wrapper_lint checks it
+MEMORY_INDEX = os.environ.get("DESERT_MEMORY_INDEX", os.path.expanduser(
+    "~/.claude/projects/" + __import__("re").sub(r"[^A-Za-z0-9]", "-", REPO.replace("\\", "/")) + "/memory/MEMORY.md")).replace("\\", "/")
 LAND_TREE = os.environ.get("DESERT_LAND_TREE", REPO).replace("\\", "/")
 WORKTREE_ROOT = os.environ.get("DESERT_WORKTREE_ROOT", "S:/wt" if os.name == "nt" else os.path.expanduser("~/wt"))
 STUDIO_HOME = os.environ.get("DESERT_STUDIO_HOME", os.path.expanduser("~/.claude/studio")).replace("\\", "/")

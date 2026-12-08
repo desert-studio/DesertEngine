@@ -48,7 +48,7 @@ Who does what: an engineer writes the scenario and never runs the editor; the le
 - One camera angle. Judge the angles that do not flatter.
 
 ## Finding the mechanism: instrument, knock out, then change
-No defect here was found by reading code and guessing; run the instrument first (skill `desert-engine-debuggers`).
+No defect here was found by reading code and guessing. Step one is the instrument of the symptom (table in skill `desert-engine-debuggers`); its artifact is the brief's `Прибор:`. Knock-out is step two, once the instrument named a suspect pass.
 1. Render the suspect quantity as colour (sample count, the tier a ray ended in, a fade weight) or use an existing view mode. A frame that is entirely red is an argument no review produces.
 2. Knock out one contributor at a time and measure the artefact each time; publish the table. Changing resolution or a period tells a screen-locked artefact from a world-locked one.
 3. State the mechanism with numbers before changing anything: "the stride is 700 m where the structure is 391 m" is a finding; "the far field is noisy" is not.
@@ -62,4 +62,4 @@ Most defects here were two individually correct values that disagreed (a noise t
 - The machine is shared. Interleave A and B in one session and take the minimum of N, never the mean; give the spread. Absolute numbers taken twenty minutes apart are not comparable.
 - A shader-only A/B needs no second binary: shaders are cooked at run time, swap the file (and discard the first run after the swap).
 - A timing is reported with its configuration (`scripts/Dev/dev_config.txt`), resolution, scene and floor. A number without its noise floor is not a measurement.
-- A refusal backed by such numbers is a finished task: `desert-engine-contract`, «A measured refusal counts as done».
+- A refusal backed by such numbers is a finished task: skill `desert-engine-lead`, «A measured refusal counts as done».

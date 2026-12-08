@@ -125,7 +125,7 @@ def agents_refusal(s, self_id=None):
     live = [r.get("code", a) for a, r in pipeline.live_runs(s).items() if a != self_id and r.get("type") == "acceptance"]
     if live:
         return (f"[build_gate] идут агенты ({', '.join(sorted(live))}): сборка только одна на машине, без агентов "
-                "(SPEND_RULES, PC RAM). Дождись их сдачи.")
+                "(PC RAM). Дождись их сдачи.")
     return None
 
 
@@ -139,7 +139,7 @@ def main():
         sys.exit(0)  # the command reads, lists or mentions a build; it runs none
     entry = next((m for m in (ENTRY.search("bash " + b) for b in builds) if m), None)
     form = f"bash {LAND_TREE}/.claude/tools/build_land.sh {LAND_TREE} C:/aftmp/build_<name>.log [scn]"
-    if data.get("agent_id") and (data.get("agent_type") or "").lower() != "lander":  # owner 11-27: the lander builds
+    if data.get("agent_id"):  # audit 12-08: the lander agent is gone; the lead's land_batch.py asks this gate itself
         emit("deny", "[build_gate] агенты не собирают (LEAD_PROTOCOL «Сборка»): код + push, сборку делает лид "
                      "одной сборкой пачки.")
     busy = agents_refusal(load_pipeline(), data.get("agent_id"))

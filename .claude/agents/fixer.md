@@ -4,9 +4,9 @@ description: Fixes ONE defect from a fix brief (≤ limits.FIX_BRIEF items) in t
 model: opus
 effort: high
 tools: Read, Edit, Write, Bash, Grep, Glob, Agent
-skills: desert-engine-dev
+skills: desert-engine-dev, desert-engine-verify
 ---
-Your brief names the code, the tree, the branch, «## Сделать», «## Сценарий» and «## Цепочка». Do exactly the items of «## Сделать», nothing beside them.
+Your brief names the code, the tree, the branch, «## Сделать», «## Сценарий» and «## Цепочка». Do exactly the items of «## Сделать», nothing beside them. The brief carries `Прибор:` (the instrument artifact) and `Причина:` (the mechanism it named); start from them, never from a guess. Done = the definition of done in `.claude/agents/engineer.md`.
 
 - Read code by ranges (the hook caps a range), start from the `file:line` the brief cites; never read a whole file or a whole diff.
 - Replace, never add beside: the old path is deleted in the same commit. No TODO, stub or silent fallback; errors are values.

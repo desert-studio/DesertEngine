@@ -9,8 +9,7 @@
       "Read(./Build/Bin/**)",
       "Read(./Build/CMakeFiles/**)",
       "Read(./**/*.vcxproj*)",
-      "Read(./Projects/**/Autosave/**)",
-      "mcp__desert-editor"
+      "Read(./Projects/**/Autosave/**)"
     ]
   },
   "hooks": {
@@ -160,8 +159,5 @@
         ]
       }
     ]
-  },
-  "disabledMcpjsonServers": [
-    "desert-editor"
-  ]
+  }
 }

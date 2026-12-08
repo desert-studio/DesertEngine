@@ -4,10 +4,10 @@ description: Engine conventions and performance rules of DesertEngine — errors
 ---
 # DesertEngine — conventions and performance
 
-How the code is structured (layers, ownership, patterns, one source of truth) is the skill `desert-engine-architecture`; what may ship is `desert-engine-contract`. This file is the engine's own facts: what already exists and must be used instead of being reinvented. Where a subsystem lives: `.claude/CODEMAP.md`; a name: `scripts/Dev/sym.sh <Name>`.
+How the code is structured (layers, ownership, patterns, one source of truth) is the skill `desert-engine-architecture`; what may ship is the definition of done in `.claude/agents/engineer.md`. This file is the engine's own facts: what already exists and must be used instead of being reinvented. Where a subsystem lives: `.claude/CODEMAP.md`; a name: `scripts/Dev/sym.sh <Name>`.
 
 ## Proportion
-A one-line fix gets a one-line change. A new subsystem, a new serialized format or a new render pass gets a design first (skill `desert-engine-feature`). Never implement a structural change straight away; never wrap a small fix in process.
+A one-line fix gets a one-line change. A new subsystem, a new serialized format or a new render pass gets a design first (skill `desert-engine-lead`). Never implement a structural change straight away; never wrap a small fix in process.
 
 ## Core conventions
 - **Errors**: `Common::ResultStr<T>` / `Common::BoolResultStr` for anything that can fail on data (bad shader, missing parameter, parse error): `Common::MakeError<T>("…")`, `MakeSuccess(value)`, caller checks `IsSuccess()`. See `Common/Core/ResultStr.hpp`.
@@ -57,5 +57,13 @@ A one-line fix gets a one-line change. A new subsystem, a new serialized format 
 - A default that hides a missing serialized field: that is a silent fallback, not compatibility.
 - Two numbers that must agree and nothing says so. State the relation in code: derive the default from the relation, let a preset choose inside a stated range, and log a warning naming the number the scene should have had (`CloudWeatherScale`, `CloudMarchScale`, `CloudLayerAspect` are the pattern). A warning about physics is worth shipping; a warning about taste is not.
 
+## No legacy — migrate at once, in the files
+- The change that replaces a path deletes the old one: field, serialization, UI, shader. No "deprecated but still read", flag, `#ifdef`, double write.
+- A file has a version; the migration raises N to N+1, is pure (old property tree in, new out), names both versions in a comment, logs file, versions and fields moved; the runtime knows only the new model.
+- Repository content (`Projects/*/Content/`) is converted by the same task through `scripts/Dev/migrate.sh`. Rolling back is `git revert`.
+
+## Where a setting goes
+`~/.desertengine/editor.json` — one person's editor (the Runtime never opens it); `<Name>.deproj` — what the product is, for everybody; `<Name>.desce` — what the level is. For a new field: 0) it describes the file itself → that file's metadata; 1) two people on the project may want different values at once → `editor.json`; 2) it differs per level → `.desce`; 3) otherwise `.deproj`. A quality knob: at its cheapest value, is the level merely rendered worse (machine quality) or mis-authored (level data)? A fourth config file is the owner's decision.
+
 ## When you finish
-The report follows `desert-engine-contract` («Definition of done»). For a performance change it carries the before and after numbers with their noise floor.
+The report follows the definition of done of your agent file. For a performance change it carries the before and after numbers with their noise floor.

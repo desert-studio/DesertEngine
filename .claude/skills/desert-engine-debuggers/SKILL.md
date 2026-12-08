@@ -36,6 +36,8 @@ Read it through MCP server `ngfx-workflow` (http 127.0.0.1:7661; after a reboot 
 `.claude/tools/rdoc.py capture|passes|pixel|save` drives qrenderdoc's embedded Python (a window flashes). It has not yet produced a capture of Runtime here; prove it with `--scene` before relying on it, otherwise use Nsight.
 
 ## Rules
+- The brief's `Прибор:` is this artifact's path; agent_guard refuses a fixer or architect on a defect without an existing one, and a fixer without `Причина:`.
+- A scenario that hangs is dumped by `play_scenario.py` itself: `hang-stacks.txt` and `editor-hang.dmp` in the run directory (Windows).
 - The instrument runs on the built tree the defect was seen in, by the lead (one GPU program at a time, never beside a build or the editor).
 - A fix brief for a visual defect names the pass and the event the instrument found; "TAA looks unstable" is not a cause.
 - An instrument that does not work on our frame is a defect of the tooling: fix it first, do not fall back to guessing.

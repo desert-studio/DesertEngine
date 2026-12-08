@@ -4,19 +4,14 @@
 One process per hook event. `decide(data)` is a pure function of the event (plus the state files), so the
 self-check replays known-bad calls in-process: no child processes, no log rows, one line of output.
 
-Rules, by who makes the call (numbers: limits.py; pipeline and ownership: pipeline.py):
-  lead     - launch: code in the prompt, ceiling of live agents, disk, no sonnet, no duplicate live run, stall,
-             stale branch, unbuilt runs, topic tries and the unlanded ratchet (pipeline.py), brief of a fix (size,
-             red scenario, architecture), engineer only for a PLANNED
-             package (design is a parallel plan; no file overlap with a live run; no `isolation`);
-             own waste (timeout around tree-writing git, whole diff, huge output); Notion only through `board`;
-             no SendMessage to a long agent; push rules. Launch / resume are registered in pipeline.json.
-  board    - Notion tools only.
-  explore  - unrestricted.
-  worker   - call budget with a finishing window; no helper agents except Explore on haiku; map before code; code read
-             by ranges; no tree search; no long sleep / foreground call; no .claude edits or commits; scripts/Dev for
-             the routine; editor only through play_scenario; no asset removal; FILE OWNERSHIP inside a package tree.
-  stop     - report length; the run is marked handed in; an architect's design must be a parallel plan.
+Rules live by subject (numbers: limits.py; pipeline and ownership: pipeline.py):
+  guard_launch.py - the lead's launches (code, ceiling, disk, model, tries, briefs, the instrument before a fix).
+  guard_shell.py  - git, push, the lead's own waste, routine steps through scripts/Dev, the editor.
+  this file       - dispatch; the lead's Notion and SendMessage rules; board = Notion tools only; worker = call budget
+                    with a finishing window, no helper agents except Explore on haiku, no long sleep, no .claude edits
+                    or commits, no asset or build-tree removal, FILE OWNERSHIP inside a package tree; stop = report
+                    length, the run is marked handed in, an architect's design must be a parallel plan.
+How a worker reads and searches is a preference (cheat sheet), not a refusal (audit 12-08, Н5).
 """
 import json
 import os
@@ -30,40 +25,21 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import limits
 import pipeline as P
+import guard_launch as L
+from guard_launch import READ_ONLY_AGENTS, BRIEF_PATH, code_of, base_code, lead_launch_refusal
+from guard_shell import (GIT_COMMIT, lead_waste_refusal, push_refusal, runs_editor, script_rule,
+                         staged_claude_files)
 
 for _stream in (sys.stdin, sys.stdout, sys.stderr):
     _stream.reconfigure(encoding="utf-8")
 
 DRY = False  # the self-check: no state files, no log
-READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance", "observer")  # no code edits: no work brief needed
 FEATURE_LANE = ("engineer", "architect", "reviewer")
-CODE_RE = r"[A-Z][A-Z0-9]*(?:-[A-Z0-9+]+)*"
-ARCH_KEYS = ("Эталон", "Варианты", "Выбор")
-
-TREE_SEARCH = [
-    re.compile(r"(^|[;&|(]\s*|\s)(grep|egrep|fgrep)\s+(-[A-Za-z]*[rR][A-Za-z]*|--recursive)\b"),
-    re.compile(r"(^|[;&|(]\s*|\s)rg\s"),
-    re.compile(r"(^|[;&|(]\s*|\s)git\s+grep\b"),
-    re.compile(r"(^|[;&|(]\s*|\s)(ag|ack)\s"),
-]
-FIND = re.compile(r"(^|[;&|(]\s*|\s)find\s")
-LOG_SEARCH = re.compile(r"grep\s+-[A-Za-z]*[rR][A-Za-z]*\s+(\S+\s+)?[\"']?(\S*build/DevLogs|/private/tmp/|/tmp/)")
 SLEEP = re.compile(r"\bsleep\s+(\d+)")
-BRIEF_PATH = re.compile(r"(?:[A-Za-z]:)?/[^\s'\";|&]*BRIEF[A-Za-z0-9_-]*\.md")
 DESIGN_PATH = re.compile(r"(?:[A-Za-z]:)?/[^\s'\"`;|&]*DESIGN[A-Za-z0-9_.-]*\.md")
-HEREDOC_BODY = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1\b", re.S)  # a heredoc body is data, not shell
-GIT_COMMIT = re.compile(r"\bgit\b[^;&|]*\bcommit\b")
-WIP_COMMIT = re.compile(r"\bgit\b[^;&|]*\bcommit\b[^;&|]*(-m\s*[\"']wip|-F\s*-\s*<<-?\s*[\"']?\w+[\"']?\s*\n\s*wip)", re.I)
-GIT_PUSH = re.compile(r"\bgit\b[^;&|]*\bpush\b([^;&|]*)")
-DEV_MERGE = re.compile(r"\bgit\b[^;&|]*\b(merge|pull)\b(?!-)[^;&|]*(\borigin/dev\b|\borigin\s+dev\b|(?<![/\w])dev\b)")
-MIGRATOR_RUN = re.compile(r"Bin/(Debug|Release)/SceneMigrator\b")
-TEST_LOOP = re.compile(r"RunTests\.sh|run_tests\.bat|for\s+\w+\s+in\s+[^;]*Bin/Tests/")
-CODE_FILE = re.compile(r"\.(cpp|hpp|h|glslh|shader|mm)\b")
-CODE_READ = re.compile(r"(^|[;&|(]\s*)(cat|head|tail|sed|grep|awk|less|more)\s")
 WORKTREE = re.compile(r"(/Users/[^\s\"']+/DesertEngine-[A-Za-z0-9]+"
                       r"|(?:[A-Za-z]:|/[a-z])[/\\](?:DesertEngine-[A-Za-z0-9]+|wt[/\\][A-Za-z0-9_.-]+))(?=[/\\\s\"']|$)")
-EDITOR_RUN = re.compile(r"Bin/(Debug|Release)/(Editor|Runtime)\b")
-LEAD_ONLY_RUNS = re.compile(r"scripts/CI/CheckTidy\.sh|scripts/CI/CheckGluedText\.sh|handoff_check\.sh")
+LEAD_ONLY_RUNS = re.compile(r"(?:^|[;&|(]\s*|\b(?:bash|sh)\s+)\S*(?:scripts/CI/CheckTidy\.sh|scripts/CI/CheckGluedText\.sh|handoff_check\.sh|\.claude/tools/land_batch\.py)\b")
 CI_WAIT = re.compile(r"\bgh\s+(run\s+watch|pr\s+checks\b[^;&|]*--watch)|"
                      r"\b(while|until|for)\b[^\n]*\bgh\s+(run|pr)\b|\bgh\s+(run|pr)\b[^\n]*\bsleep\b")
 UNCOUNTED_WAIT = re.compile(r"^\s*python3?\s+\S*studio\.py\s+wait\b")
@@ -71,21 +47,15 @@ ALWAYS_ALLOWED_AFTER_LIMIT = re.compile(r"^\s*(cd [^;&]+&&\s*)?(git\s|python3? \
 ASSET_RM = re.compile(r"(\b(rm|unlink|shred)\b[^;&|]*|\bfind\b[^;&|]*-delete\b[^;&|]*|\bxargs\b[^;&|]*\brm\b[^;&|]*)"
                       r"(Content/|\.(demat|stmesh|skmesh|detex|desce|deimport|deanim|deprefab|decloudtype|dclayout)\b)")
 BUILD_RM = re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+[^;&|]*\bbuild(/|\s|$)")
-GIT_TREE_WRITE = re.compile(r"\btimeout\s+(?:-\S+\s+)*\d+\w?\s+git\s+(?:-C\s+\S+\s+)?"
-                            r"(?:merge(?!-tree|-base)|rebase|checkout|switch|reset|stash|cherry-pick|am)\b")
-GIT_TEXT = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:diff|show|log\s+-p)\b")
-CAPPED = re.compile(r"--(?:short)?stat|--name-only|--name-status|--numstat|--raw|--quiet|\|\s*(?:wc|grep|head|tail)\b|"
-                    r">\s*[\w/$\"']|\s-s\b")
 AGENT_ID = re.compile(r"agentId\"?\s*[:=]\s*\"?([0-9a-z]{8,})")
 RESUMED_ID = re.compile(r"resumedAgentId\"?\s*[:=]\s*\"?([0-9a-z]{8,})")
-
 
 def cheat_sheet(lane):
     warn, soft, hard = lane
     return (f"""[agent_guard] ПРАВИЛА ЗАХОДА (каждый отказ хука стоит полного вызова — не пробуй запрещённое):
 - архитектура: эталон кода — паттерны C++ (навык desert-engine-architecture); UE — только вид и техники рендера. Без бюджетов-заглушек, мостов и угадываний; не влезает — REMAINDER.md, не компромисс.
-- имя: scripts/Dev/sym.sh <Имя> (определение), sym.sh --refs <Имя> (использования). НЕ grep -r / rg / git grep / find без -maxdepth.
-- код читается диапазоном: grep -n <шаблон> <файл> → Read(offset, limit) или sed -n 'A,Bp'. НЕ cat и не Read целиком.
+- дешевле всего: имя — scripts/Dev/sym.sh <Имя> (--refs <Имя> — использования); код — диапазоном (grep -n → Read offset/limit); широкий поиск — Explore на haiku.
+- дефект: причина — из прибора (навык desert-engine-debuggers), не из кадра.
 - пакет фичи: правишь только файлы строки «Файлы:» своего брифа; заголовок контракта не трогаешь (CONTRACT-BREAK в отчёт); чужой файл — NEEDS в отчёт.
 - не собираешь, не запускаешь тесты, не ждёшь CI: коммит «wip: <КОД> код готов» + push; сборка пачки и приёмка — у лида. Перед сдачей: python scripts/Dev/arch_census.py.
 - dev вливается только scripts/Dev/merge_dev.sh; сцены — scripts/Dev/migrate.sh; редактор — python .claude/tools/play_scenario.py <ДЕРЕВО> <.scn>.
@@ -129,15 +99,6 @@ def context_of(data):
 def lane_of(agent_type):
     return (limits.FEATURE_CALLS, limits.FEATURE_READ_LINES) if agent_type in FEATURE_LANE else \
            (limits.FIX_CALLS, limits.FIX_READ_LINES)
-
-
-def code_of(prompt):
-    m = re.search(r"You are agent (" + CODE_RE + r")", prompt or "")
-    return m.group(1) if m else None
-
-
-def base_code(code):
-    return re.sub(r"(-(REV|FIX)\d*)?(-\d+)?$", "", code or "")
 
 
 # ---- state and log --------------------------------------------------------------------------------------------------
@@ -199,286 +160,8 @@ def map_digest(lane, map_path=None, tree=None):
             notes.append(l)
     return ("[agent_guard] КАРТА ПРОЕКТА (.claude/CODEMAP.md). Разделы (строка: заголовок):\n" + "\n".join(index) +
             "\nЗаметки карты:\n" + "\n".join(notes[:40]) +
-            "\nПрочитай СВОЙ раздел диапазоном (sed -n 'A,Bp' .claude/CODEMAP.md) — до этого чтение кода отклоняется. "
+            "\nПрочитай СВОЙ раздел диапазоном (sed -n 'A,Bp' .claude/CODEMAP.md). "
             "Поиск по многим файлам — Agent(subagent_type \"Explore\", model \"haiku\").\n" + cheat_sheet(lane))
-
-
-# ---- lead rules -----------------------------------------------------------------------------------------------------
-def lead_waste_refusal(cmd):
-    """Owner 11-25: a merge cut by `timeout` left a half-written tree, and whole diffs were read into the lead."""
-    if GIT_TREE_WRITE.search(cmd):
-        return "`timeout` вокруг git, который пишет дерево, обрывает его на середине. Запусти без timeout, с run_in_background."
-    big = [int(n) for n in re.findall(r"\bhead\s+-c\s*(\d+)", cmd) if int(n) > limits.LEAD_OUTPUT_CAP]
-    if big:
-        return (f"вывод {big[0]} знаков в контекст лида (> limits.LEAD_OUTPUT_CAP = {limits.LEAD_OUTPUT_CAP}) перечитывается "
-                "каждым следующим запросом. Выжимка скриптом или агент reviewer.")
-    if any(GIT_TEXT.search(part) and not CAPPED.search(part) for part in re.split(r"&&|;|\n", cmd)):
-        return "дифф целиком в контекст лида не читается: --stat, выжимка (| head -60) или агент reviewer."
-    return None
-
-
-def target_tree(cmd, cwd):
-    """The tree a git command acts on: `git -C <dir>`, else the last `cd <dir>` before it, else the hook's cwd."""
-    m = re.search(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)", cmd)
-    if m:
-        return m.group(1).strip("\"'")
-    cds = re.findall(r"(?:^|[;&|(]\s*)cd\s+(\"[^\"]+\"|'[^']+'|\S+)", cmd)
-    return cds[-1].strip("\"'") if cds else (cwd or ".")
-
-
-def push_refusal(cmd, cwd):
-    """Trunk-based (owner 10-22): no int/* branches; a task/* branch a day old and far behind dev is not pushed."""
-    m = GIT_PUSH.search(cmd)
-    if not m:
-        return None
-    args = m.group(1)
-    if re.search(r"(?:^|[\s:])int/", args):
-        return "int/* не создаём (trunk-based): принятая ветка вливается в dev через scripts/Dev/land_dev.sh."
-    task = re.search(r"(?:^|[\s:])(task/[\w.\-]+)", args)
-    if not task:
-        return None
-    tree = target_tree(cmd[:m.end()], cwd)
-    rc, base = P.git(tree, "merge-base", limits.TRUNK, "HEAD")
-    if rc or not base:
-        return None
-    try:
-        born = int(P.git(tree, "log", "-1", "--format=%ct", base)[1] or 0)
-        behind = int(P.git(tree, "rev-list", "--count", base + ".." + limits.TRUNK)[1] or 0)
-    except ValueError:
-        return None
-    if born and time.time() - born > limits.STALE_BRANCH_H * 3600 and behind > limits.MAX_BEHIND:
-        return (f"{task.group(1)} отрезана от dev {int((time.time() - born) / 3600)} ч назад и отстала на {behind} коммитов "
-                "(ветка живёт день). Сначала scripts/Dev/merge_dev.sh, потом push.")
-    return None
-
-
-def stale_branch_refusal(code, prompt):
-    """Owner 10-29: no new step on a branch whose oldest commit not in dev is older than limits.STALE_BRANCH_H."""
-    if "ПОСАДКА:" in prompt:
-        return None
-    for br in (f"origin/task/{code}", f"origin/task/{base_code(code)}"):
-        rc, out = P.git(limits.LAND_TREE, "log", "--format=%ct", "--reverse", f"{limits.TRUNK}..{br}")
-        if rc == 0 and out:
-            age = (time.time() - int(out.split()[0])) / 3600
-            if age > limits.STALE_BRANCH_H:
-                return (f"{br} не в dev уже {age:.0f} ч: новый шаг в невлитую ветку запрещён. Сначала влей её; работа на "
-                        "посадку (слияние, ошибки компиляции) — с «ПОСАДКА: <что>» в промпте.")
-            return None
-    return None
-
-
-def unbuilt_refusal(s, code):
-    """Owner 11-25: one code run and one review-fix run may precede the build; the third waits for it."""
-    since = 0
-    try:
-        with open(limits.BUILD_LEDGER, encoding="utf-8") as f:
-            since = max((json.loads(line).get("t", 0) for line in f if line.strip()), default=0)
-    except (OSError, ValueError):
-        pass
-    runs = [r for r in s["runs"].values() if r.get("t1", 0) > since and base_code(r.get("code")) == base_code(code)
-            and r.get("type") not in READ_ONLY_AGENTS]
-    if len(runs) < limits.RUNS_BEFORE_BUILD:
-        return None
-    return (f"{base_code(code)}: сдано {len(runs)} захода после последней сборки (limits.RUNS_BEFORE_BUILD) — следующий только "
-            "после сборки пачки: studio.py merge, build_land.sh.")
-
-
-def fix_brief_refusal(path, text):
-    body = P.section(text, "Сделать")
-    if body is None:
-        return f"в брифе {path} нет раздела «## Сделать»."
-    scen = P.section(text, "Сценарий")
-    if not scen or not re.search(r"^\s*(Тогда|Then)[^\n]*\[[\w.-]+\]", scen, re.M):
-        return f"в брифе {path} нет «## Сценарий» со строкой «Тогда [имя_кадра]: что видно» (спека = сценарий до кода)."
-    red = P.red_errors(text)
-    if red:
-        return f"бриф {path}: " + "; ".join(red[:3])
-    arch = P.section(text, "Архитектура")
-    missing = [k for k in ARCH_KEYS if not arch or not re.search(rf"^\s*[-*]?\s*{k}:\s*\S", arch, re.M)]
-    if missing:
-        return (f"в брифе {path} нет «## Архитектура» со строками {', '.join(k + ':' for k in ARCH_KEYS)} (не хватает: "
-                f"{', '.join(missing)}): какой паттерн C++ взят за эталон, какие варианты отброшены, почему этот.")
-    items, (max_items, max_chars) = re.findall(r"^\s*\d+[.)]\s", body, re.M), limits.FIX_BRIEF
-    if len(items) > max_items or len(body) > max_chars:
-        return (f"задача крупнее починки — «## Сделать» {len(items)} пунктов / {len(body)} знаков (limits.FIX_BRIEF = "
-                f"{max_items} / {max_chars}). Это фича: architect → studio.py plan → engineer на пакет.")
-    return None
-
-
-def remainder_commits(tree):
-    try:
-        r = subprocess.run(["git", "-C", tree, "log", "--format=%h", "origin/dev..HEAD", "--", "REMAINDER.md"],
-                           capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return 0
-    return len(r.stdout.split()) if r.returncode == 0 else 0
-
-
-def package_spend_refusal(code, brief, pkg):
-    """SPEND_RULES 11-27: a package that left two remainders is split, not rerun (its size: pipeline.size_errors)."""
-    tree = pkg.get("tree") or ""
-    remainder = os.path.join(tree, "REMAINDER.md")
-    if os.path.isfile(remainder) and os.path.getmtime(brief) < os.path.getmtime(remainder) and remainder_commits(tree) >= 2:
-        return (f"пакет {code} уже дважды оставил REMAINDER.md с тем же брифом — третий заход тем же путём не запускать: "
-                "раздели остаток на новые брифы поменьше (studio.py plan).")
-    return None
-
-
-def build_running():
-    """The log of a build the ledger started, still being written (build_gate.state_of)."""
-    import build_gate
-    return next((r.get("log") for r in build_gate.ledger()[-6:] if build_gate.state_of(r) == "running"), None)
-
-
-def feature_brief_refusal(path, text, code, s):
-    """An engineer runs ONE planned package of a design that is a parallel plan over disjoint files."""
-    design = re.search(r"^## Дизайн[^\n]*\n\s*(\S+\.md)", text, re.M)
-    if not design or not os.path.isfile(design.group(1)):
-        return f"бриф {path} для engineer без «## Дизайн» с путём к файлу дизайна (агент architect)."
-    errs = P.design_errors(design.group(1))
-    if errs:
-        return f"дизайн {design.group(1)} не годится к запуску: " + "; ".join(errs[:3])
-    named = re.search(r"^Код:\s*(" + CODE_RE + r")\s*$", P.section(text, "Пакет") or "", re.M)
-    if not named or named.group(1) != code:
-        return (f"бриф {path}: в «## Пакет» нет строки «Код: {code}» — engineer запускается только на пакет, а бриф пакета "
-                "пишет `python .claude/tools/studio.py plan <КОД> <дизайн.md>` (он же создаёт дерево и коммит контракта).")
-    feat, letter = P.split_code(s, code)
-    if not letter:
-        return f"пакет {code} не спланирован: python .claude/tools/studio.py plan <КОД> <дизайн.md>, запуск — по его строкам."
-    clash = P.overlap_refusal(s, feat, letter)
-    if clash:
-        return clash
-    pkg = ((s.get("features") or {}).get(feat) or {}).get("packages", {}).get(letter) or {}
-    spend = package_spend_refusal(code, path, pkg)
-    if spend:
-        return spend
-    body = P.section(text, "Сделать") or ""
-    items, (max_items, max_chars) = re.findall(r"^\s*\d+[.)]\s", body, re.M), limits.FEATURE_BRIEF
-    if len(items) > max_items or len(body) > max_chars:
-        return f"«## Сделать» {len(items)} пунктов / {len(body)} знаков (limits.FEATURE_BRIEF) — подробности живут в дизайне."
-    return None
-
-
-def free_gb():
-    root = limits.WORKTREE_ROOT if os.path.isdir(limits.WORKTREE_ROOT) else os.path.splitdrive(limits.WORKTREE_ROOT)[0] + "/"
-    try:
-        return shutil.disk_usage(root or "/").free / 1024 ** 3
-    except OSError:
-        return float(limits.MIN_FREE_DISK_GB)
-
-
-GOAL_LINES = (("Цель:", r"Цель:\s*\S"), ("Сцена:", r"Сцена:[^\n]*\.scn\b"), ("Число:", r"Число:[^\n]*\d"),
-              ("Не входит:", r"Не входит:\s*\S"))
-
-
-def goal_refusal(prompt):
-    """Owner 12-01: no design without a measurable goal; a vague task is asked back, not guessed (audit П1)."""
-    missing = [name for name, rx in GOAL_LINES if not re.search(rx, prompt)]
-    if not missing:
-        return None
-    return ("архитектор без цели: в промпте нет " + ", ".join(missing) + ". Блок «Цель:» (что видно), «Сцена:» (.scn и "
-            "проход камеры), «Число:» (метрика и порог), «Не входит:». Чего не знаешь — спроси владельца через "
-            "AskUserQuestion (что именно, как должно выглядеть, сцена, число), не угадывай.")
-
-
-GATED_AGENTS = ("fixer", "engineer", "architect")  # launches that open a try on a subject
-
-
-def unlanded_refusal(prompt):
-    """G5: the count of unlanded branches is a ratchet. The self-check replaces this name, so it never reads git."""
-    return P.unlanded_refusal(prompt)
-
-
-def gate_refusal(s, prompt, text=""):
-    """G2 + G5: tries are counted per scenario path (a renamed code is the same subject); land or drop first.
-    The subject is the scenario the prompt names, else the one its brief names."""
-    scn = P.scenario_of(prompt) or P.scenario_of(text)
-    why = P.topic_refusal(s, scn, prompt + "\n" + text if text else prompt) if scn else None
-    return why or unlanded_refusal(prompt)
-
-
-def root_gate(s, tin, kind, prompt, text=""):
-    """Lead 12-04: after limits.ROOT_AFTER_LANDINGS landings on one subject, the root, not the next residue."""
-    scn = P.scenario_of(prompt) or P.scenario_of(text)
-    return P.root_refusal(s, scn, kind, str(tin.get("model") or ""), str(tin.get("effort") or ""), prompt + "\n" + text)
-
-
-def lead_launch_refusal(tin, s, disk_gb=None):
-    kind = (tin.get("subagent_type") or "general-purpose").lower()
-    prompt = str(tin.get("prompt") or "")
-    if "sonnet" in str(tin.get("model") or "").lower():
-        return "sonnet не запускать (владелец 09-29: на задачу он дороже основной модели). Разведка — haiku Explore."
-    if kind == "architect" and not any(m in str(tin.get("model") or "").lower() for m in ("fable", "opus")):
-        return ('архитектор: модель выбирает лид явно (владелец 12-07) — model: "opus" для узкой причины, '
-                'дизайна по известной причине, ассетов; model: "fable" только для открытой причины вида/рендера '
-                'после неудачных попыток или большой переписки.')
-    if str(tin.get("effort") or "").lower() in ("xhigh", "max") and not P.ROOT_LINE.search(prompt):
-        return ("effort xhigh/max — только поиск исходной причины (строка «Корень:», владелец 12-04): аудит, дизайн, "
-                "починка идут на обычном уровне; глубже проверяется лишь то, что они не доказали.")
-    if kind in P.NOT_COUNTED:
-        return None
-    if kind == "reviewer":
-        return ("лид reviewer не запускает (владелец 11-27: двойное ревью запрещено). Ревью одно — его зовёт сам engineer/fixer "
-                "в «## Цепочке» брифа; лид читает итог в отчёте автора.")
-    if kind == "acceptance":
-        runs = set(re.findall(r"[\w./-]+\.scn\b", prompt))
-        repeats = re.findall(r"(?:\bx\s*\d|\b\d+\s*x\b|×\s*\d|\btwice\b|дважд)", prompt, re.I)
-        if len(runs) > limits.ACCEPTANCE_RUNS or repeats:
-            return (f"одна приёмка = limits.ACCEPTANCE_RUNS ({limits.ACCEPTANCE_RUNS}) прогон сценария (SPEND 11-27: два прогона в одном "
-                    "агенте = 88-95k контекста кадров). Второй прогон или сценарий — свежий агент acceptance; отчёт таблицей.")
-    code = code_of(prompt)
-    if code and kind == "general-purpose":
-        return ("одна правка идёт агентом fixer (SPEND-TOTAL-5X: у general-purpose полный набор инструментов, +22k на каждый запрос) — "
-                'Agent(subagent_type: "fixer", …).')
-    if not code:
-        return "в промпте нет кода: первая строка «You are agent <КОД>» (для пакета фичи — <КОД>-<A..D>)."
-    if kind == "architect":
-        why = goal_refusal(prompt)
-        if why:
-            return why
-    gb = free_gb() if disk_gb is None else disk_gb
-    if gb < limits.MIN_FREE_DISK_GB:
-        return (f"на диске деревьев ({limits.WORKTREE_ROOT}) свободно {gb:.1f} ГБ < limits.MIN_FREE_DISK_GB "
-                f"({limits.MIN_FREE_DISK_GB}). Сначала studio.py landed для севших фич.")
-    building = build_running()
-    if building and kind == "acceptance":
-        return f"идёт сборка ({building}): сборка идёт одна на машине, без агентов (SPEND_RULES). Дождись её .rc."
-    live = P.live_runs(s)
-    cap = limits.NIGHT_MAX_AGENTS if P.night(s) else limits.MAX_AGENTS
-    if len(live) >= cap:
-        return (f"живых агентов {len(live)} — потолок владельца {cap}{' (ночной режим)' if P.night(s) else ''}: "
-                f"{', '.join(sorted(r['code'] for r in live.values()))}. Дождись сдачи.")
-    twin = [a for a, r in live.items() if r["code"] == code]
-    if twin:
-        return f"заход {code} ещё идёт ({twin[0]}): второй агент с тем же кодом правит то же дерево. Параллельная работа — другой пакет."
-    if kind == "architect":
-        why = gate_refusal(s, prompt) or root_gate(s, tin, kind, prompt)
-        if why:
-            return why
-    if kind in READ_ONLY_AGENTS:
-        return None
-    # Owner 12-08: an independent process audit (code AUDIT-*) writes only its report; no work brief, no try.
-    if code.startswith("AUDIT-") and kind == "claude":
-        return None
-    if tin.get("isolation"):
-        return "isolation не задаётся: дерево пакета создаёт studio.py plan (от коммита контракта, на диске limits.WORKTREE_ROOT)."
-    found = BRIEF_PATH.search(prompt)
-    if not found:
-        return "рабочий агент запускается только по файлу брифа (…BRIEF*.md в промпте)."
-    try:
-        text = open(found.group(0), encoding="utf-8").read()
-    except OSError:
-        return f"бриф {found.group(0)} не читается."
-    stall = (s.get("stalls") or {}).get(code, {}).get("n", 0)
-    if stall >= limits.STALL_PASSES and "## Пересмотр" not in text:
-        return (f"{code}: {stall} сдачи без продвижения — тем же путём не запускать: впиши в бриф «## Пересмотр» "
-                "(причина застоя и новый подход).")
-    if kind in GATED_AGENTS:
-        why = gate_refusal(s, prompt, text) or root_gate(s, tin, kind, prompt, text)
-        if why:
-            return why
-    why = feature_brief_refusal(found.group(0), text, code, s) if kind == "engineer" else fix_brief_refusal(found.group(0), text)
-    return why or unbuilt_refusal(s, code) or stale_branch_refusal(code, prompt)
 
 
 def lead_pre(data, s):
@@ -489,7 +172,8 @@ def lead_pre(data, s):
     if tool == "Agent":
         return lead_launch_refusal(tin, s())
     if tool.startswith("mcp__notion__") or (tool == "ToolSearch" and "notion" in str(tin.get("query") or "").lower()):
-        return "Notion читает и пишет только субагент board: Agent(subagent_type: \"board\", prompt: что прочитать или записать)."
+        return ("Notion из сессии лида не трогается: доска — python .claude/tools/studio.py board (запись) и "
+                ".claude/tools/notion_board.py card|find|queue|counts|sync (чтение); Wiki — Agent(subagent_type: \"board\").")
     if tool == "SendMessage":
         target = str(tin.get("to") or tin.get("recipient") or tin.get("agent_id") or "").strip()
         ids = [target] + [a for a, r in s()["runs"].items() if r.get("code") == target]
@@ -515,48 +199,6 @@ def lead_post(data):
         if m:
             with P.locked() as s:
                 P.resume(s, m.group(1))
-
-
-# ---- sub-agent rules ------------------------------------------------------------------------------------------------
-def runs_editor(cmd):
-    """True only when a shell segment EXECUTES the editor/runtime binary (not `cp Editor.exe`, not a path argument)."""
-    for segment in re.split(r"[;&|\n]+|\$\(|`", cmd):
-        words = segment.strip().split()
-        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("exec", "time", "nohup", "env", "command")):
-            words = words[1:]
-        if words and words[0] in ("python", "python3", "py") and len(words) > 1 and "run_capped" in words[1]:
-            continue
-        if words and EDITOR_RUN.search(words[0].strip("\"'")):
-            return True
-    return False
-
-
-def staged_claude_files(cmd, cwd):
-    """True when the commit about to run would carry files under .claude/ (staged, or `-a` on modified ones)."""
-    where = target_tree(cmd, cwd)
-    _, staged = P.git(where, "diff", "--name-only", "--cached")
-    if re.search(r"\bcommit\b[^;&|]*\s-[A-Za-z]*a", cmd):
-        staged += "\n" + P.git(where, "diff", "--name-only")[1]
-    return any(f.startswith(".claude/") for f in staged.split())
-
-
-def script_rule(cmd, cwd):
-    """A refusal text when a routine step bypasses its scripts/Dev script, else None."""
-    tree = target_tree(cmd, cwd)
-    has = lambda name: os.path.exists(os.path.join(tree, "scripts", "Dev", name))
-    if GIT_PUSH.search(cmd) and "--delete" not in cmd and has("handoff_check.sh"):
-        _, head = P.git(tree, "rev-parse", "HEAD")
-        subject = "wip" if WIP_COMMIT.search(cmd) else P.git(tree, "log", "-1", "--format=%s")[1]
-        if head and not subject.lower().startswith("wip") and not os.path.exists(os.path.join(tree, ".cache", "handoff", head + ".ok")):
-            return ("Push без проверки: нет .cache/handoff/<HEAD>.ok. Сдача агента — коммит с темой «wip: <КОД> код готов» "
-                    "(пушится без маркера, лид знает, что ветка ждёт сборки пачки).")
-    if DEV_MERGE.search(cmd) and "merge_dev.sh" not in cmd and has("merge_dev.sh"):
-        return "dev вливается только scripts/Dev/merge_dev.sh: он останавливается на конфликте и ловит расхождение .claude."
-    if MIGRATOR_RUN.search(cmd) and "DESERT_MIGRATE_VIA_SCRIPT=1" not in cmd and "migrate.sh" not in cmd and has("migrate.sh"):
-        return "SceneMigrator — только через scripts/Dev/migrate.sh [--write] <пути>: он отказывается от протухшего бинарника."
-    if TEST_LOOP.search(cmd):
-        return "Тесты выключены владельцем (CLAUDE.md «Build and run»): агент их не пишет и не гоняет."
-    return None
 
 
 def worker_pre(data, agent, agent_type, state, s):
@@ -586,11 +228,10 @@ def worker_pre(data, agent, agent_type, state, s):
     if tool == "Agent":
         kind = (tin.get("subagent_type") or "general-purpose").lower()
         child = code_of(str(tin.get("prompt") or ""))
-        chain = (kind == "reviewer" and agent_type in P.WRITERS and child.endswith("-REV")) or \
-                (kind == "acceptance" and agent_type == "lander")
+        chain = kind == "reviewer" and agent_type in P.WRITERS and child.endswith("-REV")
         if chain:  # owner 11-27: the worker drives its own chain, the lead wakes once (limits.CHAIN_REVIEWS)
             if tin.get("run_in_background"):
-                return "Свой reviewer/acceptance — на переднем плане (без run_in_background): иначе уведомление будит лида."
+                return "Свой reviewer — на переднем плане (без run_in_background): иначе уведомление будит лида."
             if kind == "reviewer":
                 state["reviews"] = state.get("reviews", 0) + 1
             if kind == "reviewer" and state["reviews"] > limits.CHAIN_REVIEWS:
@@ -607,19 +248,6 @@ def worker_pre(data, agent, agent_type, state, s):
     if tool == "Bash" and ASSET_RM.search(cmd):
         return ("Ассеты проекта (Content/, .demat/.stmesh/.detex/.desce/…) из шелла не удаляются: через редактор (проверка "
                 "ссылок) или строкой в REMAINDER — удаляет лид.")
-
-    if (tool == "Bash" and "CODEMAP.md" in cmd and re.search(r"sed\s+-n\s+'?\d+,\d+p", cmd)) or \
-            (tool == "Read" and (tin.get("file_path") or "").endswith("CODEMAP.md") and tin.get("offset")):
-        state["map_read"] = True
-    brief = BRIEF_PATH.search(cmd if tool == "Bash" else (tin.get("file_path") or ""))
-    if brief and not state.get("map_read"):
-        try:
-            text = open(brief.group(0), encoding="utf-8").read()
-            if "## Карта" in text or "## Пакет" in text:  # the brief names the files: that is the map of this run
-                state["map_read"] = True
-        except OSError:
-            pass
-    shell = HEREDOC_BODY.sub("", cmd)  # a heredoc body is text being written, not a command that reads code
 
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tin.get("file_path") or ""
@@ -641,7 +269,7 @@ def worker_pre(data, agent, agent_type, state, s):
             return (f"sleep {m.group(1)} > {limits.MAX_SLEEP} с: кэш истекает через 5 минут и весь контекст пишется заново. "
                     "Жди кусками: python .claude/tools/studio.py wait <файл> [--marker ТЕКСТ].")
     if LEAD_ONLY_RUNS.search(cmd):
-        return "CheckTidy, CheckGluedText и handoff гоняет только лид."
+        return "CheckTidy, CheckGluedText, handoff и land_batch.py гоняет только лид."
     if CI_WAIT.search(cmd):
         return "CI не ждёшь: запушь, назови id прогона в отчёте (gh run list --branch <ветка> --limit 1, один раз) и заканчивай."
     if re.search(r"DESERT_EDITOR_MANUAL|DESERT_SCENARIO\s*=", cmd) or (runs_editor(cmd) and "run_capped" not in cmd):
@@ -838,8 +466,13 @@ def self_check():
     serial_no = iter(range(1000))  # one file per case: two cases of one code must not share a brief
     brief = lambda code, design, extra="": write(f"{next(serial_no)}-{code}-BRIEF.md", f"## Дизайн\n{design}\n## Пакет\nКод: {code}\n## Сценарий\n"
                                                  f"Тогда [f]: x\n## Сделать\n1. a\n{extra}")
-    fix = lambda name, do, scen=None: write(name + "-BRIEF.md", "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
-                                 f"{red if scen is None else scen}## Сделать\n{do}")
+    cap = write("cap.ngfx-capture", "x")  # an instrument artifact (section 4 of the audit 12-08)
+    write("frame.png", "x"), write("GOALS.md", "# g\n## 2. Трава\n")
+    L.GOALS_MD = f"{tmp}/GOALS.md"
+    fix = lambda name, do, scen=None, tool=None, cause="Причина: проход GrassAA пишет ресурс HistoryColor\n": write(
+        name + "-BRIEF.md", (f"Прибор: {cap if tool is None else tool}\n" if tool != "" else "") + cause +
+        "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
+        f"{red if scen is None else scen}## Сделать\n{do}")
     launch = lambda code, path, kind="engineer", **kw: {"tool_name": "Agent", "tool_input": dict(
         {"subagent_type": kind, "prompt": f"You are agent {code}. Your brief: {path}."}, **kw)}
     sub = lambda tool, **tin: {"tool_name": tool, "tool_input": tin, "agent_id": "selfcheck", "agent_type": "general-purpose"}
@@ -882,6 +515,16 @@ def self_check():
         "CI poll loop": bash("for i in $(seq 20); do gh run view 1 --json status; sleep 10; done"),
         "editor outside a scenario": bash("cd Editor && ../build/Bin/Debug/Editor"),
         "editor manual flag": bash("DESERT_EDITOR_MANUAL=1 python .claude/tools/run_capped.py build/Bin/Debug/Editor.exe"),
+        "fixer without an instrument": launch("X-10", fix("X-10", "1. a\n", tool=""), "fixer"),
+        "fixer without a named cause": launch("X-11", fix("X-11", "1. a\n", cause=""), "fixer"),
+        "an instrument that is a frame": launch("X-12", fix("X-12", "1. a\n", tool=f"{tmp}/frame.png"), "fixer"),
+        "an instrument that does not exist": launch("X-13", fix("X-13", "1. a\n", tool=f"{tmp}/none.ngfx-capture"), "fixer"),
+        "architect on a defect without an instrument": {"tool_name": "Agent", "tool_input": {
+            "subagent_type": "architect", "model": "opus",
+            "prompt": "You are agent DEF-1.\nЦель: x\nСцена: Scenarios/T/D.scn\nЧисло: d < 1\nНе входит: y"}},
+        "architect on a feature not in GOALS": {"tool_name": "Agent", "tool_input": {
+            "subagent_type": "architect", "model": "opus",
+            "prompt": "You are agent DEF-2.\nФича: Погода\nЦель: x\nСцена: Scenarios/T/D.scn\nЧисло: d < 1\nНе входит: y"}},
     }
     legal = {
         "engineer on a planned package": launch("F-B", brief("F-B", good)),
@@ -895,11 +538,21 @@ def self_check():
         "lead runs a merge": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff x"}},
         "heredoc that mentions a header": bash("cat > notes.md <<'EOF'\nsee Desert/X.hpp\nEOF\ngrep -n x notes.md"),
         "worker waits with studio.py": bash("python .claude/tools/studio.py wait out.txt --marker DONE"),
+        "architect on a GOALS feature": {"tool_name": "Agent", "tool_input": {
+            "subagent_type": "architect", "model": "opus",
+            "prompt": "You are agent NEW-1.\nФича: Трава\nЦель: x\nСцена: Scenarios/T/N.scn\nЧисло: d < 1\nНе входит: y"}},
+        "architect on a defect with an instrument": {"tool_name": "Agent", "tool_input": {
+            "subagent_type": "architect", "model": "opus",
+            "prompt": f"You are agent DEF-3.\nПрибор: {cap}\nЦель: x\nСцена: Scenarios/T/D3.scn\nЧисло: d < 1\nНе входит: y"}},
+        "landing fixer without an instrument": launch("X-14", fix("X-14", "1. a\n", tool="", cause=""), "fixer",
+                                                      prompt="ПОСАДКА: merge fixes\nYou are agent X-14. Your brief: "
+                                                             f"{tmp}/X-14-BRIEF.md."),
+        "worker reads handoff_check.sh": bash("grep -n ok scripts/Dev/handoff_check.sh"),
     }
     failed = []
-    real_free, globals()["free_gb"] = free_gb, lambda: 999.0  # the disk is not what is checked here
-    real_build, globals()["build_running"] = build_running, lambda: None  # nor a build of this machine
-    real_unlanded, globals()["unlanded_refusal"] = unlanded_refusal, lambda prompt: None  # nor the branches of this repository
+    real_free, L.free_gb = L.free_gb, lambda: 999.0  # the disk is not what is checked here
+    real_build, L.build_running = L.build_running, lambda: None  # nor a build of this machine
+    real_unlanded, L.unlanded_refusal = L.unlanded_refusal, lambda prompt: None  # nor the branches of this repository
     try:
         for name, case in bad.items():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
@@ -919,7 +572,7 @@ def self_check():
         if not lead_launch_refusal(launch("F-B", brief("F-B", good))["tool_input"], s, disk_gb=1.0):
             failed.append("launch on a full disk")
         os.makedirs(f"{tmp}/wt/F-B/Desert/B", exist_ok=True)
-        real_rc, globals()["remainder_commits"] = remainder_commits, lambda tree: 2
+        real_rc, L.remainder_commits = L.remainder_commits, lambda tree: 2
         try:
             old = brief("F-B", good)
             os.utime(old, (time.time() - 60, time.time() - 60))
@@ -928,13 +581,13 @@ def self_check():
                 failed.append("third run of a package with the same brief")
             os.remove(f"{tmp}/wt/F-B/REMAINDER.md")
         finally:
-            globals()["remainder_commits"] = real_rc
-        real_br, globals()["build_running"] = build_running, lambda: "C:/aftmp/build_x.log"
+            L.remainder_commits = real_rc
+        real_br, L.build_running = L.build_running, lambda: "C:/aftmp/build_x.log"
         try:
             if not lead_launch_refusal({"subagent_type": "acceptance", "prompt": "You are agent X-ACC\nplay Scenarios/F/A.scn"}, s):
                 failed.append("agent while a build runs")
         finally:
-            globals()["build_running"] = real_br
+            L.build_running = real_br
         scn = "Scenarios/T/T.scn"  # G2: tries live in the injected state, keyed by the scenario path
         proof = f"\nЗамер: {scn} — flicker 0.4\nПричина: a cause no earlier try named"
         noisy = proof + "\nШум: 0.9 < порог 0.88"
@@ -955,8 +608,8 @@ def self_check():
             failed.append("REFUSED a legal call: try below limits.TOPIC_TRIES")
         landed = (lambda st: ([P.topic_record(st, f"Scenarios/T/T-R-{k}.scn", f"T-R-{k}", "", "landed")
                                 for k in range(limits.ROOT_AFTER_LANDINGS)], st)[1])(dict(s, topics={}))
-        residue = {"subagent_type": "architect", "prompt": "You are agent T-R-9.\nЦель: x\nСцена: Scenarios/T/T-R-SKY.scn\n"
-                                                           "Число: d < 1\nНе входит: y"}
+        residue = {"subagent_type": "architect", "prompt": "You are agent T-R-9.\nФича: Трава\nЦель: x\n"
+                                                           "Сцена: Scenarios/T/T-R-SKY.scn\nЧисло: d < 1\nНе входит: y"}
         if not lead_launch_refusal(residue, landed):
             failed.append("a residue fix after two landings")
         if lead_launch_refusal(dict(residue, model="fable", effort="xhigh", prompt=residue["prompt"] + "\nКорень: x"), landed):
@@ -967,7 +620,7 @@ def self_check():
             failed.append("architect without a model")
         if not lead_launch_refusal(dict(residue, model="fable", effort="xhigh"), s):
             failed.append("xhigh without a root hunt")
-        globals()["unlanded_refusal"] = lambda prompt: None if prompt.startswith("ПОСАДКА:") else "above .claude/unlanded_baseline"
+        L.unlanded_refusal = lambda prompt: None if prompt.startswith("ПОСАДКА:") else "above .claude/unlanded_baseline"
         try:
             over = launch("X-9", fix("X-9", "1. a\n"), "fixer")["tool_input"]
             if "unlanded_baseline" not in (lead_launch_refusal(over, s) or ""):
@@ -978,7 +631,7 @@ def self_check():
             if lead_launch_refusal(dict(over, prompt="ПОСАДКА: merge fixes\n" + over["prompt"]), s):
                 failed.append("REFUSED a legal call: landing launch above the unlanded baseline")
         finally:
-            globals()["unlanded_refusal"] = lambda prompt: None
+            L.unlanded_refusal = lambda prompt: None
         import build_gate
         if not build_gate.agents_refusal({"runs": {"acc": {"code": "X-ACC", "type": "acceptance", "t0": time.time()}}}):
             failed.append("build beside agents")
@@ -991,9 +644,10 @@ def self_check():
         if (subagent_stop(serial_stop) or ("",))[0] != "block":
             failed.append("architect hands in a serial plan")
     finally:
-        globals()["free_gb"] = real_free
-        globals()["build_running"] = real_build
-        globals()["unlanded_refusal"] = real_unlanded
+        L.free_gb = real_free
+        L.build_running = real_build
+        L.unlanded_refusal = real_unlanded
+        L.GOALS_MD = os.path.join(limits.REPO, ".claude", "GOALS.md")
         shutil.rmtree(tmp, ignore_errors=True)
         DRY = False
     return list(bad) + ["launch on a full disk", "third run of a package with the same brief",

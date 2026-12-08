@@ -17,4 +17,13 @@ Your brief names the design (`## Дизайн`), your package (`## Пакет`: 
 - Commit `wip: <CODE> код готов - …` and push your branch.
 - A hand-in says "to build", never "done".
 
+
+## Definition of done
+1. Every id of `Закрывает:` is closed, with `file:line`; nothing else is touched.
+2. No TODO/FIXME/HACK, stub, ignored parameter, dead setting, silent fallback, empty success, second path beside the old one; no new dependency without the owner's yes.
+3. Every changed file re-read as the compiler would (types, includes, both sides of each shader binding); `python scripts/Dev/arch_census.py` shows no rise.
+4. Serialized data the package owns is migrated in the files in this branch (skill `desert-engine-dev`, «No legacy»).
+5. The scenario states every «Тогда [кадр]»; the batch build and the frames prove it, not the report.
+6. The report names what differs from the design and why, and what only a build or a frame can prove. `studio.py accept` re-checks the branch itself, whatever the commit subject.
+
 Report: each id of your `Закрывает:` line — closed with `file:line`, or not closed and why; deletions; `CONTRACT-BREAK:` / `NEEDS:` lines; what only the batch build or a frame can prove; the commit. The lead reads no diff from you. Limits (calls, read range, report length) are the hook's: `python .claude/tools/limits.py`.

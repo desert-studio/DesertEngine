@@ -8,17 +8,16 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 
 ## Where each rule lives (one place each)
 - Numbers and paths of the process (agents, calls, brief and report sizes, builds, board batches): `.claude/tools/limits.py` — documents name the constant, never the value.
-- Goals approved before design: `.claude/GOALS.md`; a new one: skill `desert-engine-spec`.
-- A feature, whole and in one day: skill `desert-engine-feature`; its state: `python .claude/tools/studio.py digest`.
+- The lead's procedure (goals in `.claude/GOALS.md`, instrument before a defect brief, a feature in a day, refusal, polish): skill `desert-engine-lead`; state: `python .claude/tools/studio.py digest`.
 - Architecture (code reference = C++ patterns): skill `desert-engine-architecture`; `python scripts/Dev/arch_census.py` may only fall.
-- Visible things (reference = real video, games as the bar): skill `desert-engine-look`. Done means: `desert-engine-contract`. Conventions, performance: `desert-engine-dev`. Proof: `desert-engine-verify`; instruments first: `desert-engine-debuggers`. Polish: `desert-engine-gauntlet`.
-- The lead's procedure: `.claude/LEAD_PROTOCOL.md`, by topic; dated traps: `.claude/LESSONS.md`. Read the section you need.
-- The wrapper checks itself (budgets, stale facts, one rule in one file): `python .claude/tools/wrapper_lint.py`.
+- Visible things (reference = real video, games as the bar): skill `desert-engine-look`. Conventions, settings, migration: `desert-engine-dev`. Done means: the agent files `engineer.md`, `reviewer.md`. Proof: `desert-engine-verify`; instruments first: `desert-engine-debuggers`.
+- Roles, build, board, branches, the lead's context: `.claude/LEAD_PROTOCOL.md`, by topic; dated traps: `.claude/LESSONS.md`.
+- The wrapper checks itself (budgets, stale facts, duplicates): `python .claude/tools/wrapper_lint.py`.
 - What the hooks refuse: `.claude/tools/agent_guard.py` (listed by its self-check at session start).
 
 ## Build and run
 - One build per batch, by the lead, through `.claude/tools/build_land.sh` (build_gate refuses every other entry); never while the editor runs. Agents never build.
-- Landing: `scripts/Dev/land_dev.sh`; trunk is `dev`, a branch lives a day.
+- Landing: `.claude/tools/land_batch.py` (build, acceptance `passed`, `scripts/Dev/land_dev.sh`); trunk is `dev`, a branch lives a day, `int/*` stays local.
 - Editor: only through a scenario (`.claude/tools/play_scenario.py`), one at a time. Writing and running tests is off until the owner re-enables it; test projects still compile.
 
 ## Hard rules
@@ -27,4 +26,4 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 - No exceptions in tasks or destructors; errors are values.
 - Never commit frames, generated projects (`*.vcxproj*`), `Editor/Resources/Assets/`, `ThirdParty/*` extras, autosaves.
 - Never kill a process by image name. Never `sed -i` on a CRLF file.
-- Notion board writes go through `python .claude/tools/studio.py board` (REST via `.claude/tools/notion_board.py`, token in `~/.claude/notion_token`); reads too (`notion_board.py card|find|queue|counts|sync`); only the Wiki through `Agent(subagent_type: "board")`. Tasks and contracts live there, not in `Docs/`.
+- Notion: writes `python .claude/tools/studio.py board`, reads `.claude/tools/notion_board.py card|find|queue|counts|sync` (token `~/.claude/notion_token`); only the Wiki through `Agent(subagent_type: "board")`. Tasks and designs live there, not in `Docs/`.

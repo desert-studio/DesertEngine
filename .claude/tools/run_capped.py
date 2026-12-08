@@ -58,6 +58,10 @@ def run_windows(argv):
 
     # A WindowedApp gets no std handles unless they are passed explicitly (STARTF_USESTDHANDLES).
     process = subprocess.Popen(argv, stdout=sys.stdout, stderr=sys.stderr)
+    pid_file = os.environ.get("DESERT_PID_FILE")  # play_scenario: the editor's own pid, for hang_stacks on a hang
+    if pid_file:
+        with open(pid_file, "w", encoding="utf-8") as fh:
+            fh.write(str(process.pid))
     handle = kernel32.OpenProcess(0x0100 | 0x0001, False, process.pid)  # SET_QUOTA | TERMINATE
     if not handle or not kernel32.AssignProcessToJobObject(job, handle):
         process.kill()

@@ -85,8 +85,8 @@ def brief_text(code, letter, pk, design, contract, then, base):
 
 
 def SPEND():
-    """SPEND_RULES 11-27: the spend conditions travel inside every package brief."""
-    return ["## Расход (.claude/SPEND_RULES.md)",
+    """Lead 11-27: the spend conditions travel inside every package brief (numbers: limits.py)."""
+    return ["## Расход",
             f"- Читаешь не больше limits.PACKAGE_READ_CHARS ({limits.PACKAGE_READ_CHARS // 1000}k знаков) своих файлов; "
             "файлы длиннее 2000 строк — только диапазонами по grep, никогда целиком.",
             f"- Контекст {limits.CONTEXT_MAX[1] // 1000}k: остаётся limits.CONTEXT_FINISH_CALLS ({limits.CONTEXT_FINISH_CALLS}) "
@@ -111,6 +111,58 @@ def launch_line(code, letter, pk):
             f'Tree: {pk["tree"]}.")')
 
 
+def instrument_refusal(design):
+    """Audit 12-08 section 4: a design rests on an instrument artifact (a defect) or on a GOALS.md feature (new work)."""
+    text = open(design, encoding="utf-8").read()
+    tool = re.search(r"^\s*Прибор:\s*`?([^`\s]+)", text, re.M)
+    if re.search(r"^\s*Фича:\s*\S", text, re.M) or (tool and os.path.exists(tool.group(1))):
+        return None
+    return (f"дизайн {design}: нет строки «Прибор: <путь к артефакту>» (дефект: захват, дамп проходов, стеки, трасса) "
+            "или «Фича: <заголовок .claude/GOALS.md>» (новая работа). Прибор — навык desert-engine-debuggers.")
+
+
+# Audit 12-08 Н6: what may not ship is checked on the branch at accept, whatever the commit subjects say (the wip hole).
+HANDIN_CODE = re.compile(r"^(Desert|Editor|Runtime|Server|Tools)/.*\.(cpp|hpp|h|inl|mm|glslh|shader|lua)$")
+HANDIN = [(re.compile(p), why) for p, why in (
+    (r"\b(TODO|FIXME|XXX|HACK)\b", "TODO/заглушка"),
+    (r"\b(LEGACY|Legacy|DEPRECATED|Deprecated)\b|#\s*if(?:def)?\s+\w*LEGACY", "legacy-путь (миграция данных — сразу, навык desert-engine-dev)"),
+    (r"\bstd::(thread|jthread|async)\b", "сырой поток (JobSystem, навык desert-engine-dev)"),
+    (r"\bstatic\s+[\w:<>]+\s*&\s*(Get|Instance|Get\w*Instance)\s*\(\s*\)", "новый синглтон"),
+)]
+
+
+def handin_refusal(code):
+    """The added lines of the package branch since its base, ThirdParty and .gitmodules, and the architecture census."""
+    s = P.load()
+    feat_code, letter = P.split_code(s, code)
+    pk = s["features"][feat_code]["packages"][letter] if letter else None
+    tree = pk["tree"] if pk else f"{limits.WORKTREE_ROOT}/{code}"
+    if not os.path.isdir(tree):
+        return None
+    rc, base = P.git(tree, "merge-base", limits.TRUNK, "HEAD")
+    if rc or not base:
+        return None
+    errs, path = [], ""
+    for line in P.git(tree, "diff", "-U0", "--no-color", base, "HEAD")[1].splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("+") and HANDIN_CODE.match(path):
+            errs += [f"{path}: {why}: {line[1:].strip()[:80]}" for rx, why in HANDIN if rx.search(line[1:])]
+    for name in P.git(tree, "diff", "--name-only", base, "HEAD")[1].split():
+        if name.startswith("ThirdParty/") or name == ".gitmodules":
+            errs.append(f"{name}: ThirdParty и .gitmodules в сдаче не меняются (CLAUDE.md «Hard rules»)")
+    census = os.path.join(tree, "scripts", "Dev", "arch_census.py")
+    if os.path.isfile(census):
+        r = subprocess.run([sys.executable, census], cwd=tree, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace")
+        if r.returncode == 2:
+            errs += [l.strip() for l in r.stdout.splitlines() if "RISE" in l][:4] or ["arch_census: FAILED"]
+    if not errs:
+        return None
+    return (f"{code}: сдача «done» не принимается — в ветке:\n  - " + "\n  - ".join(errs[:8]) +
+            "\nУбери это в ветке и сдай снова; не успеваешь — studio.py accept " + code + " wip.")
+
+
 def cmd_plan(args):
     dry = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
@@ -126,6 +178,9 @@ def cmd_plan(args):
     errs = P.design_errors(design)
     if errs:
         refuse(f"дизайн {design} не планируется:\n  - " + "\n  - ".join(errs))
+    why = instrument_refusal(design)
+    if why:
+        refuse(why)
     d = P.parse_design(design)
     s = P.load()
     if code in P.in_flight(s):
@@ -293,6 +348,10 @@ def cmd_accept(args):
     code = args[0]
     outcome = args[1] if len(args) > 1 and not os.path.exists(args[1]) else "done"
     frames = [a for a in args[1:] if a != outcome]
+    if outcome == "done":
+        why = handin_refusal(code)
+        if why:
+            refuse(why)
     out = []
     with P.locked() as s:
         aid, run = P.run_of(s, code)
@@ -347,7 +406,7 @@ def cmd_accept(args):
             feat = s["features"][feat_code]
             if all(p["state"] in ("accepted", "dropped") for p in feat["packages"].values()) and feat["stage"] == "code":
                 feat["stage"] = "review"
-                out.append(f"{feat_code}: все пакеты приняты (ревью прошло в цепочке пакета) → один Agent(lander) на пачку: merge, сборка, приёмка, посадка")
+                out.append(f"{feat_code}: все пакеты приняты (ревью прошло в цепочке пакета) → python .claude/tools/land_batch.py start <лог> <КОДЫ пачки> (merge, сборка, ratchet, строка приёмки)")
             left = [l for l, p in feat["packages"].items() if p["state"] not in ("accepted", "dropped")]
             P.queue_board(s, feat_code, CARD_OF_STAGE[feat["stage"]],
                           f"пакет {letter} {outcome}" + (f"; осталось пакетов: {' '.join(left)}" if left else "; код весь, ждёт ревью/сборки"))
@@ -673,6 +732,9 @@ def cmd_landed(args):
         feat = s["features"].get(args[0] if args else "")
         if not feat:
             refuse("studio.py landed CODE")
+        if feat["stage"] != "land":  # audit 12-08 Н4: nothing lands without a recorded acceptance
+            refuse(f"{args[0]}: стадия {feat['stage']} — приёмка не записана. Сначала studio.py passed {args[0]} "
+                   "(зелёный сценарий), потом посадка.")
         P.git(land, "fetch", "origin", "dev", "--quiet")
         out_of_dev = [pk["branch"] for pk in feat["packages"].values() if pk["state"] != "dropped"
                       and P.git(land, "merge-base", "--is-ancestor", pk["branch"], limits.TRUNK)[0] != 0]
@@ -866,7 +928,8 @@ def cmd_migrate(args):
     moves += [(f"{home}/lead-spend.csv", f"{limits.STUDIO_HOME}/lead-spend.csv"),
               (f"{home}/lead-watch", f"{limits.STUDIO_HOME}/lead-watch")]
     drops = ([f"{home}/tools/accept.sh", f"{home}/tools/ledger.py", f"{home}/tools/process_event.py", f"{home}/night_mode"] +
-             glob.glob(f"{home}/board_guard_state.json.*.tmp"))
+             glob.glob(f"{home}/board_guard_state.json.*.tmp") +
+             glob.glob(f"{limits.STUDIO_HOME}/*.json.*.tmp"))  # audit 12-08: orphans of interrupted atomic writes
     done = []
     os.makedirs(limits.STUDIO_HOME, exist_ok=True)
     old_board = f"{home}/board_guard_state.json"
@@ -921,6 +984,7 @@ def cmd_digest(_args):
     ready = P.next_work(s)
     if ready:
         lines.append("  к запуску: " + " ".join(ready[:8]))
+    lines.append("  процедура лида (цель, дизайн, пакеты, сборка, посадка, долгая полировка): вызови навык desert-engine-lead")
     print("\n".join(lines))
 
 

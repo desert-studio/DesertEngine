@@ -32,6 +32,9 @@ must show), result.txt, editor.log and a copy of the scenario; scn-latest points
 result.txt starts with PASS or FAIL; a `Порог` that does not hold (or cannot be measured) makes it FAIL and adds one
 line each: `FAIL порог <frame> <metric> got <x> need <op> <number>`.
 --hold leaves the editor running after a passing run for inspection (quit it yourself: DesertCtl --socket <s> quit 0).
+A hang is instrumented, not guessed (audit 12-08): a step past its deadline, or an editor that does not open its socket
+within limits.SCENARIO_START_S of starting, gets hang-stacks.txt and editor-hang.dmp (.claude/tools/hang_stacks.py,
+Windows) in the run folder, named in result.txt; the hung editor is then stopped instead of waiting out more steps.
 """
 import hashlib
 import operator
@@ -43,6 +46,8 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import limits
 REPO = os.path.dirname(os.path.dirname(HERE))
 WIN = os.name == "nt"
 
@@ -163,12 +168,33 @@ def main():
     if os.path.exists(sock):
         os.remove(sock)
     log = open(os.path.join(out, "editor.log"), "w", encoding="utf-8", errors="replace")
-    env = dict(os.environ, DESERT_ROOT=tree, DESERT_SCENARIO="1")
+    pid_file = os.path.join(out, "editor.pid")
+    env = dict(os.environ, DESERT_ROOT=tree, DESERT_SCENARIO="1", DESERT_PID_FILE=pid_file)
     if hold:
         env["DESERT_TIME_CAP_S"] = "0"  # run_capped.sh's 30-min wall-clock cap (11-25) is for unattended runs
     proc = subprocess.Popen([sys.executable, os.path.join(HERE, "run_capped.py"), editor, "--project", proj,
                              "--control-socket", sock, *launch], cwd=os.path.join(tree, "Editor"), env=env,
                             stdout=log, stderr=subprocess.STDOUT)
+
+    hang_notes = []
+
+    def hang_dump(why):
+        """Stacks of every editor thread and a small minidump, once per run; then the hung editor is stopped."""
+        if hang_notes:
+            return
+        hang_notes.append(f"HANG {why}")
+        try:
+            pid = int(open(pid_file, encoding="utf-8").read().strip())
+        except (OSError, ValueError):
+            pid = 0
+        if WIN and pid:
+            stacks, dmp = os.path.join(out, "hang-stacks.txt"), os.path.join(out, "editor-hang.dmp")
+            r = subprocess.run([sys.executable, os.path.join(HERE, "hang_stacks.py"), str(pid), "--out", stacks,
+                                "--minidump", dmp], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            hang_notes.append(f"hang stacks: {stacks}; minidump: {dmp} ({(r.stdout or r.stderr).strip()[-160:]})")
+        else:
+            hang_notes.append("hang stacks: not taken (no editor pid" + ("" if WIN else "; Windows-only tool") + ")")
+        proc.kill()  # the job object closes with run_capped and takes the editor with it
 
     def desertctl(*a):
         # --wait covers the machine's one GPU slot: run_capped queues the editor until it is free
@@ -187,6 +213,8 @@ def main():
             if proc.poll() is not None or time.time() > deadline:
                 c.kill()
                 c.wait()
+                if proc.poll() is None:
+                    hang_dump(f"step `{' '.join(a)[:80]}` did not answer in {max(2700, waited + 300)} s")
                 return False, [f"editor exited (rc {proc.returncode}) - see editor.log" if proc.poll() is not None
                                else "DesertCtl timed out"]
             time.sleep(1)
@@ -194,7 +222,13 @@ def main():
         return c.returncode == 0, cout.read().strip().splitlines() or [""]
 
     # run_capped may queue the editor for the GPU slot longer than DesertCtl's --wait: wait for the socket itself
+    started = None  # the start deadline runs from the editor's own start, not from the wait in the GPU-slot queue
     while not os.path.exists(sock) and proc.poll() is None:
+        if started is None and os.path.exists(pid_file):
+            started = time.time()
+        if started is not None and time.time() - started > limits.SCENARIO_START_S:
+            hang_dump(f"editor opened no control socket in limits.SCENARIO_START_S ({limits.SCENARIO_START_S} s)")
+            break
         time.sleep(1)
 
     steps = frames = thens = dumps = 0
@@ -322,6 +356,8 @@ def main():
                 continue
             got = said if value is not None else f"n/a ({said})"
         broken.append(f"FAIL порог {name} {metric} got {got} need {op} {need}")
+    if hang_notes and not fail:
+        fail = hang_notes[0]
     if fail:
         res = f"FAIL {fail}"
     elif broken:
@@ -338,7 +374,7 @@ def main():
         except Refused as e:
             fail = res = f"FAIL the measure's GPU table: {e}"
     with open(os.path.join(out, "result.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join([res] + broken + gpu_lines) + "\n")
+        f.write("\n".join([res] + hang_notes + broken + gpu_lines) + "\n")
     print(f"SCENARIO {code}: {res}")
     for line in broken:
         print(f"  {line}")

@@ -1,10 +1,10 @@
 ---
 name: board
-description: Reads and writes the Notion task board and Wiki for the lead. Use for every Notion read, query or update; the lead sends one batched request (`studio.py board`).
+description: Writes the Notion Wiki pages (designs) for the lead and runs the batches `studio.py board` prints. Board reads go through `.claude/tools/notion_board.py`, not this agent.
 model: haiku
 tools: ToolSearch, Read, mcp__notion__notion-query-data-sources, mcp__notion__notion-fetch, mcp__notion__notion-search, mcp__notion__notion-update-page, mcp__notion__notion-create-pages
 ---
-You work only with Notion. The task board is `collection://386f5e0e-e749-479b-83a7-59e03ef9b8b2`; never fetch the collection itself.
+You work only with Notion: the Wiki and the batches the lead hands you; the lead reads the board itself (`notion_board.py card|find|queue|counts|sync`). The task board is `collection://386f5e0e-e749-479b-83a7-59e03ef9b8b2`; never fetch the collection itself.
 
 - Load through ToolSearch only the tools this request needs.
 - A request is a BATCH: a list of cards (code, status, text, fields). Do them all in this run, one update per card.

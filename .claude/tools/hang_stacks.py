@@ -1,6 +1,7 @@
 """Print the symbolized call stack of every thread of a live (hung) Windows process.
 
-Usage: python .claude/tools/hang_stacks.py <pid> [--out FILE] [--frames N]
+Usage: python .claude/tools/hang_stacks.py <pid> [--out FILE] [--frames N] [--minidump FILE.dmp]
+--minidump first writes a small dump (threads, modules, handles: MiniDumpWriteDump) for a debugger later.
 
 Uses dbghelp (SymInitialize with the process's own module PDBs, StackWalk64) through ctypes; no debugger
 needed. Each thread is suspended only while its stack is walked.
@@ -153,15 +154,33 @@ def walk(proc, tid, max_frames):
     return lines, name
 
 
+def minidump(proc, pid, path):
+    """MiniDumpWithThreadInfo | WithUnloadedModules | WithHandleData: small, enough for stacks in a debugger."""
+    k32.CreateFileW.restype = wt.HANDLE
+    k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+    dbg.MiniDumpWriteDump.argtypes = [wt.HANDLE, wt.DWORD, wt.HANDLE, wt.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                      ctypes.c_void_p]
+    fh = k32.CreateFileW(path, 0x40000000, 0, None, 2, 0x80, None)  # GENERIC_WRITE, CREATE_ALWAYS, NORMAL
+    if not fh or fh == wt.HANDLE(-1).value:
+        return f"minidump: CreateFile({path}) failed: {ctypes.get_last_error()}"
+    ok = dbg.MiniDumpWriteDump(proc, pid, fh, 0x1000 | 0x20 | 0x4, None, None, None)
+    err = ctypes.get_last_error()
+    k32.CloseHandle(fh)
+    return f"minidump -> {path}" if ok else f"minidump failed: {err}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pid", type=int)
     ap.add_argument("--out")
     ap.add_argument("--frames", type=int, default=40)
+    ap.add_argument("--minidump")
     args = ap.parse_args()
     proc = k32.OpenProcess(PROCESS_ALL, False, args.pid)
     if not proc:
         sys.exit(f"OpenProcess({args.pid}) failed: {ctypes.get_last_error()}")
+    if args.minidump:  # before the walk: the threads are still where the hang left them
+        print(minidump(proc, args.pid, args.minidump))
     dbg.SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES)
     if not dbg.SymInitialize(proc, None, True):
         sys.exit(f"SymInitialize failed: {ctypes.get_last_error()}")
