@@ -1,0 +1,48 @@
+# GRASS-FSR-KO: which input makes FSR's resolve sparkle at a still camera (0.265 %, frozen jitter 0.002 %), design S:/aftmp/DESIGN-GRASS-GI-STILL.md D9: the engine's sharpen after the resolve (fsrsh0), the upscale ratio (fsr100, fsr67, back to the level's percent), the sun contact trace (fsrcs0 against dlsscs0). No thresholds: the numbers are read by S:/aftmp/grass-aa/ko.py over the run folder.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series fsrs --warmup 200
+Тогда-вид fsrs_5 FSR as shipped; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Resolution.Sharpness 0"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series fsrsh0 --warmup 200
+Тогда-вид fsrsh0_5 FSR, sharpen 0; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series fsr100 --warmup 200
+Тогда-вид fsr100_5 FSR at 100 %, sharpen 0; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Resolution.Percent 67"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series fsr67 --warmup 200
+Тогда-вид fsr67_5 FSR at 67 %, sharpen 0; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Quality "Quality: Shadows.ContactShadowSteps 0"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series fsrcs0 --warmup 200
+Тогда-вид fsrcs0_5 FSR at the ResolutionScale level's percent, sharpen 0, no sun contact trace; the burst wrote frames 0..5 of the series.
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series dlsscs0 --warmup 200
+Тогда-вид dlsscs0_5 DLSS on the same settings: the reference; the burst wrote frames 0..5 of the series.

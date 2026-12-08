@@ -24,6 +24,11 @@ the printed number itself. METRIC is one of:
                               is not a measure of a resolve, a block of them is
   flickerblockmin:<first>     the smallest flicker over the same pairs: a duplicate shot anywhere in the block (a
                               capture of a frame an earlier shot already saw) reads near 0 and lowers flickerblock
+  changed:<first>,<step>      the percentage of pixels that change, worst pair of the block: per consecutive pair
+                              (<first> to FRAME, as flickerblock), the pixels whose |dR| + |dG| + |dB| (0-255 levels)
+                              is over <step>; the largest over the pairs. A still view reads 0 (TAA 0.0000, DLSS
+                              0.0003 at step 30); blade edges that jump read it (SMAA 0.3655). A rest cycle of 32
+                              frames is seen only by a block of 34 (33 pairs hold one cycle close)
   flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
@@ -563,6 +568,22 @@ def block_flicker(frames, kind):
 def block_metric(run, frame, first, kind):
     stem, start, last = block_indexes(frame, first, kind)
     return block_flicker(load_series(run, stem, start, last), kind)
+
+
+def changed_metric(run, frame, arg):
+    """changed:<first>,<step>: per consecutive pair of the block <first> .. FRAME, the percentage of pixels whose
+    |dR| + |dG| + |dB| exceeds <step>; the WORST pair (a hold that steps once per cycle is one pair of the block)."""
+    first, _, step_text = arg.partition(",")
+    try:
+        step = float(step_text)
+    except ValueError:
+        raise Refused(f"metric «changed:{arg}» needs changed:<first>,<step> (<step> a sum of RGB levels, 0-765)")
+    if not first or not 0.0 <= step < 765.0:
+        raise Refused(f"metric «changed:{arg}» needs changed:<first>,<step> with 0 <= <step> < 765")
+    stem, start, last = block_indexes(frame, first, "changed")
+    frames = load_series(run, stem, start, last)
+    return max(float((abs(frames[i] - frames[i - 1]).sum(axis=2) > step).mean()) * 100.0
+               for i in range(1, len(frames)))
 
 
 def excess_metric(run, frame, arg, kind, block):
@@ -1283,6 +1304,8 @@ def measure(run, frame, metric, k, root):
         if not arg:
             raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
         return block_metric(run, frame, arg, kind)
+    if kind == "changed":
+        return changed_metric(run, frame, arg)
     if kind == "flickerexcess":
         return excess_metric(run, frame, arg, kind, lambda f, s: block_metric(run, f, s, "flickerblock"))
     if kind == "flickermoved":
@@ -1323,7 +1346,7 @@ def measure(run, frame, metric, k, root):
         return image_metric(run, frame, kind, arg, root)
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, changed:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
