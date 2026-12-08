@@ -19,6 +19,7 @@
 #include <glm/gtx/quaternion.hpp>
 
 #include <CoreReflection/ReflectionMacros.hpp>
+#include <PhysicsCore/CollisionProfiles.hpp>
 
 namespace Desert::ECS
 {
@@ -73,7 +74,7 @@ namespace Desert::ECS
         // BLOCKS it pull the camera in (Config/CollisionProfiles.json; pawns and triggers ignore Camera). A name
         // the project's register lacks is refused in the log and the arm does not sweep.
         PROPERTY( DisplayName( "Probe Channel" ), Category( "Camera Collision" ) )
-        std::string ProbeChannel = "Camera";
+        std::string ProbeChannel = std::string( Physics::EngineTraceChannels::kCamera );
 
         // UE FInterpTo speed of the camera going back out once the obstacle is gone (0: at once); the pull-in is
         // always at once, so the camera is never inside the wall for a frame.

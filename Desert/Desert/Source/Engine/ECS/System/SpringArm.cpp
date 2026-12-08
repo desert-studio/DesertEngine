@@ -8,9 +8,13 @@
 #include <Engine/ECS/SpringArmComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
 
+#ifndef GLM_ENABLE_EXPERIMENTAL
+#define GLM_ENABLE_EXPERIMENTAL
+#endif
+#include <glm/gtx/euler_angles.hpp>
+
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace Desert::ECS::SpringArm
 {
@@ -61,6 +65,16 @@ namespace Desert::ECS::SpringArm
             }
             return nullptr;
         }
+
+        // TransformComponent's euler (x, y, z) for @p rotation: glm::quat(euler) is Rz * Ry * Rx, so the angles
+        // come from the ZYX decomposition, whose third angle is derived from the first two - the triple always
+        // rebuilds @p rotation, also where glm::eulerAngles' independent atan2s disagree (a yaw of +-90 degrees).
+        glm::vec3 TransformEulerOf( const glm::quat& rotation )
+        {
+            float z = 0.0f, y = 0.0f, x = 0.0f;
+            glm::extractEulerAngleZYX( glm::mat4_cast( rotation ), z, y, x );
+            return { x, y, z };
+        }
     } // namespace
 
     glm::quat WorldRotationOf( const glm::mat4& world )
@@ -97,16 +111,12 @@ namespace Desert::ECS::SpringArm
     {
         if ( !registry.valid( root ) )
             return entt::null;
-        std::vector<entt::entity> open{ root };
-        while ( !open.empty() )
-        {
-            const entt::entity at = open.back();
-            open.pop_back();
-            if ( registry.has<SpringArmComponent>( at ) )
-                return at;
-            if ( const auto* relation = registry.try_get<RelationshipComponent>( at ) )
-                open.insert( open.end(), relation->Children.rbegin(), relation->Children.rend() );
-        }
+        if ( registry.has<SpringArmComponent>( root ) )
+            return root;
+        if ( const auto* relation = registry.try_get<RelationshipComponent>( root ) )
+            for ( const entt::entity child : relation->Children )
+                if ( const entt::entity arm = FindArm( registry, child ); arm != entt::null )
+                    return arm;
         return entt::null;
     }
 
@@ -186,7 +196,7 @@ namespace Desert::ECS::SpringArm
                 {
                     const glm::quat parent = WorldRotationOf( ParentWorldTransform( registry, entity ) );
                     const glm::quat local  = glm::inverse( parent ) * ControlRotationQuat( *control );
-                    ECS::SetLocalRotation( registry, entity, glm::eulerAngles( local ) );
+                    ECS::SetLocalRotation( registry, entity, TransformEulerOf( local ) );
                 }
 
             const glm::mat4    armWorld = Entity( entity, registry ).GetWorldTransform();
