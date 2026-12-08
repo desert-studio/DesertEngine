@@ -48,7 +48,7 @@ Who does what: an engineer writes the scenario and never runs the editor; the le
 - One camera angle. Judge the angles that do not flatter.
 
 ## Finding the mechanism: instrument, knock out, then change
-No defect in this project's history was found by reading code and guessing.
+No defect here was found by reading code and guessing; run the instrument first (skill `desert-engine-debuggers`).
 1. Render the suspect quantity as colour (sample count, the tier a ray ended in, a fade weight) or use an existing view mode. A frame that is entirely red is an argument no review produces.
 2. Knock out one contributor at a time and measure the artefact each time; publish the table. Changing resolution or a period tells a screen-locked artefact from a world-locked one.
 3. State the mechanism with numbers before changing anything: "the stride is 700 m where the structure is 391 m" is a finding; "the far field is noisy" is not.

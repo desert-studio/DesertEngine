@@ -74,6 +74,7 @@ DOC_BUDGET = {            # path: (lines, characters)
     ".claude/skills/desert-engine-dev/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-verify/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-gauntlet/SKILL.md": (55, 4800),
+    ".claude/skills/desert-engine-debuggers/SKILL.md": (45, 4800),
     ".claude/SPEND_RULES.md": (30, 4000),
     "agent": (40, 4000),      # every .claude/agents/*.md
 }
