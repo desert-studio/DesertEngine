@@ -181,7 +181,8 @@ def read_region(c, e, image, fmt, frac):
     import re
     w = int(re.search(r'"width": (\d+)', ext).group(1))
     h = int(re.search(r'"height": (\d+)', ext).group(1))
-    x0, y0, x1, y1 = int(frac[0] * w), int(frac[1] * h), int(frac[2] * w), int(frac[3] * h)
+    x0, y0 = min(int(frac[0] * w), w - 1), min(int(frac[1] * h), h - 1)  # 1-texel-high images (luminance) too
+    x1, y1 = max(int(frac[2] * w), x0 + 1), max(int(frac[3] * h), y0 + 1)
     r = c.call("graphics_debugging_replay.get_image_subresource_data", {
         "event_index": e, "image": image, "aspect": "color",
         "region": {"offset": {"x": x0, "y": y0}, "extent": {"width": x1 - x0, "height": y1 - y0}}})
