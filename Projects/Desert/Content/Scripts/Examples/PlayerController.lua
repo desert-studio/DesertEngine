@@ -15,7 +15,10 @@
 
 Properties = {
     LookSens = Property.Float( 0.0025 ), -- radians per mouse-pixel
+    ZoomStep = Property.Float( 40.0 ),   -- cm of arm length per wheel notch / d-pad press
 }
+
+local DegToRad = math.pi / 180.0
 
 function OnStart()
     if not self:has("CharacterController") then
@@ -25,10 +28,20 @@ function OnStart()
 end
 
 function OnUpdate(dt)
-    -- IA_Look (Mouse2D, Y negated in IMC_Default): yaw the body, pitch the arm / camera.
+    -- The view is the pawn's CONTROL rotation (UE AController::ControlRotation): the camera arm follows it, the
+    -- body turns towards the move direction on its own. Positive yaw turns left, positive pitch looks up.
+    -- IA_Look (Mouse2D, Y negated in IMC_Default): pixels this frame, already a per-frame step.
     local look = Input.actionValue("IA_Look")
-    self:addYaw(-look.x * Properties.LookSens)
-    self:addCameraPitch(look.y * Properties.LookSens)
+    -- IA_LookStick (right stick, dead zone + Scalar 300/165 in IMC_Default): degrees per second, so x dt.
+    local stick = Input.actionValue("IA_LookStick")
+    self:addYaw(-look.x * Properties.LookSens - stick.x * dt * DegToRad)
+    self:addCameraPitch(look.y * Properties.LookSens + stick.y * dt * DegToRad)
+
+    -- IA_Zoom (wheel notches, d-pad presses): positive pulls the camera closer.
+    local zoom = Input.actionValue("IA_Zoom")
+    if zoom.x ~= 0 then
+        self:addArmZoom(-zoom.x * Properties.ZoomStep)
+    end
 
     -- IA_Move: x = right, y = forward.
     local move = Input.actionValue("IA_Move")

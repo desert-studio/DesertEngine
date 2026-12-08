@@ -60,6 +60,10 @@ namespace Desert::Graphic
         // SceneRenderer::BeginScene keeps it; false (Gaussian, the chain alone) until then and in every constant
         // profile.
         bool BloomConvolution = false;
+        // The view keeps a rest cycle (View/ViewFrame.hpp RestCycleOf active: no temporal method), so the
+        // integrators with a history of their own hold its images beside that history (ScreenSpaceDenoiser's
+        // CycleSum + CycleRange). SceneRenderer keeps it from the view frame; false in every constant profile.
+        bool RestCycleHistories = false;
 
         bool operator==( const ViewProfile& ) const = default;
     };
@@ -430,6 +434,11 @@ namespace Desert::Graphic
                    2 } );
             add( { "SSD.Reflections.History.Count x2", "ScreenSpaceDenoiser.hpp", F::kDenoiserSampleCount, width,
                    height, 1, 2 } );
+            // The rest cycle's sum and ranges beside the history, two slots (ScreenSpaceDenoiser kCycleSumFormat /
+            // kCycleRangeFormat, both the signal's format), only in a view without a temporal method.
+            if ( profile.RestCycleHistories )
+                add( { "SSD.Reflections.Cycle (sum, range) x2", "ScreenSpaceDenoiser.hpp", F::kDenoiserSignal,
+                       width, height, 1, 4 } );
         }
         if ( profile.GlobalIllumination )
         {

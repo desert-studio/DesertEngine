@@ -58,6 +58,22 @@ Shader "StandardSurfaceMasked"
         "fbx.alphaCutoff"               -> OpacityMaskClipValue
         "fbx.alphaMask"                 -> OpacityTexture
         "fbx.alphaMask"                 -> OpacityChannel
+        "blender.BaseColor"             -> AlbedoColor
+        "blender.BaseColor"             -> AlbedoTexture
+        "blender.Metallic"              -> MetallicFactor
+        "blender.Metallic"              -> OrmTexture.b
+        "blender.Roughness"             -> RoughnessFactor
+        "blender.Roughness"             -> OrmTexture.g
+        "blender.Normal"                -> NormalTexture
+        "blender.NormalStrength"        -> NormalScale
+        "blender.Emission"              -> EmissiveColor
+        "blender.Emission"              -> EmissiveTexture
+        "blender.EmissionStrength"      -> EmissiveIntensity
+        "blender.uvScale"               -> UVTiling
+        "blender.uvOffset"              -> UVOffset
+        "blender.alphaCutoff"           -> OpacityMaskClipValue
+        "blender.alphaMask"             -> OpacityTexture
+        "blender.alphaMask"             -> OpacityChannel
     }
 
     // ONE parameter layout for every cell (forward, instanced, GBuffer, skinned): the cells share this one
