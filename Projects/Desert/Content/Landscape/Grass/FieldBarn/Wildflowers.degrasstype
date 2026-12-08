@@ -24,7 +24,7 @@
             "Density": 1400.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -68,7 +68,7 @@
             "Density": 1200.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -112,7 +112,7 @@
             "Density": 1000.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -156,7 +156,7 @@
             "Density": 1400.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -200,7 +200,7 @@
             "Density": 1200.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -244,7 +244,7 @@
             "Density": 1200.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
