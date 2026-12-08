@@ -116,7 +116,7 @@ namespace Desert::Core
             return decoded.ExtractValue();
         }
 
-        double MsBetween( const BootCoverHost::Clock::time_point from, const BootCoverHost::Clock::time_point to )
+        double CoverMsBetween( const BootCoverHost::Clock::time_point from, const BootCoverHost::Clock::time_point to )
         {
             return std::chrono::duration<double, std::milli>( to - from ).count();
         }
@@ -310,7 +310,7 @@ namespace Desert::Core
 
     double BootCoverHost::MsSinceStart( const Clock::time_point now ) const
     {
-        return MsBetween( m_ProcessStart, now );
+        return CoverMsBetween( m_ProcessStart, now );
     }
 
     void BootCoverHost::AdoptComposed()
@@ -455,7 +455,7 @@ namespace Desert::Core
             // The tip turns every TipSeconds from the first picture on (a single tip never changes).
             const uint32_t tip =
                  m_Screen->Tips.size() > 1 && m_Screen->TipSeconds > 0.0f
-                      ? m_TipBase + static_cast<uint32_t>( MsBetween( m_PictureSince, now ) /
+                      ? m_TipBase + static_cast<uint32_t>( CoverMsBetween( m_PictureSince, now ) /
                                                            ( 1000.0 * double( m_Screen->TipSeconds ) ) )
                       : m_ComposedTip;
             const bool stageChanged = StageShown() && m_Stage != m_ComposedStage;
@@ -463,7 +463,7 @@ namespace Desert::Core
                 StartRecompose( width, height, tip );
         }
 
-        if ( MsBetween( m_LastMotion, now ) >= kBootCoverPeriodMs )
+        if ( CoverMsBetween( m_LastMotion, now ) >= kBootCoverPeriodMs )
             PaintMotion( now );
     }
 
@@ -472,7 +472,7 @@ namespace Desert::Core
         const std::scoped_lock lock( m_GapMutex );
         if ( m_LastPaint )
         {
-            const double gap = MsBetween( *m_LastPaint, now );
+            const double gap = CoverMsBetween( *m_LastPaint, now );
             if ( gap > m_LongestGapMs )
             {
                 m_LongestGapMs = gap;
