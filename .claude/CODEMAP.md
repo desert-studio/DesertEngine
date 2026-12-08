@@ -30,7 +30,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Assets/Skybox` — 2 files, 123 lines: SkyboxAsset
 - `Assets/StaticLighting` — 3 files, 263 lines: AtlasPlacement, BakedLightRecord, BakedPrimitiveRecord, LightingBuildDataAsset, MeshLightmapUVSettings, StaticLightingInput, StaticLightingInputs, VolumetricLightmapData
 - `Audio` — 7 files, 316 lines: LoadedClass, ProjectAudioSettings, SoundClassDef, SoundClassRegistry
-- `Core` — 102 files, 22,024 lines: ActiveWork, Application, ApplicationInfo, ApproximateShell, AssetAnnouncer, AssetParamLabel, AssetReferenceVisitor, AxisRow, BootCover, BootCoverHost, BootReport, BootSequence, … (+136)
+- `Core` — 103 files, 22,260 lines: ActiveWork, Application, ApplicationInfo, ApproximateShell, AssetAnnouncer, AssetParamLabel, AssetReferenceVisitor, AxisRow, BootCover, BootCoverHost, BootReport, BootSequence, … (+137)
 - `Core/Formats` — 11 files, 3,568 lines: BC6HCeilingCensus, BlockEncodeSettings, BlockPolicy, Image2DSpecification, Image3DSpecification, ImageCubeSpecification, MaterialLayout, MaterialLayoutBindings, MaterialLayoutParam, MaterialLayoutPushField, MaterialLayoutTexture, MipLevelSpan, … (+9)
 - `Core/IO` — 2 files, 89 lines: ImageReader, ImageReaderGifInfo
 - `Core/SceneUpgrade` — 4 files, 522 lines: SceneGenerations, SceneUpgradeReport, StepOutcome, UpgradeContext, UpgradeStep
@@ -64,10 +64,10 @@ Per directory: files, lines, the classes its headers declare.
 - `Geometry/MeshCore/Selections` — 4 files, 411 lines: Component, MeshConnectedComponents, QuadGridPatch
 - `Geometry/MeshCore/Solvers` — 2 files, 528 lines: SparseLDLT, SparseMatrixD, SpectralConformalMeshUVSolver, Triplet
 - `Geometry/MeshCore/Spatial` — 3 files, 1,208 lines: BoxesSet, DynamicMeshAABBTree3, FastWindingTree, IntersectionsQueryResult, MeshQueryOptions, MeshTriInfoCache, PointHashGrid3, SegmentIntersection, WNInfo
-- `Graphic` — 160 files, 41,826 lines: ActiveViewScope, AllocationLedger, AllocatorTotals, Arena, AtlasTile, AtmosphereEnv, AtmosphereLight1, AtmosphereLight1Frame, BinDraw, BindlessOccupancy, BindlessSamplerSlot, BindlessSlotAllocator, … (+289)
+- `Graphic` — 161 files, 41,853 lines: ActiveViewScope, AllocationLedger, AllocatorTotals, Arena, AtlasTile, AtmosphereEnv, AtmosphereLight1, AtmosphereLight1Frame, BinDraw, BindlessOccupancy, BindlessSamplerSlot, BindlessSlotAllocator, … (+289)
 - `Graphic/API` — 5 files, 329 lines: CooperativeMatrixShape, NeuralComputeCaps, UnreadRelease
 - `Graphic/API/D3D12` — 3 files, 2,193 lines: AdapterChoice, BarrierState, BarrierTarget, BufferDesc, CommandContext, CpuDescriptor, D3D12BarrierBatch, D3D12BindlessHeap, D3D12CommandPool, D3D12CpuDescriptorHeap, D3D12Device, D3D12Heap, … (+7)
-- `Graphic/API/Vulkan` — 97 files, 38,682 lines: AccelerationStructureDeletionEntry, AllocatedData, BindlessBindingFlags, Block, BoundSetsEntry, BoundSetsShard, Bucket, BufferDeletionEntry, BufferKey, BuiltCompute, CachedSet, CachedSetEntry, … (+168)
+- `Graphic/API/Vulkan` — 99 files, 40,098 lines: AccelerationStructureDeletionEntry, AllocatedData, BindlessBindingFlags, Block, BoundSetsEntry, BoundSetsShard, Bucket, BufferDeletionEntry, BufferKey, BuiltCompute, CachedSet, CachedSetEntry, … (+172)
 - `Graphic/API/Vulkan/FidelityFX` — 2 files, 225 lines: DeviceRequirements
 - `Graphic/API/Vulkan/Streamline` — 2 files, 1,403 lines: DlssEvaluation, DlssImage, DlssOptions, DlssRenderRange, FeatureState, Runtime
 - `Graphic/API/Vulkan/VulkanUtils` — 4 files, 590 lines: DescriptorSetBuilder
@@ -141,7 +141,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Runtime/Services/Icon` — 2 files, 387 lines: Icon, IconService, LayerBitmap
 - `Runtime/Services/Image` — 2 files, 269 lines: ImageService
 - `Runtime/Services/Lights` — 4 files, 329 lines: IesProfileService, RectLightLtcService, Slot
-- `Runtime/Services/Material` — 3 files, 2,188 lines: CellLookup, MaterialService, MaterialTemplate, ViewVariant, ViewVariantAnswer
+- `Runtime/Services/Material` — 3 files, 2,191 lines: CellLookup, MaterialService, MaterialTemplate, ViewVariant, ViewVariantAnswer
 - `Runtime/Services/Mesh` — 4 files, 973 lines: Entry, IMeshUploader, LateFailure, MeshService, RigAwaited
 - `Runtime/Services/Physics` — 2 files, 154 lines: PhysicsAssetService
 - `Runtime/Services/Shader` — 3 files, 1,438 lines: MediumEntry, PreparedShader, Refusal, ShaderFileBuild, ShaderService, VariantCompile, VariantEntry, VariantLookup
@@ -154,7 +154,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Runtime/Services/WorldParameters` — 2 files, 88 lines: WorldParametersService
 - `Scripting` — 6 files, 668 lines: DebugBreakpoint, DebugFrame, DebugScope, DebugVariable, IScriptDebugHost, IScriptDebugger, LiveProperty, ScriptComponent, ScriptEditorFunction, ScriptEngine, ScriptProperty, ScriptPropertyDecl, … (+4)
 - `Scripting/Luau` — 14 files, 4,879 lines: Container, FileBreakpoints, LuauBinding, LuauDebugTarget, LuauDebugger, LuauEntityRef, LuauLimits, LuauLoadedScript, LuauPropertyWorld, LuauRuntime, LuauTableEntry, ScriptEngine, … (+2)
-- `Settings` — 2 files, 599 lines: AudioVolumes, GameUserSettings, LoadedGameUserSettings, ScalabilityLevels
+- `Settings` — 2 files, 612 lines: AudioVolumes, GameUserSettings, LoadedGameUserSettings, ScalabilityLevels
 - `ShaderResources` — 16 files, 1,499 lines: AccelerationStructure, BaseBuffer, DescriptorCopyRecord, FillClaim, HandOver, IBlockCopy, Image2DData, Image2DSampler, Image3DSampler, ImageCubeData, ImageCubeSampler, PushConstantRange, … (+13)
 - `ShaderResources/API/Vulkan` — 10 files, 1,129 lines: GraphRecord, MappedBufferCopy, ViewCopyBinding, VulkanStorageBuffer, VulkanUniformBuffer, VulkanUniformImage2D, VulkanUniformImageCube
 - `UI/Ecs` — 50 files, 2,492 lines: EcsUITree, LocalizationUITextSource, RegistryUICanvasResources, TimelineUIAnimationSource, UIAnimComponent, UIAnimData, UIBindingComponent, UIButtonComponent, UICanvasComponent, UIDraggableComponent, UIDropTargetComponent, UIDropdownComponent, … (+28)
@@ -313,7 +313,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Widgets/UIHelper` — 5 files, 348 lines: Entry, ImageTextureIds, UICacheTextureImGui, UIHelper
 
 ## Runtime — `Runtime/Source`
-- `.` — 11 files, 4,342 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, QualityMenu, RuntimeLayer, RuntimeShot, RuntimeStartup, RuntimeTravelRequest
+- `.` — 11 files, 4,546 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, QualityMenu, RuntimeLayer, RuntimeShot, RuntimeStartup, RuntimeTravelRequest
 
 ## Shaders — `Editor/Resources/Shaders`
 - `Common` — 167 files, 26,577 lines
