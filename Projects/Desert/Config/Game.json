@@ -1,6 +1,8 @@
 {
     "Company": "",
-    "StartupMovies": [],
+    "StartupMovies": [
+        "Content/Movies/DesertStudio.webm"
+    ],
     "MoviesAreSkippable": true,
     "WaitForMoviesToComplete": true,
     "LoadingScreen": {
