@@ -121,6 +121,7 @@ namespace Desert::Editor
         SerializeMeshAsset( const Desert::Assets::Serialization::MeshAssetData& data,
                             const std::filesystem::path&                        sourcePath );
 
+    public:
         // Success ALSO means "a .demat was already there and was deliberately kept" — re-import must not
         // clobber the artist's edits, so not writing is the correct outcome, not a failure to write.
         // Under ImportPass::Cook a missing .demat is a refusal naming the re-import: the cook writes nothing into
@@ -129,6 +130,7 @@ namespace Desert::Editor
                                                                     const std::filesystem::path& sourcePath,
                                                                     ImportPass                   pass );
 
+    private:
         // The GUID the written .skeleton states (kept from the file it replaces, minted for a new one).
         [[nodiscard]] Common::ResultStr<Common::Content::AssetGuid>
         SerializeSkeletonAsset( const Desert::Assets::Serialization::SkeletonAssetData& data,
