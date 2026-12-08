@@ -11,9 +11,8 @@ namespace Desert::Graphic
     class ComputePipeline;
 
     // One compute program's pipeline, made on the first record and kept for the owner's life (a function-local
-    // static would outlive the device). The view's compute nodes (SpatialUpscale, Sharpen, SunVisibilityResolve)
-    // each hold one per program; one definition, because two copies in one MSVC unity translation unit are a
-    // redefinition.
+    // static would outlive the device). A view compute node holds one per program; one definition, because two
+    // copies in one MSVC unity translation unit are a redefinition.
     class LazyComputePipeline
     {
     public:
