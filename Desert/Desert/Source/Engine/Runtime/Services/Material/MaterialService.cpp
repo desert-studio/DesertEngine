@@ -417,10 +417,13 @@ namespace Desert::Runtime
         //  - LockOnly: the exclusive lock alone. Every render reader holds the shared lock, so the lock serializes
         //    them; a material the writer retires goes to the graveyard (destroyed frames-in-flight later, behind
         //    the views), so no job in flight loses one it is recording. Register, Invalidate, Release, the pin and
-        //    the asset manager's binding, and every lookup miss.
+        //    the asset manager's binding.
         //  - JoinRender: joins the whole render queue first - for a writer that DESTROYS materials at once (Clear:
         //    at shutdown there is no next frame to collect a graveyard; ReleaseViewVariants: its owner's ledger
         //    check follows). Joined BEFORE the lock: a join under it would wait for a job that waits for the lock.
+        //    And every lookup miss that may BUILD a material (Get, GetVariant): the build creates GPU objects, and
+        //    a uniform buffer's creation forgets its key in the view registry, whose fence joins the render task -
+        //    under LockOnly that join waits a render worker that waits this lock (RUNTIME-BOOT warm boot hang).
         enum class Fence : uint8_t
         {
             LockOnly,
@@ -881,7 +884,7 @@ namespace Desert::Runtime
             if ( IsKnownMissing( handle ) )
                 return nullptr;
         }
-        const WriteGuard write( Fence::LockOnly );
+        const WriteGuard write( Fence::JoinRender );
         const auto       it = FindOrDiscover( handle );
         if ( it == m_MaterialAssets.end() )
             return nullptr;
@@ -899,7 +902,7 @@ namespace Desert::Runtime
             if ( const auto found = FindCell( handle, path, pass, displaced ); found.Material || found.Settled )
                 return found.Material;
         }
-        const WriteGuard serviceLock( Fence::LockOnly );
+        const WriteGuard serviceLock( Fence::JoinRender );
         // Material-instance assets resolve through the parent chain to the BASE material: an
         // instance never builds a runtime Material of its own (its overrides live on the
         // per-entity MaterialInstance, see CreateRuntimeInstance). Depth-capped cycle guard.
@@ -982,7 +985,7 @@ namespace Desert::Runtime
                  found.Material || found.Settled )
                 return AsSurface( found.Material, path, pass );
         }
-        const WriteGuard write( Fence::LockOnly );
+        const WriteGuard write( Fence::JoinRender );
         const auto       it = m_BuiltToAsset.find( built );
         if ( it == m_BuiltToAsset.end() )
             return nullptr; // invalidated between the two locks
@@ -1063,7 +1066,7 @@ namespace Desert::Runtime
             if ( auto* copy = FindSibling( built, path, pass, view, permutation, asker ) )
                 return copy;
         }
-        const WriteGuard serviceLock( Fence::LockOnly );
+        const WriteGuard serviceLock( Fence::JoinRender );
         // The sibling first: it resolves the asset (instance chain, unread shell, cell refusal) once, and a
         // view variant exists only where the plain one does.
         const auto* sibling = GetVariant( built, path, pass );

@@ -38,6 +38,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 #include <Engine/Graphic/Materials/MaterialExecutor.hpp>
 
 namespace Desert::Graphic
@@ -76,6 +77,7 @@ namespace Desert::Assets
 namespace Desert::Core
 {
     class BootCover;
+    class LoadingPresenter;
     struct LoadableScene;
 } // namespace Desert::Core
 
@@ -128,10 +130,10 @@ namespace Desert::Player
         [[nodiscard]] Common::BoolResultStr OnDetach() override;
         [[nodiscard]] Common::BoolResultStr OnUpdate( const Common::Timestep& ts ) override;
         [[nodiscard]] Common::BoolResultStr OnUIRender() override;
-        /// WHILE THE APPLICATION'S BOOT COVER IS HELD (Core/BootCover.hpp) the application calls this instead of
-        /// OnUpdate/OnUIRender: the boot advances a slice, the authored screen is composed and handed to the cover,
-        /// and once the present's programs and the screen's texture exist the cover is released - in this tick, so
-        /// the same loop iteration presents the very picture the cover showed.
+        /// WHILE THE LOADING PRESENTER HOLDS WITH SKIPPED FRAMES (Core/LoadingPresenter.hpp, held by the
+        /// application since the swap chain) the application calls this instead of OnUpdate/OnUIRender: the boot
+        /// advances a slice, the authored screen is composed and handed to the presenter, and the hold turns to
+        /// world frames, so from the next iteration this layer's frames run while the presenter keeps presenting.
         void OnCoverTick() override;
         bool                                OnMouseScrolled( Common::MouseScrolledEvent& scroll );
         bool                                OnKeyTyped( Common::KeyTypedEvent& typed );
@@ -299,52 +301,63 @@ namespace Desert::Player
         // that closes it lives in one place for both hosts — Engine/Assets/ContentGate.hpp.
         Assets::ContentGate m_Content{ Assets::ContentState::Loading };
 
-        /// How many frames the loading screen has been PRESENTED. Drives the activity strip (a still
-        /// loading screen is indistinguishable from a hung game) and is what the settle log reports.
-        uint32_t m_LoadingFramesPresented = 0;
+        /// How many world frames ran while the loading presenter held the screen (they present nothing); what the
+        /// settle log reports.
+        uint32_t m_CoveredFrames = 0;
 
         // ===== THE LOADING SCREEN (Project::LoadingScreenSettings: the project default, a level's override) =====
-        // One picture, composed on workers (UI::LoadingScreenComposer), shown first by the application's boot cover
-        // and then, from the tick the cover is released, by this host's Render2D (UI::LoadingScreenPainter) - the
-        // same pixels, so the hand-off does not move. A level switch composes the TARGET level's screen. The
-        // composer lives while a screen is up (the art it decoded with it) and goes when its fade has ended.
+        // One picture, composed on workers (UI::LoadingScreenComposer), shown by the application's LOADING
+        // PRESENTER (Core/LoadingPresenter.hpp) from its own thread while the screen covers: the world frames
+        // under it present nothing, so no stall of this thread reaches the screen. A level switch composes the
+        // TARGET level's screen. After the hand-back the game frames draw the same picture with this host's
+        // Render2D (UI::LoadingScreenPainter) for the fade only. The composer lives while a screen is up (the art
+        // it decoded with it) and goes when its fade has ended.
         std::unique_ptr<UI::LoadingScreenComposer>      m_LoadingComposer;
-        UI::LoadingScreenPainter                        m_LoadingPainter;
+        UI::LoadingScreenPainter                        m_LoadingPainter; // the fade's
         std::shared_ptr<const UI::LoadingScreenPicture> m_Picture; // the newest picture, until the painter has it
-        bool m_PictureTaken = false; // the painter has taken (or refused, logged) a picture of the current screen
+        bool m_PictureTaken = false; // the presenter has a picture of the current screen
         // The first level's screen, read on a worker at attach (its scene file's override, else the project's).
         std::future<Common::ResultStr<Project::LoadingScreenSettings>> m_BootScreenRead;
-        Core::BootCover* m_Cover    = nullptr; // the application's; kept past its Release (the report reads it)
-        uint32_t         m_TipStart = 0;       // the launch's first tip (LaunchTipStart)
+        Core::BootCover* m_Cover = nullptr; // the application's; released before this layer (the report reads it)
+        Core::LoadingPresenter* m_Presenter = nullptr; // the application's; this layer holds and releases it
+        uint32_t                m_TipStart  = 0;       // the launch's first tip (LaunchTipStart)
         Core::StartupClock::time_point                m_LoadingSince{}; // the screen's clock: tips, minimum, motion
-        std::optional<Core::StartupClock::time_point> m_FadeStart;      // the first tick it stopped covering
+        std::optional<Core::StartupClock::time_point> m_FadeStart;      // the first game frame after the hand-back
         float m_LoadingFraction = 0.0f;
-        bool  m_ScreenCovers    = true; // this tick the screen IS the frame
+        bool  m_ScreenCovers    = true; // this tick the screen IS the frame (the presenter holds it)
         float m_ScreenAlpha     = 1.0f; // 1 while it covers, then down the FadeOut
-        // Takes the read, polls the composer, uploads, feeds the cover, and decides covering / fading for the tick.
+        // Takes the read, polls the composer, feeds the presenter, uploads the fade's picture, and decides
+        // covering / fading for the tick.
         void TickLoadingScreen();
         // A fresh composer for a screen about to show (the boot's, a switch's).
         [[nodiscard]] std::unique_ptr<UI::LoadingScreenComposer> MakeLoadingComposer() const;
-        /// The screen: opaque black and the picture while it covers, the picture at m_ScreenAlpha while it fades
-        /// into the first game frame. True when the authored picture drew.
-        bool DrawLoadingScreen( Graphic::Render2D::DrawList2D& dl, float w, float h );
+        /// The frame's side of the presenter, at the head of OnUIRender: held while the screen covers (not under a
+        /// startup movie, which the world frame draws), released on the frame that presents again. True while
+        /// held: the frame then records no present and holds no swap chain image.
+        [[nodiscard]] bool SyncPresenterHold();
+        /// THE HAND-BACK: the scene views are joined while the presenter still presents, then it is released (it
+        /// returns after its last present); this frame's present is the game's first. The fade starts here.
+        void ReleasePresenter();
+        /// The fade into the first game frames: the picture at m_ScreenAlpha over the level.
+        void DrawLoadingFade( Graphic::Render2D::DrawList2D& dl, float w, float h );
 
         /// Everything that must happen exactly once, on the tick the gate opens: the game starts.
         void OnContentReady();
 
-        // Counted in frames this host has PRESENTED, from 1. NOT part of the capture: the loading-state
-        // log line reports it in every configuration, which is why it stays outside the guard below.
+        // Counted in frames this host has PUT OUT, from 1 (one under the presenter carries no image). NOT part of
+        // the capture: the loading-state log line reports it in every configuration, which is why it stays outside
+        // the guard below.
         uint32_t m_PresentedFrames = 0;
         // Frames that showed the world (not the loading screen, not a startup movie): what --shot-frames counts.
         uint32_t m_GameFrames     = 0;
         bool     m_FrameShowsGame = false; // the frame being built / just presented is one of them
         bool     m_FrameDrawsGame = false; // ... or the level under the screen's fade
-        bool     m_FrameCovered   = false; // the frame was the loading screen
-        bool     m_FrameIsLoading = false; // ... and its authored picture drew
+        bool     m_FrameCovered   = false; // the frame ran under the presenter: it presented nothing
 
-        // ===== Unattended capture of the PRESENTED frame (--shot / --shot-frames) =====
-        // The copy is recorded into this frame's command buffer at the tail of OnUIRender and
-        // collected in OnFramePresented. Absent from a Shipping build — see RuntimeShot.hpp.
+        // ===== Unattended capture of the PRESENTED frame (--shot / --shot-frames, --boot-shot, --travel) =====
+        // A game frame's copy is recorded into its command buffer at the tail of OnUIRender, read back in
+        // OnFramePresented and written as PNG on a worker; a loading frame is the presenter's, captured by
+        // LoadingPresenter::CaptureNextPresent. Absent from a Shipping build — see RuntimeShot.hpp.
 #if DESERT_DEV_INSTRUMENTS
         enum class BootShotState : uint8_t
         {
@@ -357,27 +370,45 @@ namespace Desert::Player
         BootShotState m_BootShot          = BootShotState::Waiting;
         bool          m_BootReportWritten = false;
         // Milliseconds from the process start (RuntimeStartup::ProcessStart).
-        double m_FirstLoadingMs   = 0.0; // the first present that drew the authored picture
-        double m_CoverHandoffMs   = 0.0; // the first present of this host at all
+        double m_FirstLoadingMs   = 0.0; // the authored picture first handed to the holding presenter
+        double m_CoverHandoffMs   = 0.0; // this layer's first tick: the presenter has presented before it
         double m_FirstGameFrameMs = 0.0; // the first present that drew the level
         int    m_ShotExitCode     = 0;   // a failed loading shot or report fails the run at its close
+        // The loading shots' writes (LoadingPresenter::CaptureNextPresent): readable once CapturePending is false.
+        std::shared_ptr<const Common::BoolResultStr> m_BootShotWrite;
+        std::shared_ptr<const Common::BoolResultStr> m_TravelLoadingShotWrite;
+        Core::StartupClock::time_point               m_PictureHandedAt{}; // the current screen's first picture
+        // The game shots' PNG writes, posted to workers; FinishShotsAndClose waits for them.
+        std::vector<std::future<Common::BoolResultStr>> m_ShotWrites;
+        // The presenter's longest gap over the boot's holds, read at each hand-back ('presenter:<stage>').
+        std::optional<std::pair<double, std::string>> m_BootPresenterGap;
         // THE MEASURED TRAVEL (--travel): opened after the game shot, timed from Open to the travelled frame.
         RuntimeTravelRequest                          m_Travel;
         BootShotState                                 m_TravelLoadingShot = BootShotState::Waiting;
         BootShotState                                 m_TravelShot        = BootShotState::Waiting;
         bool                                          m_TravelArrived     = false; // the switch opened the level
         std::optional<Core::StartupClock::time_point> m_TravelStart; // set while the travel is measured
-        Core::StartupClock::time_point                m_LastPresentAt{}; // every present's, for the gaps
+        // This host's last present, or the presenter's hand-back (its last present): the gaps count from it.
+        Core::StartupClock::time_point m_LastPresentAt{};
         double      m_HostGapMs = 0.0; // the longest gap between this host's presents before the first game frame
         std::string m_HostGapAt;       // ... and the step it fell in
         std::optional<std::pair<double, std::string>> m_BootGap; // the report's longest gap, frozen at its first write
         double m_TravelLoadingMs = 0.0, m_TravelGapMs = 0.0, m_TravelFrameMs = 0.0;
+        /// The game frame's read-back on this thread; its PNG is written on a worker (m_ShotWrites).
         [[nodiscard]] Common::BoolResultStr WriteCapturedFrame( const std::string& file );
         void                                WriteBootReportIfAsked();
         void                                BeginMeasuredTravel();
         void                                MeasureTravelPresent( double gapMs );
-        /// Recorded into the command buffer if this frame is the one asked for. Nothing otherwise.
+        /// Recorded into the command buffer if this game frame is the one asked for. Nothing otherwise.
         void RecordShotIfDue();
+        /// Under the presenter: asks it for the loading shot that is due, if any.
+        void RequestLoadingShotIfDue();
+        /// The loading shots whose writes have finished: their results, into the exit code.
+        void CollectLoadingShots();
+        /// Waits (bounded) for the presenter's capture in flight; false when it did not finish.
+        [[nodiscard]] bool WaitLoadingCapture();
+        /// The end of a measured run: every posted write waited for and checked, then the application closes.
+        void FinishShotsAndClose();
 #endif
 
         // ===== Startup movies (Config/Game.json StartupMovies; UE Project Settings ▸ Movies) =====

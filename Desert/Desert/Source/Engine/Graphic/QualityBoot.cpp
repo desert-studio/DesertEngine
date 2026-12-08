@@ -129,10 +129,11 @@ namespace Desert::Graphic::QualityBoot
         }
         const MachineSettings& machine = MachineSettings::Get();
 
-        // The present pacing lives in machine.json beside the quality (DisplaySettings.hpp); the window rebuilds
-        // its swapchain only when the stored value differs from the one it was created with.
-        if ( const auto window = EngineContext::GetInstance().GetWindow() )
-            window->SetDisplay( machine.Display );
+        // The present pacing lives in machine.json beside the quality (DisplaySettings.hpp), and is NOT applied
+        // here: the store above is the one the Application loaded before the window, and the swapchain was created
+        // with Settings::ResolvePresentPacing( machine.Display, the host's Display ) already (LOADING-GAP-3 D4).
+        // Applying machine.Display alone again would drop the player's VSync and rebuild the swapchain at the
+        // first frame.
 
         const auto& capabilities = EngineContext::GetInstance().GetCapabilities();
         const bool unattended = persistence == Persistence::ThisProcess;

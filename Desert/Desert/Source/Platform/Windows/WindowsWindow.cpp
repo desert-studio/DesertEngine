@@ -367,7 +367,12 @@ namespace Desert::Platform::Windows
                                         }
                                     } );
 
+        // The swapchain object (no Vulkan objects yet: SetupSwapChain builds them) with the pacing it is built
+        // with, so its first build presents as the game will (WindowSpecification::Display).
         m_SwapChain = Graphic::SwapChain::Create( m_GLFWWindow );
+        m_SwapChain->SetDisplay( m_Data.Specification.Display );
+        m_SwapChainAskWidth  = m_Data.Specification.Width;
+        m_SwapChainAskHeight = m_Data.Specification.Height;
 
         return Common::MakeSuccess( true );
     }
@@ -641,7 +646,14 @@ namespace Desert::Platform::Windows
 
     Common::ResultStr<bool> WindowsWindow::SetupSwapChain( const std::shared_ptr<Engine::Device>& device )
     {
-        return m_SwapChain->CreateSwapChain( device, &m_Data.Specification.Width, &m_Data.Specification.Height );
+        // Any thread (Window::SetupSwapChain): the extent comes back from the surface and stays the swapchain's;
+        // the window's cached size is the main thread's and a later resize rebuilds through RequestRebuild.
+        uint32_t   width  = m_SwapChainAskWidth;
+        uint32_t   height = m_SwapChainAskHeight;
+        auto       built  = m_SwapChain->CreateSwapChain( device, &width, &height );
+        if ( built.IsSuccess() )
+            m_SwapChainBuilt.store( true, std::memory_order_release );
+        return built;
     }
 
     WindowsWindow::~WindowsWindow()

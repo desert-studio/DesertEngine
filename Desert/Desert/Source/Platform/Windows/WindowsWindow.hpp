@@ -6,6 +6,7 @@
 
 #include <Common/Core/Events/WindowEvents.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -71,7 +72,9 @@ namespace Desert::Platform::Windows
                 return;
             }
             m_SwapChain->SetDisplay( display );
-            m_SwapChain->RequestRebuild( m_Data.Specification.Width, m_Data.Specification.Height );
+            // Before the swapchain is built the stored value is what it is built with: nothing to rebuild.
+            if ( m_SwapChainBuilt.load( std::memory_order_acquire ) )
+                m_SwapChain->RequestRebuild( m_Data.Specification.Width, m_Data.Specification.Height );
         }
         [[nodiscard]] virtual const void* GetNativeWindow() const override;
 
@@ -141,6 +144,12 @@ namespace Desert::Platform::Windows
         // monitor-covering mode turns off; the windowed modes give the request back (SetWindowMode).
         bool                                m_RequestedFrame = true;
         std::shared_ptr<Graphic::SwapChain> m_SwapChain;
+        // Set by SetupSwapChain (any thread) once the swapchain is built; SetDisplay before it stores only.
+        std::atomic<bool> m_SwapChainBuilt{ false };
+        // The size SetupSwapChain asks for: the window's at the end of Init, taken on the main thread so the
+        // build (on a job) reads nothing the size callback writes.
+        uint32_t m_SwapChainAskWidth  = 0;
+        uint32_t m_SwapChainAskHeight = 0;
         Cover                               m_Cover;
     };
 } // namespace Desert::Platform::Windows
