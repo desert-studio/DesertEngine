@@ -1003,15 +1003,13 @@ namespace Desert::Graphic
         // CPU state of this frame, gathered at graph build: the material is filled in the node's setup, where the
         // pass validation reads its route fill (lead decision B), never in the exec.
         DeferredShadowInput shadow;
-        shadow.Debug = m_DebugView.ShadowDebug;
-        if ( SunShadowIsScreenMask() )
+        shadow.Debug           = m_DebugView.ShadowDebug;
+        const bool sunIsMasked = SunShadowIsScreenMask();
+        if ( sunIsMasked )
         {
-            // AddFrameRayTracedSunShadow logged why a mask is missing; the sun is then unshadowed (System.White),
-            // never shadowed by cascades no pass drew.
-            inputs.SunShadowMask = sunShadowMask.IsValid() ? sunShadowMask : refs.System.White;
-            // The sun is the mask's; every other shadowed directional light keeps its cascades under it.
-            shadow.Sun = DeferredScreenShadowMask{ .Mask   = inputs.SunShadowMask,
-                                                   .Lights = meshRenderer != nullptr
+            // The sun is the mask's (read through the sun's visibility below); every other shadowed directional
+            // light keeps its cascades under it.
+            shadow.Sun = DeferredScreenShadowMask{ .Lights = meshRenderer != nullptr
                                                                   ? meshRenderer->DirectionalShadows()
                                                                   : SceneResources::DirectionalShadowViews{} };
             // Shadows HardwareTraced: the lights with a ShadowMaskSlot read the ray-traced masks
@@ -1059,7 +1057,35 @@ namespace Desert::Graphic
             specularDesc.Size = { .Width = 1u, .Height = 1u };
         inputs.DirectSpecular = graph.CreateTexture( specularDesc, "DeferredDirectSpecular" );
         // The composite marches the G-buffer depth, so its view always has one (GetContactShadowSettings).
-        shadow.Contact                       = GetContactShadowSettings( frame, true );
+        shadow.Contact = GetContactShadowSettings( frame, true );
+        // GRASS-AA-PAR: the sun's screen visibility, the one route from its estimators to the lighting
+        // (View/SunVisibilityResolve.hpp): the mask (r) and the contact march (g), each reconstructed over the
+        // neighbours' sample sets, so a view without a temporal method lights from the integral a view with one
+        // converges to. It runs every frame the direct pass draws, under either sun arm: the direct programs fetch
+        // r and g at their own pixel, which a 1x1 neutral texture does not have. AddFrameRayTracedSunShadow /
+        // AddFrameVirtualShadows logged why a mask is missing; the sun is then unshadowed (r = 1), never shadowed
+        // by cascades no pass drew.
+        {
+            const RDG::GpuStatScope   shadowStat( RDG::GpuStat::Shadows );
+            const SunVisibilityInputs sun{ .Depth           = inputs.GBufferDepth,
+                                           .ShadingWord     = inputs.GBufferShadingWord,
+                                           .NormalRoughness = inputs.GBufferB,
+                                           .SunMask         = sunIsMasked ? sunShadowMask : RDG::TextureRef{},
+                                           .SunDirection    = { lightDir.x, lightDir.y, lightDir.z },
+                                           .Contact         = shadow.Contact,
+                                           .View            = { .InverseJitteredViewProjection =
+                                                                     frame.InvJitteredViewProjection,
+                                                                .JitteredWorldToClip = frame.JitteredViewProjection },
+                                           .Width           = m_TargetFramebuffer->GetFramebufferWidth(),
+                                           .Height          = m_TargetFramebuffer->GetFramebufferHeight() };
+            const auto visibility = m_SunVisibility.AddPasses( graph, sun );
+            if ( !visibility )
+            {
+                LOG_ERROR( "[SceneRenderer] Deferred: Composite: {}", visibility.GetError() );
+                return;
+            }
+            inputs.SunVisibility = visibility.GetValue();
+        }
         shadow.Filter                        = GetShadowFilterSettings();
         const CloudShadowInput   cloudShadow = GetCloudShadowInput();
         DeferredEnvironmentInput environment;
