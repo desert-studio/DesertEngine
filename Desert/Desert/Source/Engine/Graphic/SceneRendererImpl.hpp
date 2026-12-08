@@ -636,8 +636,6 @@ namespace Desert::Graphic
         // MR3: the view's depth of field (View/DepthOfField.hpp) and this frame's settings (BeginScene).
         std::unique_ptr<DepthOfField> m_DepthOfField = std::make_unique<DepthOfField>();
         DepthOfFieldSettings          m_DepthOfFieldSettings;
-        // ViewInputs::Quality: SCAL1 AntiAliasing.TemporalQuality, read with the rest of the quality (BeginScene).
-        TemporalAAQuality m_TemporalAAQuality = TemporalAAQuality::Medium;
         // GetViewFrame's answer: the ViewFrame OnUpdate's BeginFrame returned, set and cleared by OnUpdate's
         // CurrentViewFrameScope so no exit path leaves it pointing at a finished frame.
         const ViewFrame* m_CurrentViewFrame = nullptr;
