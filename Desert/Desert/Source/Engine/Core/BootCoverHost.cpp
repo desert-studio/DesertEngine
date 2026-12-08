@@ -295,9 +295,13 @@ namespace Desert::Core
         }
         RecordPaint( now );
         if ( gap )
+        {
             LOG_INFO( "[BootCover] hand-off gap {:.1f} ms (last cover paint at '{}')", *gap, lastPaintAt );
+        }
         else
+        {
             LOG_INFO( "[BootCover] hand-off: no cover paint before the first present" );
+        }
     }
 
     double BootCoverHost::MinVisibleStep() const
