@@ -457,6 +457,9 @@ def lead_launch_refusal(tin, s, disk_gb=None):
             return why
     if kind in READ_ONLY_AGENTS:
         return None
+    # Owner 12-08: an independent process audit (code AUDIT-*) writes only its report; no work brief, no try.
+    if code.startswith("AUDIT-") and kind == "claude":
+        return None
     if tin.get("isolation"):
         return "isolation не задаётся: дерево пакета создаёт studio.py plan (от коммита контракта, на диске limits.WORKTREE_ROOT)."
     found = BRIEF_PATH.search(prompt)
