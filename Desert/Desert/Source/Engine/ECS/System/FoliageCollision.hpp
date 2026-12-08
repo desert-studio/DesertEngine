@@ -9,12 +9,13 @@
 // follows the entity: a cell streamed out destroys it and so the body, one streamed in gets one on the next Sync.
 // Two kinds of entity carry such a body, each with ONE owner of how it collides:
 //  - a foliage field (a type in one World Partition cell, FoliageCells.hpp): its type's Collision
-//  (FoliageType.hpp:
-//    Enabled, Profile, Shape) through the FoliageTypeService;
+//    (FoliageType.hpp: Enabled, Profile, Shape) through the FoliageTypeService;
 //  - any other InstancedStaticMesh entity with a RigidBody (scattered rocks): the RigidBody — Static only, its
 //    CollisionProfile, Friction and Restitution, the render triangles as the shape (UE "complex as simple"; a
-//    static body needs no volume). A Collider beside it is not read here: PhysicsECSSystem refuses a Collider on
-//    an entity without a StaticMesh, by name.
+//    static body needs no volume).
+// An InstancedStaticMesh entity with a RigidBody AND a Collider is an ordinary body, not an instanced one
+// (PhysicsECSSystem builds the Collider's one primitive at the entity, or refuses a Mesh / ConvexHull Collider
+// without a StaticMesh): Sync refuses its instances by name, once.
 //
 // WHAT IT READS. The instances from the InstancedStaticMeshComponent (world matrices), the mesh from the
 // MeshService. A body is rebuilt when its instances move (GetInstanceRevision), when what it collides by
@@ -72,8 +73,9 @@ namespace Desert::ECS
             Physics::ShapeType Shape = Physics::ShapeType::Mesh;
             Physics::BodyType  Type  = Physics::BodyType::Static;
             std::string_view   Profile;
-            float              Friction    = 0.5f;
-            float              Restitution = 0.1f;
+            float              Friction     = 0.5f;
+            float              Restitution  = 0.1f;
+            bool               WithCollider = false; ///< a Collider beside the RigidBody: refused, never instanced
         };
 
         /// A built (or refused) body and the BodySource it was built from, owned.
@@ -85,9 +87,10 @@ namespace Desert::ECS
             Physics::ShapeType  Shape = Physics::ShapeType::Mesh;
             Physics::BodyType   Type  = Physics::BodyType::Static;
             std::string         Profile;
-            float               Friction    = 0.5f;
-            float               Restitution = 0.1f;
-            bool                Refused     = false; ///< said once; Body stays invalid
+            float               Friction     = 0.5f;
+            float               Restitution  = 0.1f;
+            bool                WithCollider = false;
+            bool                Refused      = false; ///< said once; Body stays invalid
         };
 
         /// True when @p entity's body (or refusal) stands for exactly these instances, mesh and source.

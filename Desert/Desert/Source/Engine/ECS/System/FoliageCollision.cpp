@@ -92,7 +92,8 @@ namespace Desert::ECS
         const InstancedBody& body = found->second;
         return body.Revision == ism.GetInstanceRevision() && body.Mesh == ism.GetMeshHandle() &&
                body.Shape == source.Shape && body.Type == source.Type && body.Profile == source.Profile &&
-               body.Friction == source.Friction && body.Restitution == source.Restitution;
+               body.Friction == source.Friction && body.Restitution == source.Restitution &&
+               body.WithCollider == source.WithCollider;
     }
 
     void FoliageCollision::Build( entt::entity entity, const InstancedStaticMeshComponent& ism,
@@ -104,13 +105,14 @@ namespace Desert::ECS
             return; // the mesh is still loading: the old body (if any) stands until the new one is built
 
         InstancedBody body;
-        body.Revision    = ism.GetInstanceRevision();
-        body.Mesh        = ism.GetMeshHandle();
-        body.Shape       = source.Shape;
-        body.Type        = source.Type;
-        body.Profile     = source.Profile;
-        body.Friction    = source.Friction;
-        body.Restitution = source.Restitution;
+        body.Revision     = ism.GetInstanceRevision();
+        body.Mesh         = ism.GetMeshHandle();
+        body.Shape        = source.Shape;
+        body.Type         = source.Type;
+        body.Profile      = source.Profile;
+        body.Friction     = source.Friction;
+        body.Restitution  = source.Restitution;
+        body.WithCollider = source.WithCollider;
 
         const auto refuse = [&]( const std::string& why )
         {
@@ -121,7 +123,10 @@ namespace Desert::ECS
 
         const auto* staticAsset = dynamic_cast<const Assets::StaticMeshAsset*>( asset );
         auto        profile     = m_World->GetCollisionProfiles().Resolve( body.Profile );
-        if ( source.Type != Physics::BodyType::Static )
+        if ( source.WithCollider )
+            refuse( "it also has a Collider, which makes it one ordinary body (PhysicsECSSystem), not one per "
+                    "instance; remove the Collider to collide per instance" );
+        else if ( source.Type != Physics::BodyType::Static )
             refuse( std::format( "its RigidBody is {}; instances are one static body, so the type must be Static",
                                  BodyTypeName( source.Type ) ) );
         else if ( staticAsset == nullptr )
@@ -192,7 +197,7 @@ namespace Desert::ECS
         auto bodies = registry.view<InstancedStaticMeshComponent, RigidBodyComponent>();
         for ( const entt::entity entity : bodies )
         {
-            if ( registry.has<FoliageComponent>( entity ) || registry.has<ColliderComponent>( entity ) )
+            if ( registry.has<FoliageComponent>( entity ) )
                 continue;
             const auto& ism = bodies.get<InstancedStaticMeshComponent>( entity );
             if ( ism.GetInstanceTransforms().empty() || ism.GetMeshHandle().IsNull() )
@@ -201,11 +206,12 @@ namespace Desert::ECS
 
             live.push_back( entity );
             BodySource source;
-            source.Shape       = Physics::ShapeType::Mesh;
-            source.Type        = rb.Data.Type;
-            source.Profile     = rb.Data.CollisionProfile;
-            source.Friction    = rb.Data.Friction;
-            source.Restitution = rb.Data.Restitution;
+            source.Shape        = Physics::ShapeType::Mesh;
+            source.Type         = rb.Data.Type;
+            source.Profile      = rb.Data.CollisionProfile;
+            source.Friction     = rb.Data.Friction;
+            source.Restitution  = rb.Data.Restitution;
+            source.WithCollider = registry.has<ColliderComponent>( entity );
             if ( IsBuilt( entity, ism, source ) )
                 continue;
             const auto* tag = registry.try_get<TagComponent>( entity );
