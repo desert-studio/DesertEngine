@@ -92,12 +92,20 @@ the printed number itself. METRIC is one of:
                               pixels brighter than BOTH motion-compensated neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
                               steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
-                              (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step
+                              (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step.
+                              Its floor is the frame's crispness, not flicker: a burst of converged poses, which cannot
+                              flicker, reads what DLSS in motion reads (vref 66.5, vdlss 67.5, GRASS-SPARKLE), so an
+                              absolute count means nothing - compare it only as sparkleexcess within one burst
   sparkleexcess:<stem>[_<first>],<ref>
                               sparkle of <stem> minus sparkle of the burst <ref>_<i> on the same indices: the
                               flashes a resolve adds over a reference of the same trajectory (the 200 % replay);
-                              the count's own floor - a turn's sub-pixel shift against the SPARKLE_SIZE grid - is in
-                              both and cancels; at or under 0 = no more flashes than the reference
+                              the count's own floor - the crispness and the block matching's misses - is in both and
+                              cancels; at or under 0 = no more flashes than the reference
+  posepop:<stem>,<ref>        one-frame flashes against the SAME pose converged: per index k = 0..FRAME's, the pixels
+                              of <stem>_k brighter than <ref>_k by > 0.15 (luminance 0-1 at 448x168, as sparkle:);
+                              the median over the frames. No motion estimate - pose k of both bursts is one camera and
+                              one world step (`frames --hold` converges the reference's poses); refused when the
+                              bursts differ in length or a frame is missing
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -433,8 +441,13 @@ def profile_metric(run, arg, k):
     raise Refused(f"scope «{want}» is not in dump {k}: it did not execute, or the name differs from editor.log's")
 
 
-SPARKLE_SIZE = (448, 168)  # the size the sparkle count is taken at (clip_check.py's)
-SPARKLE_STEP = 0.15        # brighter than both neighbours by more than this (luminance 0-1)
+SPARKLE_SIZE = (448, 168)  # the size the sparkle and posepop counts are taken at (clip_check.py's)
+SPARKLE_STEP = 0.15        # brighter than both neighbours (sparkle) / than the converged pose (posepop) by more than
+                           # this (luminance 0-1)
+# The floor of `sparkle:` is the frame's crispness, not flicker: a burst of converged poses (`--hold 32`, nothing to
+# flicker) reads 66.5 where DLSS in motion reads 67.5 (GRASS-SPARKLE, scn-1208-171300) - block matching cannot hold
+# sharp grass to the pixel. An absolute sparkle count is never a gate; it is compared only as `sparkleexcess` inside
+# one burst. Flashes against the truth are `posepop:` (the same pose converged, no motion estimate).
 
 
 SPARKLE_BLOCK = 16          # motion compensation: one integer shift per block of this many pixels
@@ -520,6 +533,46 @@ def sparkle_excess_metric(run, frame, arg):
     if ref == stem:
         raise Refused(f"sparkleexcess of burst {stem} against itself is always 0")
     return sparkle_metric(run, frame, mine) - sparkle_metric(run, f"{ref}_{last}", f"{ref}_{first}")
+
+
+def burst_length(run, stem):
+    """How many frames <stem>_0, <stem>_1, ... the run holds without a gap."""
+    n = 0
+    while os.path.isfile(os.path.join(run, f"{stem}_{n}.png")):
+        n += 1
+    return n
+
+
+def posepop_metric(run, frame, arg):
+    """`posepop:<stem>,<ref>`: per pose k = 0..FRAME's index, the pixels of <stem>_k brighter than <ref>_k by more
+    than SPARKLE_STEP; the median over the poses. <ref> is the same burst with every pose converged (`frames --hold`),
+    so pose k of both is one camera and one world step and no motion estimate stands between them (GRASS-SPARKLE D3:
+    block matching reads 96 on one exactly shifted frame)."""
+    import numpy as np
+    from PIL import Image
+    stem, _, ref = arg.partition(",")
+    if not stem or not ref or "," in ref or stem.rpartition("_")[2].isdigit() or ref.rpartition("_")[2].isdigit():
+        raise Refused("metric «posepop» needs posepop:<stem>,<ref stem> (both bursts from index 0, no index named)")
+    if ref == stem:
+        raise Refused(f"posepop of burst {stem} against itself is always 0")
+    have, _, last = frame.rpartition("_")
+    if not have or not last.isdigit():
+        raise Refused(f"«{frame}» is not a burst frame <stem>_<index>")
+    if have != stem:
+        raise Refused(f"posepop:{arg} names another burst than {frame}")
+    mine_n, ref_n = burst_length(run, stem), burst_length(run, ref)
+    if mine_n != ref_n:
+        raise Refused(f"posepop: burst {stem} has {mine_n} frames and {ref} has {ref_n} - the poses do not pair")
+    if int(last) >= mine_n:
+        raise Refused(f"{os.path.join(run, frame + '.png')} does not exist: the burst is not whole")
+
+    def luminance(name):
+        path = os.path.join(run, f"{name}.png")
+        return np.asarray(Image.open(path).convert("L").resize(SPARKLE_SIZE), dtype=np.float32) / 255
+
+    counts = [int(((luminance(f"{stem}_{k}") - luminance(f"{ref}_{k}")) > SPARKLE_STEP).sum())
+              for k in range(int(last) + 1)]
+    return float(np.median(counts))
 
 
 def block_indexes(frame, first, kind):
@@ -1317,6 +1370,8 @@ def measure(run, frame, metric, k, root):
         return sparkle_metric(run, frame, arg)
     if kind == "sparkleexcess":
         return sparkle_excess_metric(run, frame, arg)
+    if kind == "posepop":
+        return posepop_metric(run, frame, arg)
     if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
@@ -1326,7 +1381,7 @@ def measure(run, frame, metric, k, root):
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
                   "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
-                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, posepop:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, boot:, fly:, lwc:, settle:after-cut)")
 
 

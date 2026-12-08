@@ -1,0 +1,179 @@
+# GRASS-SPARKLE: the meadow of FIELD_Barn read in MOTION, every image the next frame (`frames K --series`).
+# Part 1, the viewport camera glides over the meadow: every anti-aliasing method on the same 32 poses, and the
+# same poses held 32 frames under TAA (vref: each pose converged - the pose with no aliasing, the reference).
+# Part 2, Play: the pawn walks forward, one fixed world step per image, shot through the pawn's camera; pref is
+# the same walk with every pose held 32 frames under TAA.
+# Wind speed 0: a pose is then the same image in every row (a walk counts the same with and without wind).
+# posepop:<stem>,<ref> = pixels of <stem>_k brighter than <ref>_k (the SAME pose) by more than 0.15, median over
+# the burst: no motion estimate. sparkle: is kept for the temporal methods against DLSS only (its floor is the
+# frame's crispness: vref, which cannot flicker, reads what DLSS reads).
+# Gated: the meter (vdlss against vref) and the temporal methods against DLSS in motion. Recorded: None, SMAA,
+# FXAA (D5 of the design: their cause is the next experiment, read by posepop).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vdlss --warmup 60
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vdlssend DLSS, viewport glide 8: the pose after the burst
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vtaa --warmup 60
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vtaaend TAA, viewport glide 8: the pose after the burst
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vtsr --warmup 60
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vtsrend TSR, viewport glide 8: the pose after the burst
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vnone --warmup 60
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vnoneend None, viewport glide 8: the pose after the burst
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vsmaa --warmup 60
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vsmaaend SMAA, viewport glide 8: the pose after the burst
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vfxaa --warmup 60
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vfxaaend FXAA, viewport glide 8: the pose after the burst
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 32 --series vref --warmup 60 --hold 32
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид vrefend TAA, viewport glide 8: the pose after the burst
+Порог vdlss_31 posepop:vdlss,vref < 20
+Порог vtaa_31 sparkleexcess:vtaa,vdlss < 5
+Порог vtsr_31 sparkleexcess:vtsr,vdlss < 5
+Порог vref_31 sparkle:vref < 100000
+Порог vnone_31 posepop:vnone,vref < 100000
+Порог vsmaa_31 posepop:vsmaa,vref < 100000
+Порог vfxaa_31 posepop:vfxaa,vref < 100000
+Порог vtsr_31 posepop:vtsr,vref < 100000
+Порог vtaa_31 posepop:vtaa,vref < 100000
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series pdlss --warmup 0
+Тогда-вид pdlssend DLSS, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series ptaa --warmup 0
+Тогда-вид ptaaend TAA, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series ptsr --warmup 0
+Тогда-вид ptsrend TSR, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series pnone --warmup 0
+Тогда-вид pnoneend None, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series psmaa --warmup 0
+Тогда-вид psmaaend SMAA, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series pfxaa --warmup 0
+Тогда-вид pfxaaend FXAA, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Action "Play"
+Когда advance 2.0
+Когда input keydown - - w
+Когда advance 1.0
+Когда frames 32 --series pref --warmup 0 --hold 32
+Тогда-вид prefend TAA, Play, the pawn walking: the pose after the burst
+Когда input keyup - - w
+Когда run Action "Stop"
+Порог ptaa_31 sparkleexcess:ptaa,pdlss < 5
+Порог ptsr_31 sparkleexcess:ptsr,pdlss < 5
+Порог pdlss_31 posepop:pdlss,pref < 100000
+Порог pnone_31 posepop:pnone,pref < 100000
+Порог psmaa_31 posepop:psmaa,pref < 100000
+Порог pfxaa_31 posepop:pfxaa,pref < 100000
+Порог ptsr_31 posepop:ptsr,pref < 100000
+Порог ptaa_31 posepop:ptaa,pref < 100000
