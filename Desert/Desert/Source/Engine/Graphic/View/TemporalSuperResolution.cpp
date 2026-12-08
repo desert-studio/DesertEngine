@@ -13,6 +13,7 @@
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <format>
 #include <set>
@@ -550,18 +551,51 @@ namespace Desert::Graphic
                            .ThinGeometryDetection = Project::CurrentRendererSettings().TsrThinGeometryDetection };
     }
 
+    TsrQuality ReadTaaQuality( const Common::Scalability::ResolvedQuality& quality )
+    {
+        using P = Common::Scalability::Parameter;
+        // The TAA preset over the chain: a history above the output grid (kTaaHistoryScreenPercentage) and the
+        // row TAA always had, AntiAliasing.TemporalQuality (0..2, clamped by Resolve), as the history kernel's
+        // quality; every rejection heuristic at its lowest, so TSR.MeasureFlickeringLuma, TSR.DetectThinGeometry
+        // and TSR.RecordPersistentFrame do not run. Reads no r.TSR.* row.
+        return TsrQuality{ .HistoryScreenPercentage    = kTaaHistoryScreenPercentage,
+                           .HistoryUpdateQuality       = quality.As<int>( P::TemporalAAQuality ),
+                           .ShadingRejectionFlickering = false,
+                           .RejectionAntiAliasing      = 0,
+                           .ReprojectionField          = false,
+                           .Resurrection               = false,
+                           .ThinGeometryDetection      = false };
+    }
+
+    TsrQuality TemporalQualityOf( const TemporalMethod                        method,
+                                  const Common::Scalability::ResolvedQuality& quality )
+    {
+        return method == TemporalMethod::TSR ? ReadTsrQuality( quality ) : ReadTaaQuality( quality );
+    }
+
+    RDG::Extent3D TsrResolveExtent( const ResolutionSplit& split )
+    {
+        const ViewExtent& extent =
+             split.Mode == Common::Scalability::ScaleMode::Supersample ? split.Render : split.Output;
+        return RDG::Extent3D{ extent.Width, extent.Height, 1 };
+    }
+
     RDG::Extent3D TsrHistoryExtent( const ResolutionSplit& split, const TsrQuality& quality )
     {
-        const auto side = [&]( uint32_t output )
+        // Per side: the output scaled by the history percentage, never below the grid the kernel writes (at
+        // Supersample the render grid exceeds a 100 % history: the history holds at least every render pixel).
+        const RDG::Extent3D resolve = TsrResolveExtent( split );
+        const auto          side    = [&]( uint32_t output, uint32_t resolveSide )
         {
             const uint64_t scaled =
                  ( static_cast<uint64_t>( output ) *
                         static_cast<uint64_t>( std::max( quality.HistoryScreenPercentage, 1 ) ) +
                    50u ) /
                  100u;
-            return static_cast<uint32_t>( std::max<uint64_t>( scaled, 1u ) );
+            return static_cast<uint32_t>( std::max<uint64_t>( { scaled, resolveSide, 1u } ) );
         };
-        return RDG::Extent3D{ side( split.Output.Width ), side( split.Output.Height ), 1 };
+        return RDG::Extent3D{ side( split.Output.Width, resolve.Width ),
+                              side( split.Output.Height, resolve.Height ), 1 };
     }
 
     TsrParams MakeTsrParams( const ViewFrame& frame, const RDG::Extent3D history, const TsrQuality& quality,
@@ -579,16 +613,16 @@ namespace Desert::Graphic
                                                static_cast<float>( frame.Split.Render.Height ) );
         params.HistorySize =
              glm::vec2( static_cast<float>( history.Width ), static_cast<float>( history.Height ) );
-        params.OutputSize   = glm::vec2( static_cast<float>( frame.Split.Output.Width ),
-                                         static_cast<float>( frame.Split.Output.Height ) );
+        // The grid the kernel writes (TsrResolveExtent): the output at Upscale and Native, the render grid at
+        // Supersample (SupersampleResolve brings it to the output). Every "output" below is this grid.
+        const RDG::Extent3D resolve = TsrResolveExtent( frame.Split );
+        params.OutputSize = glm::vec2( static_cast<float>( resolve.Width ), static_cast<float>( resolve.Height ) );
         params.JitterUv     = frame.JitterNdc * glm::vec2( 0.5f, -0.5f ); // Velocity.hpp: uv = ndc * (0.5, -0.5)
         params.HistoryValid = frame.HistoryValid() ? 1.0f : 0.0f;
 
-        // UE :3218-3226. OutputToHistoryResolutionFraction = History / Output.
+        // UE :3218-3226. OutputToHistoryResolutionFraction = History / Output (the resolve grid).
         const float outputToHistory =
-             frame.Split.Output.Width > 0
-                  ? static_cast<float>( history.Width ) / static_cast<float>( frame.Split.Output.Width )
-                  : 1.0f;
+             resolve.Width > 0 ? static_cast<float>( history.Width ) / static_cast<float>( resolve.Width ) : 1.0f;
         const float outputToHistorySquare = outputToHistory * outputToHistory;
         params.HistorySampleCount         = kMaxHistorySampleCount / outputToHistorySquare;
         params.HistoryHisteresis          = 1.0f / params.HistorySampleCount;
@@ -611,10 +645,10 @@ namespace Desert::Graphic
         params.ReprojectionField         = quality.ReprojectionField ? 1.0f : 0.0f;
         params.InvProjection             = frame.InvProjection;
         params.Projection                = frame.Projection;
-        // UE :2531, OutputToInputResolutionFraction = Render / Output.
+        // UE :2531, OutputToInputResolutionFraction = Render / Output (the resolve grid; 1 at Supersample).
         const float outputToInput =
-             frame.Split.Output.Width > 0
-                  ? static_cast<float>( frame.Split.Render.Width ) / static_cast<float>( frame.Split.Output.Width )
+             resolve.Width > 0
+                  ? static_cast<float>( frame.Split.Render.Width ) / static_cast<float>( resolve.Width )
                   : 1.0f;
         const float antiAliasPixelSpeed =
              std::max( kReprojectionFieldAntiAliasPixelSpeed / std::max( outputToInput, 1e-6f ), 1.0f / 64.0f );
@@ -638,9 +672,9 @@ namespace Desert::Graphic
         params.DepthPixelRadiusBias  = ortho ? 1.0f / ( pixelsHigh * p11 ) : 0.0f;
         params.ThinGeometryDetection = quality.ThinGeometryDetection ? 1.0f : 0.0f;
 
-        // THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength, owned by SceneViewState), filled as
-        // MakeTemporalAAParams fills TemporalAAParams: the jitter and every per-frame noise repeat together every
-        // CycleLength frames, so the envelope spans one cycle and the accumulator closes the exact mean of one.
+        // THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength, owned by SceneViewState): the jitter and every per-frame
+        // noise repeat together every CycleLength frames, so the envelope spans one cycle and the accumulator
+        // closes the exact mean of one.
         // The modulo keeps the phase in range when the index stands frozen (FrameDeterminism::FrozenNoiseIndex).
         // Never 0: TemporalCycleLength is at least kTemporalCycleMinFrames, and so is the field's initialiser.
         const uint32_t cycleLength = frame.NoiseCycleLength;
@@ -651,30 +685,58 @@ namespace Desert::Graphic
         // and stored at the pixel): they hold this view's previous frame exactly when the colour history does.
         params.CycleHistoryValid = params.HistoryValid;
         // One cycle at a history pixel gathers InputToHistoryFactor^2 render samples per frame when the history is
-        // finer than the render (TemporalAA.shader's cycleCapacity at its output / render ratio), one when it is
-        // not.
+        // finer than the render, one when it is not.
         params.CycleCapacity =
              params.CycleLength * std::max( 1.0f, params.InputToHistoryFactor * params.InputToHistoryFactor );
         return params;
     }
 
-    TemporalSuperResolution::TemporalSuperResolution() = default;
+    TemporalSuperResolution::TemporalSuperResolution( const TemporalMethod method ) : m_Method( method )
+    {
+        assert( ( method == TemporalMethod::TSR || method == TemporalMethod::TAA ||
+                  method == TemporalMethod::TAAU ) &&
+                "TemporalSuperResolution resolves TemporalMethod::TSR, TAA and TAAU only" );
+    }
 
     TemporalSuperResolution::~TemporalSuperResolution() = default;
 
+    std::string_view TemporalSuperResolution::DebugName() const
+    {
+        switch ( m_Method )
+        {
+            case TemporalMethod::TAA:
+                return "TAA";
+            case TemporalMethod::TAAU:
+                return "TAAU";
+            default:
+                return "TSR";
+        }
+    }
+
     bool TemporalSuperResolution::Supports( const ResolutionSplit& split ) const
     {
-        // UE TSR resolves r.ScreenPercentage 100 too (the same chain at a 1:1 ratio); above it the frame is
-        // supersampled and Scalability Resolve refuses TSR there (SupersampleRefusal).
-        return split.Mode == Common::Scalability::ScaleMode::Upscale ||
-               split.Mode == Common::Scalability::ScaleMode::Native;
+        using Common::Scalability::ScaleMode;
+        switch ( m_Method )
+        {
+            // TAA: the same-extent method - Native, and Supersample, where the chain resolves on the render grid
+            // (TsrResolveExtent) and SupersampleResolve follows.
+            case TemporalMethod::TAA:
+                return split.Mode == ScaleMode::Native || split.Mode == ScaleMode::Supersample;
+            // TAAU: TAA below 100 %, the chain resolves to the output.
+            case TemporalMethod::TAAU:
+                return split.Mode == ScaleMode::Upscale;
+            // UE TSR resolves r.ScreenPercentage 100 too (the same chain at a 1:1 ratio); above it the frame is
+            // supersampled and Scalability Resolve refuses TSR there (SupersampleRefusal).
+            default:
+                return split.Mode == ScaleMode::Upscale || split.Mode == ScaleMode::Native;
+        }
     }
 
     std::vector<HistoryTextureDesc>
     TemporalSuperResolution::HistoryDescs( const ResolutionSplit&                      split,
                                            const Common::Scalability::ResolvedQuality& quality ) const
     {
-        const TsrQuality   tsr = ReadTsrQuality( quality );
+        const TsrQuality   tsr = TemporalQualityOf( m_Method, quality );
         HistoryTextureDesc color;
         color.Desc.Size    = TsrHistoryExtent( split, tsr );
         color.Desc.Format  = kColorFormat;
@@ -760,7 +822,7 @@ namespace Desert::Graphic
         if ( inputs.Quality == nullptr )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}", "TSR: TemporalUpscalerInputs::Quality is null (its r.TSR.* rows are read from it)" );
-        const TsrQuality  quality         = ReadTsrQuality( *inputs.Quality );
+        const TsrQuality  quality         = TemporalQualityOf( m_Method, *inputs.Quality );
         const bool        intensityLines  = TsrThinGeometryIntensityLines( quality );
         const bool        flickeringLuma  = TsrMeasuresFlickeringLuma( quality );
         if ( flickeringLuma && !inputs.OpaqueLuma.IsValid() )
@@ -785,7 +847,8 @@ namespace Desert::Graphic
                                     split.RenderScalePercent ) );
 
         const RDG::Extent3D render{ split.Render.Width, split.Render.Height, 1 };
-        const RDG::Extent3D output{ split.Output.Width, split.Output.Height, 1 };
+        // The grid the kernel writes and TSR.Output has: the output, or the render grid at Supersample.
+        const RDG::Extent3D resolve = TsrResolveExtent( split );
         const RDG::Extent3D history = TsrHistoryExtent( split, quality );
         const HistoryRefs   color   = inputs.History[kColorIndex];
         const HistoryRefs   guide   = inputs.History[kGuideIndex];
@@ -859,8 +922,8 @@ namespace Desert::Graphic
              resurrection != nullptr
                   ? inputs.History[kPersistentColorIndex + static_cast<std::size_t>( resurrectionSlot )].Previous
                   : inputs.Black;
-        const RDG::TextureRef sceneColorOutput = texture( output, kColorFormat, "TSR.Output" );
-        const bool            historyIsOutput  = history.Width == output.Width && history.Height == output.Height;
+        const RDG::TextureRef sceneColorOutput = texture( resolve, kColorFormat, "TSR.Output" );
+        const bool            historyIsOutput  = history.Width == resolve.Width && history.Height == resolve.Height;
         const auto            point            = RDG::SamplerDesc::PointClamp();
         const auto            linear           = RDG::SamplerDesc::LinearClamp();
         const auto            all              = RDG::SubresourceRange::All();
@@ -1117,12 +1180,12 @@ namespace Desert::Graphic
              },
              dispatch( kUpdateHistory, updateDefines, history ) );
 
-        // History > Output: the separable resolve (Common/TSRResolveKernel.glslh owns the kernel and the
-        // transient's format) - the rows into TSR.ResolveRows (Output width x History height), then the columns
-        // into the output.
+        // History > resolve grid: the separable resolve (Common/TSRResolveKernel.glslh owns the kernel and the
+        // transient's format) - the rows into TSR.ResolveRows (resolve width x History height), then the columns
+        // into TSR.Output.
         if ( !historyIsOutput )
         {
-            const RDG::Extent3D   rowsExtent{ output.Width, history.Height, 1 };
+            const RDG::Extent3D   rowsExtent{ resolve.Width, history.Height, 1 };
             const RDG::TextureRef resolveRows = texture( rowsExtent, kColorFormat, "TSR.ResolveRows" );
             graph.AddPass(
                  "TSR.ResolveHistory", RDG::PassFlags::Compute,
@@ -1149,7 +1212,7 @@ namespace Desert::Graphic
                           .Storage( TSRResolveHistoryVerticalShaderParameters::OutputTexture, sceneColorOutput,
                                     RDG::Access::StorageWrite, 0 );
                  },
-                 dispatch( kResolveHistoryVertical, "", output ) );
+                 dispatch( kResolveHistoryVertical, "", resolve ) );
         }
 
         // r.TSR.Resurrection: this frame becomes the oldest persistent frame (UE: a persistent rolling index).
@@ -1195,7 +1258,7 @@ namespace Desert::Graphic
         if ( inputs.Quality == nullptr )
             return Common::MakeFormattedError<RDG::TextureRef>(
                  "{}", "TSR: TemporalUpscalerOpaqueInputs::Quality is null (its r.TSR.* rows are read from it)" );
-        const TsrQuality quality = ReadTsrQuality( *inputs.Quality );
+        const TsrQuality quality = TemporalQualityOf( m_Method, *inputs.Quality );
         if ( !TsrMeasuresFlickeringLuma( quality ) )
             return Common::MakeSuccess( RDG::TextureRef{} );
         if ( !inputs.SceneColor.IsValid() )
@@ -1263,7 +1326,8 @@ namespace Desert::Graphic
     {
         // Every quality a level or the project can select: each row's range as its parameter spec states it (the
         // one statement the table loader and every selector check against), the project's thin-geometry detection
-        // on and off, the history at and below the output, a recording frame.
+        // on and off, the history at and below the output, a recording frame. The TAA preset (ReadTaaQuality:
+        // TemporalAAQuality 0..2 inside the update range, every rejection row at 0) is a subset of these.
         namespace Scalability      = ::Common::Scalability;
         const auto& flickeringSpec = Scalability::SpecOf( Scalability::Parameter::TsrShadingRejectionFlickering );
         const auto& antiAliasingSpec  = Scalability::SpecOf( Scalability::Parameter::TsrRejectionAntiAliasing );

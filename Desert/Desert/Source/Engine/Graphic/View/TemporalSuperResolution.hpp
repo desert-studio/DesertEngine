@@ -31,7 +31,18 @@ namespace Desert::Graphic
     // TSR — THE ENGINE'S TEMPORAL SUPER RESOLUTION (UE: TemporalSuperResolution.cpp / TSR*.usf), the
     // vendor-neutral temporal upscaler (TemporalMethod::TSR, Upscaler::TSR): Mac (MoltenVK), non-RTX, non-AMD.
     // Resolves Upscale and Native splits (AntiAliasingMethod::TSR at any percent <= 100). Pure compute, the same
-    // pass chain as UE:
+    // pass chain as UE.
+    //
+    // THE ONE TEMPORAL HISTORY CHAIN OF THE ENGINE (GRASS-TAA-ZERO): AntiAliasingMethod::TAA resolves through this
+    // class too (TemporalMethod::TAA at Native and Supersample, TemporalMethod::TAAU at Upscale). A method is a
+    // quality policy over the same passes, never a second resolve: TSR reads the r.TSR.* rows (ReadTsrQuality), TAA
+    // a fixed preset (ReadTaaQuality) - the history at kTaaHistoryScreenPercentage of the output, never below the
+    // render grid, and every rejection row at its lowest. A history on the render grid drifts under fractional
+    // reprojection (TAA excess lag 9 +1.62 on the 0.44 px turn, -2.82 at whole-pixel travel); the same turn through
+    // this chain with the preset reads -0.71 (scn-1207-175435). At a Supersample split the chain resolves on the
+    // RENDER grid (TsrResolveExtent) and SupersampleResolve brings its output to the display.
+    //
+    // The chain:
     //
     //   TSR.MeasureFlickeringLuma Render (AddOpaquePasses, before the translucency) with the flickering
     //                                    heuristic or thin geometry's intensity lines: the opaque scene's luma
@@ -90,24 +101,27 @@ namespace Desert::Graphic
     // history at the RENDER extent (UE History.CoverageArray). All RGBA16F / R32F / R32_UINT: the only storage
     // formats Vulkan guarantees without shaderStorageImageExtendedFormats are used.
     //
-    // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage (100 on Low, Medium and High,
-    // 200 on Epic and Cinematic, as UE BaseScalability.ini; the Scalability table owns it) and TsrResurrection
+    // QUALITY (UE sg.AntiAliasingQuality r.TSR.* rows): TsrHistoryScreenPercentage (100 on Low and Medium, 200 on
+    // High, Epic and Cinematic: the render-grid history loses the top band at every fractional reprojection and
+    // boils foliage on a turn, GRASS-FLICKER-FINAL D5; the Scalability table owns it) and TsrResurrection
     // change the history descs (recreated and reset); TsrHistoryUpdateQuality and TsrRejectionAntiAliasing select
-    // shader variants (one pipeline each, made on first use); TsrShadingRejectionFlickering and TsrReprojectionField
-    // are uniforms, as in UE.
+    // shader variants (one pipeline each, made on first use); TsrShadingRejectionFlickering and
+    // TsrReprojectionField are uniforms, as in UE.
     class TemporalSuperResolution final : public ITemporalUpscaler
     {
     public:
-        TemporalSuperResolution();
+        // @p method: TemporalMethod::TSR, TemporalMethod::TAA or TemporalMethod::TAAU - the method this instance
+        // answers as and whose quality policy it resolves with (TemporalQualityOf). Any other method is a
+        // programming error (asserted).
+        explicit TemporalSuperResolution( TemporalMethod method );
         ~TemporalSuperResolution() override;
 
-        [[nodiscard]] std::string_view DebugName() const override
+        // The METHOD's name (logs, the overlay): "TSR", "TAA", "TAAU". The passes and histories keep the chain's
+        // names ("TSR.UpdateHistory", "TSR.History"...) under every method: they name the chain.
+        [[nodiscard]] std::string_view DebugName() const override;
+        [[nodiscard]] TemporalMethod   Method() const override
         {
-            return "TSR";
-        }
-        [[nodiscard]] TemporalMethod Method() const override
-        {
-            return TemporalMethod::TSR;
+            return m_Method;
         }
 
         [[nodiscard]] bool Supports( const ResolutionSplit& split ) const override;
@@ -138,6 +152,7 @@ namespace Desert::Graphic
         [[nodiscard]] std::shared_ptr<ComputePipeline>
         PipelineFor( const char* shaderName, const std::string& defines, std::string& error ) const;
 
+        TemporalMethod                                                  m_Method;
         mutable std::mutex                                              m_PipelineMutex;
         mutable std::map<std::string, std::shared_ptr<ComputePipeline>> m_Pipelines;
     };
@@ -162,7 +177,29 @@ namespace Desert::Graphic
     };
     [[nodiscard]] TsrQuality ReadTsrQuality( const Common::Scalability::ResolvedQuality& quality );
 
-    // The colour history's extent at @p split: Output x HistoryScreenPercentage / 100, at least 1 per side.
+    // The history of AntiAliasingMethod::TAA, percent of the output per side: above the grid, so a fractional
+    // reprojection resamples a history that holds the band the output shows (UE r.TSR.History.ScreenPercentage
+    // 200 on Epic and Cinematic; Jimenez 2017, Filmic SMAA T2x: the fraction of the reprojected position sets
+    // the sharpness).
+    inline constexpr int kTaaHistoryScreenPercentage = 200;
+
+    // The TAA preset of a ResolvedQuality: HistoryScreenPercentage = kTaaHistoryScreenPercentage,
+    // HistoryUpdateQuality = Parameter::TemporalAAQuality (0..2, the row's meaning since TAA1: the history
+    // kernel's quality), ShadingRejectionFlickering, ReprojectionField, Resurrection and ThinGeometryDetection
+    // false, RejectionAntiAliasing 0. Reads no r.TSR.* row.
+    [[nodiscard]] TsrQuality ReadTaaQuality( const Common::Scalability::ResolvedQuality& quality );
+
+    // The quality @p method resolves with: ReadTsrQuality for TemporalMethod::TSR, ReadTaaQuality for
+    // TemporalMethod::TAA and TemporalMethod::TAAU. The ONE place a chain decision reads its quality from.
+    [[nodiscard]] TsrQuality TemporalQualityOf( TemporalMethod                              method,
+                                                const Common::Scalability::ResolvedQuality& quality );
+
+    // The grid the chain's kernel writes and its output texture has: split.Output at Upscale and Native,
+    // split.Render at Supersample (render exceeds output; SupersampleResolve follows).
+    [[nodiscard]] RDG::Extent3D TsrResolveExtent( const ResolutionSplit& split );
+
+    // The colour history's extent at @p split, per side: max( Output x HistoryScreenPercentage / 100,
+    // TsrResolveExtent ), at least 1. Native and Upscale: Output x HistoryScreenPercentage / 100 as before.
     [[nodiscard]] RDG::Extent3D TsrHistoryExtent( const ResolutionSplit& split, const TsrQuality& quality );
 
     // UE TSRSpatialAntiAliasing.usf CONFIG_ITERATIONS of r.TSR.RejectionAntiAliasingQuality (DIM_QUALITY_PRESET

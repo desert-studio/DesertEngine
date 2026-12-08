@@ -551,8 +551,6 @@ namespace
              { "Desert/Desert/Source/Engine/Graphic/View/MotionBlur.cpp", "name", Verdict::Shipped,
                "the four motion-blur kernels" },
              { "Desert/Desert/Source/Engine/Graphic/View/SpatialUpscale.cpp", "ShaderName", Verdict::Shipped, "" },
-             { "Desert/Desert/Source/Engine/Graphic/View/TemporalAA.cpp", "pipelineName", Verdict::Shipped,
-               "one per TAA variant define" },
              { "Desert/Desert/Source/Engine/Graphic/View/TemporalUpscaler.cpp", "kResolveShaderName",
                Verdict::Shipped, "" },
              { "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Deferred/PopulateSceneDepthRenderer.hpp",

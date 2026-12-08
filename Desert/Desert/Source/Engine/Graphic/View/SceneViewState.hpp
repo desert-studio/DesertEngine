@@ -91,10 +91,9 @@ namespace Desert::Graphic
         int                                   RenderScalePercent = 100; // ResolvedQuality RenderScalePercent
         Common::Scalability::PathAntiAliasing AntiAliasing; // ResolveAntiAliasingForPath( resolved, path )
         Common::Scalability::Upscaler         Upscaler = Common::Scalability::Upscaler::None;
-        TemporalAAQuality                     Quality  = TemporalAAQuality::Medium;
         // The renderer's resolved quality (SceneRenderer m_Quality), outliving BeginFrame. Required whenever the
-        // frame has a temporal upscaler: ITemporalUpscaler::HistoryDescs reads its own rows from it (TSR: the
-        // history screen percentage). BeginFrame refuses a temporal frame without it, naming the upscaler.
+        // frame has a temporal upscaler: ITemporalUpscaler::HistoryDescs reads its own rows from it (the chain:
+        // its method's quality, TemporalQualityOf - the history screen percentage). BeginFrame refuses a temporal frame without it, naming the upscaler.
         const Common::Scalability::ResolvedQuality* Scalability = nullptr;
         float TextureMipBias = 0.0f; // ResolvedQuality Textures.MipBias / 100: material samplers, mips coarser
 
@@ -128,7 +127,7 @@ namespace Desert::Graphic
     inline constexpr Core::Formats::ImageFormat kVelocityFormat = ViewTargetFormats::kVelocity;
 
     // RDG-FAULT1 fit. Velocity lost to a fault (every geometry pass that wrote it removed) is read as Black = zero
-    // motion: the TAA resolve then treats each pixel as static and its neighbourhood clamp still bounds the error
+    // motion: the temporal chain then treats each pixel as static and its neighbourhood clamp still bounds the error
     // — a defined picture, which is the FaultDefault rule. The history is a NEXT-frame input: losing its writer
     // must not let the next frame blend stale contents, so it is InvalidateHistory and the view resets
     // (PassFault).
@@ -346,8 +345,8 @@ namespace Desert::Graphic
     {
         RDG::TextureDesc Desc;
         HistoryLifetime  Lifetime = HistoryLifetime::Pair;
-        // Graph names of the two sides as registered each frame, e.g. "TAA.History" (written this frame) and
-        // "TAA.History.Previous" (read this frame). Both static strings (the graph keeps a view while building),
+        // Graph names of the two sides as registered each frame, e.g. "TSR.History" (written this frame) and
+        // "TSR.History.Previous" (read this frame). Both static strings (the graph keeps a view while building),
         // non-empty and different from each other and from every other history's names —
         // SceneViewState::BeginFrame refuses an upscaler whose descs break that, naming it: two externals under
         // one name make every graph dump, fault report and capture ambiguous about which side a pass touched.

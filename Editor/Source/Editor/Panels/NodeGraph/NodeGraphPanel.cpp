@@ -538,7 +538,7 @@ namespace Desert::Editor
             m_StatusIsError = true;
             return;
         }
-        if ( const auto registered = shaderService->Register( asset ); !registered )
+        if ( const auto registered = shaderService->Register( asset, Runtime::ShaderService::BuildShaderFile( *asset ) ); !registered )
         {
             m_Status        = registered.GetError();
             m_StatusIsError = true;

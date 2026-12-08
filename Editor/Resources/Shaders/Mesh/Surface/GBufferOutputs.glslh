@@ -42,12 +42,14 @@ layout( location = 5 ) out float oThinGeometryCoverage;
 // the whole of its width's turn.
 mat3 g_DesertVisibilityTBNdx = mat3( 0.0 );
 mat3 g_DesertVisibilityTBNdy = mat3( 0.0 );
-#ifdef DESERT_SURFACE_PATH_GrassBlade
-// THE BLADE'S EDGE (GRASS-ROOT; the target "Grass.BladeEdge", Common/BladeEdgeCoverage.glslh): the last colour slot
-// of the pass "Grass: Visibility Resolve" alone - not a slot of Graphic::GBufferLayout, so the blade resolve is its
-// one writer and the mesh grass and virtual-geometry resolves (the same pass header, passes of their own) declare
-// no such output. Written by Pass_VisibilityResolve.glslh's blade main, which rebuilt the blade the pixel shows; a
-// pixel no blade resolve reaches keeps the clear, kBladeEdgeNone.
+#ifndef DESERT_SURFACE_VIRTUAL_GEOMETRY
+// THE GRASS EDGE (GRASS-ROOT, GRASS-FLICKER-FINAL; the target "Grass.BladeEdge", Common/BladeEdgeCoverage.glslh):
+// the last colour slot of the two grass resolves, "Grass: Visibility Resolve" (blades) and the mesh grass resolve
+// (cards, the Instanced main) - both on Graphic::GrassBladeResolveLayout, not a slot of Graphic::GBufferLayout. Every
+// grass pixel writes it: a blade the distance to its rebuilt outline, a masked card the distance to its mask's clip
+// line, an unmasked card kBladeEdgeNone (Pass_VisibilityResolve.glslh). The virtual-geometry resolve (the same pass
+// header, a pass of its own on Graphic::GBufferLayout) declares no such output; a pixel no grass resolve reaches
+// keeps the clear, kBladeEdgeNone.
 #include <Common/BladeEdgeCoverage.glslh>
 layout( location = 6 ) out vec4 oBladeEdge;
 #endif

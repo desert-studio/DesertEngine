@@ -21,7 +21,8 @@
 namespace Desert::Player
 {
     /**
-     * @brief `--shot <out.png> [--shot-frames N]` for the SHIPPING host.
+     * @brief `--shot <out.png> [--shot-frames N]`, `--boot-report <file>`, `--boot-shot <png>` for the
+     * SHIPPING host.
      *
      * WHY THIS EXISTS AT ALL, GIVEN THE EDITOR ALREADY HAS ONE. The editor's `--shot` reads
      * `Scene::GetFinalImage()` — the offscreen image the scene renders into — and that image is by
@@ -43,9 +44,15 @@ namespace Desert::Player
     {
         /// Where the PNG goes. Empty means no capture, which is the normal way a game runs.
         std::string Output;
-        /// WHICH PRESENTED FRAME is captured, counting from 1. The default matches the editor's so the
-        /// two hosts' shots of the same scene are comparable.
+        /// WHICH GAME FRAME is captured, counting from 1: frames that show the world, not the loading
+        /// screen or a startup movie, so a slower boot photographs the same moment of play. The default
+        /// matches the editor's so the two hosts' shots of the same scene are comparable.
         uint32_t Frames = 90;
+        /// `--boot-report <file>`: the boot's key=value timings (Core::WriteBootReport), written after the
+        /// first game frame. Empty means none.
+        std::string BootReport;
+        /// `--boot-shot <png>`: the first presented loading screen whose phase label drew. Empty means none.
+        std::string BootShot;
 
         [[nodiscard]] bool Active() const
         {
@@ -64,8 +71,9 @@ namespace Desert::Player
      *
      * Unknown tokens are IGNORED here rather than refused: this parser is one of three that walk the same
      * argv (`--project` and `--scene` are read beside it), and a strict one would have to know about
-     * every flag the others own. What it does refuse is its own flags used wrongly — a `--shot` with no
-     * path, a `--shot-frames` that is not a positive number — because those are silent otherwise: the
+     * every flag the others own. What it does refuse is its own flags used wrongly — a `--shot`,
+     * `--boot-report` or `--boot-shot` with no path, a `--shot-frames` that is not a positive number —
+     * because those are silent otherwise: the
      * capture simply never happens and the process runs forever with nobody to see it.
      */
     [[nodiscard]] inline Common::BoolResultStr ParseRuntimeShot( const std::vector<std::string>& args,
@@ -78,6 +86,18 @@ namespace Desert::Player
                 if ( i + 1 >= args.size() || args[i + 1].starts_with( "--" ) )
                     return Common::MakeError<bool>( "--shot needs an output path, e.g. --shot out.png" );
                 out.Output = args[++i];
+            }
+            else if ( args[i] == "--boot-report" )
+            {
+                if ( i + 1 >= args.size() || args[i + 1].starts_with( "--" ) )
+                    return Common::MakeError<bool>( "--boot-report needs an output path, e.g. --boot-report boot.txt" );
+                out.BootReport = args[++i];
+            }
+            else if ( args[i] == "--boot-shot" )
+            {
+                if ( i + 1 >= args.size() || args[i + 1].starts_with( "--" ) )
+                    return Common::MakeError<bool>( "--boot-shot needs an output path, e.g. --boot-shot loading.png" );
+                out.BootShot = args[++i];
             }
             else if ( args[i] == "--shot-frames" )
             {

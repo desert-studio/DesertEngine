@@ -197,9 +197,9 @@ namespace Desert::Graphic
         // the scene target and of the G-buffer, written by the passes that write the view's depth   -> TSR
         RDG::TextureRef ThinGeometryCoverage;
         // GRASS-ROOT: the blade edge of this frame ("Grass.BladeEdge", View/BladeEdgeComposite.hpp
-        // CreateBladeEdgeTarget; the texel is Shaders Common/BladeEdgeCoverage.glslh), declared by the frame that
-        // adds "Grass: Visibility Resolve" - its last colour slot and no other pass's; invalid when no blade
-        // resolves this frame   -> "Grass: Edge Composite" (SceneRenderer::AddFrameTemporal)
+        // CreateBladeEdgeTarget; the texel is Shaders Common/BladeEdgeCoverage.glslh), declared before the first grass resolve
+        // of the frame - the last colour slot of "Grass: Visibility Resolve" and "Grass: Mesh Visibility Resolve",
+        // which both load it; invalid when no grass resolves this frame   -> "Grass: Edge Composite" (SceneRenderer::AddFrameTemporal)
         RDG::TextureRef BladeEdge;
         // The scene/view inputs every lit pass samples (UE: the view uniform buffer's shadow / sky /
         // PreIntegratedGF textures), imported once per graph by SceneRenderer::ImportSceneViewTextures before any
@@ -758,18 +758,21 @@ namespace Desert::Graphic
                 bind( SceneViewSlot::DBufferC, kSceneViewDBufferC, inputs.DBufferC, kSceneViewDBufferSampler,
                       RDG::SamplerDesc::PointClamp() );
             }
-            // The landscape RVT's atlases, bilinear inside a page's 4-texel border (LandscapeVirtualDecode).
+            // The landscape RVT's atlases, anisotropic x4 inside a page's 4-texel border (LandscapeVirtualDecode
+            // bounds the major axis).
             if ( inputs.LandscapeVirtualTexture.IsValid() )
             {
                 const LandscapeVirtualTextureRefs& rvt = inputs.LandscapeVirtualTexture;
+                // Four: the major axis LandscapeVirtualDecode lets a footprint reach before it widens the minor one.
+                constexpr RDG::SamplerDesc atlasSampler = RDG::SamplerDesc::LinearClamp().WithAnisotropy( 4 );
                 bind( SceneViewSlot::LandscapeVirtualColor, kLandscapeVirtualColor, rvt.Color,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualNormal, kLandscapeVirtualNormal, rvt.Normal,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualOcclusion, kLandscapeVirtualOcclusion, rvt.Occlusion,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualHeight, kLandscapeVirtualHeight, rvt.Height,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
             }
         }
 

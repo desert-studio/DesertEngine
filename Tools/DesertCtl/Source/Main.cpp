@@ -32,6 +32,8 @@
 #include <Common/Json/Json.hpp>
 // The burst's wire fields and bounds: written by this tool, parsed by the editor, named once (header-only).
 #include <Common/Core/FrameBurst.hpp>
+// runtime-boot finds the Runtime beside this tool.
+#include <Common/Utilities/FileSystem.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -40,8 +42,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -50,6 +55,14 @@
 #include <tuple>
 #include <vector>
 #include <Common/Json/ReadWrite.hpp>
+
+#if !defined( _WIN32 )
+#include <cerrno>
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
+#endif
 
 namespace
 {
@@ -127,6 +140,16 @@ namespace
              "  lwc-probe <entity UUID>       log how far the float render and physics paths put the\n"
              "                                entity from its world position ([LWC] line, mm)\n"
              "  quit [code]                   end the session with that exit status\n"
+             "  runtime-boot <frame> <deproj> [--scene <path>] [--travel <scene>]\n"
+             "                                no editor involved: start Runtime (beside this tool) on the\n"
+             "                                project (relative = from the tree) with its user directory\n"
+             "                                in DESERT_SHOT_DIR/runtime-user (empty = a cold start, the\n"
+             "                                same again = warm); it writes <frame>.png (first game frame),\n"
+             "                                <frame>_loading.png and <frame>.boot.txt (BootReport.hpp)\n"
+             "                                (--travel: then the level travel, <frame>_travel_loading.png\n"
+             "                                and <frame>_travel.png, the report with its travel timers)\n"
+             "                                into DESERT_SHOT_DIR; prints the report. Refused when it\n"
+             "                                exits non-zero or has not exited after 600 s\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
              "                                reference: machine.json's forced kernel path, or every\n"
              "                                path; a path the device lacks is listed \"refused\" with\n"
@@ -607,6 +630,299 @@ namespace
             std::this_thread::sleep_for( std::chrono::seconds( 1 ) );
         }
     }
+
+    // ---- runtime-boot: the shipping host's boot, measured from a scenario (RUNTIME-BOOT-SHOW D20) ----
+
+    /// How long a boot may take before it is refused: the cold boot's own threshold (120 s) with room for a Debug
+    /// build and a cold driver cache, never an open-ended wait.
+    constexpr int kRuntimeBootLimitSeconds = 600;
+
+#if defined( _WIN32 )
+    // The variable GameUserDirectory reads for the user directory on this platform (MachineSettings.cpp): pointed
+    // at the run's folder, the Runtime's machine.json, pipeline cache and startup history are the run's own.
+    constexpr wchar_t kUserDirVariable[]  = L"APPDATA";
+    constexpr char    kExecutableSuffix[] = ".exe";
+#else
+    constexpr char kUserDirVariable[]  = "HOME"; // macOS: <HOME>/Library/Application Support
+    constexpr char kExecutableSuffix[] = "";
+#endif
+
+    struct ChildRun
+    {
+        bool        TimedOut = false;
+        int         ExitCode = 0;
+        std::string Error; ///< non-empty: the child could not be started
+    };
+
+#if defined( _WIN32 )
+    /// One argument quoted the way CommandLineToArgvW (and the CRT) splits it back.
+    std::wstring QuotedArgument( const std::wstring& arg )
+    {
+        if ( !arg.empty() && arg.find_first_of( L" \t\n\v\"" ) == std::wstring::npos )
+            return arg;
+        std::wstring quoted      = L"\"";
+        size_t       backslashes = 0;
+        for ( const wchar_t c : arg )
+        {
+            if ( c == L'\\' )
+            {
+                ++backslashes;
+                continue;
+            }
+            quoted.append( c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\' );
+            backslashes = 0;
+            quoted.push_back( c );
+        }
+        quoted.append( backslashes * 2, L'\\' );
+        quoted.push_back( L'"' );
+        return quoted;
+    }
+
+    /// This process's environment with @p name set to @p value, sorted by name as CreateProcessW requires.
+    std::wstring EnvironmentWith( const std::wstring& name, const std::wstring& value )
+    {
+        std::vector<std::wstring> entries;
+        if ( wchar_t* block = GetEnvironmentStringsW() )
+        {
+            for ( const wchar_t* entry = block; *entry; entry += std::wcslen( entry ) + 1 )
+            {
+                const std::wstring text( entry );
+                const bool         same =
+                     text.size() > name.size() && text[name.size()] == L'=' &&
+                     CompareStringOrdinal( text.c_str(), static_cast<int>( name.size() ), name.c_str(),
+                                           static_cast<int>( name.size() ), TRUE ) == CSTR_EQUAL;
+                if ( !same )
+                    entries.push_back( text );
+            }
+            FreeEnvironmentStringsW( block );
+        }
+        entries.push_back( name + L"=" + value );
+        std::sort( entries.begin(), entries.end(), []( const std::wstring& a, const std::wstring& b )
+                   { return CompareStringOrdinal( a.c_str(), -1, b.c_str(), -1, TRUE ) == CSTR_LESS_THAN; } );
+        std::wstring joined;
+        for ( const auto& entry : entries )
+        {
+            joined += entry;
+            joined.push_back( L'\0' );
+        }
+        joined.push_back( L'\0' );
+        return joined;
+    }
+#endif
+
+    /// Runs @p exe with @p args (paths and flags alike, as native strings, so no path is re-encoded) in @p cwd,
+    /// with the user-directory variable pointed at @p userDir; waits at most @p limitSeconds, then ends THAT child
+    /// by its own handle.
+    ChildRun RunChild( const std::filesystem::path& exe, const std::vector<std::filesystem::path>& args,
+                       const std::filesystem::path& cwd, const std::filesystem::path& userDir,
+                       const int limitSeconds )
+    {
+        ChildRun run;
+#if defined( _WIN32 )
+        std::wstring commandLine = QuotedArgument( exe.wstring() );
+        for ( const auto& arg : args )
+            commandLine += L" " + QuotedArgument( arg.wstring() );
+        std::wstring        environment = EnvironmentWith( kUserDirVariable, userDir.wstring() );
+        STARTUPINFOW        startup{};
+        PROCESS_INFORMATION process{};
+        startup.cb = sizeof( startup );
+        if ( !CreateProcessW( exe.c_str(), commandLine.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
+                              environment.data(), cwd.c_str(), &startup, &process ) )
+        {
+            run.Error = std::format( "could not start {} (Windows error {})", exe.string(), GetLastError() );
+            return run;
+        }
+        CloseHandle( process.hThread );
+        if ( WaitForSingleObject( process.hProcess, static_cast<DWORD>( limitSeconds ) * 1000u ) == WAIT_TIMEOUT )
+        {
+            run.TimedOut = true;
+            TerminateProcess( process.hProcess, 1 );
+            WaitForSingleObject( process.hProcess, INFINITE );
+        }
+        DWORD code = 0;
+        GetExitCodeProcess( process.hProcess, &code );
+        run.ExitCode = static_cast<int>( code );
+        CloseHandle( process.hProcess );
+#else
+        std::vector<std::string> argStore{ exe.string() };
+        for ( const auto& arg : args )
+            argStore.push_back( arg.string() );
+        std::vector<char*> argPointers;
+        for ( auto& arg : argStore )
+            argPointers.push_back( arg.data() );
+        argPointers.push_back( nullptr );
+        const std::string        prefix = std::string( kUserDirVariable ) + "=";
+        std::vector<std::string> envStore;
+        for ( char** entry = environ; entry && *entry; ++entry )
+            if ( !std::string_view( *entry ).starts_with( prefix ) )
+                envStore.emplace_back( *entry );
+        envStore.push_back( prefix + userDir.string() );
+        std::vector<char*> envPointers;
+        for ( auto& entry : envStore )
+            envPointers.push_back( entry.data() );
+        envPointers.push_back( nullptr );
+
+        const pid_t pid = fork();
+        if ( pid < 0 )
+        {
+            run.Error = std::format( "could not start {} (fork: {})", exe.string(), std::strerror( errno ) );
+            return run;
+        }
+        if ( pid == 0 )
+        {
+            if ( chdir( cwd.c_str() ) != 0 )
+                _exit( 127 );
+            execve( argStore[0].c_str(), argPointers.data(), envPointers.data() );
+            _exit( 127 );
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( limitSeconds );
+        int        status   = 0;
+        while ( waitpid( pid, &status, WNOHANG ) == 0 )
+        {
+            if ( std::chrono::steady_clock::now() >= deadline )
+            {
+                run.TimedOut = true;
+                kill( pid, SIGKILL );
+                waitpid( pid, &status, 0 );
+                break;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+        }
+        run.ExitCode = WIFEXITED( status ) ? WEXITSTATUS( status ) : 128 + WTERMSIG( status );
+#endif
+        return run;
+    }
+
+    /// `runtime-boot <frame> <deproj> [--scene <path>] [--travel <scene>]`: A CLIENT OPERATION, the editor is not asked. Runtime is
+    /// the binary beside this tool (build/Bin/<Config>/), the tree three levels above it; the frames and the
+    /// report go to DESERT_SHOT_DIR under the step's frame name, where the scenario's `Тогда <frame>` and `Порог
+    /// <frame> boot:<key>` find them.
+    int RuntimeBoot( const std::vector<std::string>& rest )
+    {
+        // The optional flags after <deproj>, in any order, each once and with its value.
+        std::string sceneArg;
+        std::string travelArg;
+        bool        shaped = rest.size() >= 3 && ( rest.size() - 3 ) % 2 == 0;
+        for ( size_t i = 3; shaped && i + 1 < rest.size(); i += 2 )
+        {
+            if ( rest[i + 1].empty() )
+                shaped = false;
+            else if ( rest[i] == "--scene" && sceneArg.empty() )
+                sceneArg = rest[i + 1];
+            else if ( rest[i] == "--travel" && travelArg.empty() )
+                travelArg = rest[i + 1];
+            else
+                shaped = false;
+        }
+        if ( !shaped || rest[1].empty() )
+        {
+            std::fprintf( stderr,
+                          "desertctl: runtime-boot needs <frame> <deproj> [--scene <path>] [--travel <scene>].\n" );
+            return kNoEditor;
+        }
+        const char* shotDir = std::getenv( "DESERT_SHOT_DIR" );
+        if ( !shotDir || !*shotDir )
+        {
+            std::fprintf( stderr,
+                          "desertctl: runtime-boot writes its frames into DESERT_SHOT_DIR, which is not set.\n" );
+            return kNoEditor;
+        }
+        const std::filesystem::path out( shotDir );
+        const std::filesystem::path toolDir  = Common::Utils::FileSystem::ExecutablePath().parent_path();
+        const std::filesystem::path tree     = toolDir.parent_path().parent_path().parent_path();
+        const auto                  fromTree = [&tree]( const std::string& text )
+        {
+            const std::filesystem::path path( text );
+            return path.is_relative() ? tree / path : path;
+        };
+        const std::filesystem::path runtime = toolDir / ( std::string( "Runtime" ) + kExecutableSuffix );
+        const std::filesystem::path project = fromTree( rest[2] );
+        std::error_code             error;
+        if ( !std::filesystem::is_regular_file( runtime, error ) )
+        {
+            std::fprintf( stderr, "desertctl: runtime-boot: no Runtime beside this tool: %s\n",
+                          runtime.string().c_str() );
+            return kRefused;
+        }
+        if ( !std::filesystem::is_regular_file( project, error ) )
+        {
+            std::fprintf( stderr, "desertctl: runtime-boot: no project %s\n", project.string().c_str() );
+            return kRefused;
+        }
+
+        const std::string&          frame   = rest[1];
+        const std::filesystem::path shot    = out / ( frame + ".png" );
+        const std::filesystem::path loading = out / ( frame + "_loading.png" );
+        const std::filesystem::path report  = out / ( frame + ".boot.txt" );
+        // The travel's frames: RuntimeTravelRequest::LoadingShot names the second `<stem>_loading`.
+        const std::filesystem::path travelShot    = out / ( frame + "_travel.png" );
+        const std::filesystem::path travelLoading = out / ( frame + "_travel_loading.png" );
+        // An earlier run's files must not pass for this one's: the scenario indexes a frame that is on disk.
+        for ( const auto& stale : { shot, loading, report, travelShot, travelLoading } )
+            std::filesystem::remove( stale, error );
+        const std::filesystem::path userDir = out / "runtime-user";
+        if ( std::filesystem::create_directories( userDir, error ); error )
+        {
+            std::fprintf( stderr, "desertctl: runtime-boot: could not create %s: %s\n", userDir.string().c_str(),
+                          error.message().c_str() );
+            return kRefused;
+        }
+
+        std::vector<std::filesystem::path> args{ "--project", project };
+        if ( !sceneArg.empty() )
+        {
+            args.emplace_back( "--scene" );
+            args.push_back( fromTree( sceneArg ) );
+        }
+        // The travel's target as the world's travel takes it (LevelTravel::Open resolves it in the game).
+        if ( !travelArg.empty() )
+            for ( auto&& arg : std::initializer_list<std::filesystem::path>{ "--travel", travelArg, "--travel-shot",
+                                                                             travelShot } )
+                args.push_back( arg );
+        for ( auto&& arg : std::initializer_list<std::filesystem::path>{
+                   "--shot", shot, "--shot-frames", "1", "--boot-shot", loading, "--boot-report", report } )
+            args.push_back( arg );
+
+        std::printf( "%s\n", std::format( "desertctl: runtime-boot: {} on {} (user directory {})",
+                                          runtime.string(), project.string(), userDir.string() )
+                                  .c_str() );
+        std::fflush( stdout );
+        const auto     start = std::chrono::steady_clock::now();
+        const ChildRun run   = RunChild( runtime, args, toolDir, userDir, kRuntimeBootLimitSeconds );
+        if ( !run.Error.empty() )
+        {
+            std::fprintf( stderr, "desertctl: runtime-boot: %s\n", run.Error.c_str() );
+            return kRefused;
+        }
+        if ( run.TimedOut )
+        {
+            std::fprintf( stderr, "%s\n",
+                          std::format( "runtime-boot: Runtime did not reach its first game frame in {} s",
+                                       kRuntimeBootLimitSeconds )
+                               .c_str() );
+            return kRefused;
+        }
+        if ( run.ExitCode != 0 )
+        {
+            std::fprintf( stderr, "runtime-boot: Runtime exited with code %d (its log says why)\n", run.ExitCode );
+            return kRefused;
+        }
+        std::ifstream file( report, std::ios::binary );
+        if ( !file )
+        {
+            std::fprintf( stderr, "runtime-boot: Runtime exited 0 and wrote no boot report %s\n",
+                          report.string().c_str() );
+            return kRefused;
+        }
+        const std::string text( ( std::istreambuf_iterator<char>( file ) ), std::istreambuf_iterator<char>() );
+        std::printf( "%s", text.c_str() );
+        std::printf(
+             "%s\n",
+             std::format( "desertctl: runtime-boot: {} done in {:.1f} s", frame,
+                          std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count() )
+                  .c_str() );
+        return kOk;
+    }
 } // namespace
 
 static int RunTool( int argc, char** argv )
@@ -649,6 +965,10 @@ static int RunTool( int argc, char** argv )
             rest.push_back( arg );
         }
     }
+
+    // A client operation with no editor at all: needs no socket.
+    if ( !rest.empty() && rest[0] == "runtime-boot" )
+        return RuntimeBoot( rest );
 
     if ( socketPath.empty() || rest.empty() )
     {

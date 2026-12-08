@@ -1161,7 +1161,8 @@ namespace Desert::Graphic::System
     {
         // The same records BuildGpuInstancedDraws draws the section with in the two passes (GpuInstancedDrawOf):
         // their cells, and their pipelines through the two carriers, all Ready. The resolve's carrier is the one
-        // of the section's own pass (GrassVisibilityResolveCarrier: the blades' carries "Grass.BladeEdge").
+        // state of both grass resolve passes, blade or mesh grass alike (GrassVisibilityResolveCarrier, on
+        // GrassBladeResolveLayout: the G-buffer's slots plus "Grass.BladeEdge").
         for ( const auto& [of, carrier] :
               { std::pair{ MeshPass::Visibility, m_InstancedVisibilityPipeline.get() },
                 std::pair{ MeshPass::VisibilityResolve, GrassVisibilityResolveCarrier( gpu.Path ) } } )

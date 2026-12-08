@@ -1,16 +1,20 @@
-// TAA1-B: the engine's temporal upscaler (TemporalAA, View/TemporalAA.hpp) against its contract
-// (View/TemporalUpscaler.hpp): which method each object is, which splits it resolves, the history it declares, and
-// what its compute node reads and writes in a graph — all device-free.
+// TAA1-B, GRASS-TAA-ZERO: the engine's temporal upscaler against its contract (View/TemporalUpscaler.hpp,
+// View/TemporalSuperResolution.hpp): TAA, TAAU and TSR are ONE chain (TemporalSuperResolution) under a quality
+// policy per method - which method each object is, which splits it resolves, the quality it resolves with and the
+// extents of the histories it declares — all device-free.
 #include <Engine/Graphic/RDG/RDGBackend.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGSystemTextures.hpp>
 #include <Engine/Graphic/View/SpatialUpscale.hpp>
-#include <Engine/Graphic/View/TemporalAA.hpp>
+#include <Engine/Graphic/View/TemporalSuperResolution.hpp>
 #include <Engine/Graphic/View/TemporalUpscaler.hpp>
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace
 {
@@ -18,7 +22,7 @@ namespace
     using namespace Desert::Graphic::RDG;
     using ::Common::Scalability::ScaleMode;
 
-    // The resolved quality HistoryDescs reads its rows from; TAA / TAAU read none.
+    // The resolved quality HistoryDescs reads its rows from (every row 0: TAA's history kernel quality 0).
     const ::Common::Scalability::ResolvedQuality kResolvedQuality{};
     using Desert::Core::Formats::ImageFormat;
 
@@ -60,66 +64,6 @@ namespace
     const ResolutionSplit kUpscale = Split( 32, 64, ScaleMode::Upscale, 50 );
     const ResolutionSplit kSuper   = Split( 96, 64, ScaleMode::Supersample, 150 );
 
-    // A frame graph holding what SceneRenderer hands the temporal pass at @p split.
-    struct Frame
-    {
-        ExternalTexture        black{ Tex2D( 1, 1, ImageFormat::RGBA8F ), Access::SampledGraphics };
-        ExternalTexture        white{ Tex2D( 1, 1, ImageFormat::RGBA8F ), Access::SampledGraphics };
-        ExternalTexture        blackCube{ Tex2D( 1, 1, ImageFormat::RGBA8F ), Access::SampledGraphics };
-        ExternalTexture        previous;
-        ExternalTexture        current;
-        ExternalTexture        exposure{ Tex2D( 1, 1, ImageFormat::RGBA32F ), Access::SampledCompute };
-        ExternalTexture        postOut;
-        Builder                graph{ "temporal-upscaler" };
-        TemporalUpscalerInputs inputs;
-        HistoryRefs            history;
-        ViewFrame              view;
-
-        Frame( const ITemporalUpscaler& upscaler, const ResolutionSplit& split )
-        {
-            RegisterSystemTextures( graph, black, white, blackCube );
-            const HistoryTextureDesc desc = upscaler.HistoryDescs( split, kResolvedQuality ).at( 0 );
-            // As a real frame hands it over: last frame's TemporalAA node wrote it as storage, so this frame's
-            // read needs a barrier — and the barrier is what AccessOf sees.
-            previous          = ExternalTexture( desc.Desc, Access::StorageWrite );
-            current           = ExternalTexture( desc.Desc, Access::None );
-            postOut           = ExternalTexture( desc.Desc, Access::None );
-            const uint32_t w  = split.Render.Width;
-            const uint32_t h  = split.Render.Height;
-            inputs.SceneColor = graph.CreateTexture( Tex2D( w, h, ImageFormat::RGBA16F ), "SceneColor" );
-            inputs.SceneDepth = graph.CreateTexture( Tex2D( w, h, ImageFormat::DEPTH32F ), "SceneDepth" );
-            inputs.Velocity   = graph.CreateTexture( Tex2D( w, h, ImageFormat::RG16F ), "Velocity" );
-            inputs.ResponsiveAA = graph.CreateTexture( Tex2D( w, h, ImageFormat::R8_UNORM ), "ResponsiveAA" );
-            graph.AddPass(
-                 "Scene", PassFlags::Raster,
-                 [&]( PassBuilder& pass )
-                 {
-                     pass.ColorTarget( 0, inputs.SceneColor, LoadOp::ClearColor( 0.0f, 0.0f, 0.0f, 0.0f ) );
-                     pass.ColorTarget( 1, inputs.Velocity, LoadOp::ClearColor( 0.0f, 0.0f, 0.0f, 0.0f ) );
-                     pass.ColorTarget( 2, inputs.ResponsiveAA, LoadOp::ClearColor( 0.0f, 0.0f, 0.0f, 0.0f ) );
-                     pass.DepthTarget( inputs.SceneDepth, LoadOp::ClearDepth( 0.0f ) );
-                 },
-                 []( PassContext& ) -> ::Common::BoolResultStr { return BOOLSUCCESS; } );
-            inputs.Exposure  = graph.RegisterExternal( exposure, "AutoExposure.Previous" );
-            history.Previous = graph.RegisterExternal( previous, desc.PreviousName );
-            history.Current  = graph.RegisterExternal( current, desc.Name );
-            inputs.History   = std::span<const HistoryRefs>( &history, 1 );
-            view.Split       = split;
-            view.Method      = upscaler.Method();
-        }
-
-        // The pass's barriers into @p resource, ORed (the accesses the node declared on it).
-        MemoryAccessFlags AccessOf( const CompileResult& result, TextureRef resource ) const
-        {
-            const CompiledPass* pass = result.FindPass( "TemporalAA" );
-            uint32_t            mask = MemoryAccess_None;
-            if ( pass )
-                for ( const Barrier& barrier : pass->Barriers )
-                    if ( barrier.Kind == RDG::ResourceKind::Texture && barrier.Resource == resource.Index )
-                        mask |= barrier.After.Memory;
-            return static_cast<MemoryAccessFlags>( mask );
-        }
-    };
     // TAA1-B step 6: the one per-view resolution function and the two target sets it sizes. The path is what
     // Resolve hands a scene below 100 %: temporal AA (Resolve's step 5 makes the method TAA when it upscales).
     ::Common::Scalability::PathAntiAliasing TemporalPath()
@@ -192,120 +136,114 @@ namespace
     }
 } // namespace
 
-// Mutations: CreateTemporalUpscaler(TAAU) returning a TAA object -> red; None returning an object -> red.
+// Mutations: CreateTemporalUpscaler(TAAU) returning a TAA object -> red; None returning an object -> red; TAA
+// created as anything but the chain -> red.
 TEST( TemporalUpscaler, CreateMakesOneObjectPerMethodAndNoneForNone )
 {
     EXPECT_EQ( CreateTemporalUpscaler( TemporalMethod::None ), nullptr );
-    const auto taa  = CreateTemporalUpscaler( TemporalMethod::TAA );
-    const auto taau = CreateTemporalUpscaler( TemporalMethod::TAAU );
-    ASSERT_NE( taa, nullptr );
-    ASSERT_NE( taau, nullptr );
-    EXPECT_EQ( taa->Method(), TemporalMethod::TAA );
-    EXPECT_EQ( taau->Method(), TemporalMethod::TAAU );
-    EXPECT_NE( taa->DebugName(), taau->DebugName() );
+    const std::pair<TemporalMethod, std::string_view> methods[] = {
+         { TemporalMethod::TAA, "TAA" }, { TemporalMethod::TAAU, "TAAU" }, { TemporalMethod::TSR, "TSR" } };
+    for ( const auto& [method, name] : methods )
+    {
+        const auto upscaler = CreateTemporalUpscaler( method );
+        ASSERT_NE( upscaler, nullptr ) << name;
+        EXPECT_NE( dynamic_cast<const TemporalSuperResolution*>( upscaler.get() ), nullptr )
+             << name << " resolves through the one temporal history chain";
+        EXPECT_EQ( upscaler->Method(), method );
+        EXPECT_EQ( upscaler->DebugName(), name );
+    }
 }
 
+// The contract's Supports: TAA Native and Supersample, TAAU Upscale, TSR Upscale and Native.
 TEST( TemporalUpscaler, EachMethodSupportsExactlyItsSplits )
 {
-    const TemporalAA taa( TemporalMethod::TAA );
-    const TemporalAA taau( TemporalMethod::TAAU );
+    const TemporalSuperResolution taa( TemporalMethod::TAA );
+    const TemporalSuperResolution taau( TemporalMethod::TAAU );
+    const TemporalSuperResolution tsr( TemporalMethod::TSR );
     EXPECT_TRUE( taa.Supports( kNative ) );
     EXPECT_TRUE( taa.Supports( kSuper ) );
     EXPECT_FALSE( taa.Supports( kUpscale ) );
     EXPECT_TRUE( taau.Supports( kUpscale ) );
     EXPECT_FALSE( taau.Supports( kNative ) );
     EXPECT_FALSE( taau.Supports( kSuper ) );
+    EXPECT_TRUE( tsr.Supports( kUpscale ) );
+    EXPECT_TRUE( tsr.Supports( kNative ) );
+    EXPECT_FALSE( tsr.Supports( kSuper ) );
 }
 
-// Mutation: TAAU HistoryDescs at the Render extent, or the envelope history dropped -> red.
-TEST( TemporalUpscaler, ColorHistoryIsRgba16fAtTheResolveExtentBesideTheFlickerEnvelope )
+// Mutation: the TAA preset reading an r.TSR.* row, a rejection row left on, or the history on the grid -> red.
+TEST( TemporalUpscaler, TaaAndTaauResolveWithTheTaaPreset )
 {
-    const TemporalAA taa( TemporalMethod::TAA );
-    const TemporalAA taau( TemporalMethod::TAAU );
-    const auto       native = taa.HistoryDescs( kNative, kResolvedQuality );
-    const auto       super  = taa.HistoryDescs( kSuper, kResolvedQuality );
-    const auto       up     = taau.HistoryDescs( kUpscale, kResolvedQuality );
-    ASSERT_EQ( native.size(), 4u );
-    ASSERT_EQ( super.size(), 4u );
-    ASSERT_EQ( up.size(), 4u );
-    EXPECT_EQ( up[2].Name, "TAA.CycleAccum" );
-    EXPECT_EQ( up[3].Name, "TAA.CycleTravel" );
-    EXPECT_EQ( native[0].Desc.Size, ( Extent3D{ 64, 32, 1 } ) );
-    EXPECT_EQ( super[0].Desc.Size, ( Extent3D{ 96, 48, 1 } ) ) << "under SSAA the downsample follows at Render";
-    EXPECT_EQ( up[0].Desc.Size, ( Extent3D{ 64, 32, 1 } ) ) << "TAAU's history is the OUTPUT it reconstructs";
-    EXPECT_EQ( up[0].Desc.Format, ImageFormat::RGBA16F );
-    EXPECT_EQ( std::string( up[0].Name ), "TAA.History" );
-    EXPECT_EQ( std::string( up[0].PreviousName ), "TAA.History.Previous" );
-    EXPECT_EQ( std::string( up[1].Name ), "TAA.FlickerEnvelope" );
-}
-
-// Mutation: AddPasses not writing History.Current -> red.
-TEST( TemporalUpscaler, TheNodeReadsDepthVelocityAndHistoryAndWritesBothOutputs )
-{
+    ::Common::Scalability::ResolvedQuality quality;
+    quality.Values[static_cast<std::size_t>( ::Common::Scalability::Parameter::TemporalAAQuality )] = 2;
+    const TsrQuality taa = ReadTaaQuality( quality );
+    EXPECT_EQ( taa.HistoryScreenPercentage, kTaaHistoryScreenPercentage );
+    EXPECT_GT( kTaaHistoryScreenPercentage, 100 ) << "a render-grid history drifts under fractional reprojection";
+    EXPECT_EQ( taa.HistoryUpdateQuality, 2 );
+    EXPECT_FALSE( taa.ShadingRejectionFlickering );
+    EXPECT_EQ( taa.RejectionAntiAliasing, 0 );
+    EXPECT_FALSE( taa.ReprojectionField );
+    EXPECT_FALSE( taa.Resurrection );
+    EXPECT_FALSE( taa.ThinGeometryDetection );
     for ( const TemporalMethod method : { TemporalMethod::TAA, TemporalMethod::TAAU } )
     {
-        const TemporalAA upscaler( method );
-        Frame            frame( upscaler, method == TemporalMethod::TAAU ? kUpscale : kNative );
-        const auto       out = upscaler.AddPasses( frame.graph, frame.view, frame.inputs );
-        ASSERT_TRUE( out.IsSuccess() ) << out.GetError();
-        const TextureRef color = out.GetValue().SceneColor;
-        ASSERT_TRUE( color.IsValid() );
-        EXPECT_NE( color.Index, frame.history.Current.Index ) << "the post input is not the history";
-        const auto desc = frame.graph.GetTextureDesc( color );
-        ASSERT_TRUE( desc.IsSuccess() );
-        EXPECT_EQ( desc.GetValue().Size, upscaler.ResolveExtent( frame.view.Split ) );
-        frame.graph.Extract( color, frame.postOut, Access::SampledCompute );
-
-        const auto compiled = frame.graph.Compile( FlatMemory{} );
-        ASSERT_TRUE( compiled.IsSuccess() ) << compiled.GetError();
-        const CompileResult& result = compiled.GetValue();
-        EXPECT_TRUE( result.Faults.empty() )
-             << result.Faults.front().PassName << ": " << result.Faults.front().Reason;
-        ASSERT_NE( result.FindPass( "TemporalAA" ), nullptr );
-        EXPECT_TRUE( frame.AccessOf( result, frame.inputs.Velocity ) & MemoryAccess_ShaderSampledRead );
-        EXPECT_TRUE( frame.AccessOf( result, frame.inputs.SceneDepth ) & MemoryAccess_ShaderSampledRead );
-        EXPECT_TRUE( frame.AccessOf( result, frame.history.Previous ) & MemoryAccess_ShaderSampledRead );
-        EXPECT_TRUE( frame.AccessOf( result, frame.history.Current ) & MemoryAccess_ShaderStorageWrite );
-        EXPECT_TRUE( frame.AccessOf( result, color ) & MemoryAccess_ShaderStorageWrite );
+        const TsrQuality of = TemporalQualityOf( method, quality );
+        EXPECT_EQ( of.HistoryScreenPercentage, taa.HistoryScreenPercentage );
+        EXPECT_EQ( of.HistoryUpdateQuality, taa.HistoryUpdateQuality );
+        EXPECT_EQ( of.RejectionAntiAliasing, taa.RejectionAntiAliasing );
+        EXPECT_EQ( of.Resurrection, taa.Resurrection );
     }
+    const TsrQuality tsr = ReadTsrQuality( quality );
+    const TsrQuality of  = TemporalQualityOf( TemporalMethod::TSR, quality );
+    EXPECT_EQ( of.HistoryScreenPercentage, tsr.HistoryScreenPercentage );
+    EXPECT_EQ( of.HistoryUpdateQuality, tsr.HistoryUpdateQuality );
+    EXPECT_EQ( of.Resurrection, tsr.Resurrection );
 }
 
-TEST( TemporalUpscaler, AMalformedCallIsAnErrorNamingWhatIsMissing )
+// The contract's extents. Mutation: Supersample resolving on the output grid (SupersampleResolve would get an
+// output-sized image), or a history below the resolve grid -> red.
+TEST( TemporalUpscaler, TheChainResolvesOnTheRenderGridOnlyUnderSupersample )
 {
-    const TemporalAA taa( TemporalMethod::TAA );
-    {
-        Frame frame( taa, kNative );
-        frame.inputs.Velocity = {};
-        const auto out        = taa.AddPasses( frame.graph, frame.view, frame.inputs );
-        ASSERT_FALSE( out.IsSuccess() );
-        EXPECT_NE( out.GetError().find( "Velocity" ), std::string::npos ) << out.GetError();
-    }
-    {
-        Frame frame( taa, kNative );
-        frame.inputs.History = {};
-        const auto out       = taa.AddPasses( frame.graph, frame.view, frame.inputs );
-        ASSERT_FALSE( out.IsSuccess() );
-        EXPECT_NE( out.GetError().find( "0 histories" ), std::string::npos ) << out.GetError();
-    }
+    EXPECT_EQ( TsrResolveExtent( kNative ), ( Extent3D{ 64, 32, 1 } ) );
+    EXPECT_EQ( TsrResolveExtent( kUpscale ), ( Extent3D{ 64, 32, 1 } ) ) << "TAAU reconstructs the OUTPUT";
+    EXPECT_EQ( TsrResolveExtent( kSuper ), ( Extent3D{ 96, 48, 1 } ) ) << "under SSAA the downsample follows";
+
+    const TsrQuality taa = ReadTaaQuality( kResolvedQuality );
+    EXPECT_EQ( TsrHistoryExtent( kNative, taa ), ( Extent3D{ 128, 64, 1 } ) );
+    EXPECT_EQ( TsrHistoryExtent( kUpscale, taa ), ( Extent3D{ 128, 64, 1 } ) );
+    EXPECT_EQ( TsrHistoryExtent( kSuper, taa ), ( Extent3D{ 128, 64, 1 } ) );
+    TsrQuality grid              = taa;
+    grid.HistoryScreenPercentage = 100;
+    EXPECT_EQ( TsrHistoryExtent( kNative, grid ), ( Extent3D{ 64, 32, 1 } ) );
+    EXPECT_EQ( TsrHistoryExtent( kSuper, grid ), ( Extent3D{ 96, 48, 1 } ) ) << "never below the render grid";
 }
 
-TEST( TemporalUpscaler, ParamsCarryTheUnjitteredMatricesAndTheResetFlag )
+// The chain's histories under the TAA preset (TemporalSuperResolution.hpp SIX HISTORIES): the colour history at
+// the history extent, the guide and moire histories at the render extent, the temporal cycle's three at the
+// history extent; no resurrection frame and no coverage history (their rows are off). Mutation: TAA keeping a
+// history of its own, or the colour history on the render grid -> red.
+TEST( TemporalUpscaler, TaaHistoriesAreTheChainsAtTheTaaHistoryExtent )
 {
-    ViewFrame view;
-    view.Split                    = kUpscale;
-    view.InvViewProjection        = glm::mat4( 2.0f );
-    view.PrevViewProjection       = glm::mat4( 3.0f );
-    view.JitterNdc                = glm::vec2( 0.2f, 0.4f );
-    view.HistoryReset             = HistoryResetReason::None;
-    const TemporalAAParams params = MakeTemporalAAParams( view, Extent3D{ 64, 32, 1 } );
-    EXPECT_EQ( params.InvViewProjection, view.InvViewProjection );
-    EXPECT_EQ( params.PrevViewProjection, view.PrevViewProjection );
-    EXPECT_EQ( params.RenderSize, glm::vec2( 32.0f, 16.0f ) );
-    EXPECT_EQ( params.OutputSize, glm::vec2( 64.0f, 32.0f ) );
-    EXPECT_EQ( params.JitterUv, glm::vec2( 0.1f, -0.2f ) );
-    EXPECT_EQ( params.HistoryValid, 1.0f );
-    view.HistoryReset = HistoryResetReason::FirstFrame;
-    EXPECT_EQ( MakeTemporalAAParams( view, Extent3D{ 64, 32, 1 } ).HistoryValid, 0.0f );
+    const TemporalSuperResolution taa( TemporalMethod::TAA );
+    const TemporalSuperResolution taau( TemporalMethod::TAAU );
+    const TsrQuality              preset = ReadTaaQuality( kResolvedQuality );
+    const std::pair<const TemporalSuperResolution*, ResolutionSplit> cases[] = {
+         { &taa, kNative }, { &taa, kSuper }, { &taau, kUpscale } };
+    for ( const auto& [upscaler, split] : cases )
+    {
+        const auto descs = upscaler->HistoryDescs( split, kResolvedQuality );
+        ASSERT_EQ( descs.size(), 6u ) << upscaler->DebugName();
+        const Extent3D history = TsrHistoryExtent( split, preset );
+        const Extent3D render{ split.Render.Width, split.Render.Height, 1 };
+        EXPECT_EQ( descs[0].Desc.Size, history ) << upscaler->DebugName();
+        EXPECT_EQ( descs[0].Desc.Format, ImageFormat::RGBA16F );
+        EXPECT_EQ( descs[1].Desc.Size, render );
+        EXPECT_EQ( descs[2].Desc.Size, render );
+        for ( std::size_t i = 3; i < descs.size(); ++i )
+            EXPECT_EQ( descs[i].Desc.Size, history ) << descs[i].Name;
+        for ( const HistoryTextureDesc& desc : descs )
+            EXPECT_EQ( std::string_view( desc.Name ).rfind( "TSR.", 0 ), 0u ) << desc.Name << ": the chain's name";
+    }
 }
 
 // SCAL-SPATIAL1: which frames sharpen and upscale spatially. Mutation: SharpenRuns ignoring the percent, or

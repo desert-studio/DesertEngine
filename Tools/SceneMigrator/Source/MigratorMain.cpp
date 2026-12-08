@@ -664,6 +664,12 @@ namespace
                 << "->v" << Desert::Migration::kWorldPartitionVersionHLODBuilderSettings << " ("
                 << report.HLODMergeMaterialsMoved
                 << " mesh layer(s)' MergeMaterials restated as Settings.MergeMaterials)";
+        if ( report.LoadingScreenRaised && report.LoadingScreen.Dropped > 0 )
+            out << " scene settings ->v" << Desert::Core::kSceneVersionLoadingScreen << " ("
+                << report.LoadingScreen.Dropped << " Splash key(s) dropped"
+                << ( report.LoadingScreen.Overridden ? ", the sprite became the LoadingScreen override's Background"
+                                                     : ": no sprite was set, the project's screen shows" )
+                << ")";
         // The engine's steps (Core/SceneUpgrade): every table row that ran, in order, as it states itself.
         for ( const Desert::Core::StepOutcome& step : report.Upgrade.Steps )
             out << std::format( " {} ->v{} ({}: {})", Desert::Core::UpgradeChainName( step.Chain ), step.To,

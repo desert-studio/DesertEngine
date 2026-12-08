@@ -778,8 +778,8 @@ namespace Desert::Graphic::System
              path == MeshVertexPath::Instanced ? m_GrassMeshVisibilityResolveDraws : m_GrassVisibilityResolveDraws;
         list.Clear();
         m_GrassResolveArgs = resolveArgs;
-        // GRASS-ROOT: each pass's own carrier - the blades' on GrassBladeResolveLayout, the mesh grass's on
-        // GBufferLayout (the targets SceneRenderer::AddFrameGrassVisibilityResolve gives the two passes).
+        // GRASS-FLICKER-FINAL: one carrier for both passes, on GrassBladeResolveLayout (the targets
+        // SceneRenderer::AddFrameGrassVisibilityResolve gives both: the G-buffer's slots plus "Grass.BladeEdge").
         GraphicsPipeline* const carrier = GrassVisibilityResolveCarrier( path );
         if ( !DrawsGrassVisibility( path ) || !visibility.IsValid() || !resolveArgs.IsValid() || carrier == nullptr )
             return;
@@ -1263,13 +1263,11 @@ namespace Desert::Graphic::System
                     resolve.DepthTestEnabled  = true;
                     resolve.DepthCompareOp    = DepthCompare::Equal;
                     resolve.DepthWriteEnabled = false;
-                    // GRASS-ROOT: the blades' resolve draws into the G-buffer's slots plus "Grass.BladeEdge"
-                    // (GrassBladeResolveLayout), so its state is a pipeline of its own; the mesh grass's resolve
-                    // keeps the six slots above. The carrier's own program writes no location 6: that slot's
-                    // write mask is 0 in it, and it never draws - a section's cell is swapped in (CellPipeline).
-                    GraphicsPipelineSpecification bladeResolve = resolve;
-                    bladeResolve.DebugName                     = "GrassBladeVisibilityResolve";
-                    bladeResolve.TargetLayout                  = GrassBladeResolveLayout();
+                    // GRASS-FLICKER-FINAL: both grass resolves draw into the G-buffer's slots plus
+                    // "Grass.BladeEdge" (GrassBladeResolveLayout): the blades write their hull, a masked card its
+                    // clip line. The carrier's own program writes no location 6: that slot's write mask is 0 in it,
+                    // and it never draws - a section's cell is swapped in (CellPipeline).
+                    resolve.TargetLayout = GrassBladeResolveLayout();
                     // FPS-GRASS-VIS: an opaque cell's raster writes the depth it passes
                     // (m_InstancedVisibilityWritePipeline): the nearest fragment's depth is the word's own
                     // (gl_FragCoord.z both), so "Grass: Visibility Depth" and the resolve write the same value and
@@ -1282,22 +1280,18 @@ namespace Desert::Graphic::System
                     const auto visibilityWritePipeline =
                          m_SceneRenderer->GetPipelineCache().GetOrCreate( visibilityWrite );
                     const auto resolvePipeline = m_SceneRenderer->GetPipelineCache().GetOrCreate( resolve );
-                    const auto bladeResolvePipeline =
-                         m_SceneRenderer->GetPipelineCache().GetOrCreate( bladeResolve );
-                    if ( visibilityPipeline && visibilityWritePipeline && resolvePipeline && bladeResolvePipeline )
+                    if ( visibilityPipeline && visibilityWritePipeline && resolvePipeline )
                     {
-                        m_InstancedVisibilityPipeline         = visibilityPipeline.GetValue();
-                        m_InstancedVisibilityWritePipeline    = visibilityWritePipeline.GetValue();
-                        m_InstancedVisibilityResolvePipeline  = resolvePipeline.GetValue();
-                        m_GrassBladeVisibilityResolvePipeline = bladeResolvePipeline.GetValue();
+                        m_InstancedVisibilityPipeline        = visibilityPipeline.GetValue();
+                        m_InstancedVisibilityWritePipeline   = visibilityWritePipeline.GetValue();
+                        m_InstancedVisibilityResolvePipeline = resolvePipeline.GetValue();
                     }
                     else
                         LOG_ERROR( "[MeshRenderer] no grass visibility buffer path: the blades keep the G-buffer. "
-                                   "raster: {} | raster (depth write): {} | resolve: {} | blade resolve: {}",
+                                   "raster: {} | raster (depth write): {} | resolve: {}",
                                    visibilityPipeline ? "ok" : visibilityPipeline.GetError(),
                                    visibilityWritePipeline ? "ok" : visibilityWritePipeline.GetError(),
-                                   resolvePipeline ? "ok" : resolvePipeline.GetError(),
-                                   bladeResolvePipeline ? "ok" : bladeResolvePipeline.GetError() );
+                                   resolvePipeline ? "ok" : resolvePipeline.GetError() );
                 }
                 if ( !refused.empty() )
                     LOG_ERROR( "[MeshRenderer] no early-Z pass for instanced meshes: masked grass, auto-batched "

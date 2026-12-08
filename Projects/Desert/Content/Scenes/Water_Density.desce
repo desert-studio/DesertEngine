@@ -6,7 +6,7 @@
             "AREF": 1,
             "LGHT": 1,
             "PPRO": 1,
-            "SCNE": 77,
+            "SCNE": 81,
             "UNIT": 1,
             "WPAR": 14
         },
@@ -147,7 +147,6 @@
                     "Path": ""
                 },
                 "OceanExtents": [1000.0, 2000.0],
-                "TargetWaveMaskDepth": 2048.0,
                 "WaterMaterial": {
                     "Guid": "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91",
                     "Path": "assets:Water/Materials/M_Water_Ocean.demat"
@@ -187,7 +186,6 @@
                     "Path": ""
                 },
                 "OceanExtents": [1000.0, 2000.0],
-                "TargetWaveMaskDepth": 2048.0,
                 "WaterMaterial": {
                     "Guid": "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91",
                     "Path": "assets:Water/Materials/M_Water_Ocean.demat"
@@ -309,7 +307,6 @@
                     "Path": ""
                 },
                 "OceanExtents": [1000.0, 2000.0],
-                "TargetWaveMaskDepth": 2048.0,
                 "WaterMaterial": {
                     "Guid": "5a1e0c3f9b7d4e2a8c6f1b0d3e5a7c91",
                     "Path": "assets:Water/Materials/M_Water_Ocean.demat"
@@ -474,7 +471,6 @@
                     "ManualExposureEV100": 0.5260688662528992,
                     "WhitePoint": 8.0,
                     "AutoExposure": false,
-                    "AutoExposureKey": 0.18000000715255737,
                     "AutoExposureLowPercent": 0.0,
                     "AutoExposureHighPercent": 95.0,
                     "AutoExposureSpeedUp": 1.5,
@@ -583,11 +579,25 @@
         },
         "RespawnDelay": 3.0,
         "WorldParameters": "",
-        "SplashSprite": {
-            "Guid": "",
-            "Path": ""
-        },
-        "SplashDuration": 0.0,
-        "SplashFade": 0.4000000059604645
+        "LoadingScreen": {
+            "Override": false,
+            "Screen": {
+                "Background": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "Logo": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "Accent": [0.9300000071525574, 0.7099999785423279, 0.3799999952316284, 1.0],
+                "Progress": 0,
+                "ShowStage": 1,
+                "Tips": [],
+                "TipSeconds": 6.0,
+                "FadeOut": 0.4000000059604645,
+                "MinimumSeconds": 0.0
+            }
+        }
     }
 }

@@ -121,8 +121,7 @@ namespace Desert::Graphic::System
 
     // A grass mesh's bounding radius about its root (cm at scale 1, from its local bounds): its bounds' half
     // diagonal plus the centre's horizontal offset - what the far LOD measures an instance's screen size by
-    // (GrassRenderer::PrepareVariety) and the ground's far cover the meshes' far LOD distance by
-    // (LandscapeECSSystem: TerrainInstance::GrassCoverFarLodRadius).
+    // (GrassRenderer::PrepareVariety).
     [[nodiscard]] inline float GrassFarLodRadius( const Common::Math::AABB& bounds )
     {
         const glm::vec3 centre = ( bounds.Min + bounds.Max ) * 0.5f;
@@ -877,13 +876,14 @@ namespace Desert::Graphic::System
         // build's inputs (VarietyGpu::PlacementKey / ThinKey); @p cell the grid cell, @p radius the cull radius,
         // @p stray how far an instance lies from its cell (cm). False when a buffer was not made.
         // GRASS-VRAM-BUDGET-1: the bytes every variety's tile pool segments hold but @p except's, and the tile
-        // pools' ceiling (MEM-BUDGET2 D10): the Foliage tier's records (TilePoolCeilingRecords) in bytes, at most
-        // what the video memory grants them (m_TilePoolBudget) - the same before, during and after a load.
+        // pools' ceiling (MEM-BUDGET2 D10): the Foliage tier's records (TilePoolCeilingRecords) in bytes, never
+        // the video memory's live grant (GRASS-TAA-ZERO D9: a grant that moved between plays moved the pools, and
+        // with them the picture) - the same before, during and after a load, and from one play to the next.
         [[nodiscard]] uint64_t TilePoolBytes( const VarietyGpu* except ) const;
         [[nodiscard]] uint64_t TilePoolCap() const;
-        // Render thread, PrepareFrame: the tile pools' declaration to the video memory - minimum the view's rows
-        // as records, desired the tier's ceiling, held every segment with a buffer (a parked one included) -
-        // re-declared when one of them moved.
+        // Render thread, PrepareFrame: the tile pools' declaration to the video memory - minimum and desired both
+        // the tier's ceiling (TilePoolCap: the pools hold it, the grant does not shrink it), held every segment
+        // with a buffer (a parked one included) - re-declared when one of them moved.
         void DeclareTilePoolBudget();
         [[nodiscard]] bool UpdateTiles( VarietyGpu& gpu, std::vector<uint32_t> placement,
                                         std::vector<uint32_t> thin, glm::vec2 eye, float cell, float radius,
@@ -986,7 +986,8 @@ namespace Desert::Graphic::System
         std::vector<VarietyGpu*>         m_FrameTileFree;
         std::vector<VarietyGpu*>         m_FrameTileBuild;
         // MEM-BUDGET2 D10: every variety's tile pools as one client of the video memory (GpuMemoryBudget), and
-        // what it declared last (minimum, desired, held).
+        // what it declared last (minimum, desired, held). It reports the pools' need; its grant never caps them
+        // (GRASS-TAA-ZERO D9: minimum = desired = the Foliage tier's ceiling, TilePoolCap).
         GpuMemoryBudget::Client          m_TilePoolBudget{ "Grass tile pools", 1.0f };
         std::array<uint64_t, 3>          m_TilePoolDeclared{};
         // CPU-GRASS-VARIETY-1: every variety's TileSegments summed, kept where the segments are taken and given

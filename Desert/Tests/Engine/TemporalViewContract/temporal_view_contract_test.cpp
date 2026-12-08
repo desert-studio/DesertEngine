@@ -374,8 +374,9 @@ TEST( TemporalViewContract, AQualityChangeKeepsTheHistory )
     const FixtureUpscaler taa( TemporalMethod::TAA );
     (void)state.BeginFrame( Inputs( 1.0 ), &taa );
     state.EndFrame( RDG::ExecuteReport{} );
-    ViewInputs next = Inputs( 1.25 );
-    next.Quality    = TemporalAAQuality::High;
+    // The quality reaches the method through ViewInputs::Scalability (TemporalQualityOf); a row that changes
+    // no HistoryDescs entry keeps the history.
+    const ViewInputs next = Inputs( 1.25 );
     EXPECT_EQ( Value( state.BeginFrame( next, &taa ) ).HistoryReset, HistoryResetReason::None );
 }
 

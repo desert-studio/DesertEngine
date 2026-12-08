@@ -43,6 +43,24 @@ the printed number itself. METRIC is one of:
                               gaussian sigma for all its frames, bisection over 0..3 px, rounded to 8 bits) until its
                               frame two thirds along (10 of 0..15) reads the other's `sharp` (TSR's pan or glide over
                               TAA's on the same path)
+  flickermovedlag:<first>,<n> the drift of a turn: moved_pair (as flickermoved) over the pairs n frames apart,
+                              <stem>_<i> against <stem>_<i-n> from <first> to FRAME, on the centre third of the
+                              columns only (there a yaw turn's travel over n frames is a whole number of pixels to
+                              within 5.4 % at FOV 70: n = 9 is 3.97 px at Camera.Spin 0.02); a converged series reads
+                              the ruler's floor, a resolve whose picture drifts reads the drift. A block of n frames or
+                              fewer is refused
+  flickermovedlagexcess:<first>,<n>,<ref>
+                              flickermovedlag of <first> to FRAME minus flickermovedlag of the block <ref>_<i> on the
+                              same indices times sharp(series) / sharp(ref), both on the same centre-third window of
+                              the frame two thirds along (10 of 0..15): the drift a resolve adds over the same poses
+                              held until converged at the same render resolution (gt200, gttaa), at its own contrast;
+                              a missing reference frame is refused
+  flickermovedlagexcessband:<first>,<n>,<ref>,<r0>,<r1>
+                              flickermovedlagexcess on one band of the centre-third window: its rows floor(r0 H) ..
+                              floor(r1 H), 0 <= r0 < r1 <= 1, both sharp readings (the Laplacian of the whole band,
+                              frame two thirds along) on that same band; the trees and fence, the mid field and the
+                              near field of a turn read apart (design S:/aftmp/DESIGN-GRASS-TAA-ZERO.md D8). A band of
+                              fewer than LAG_BAND_MIN_ROWS rows is refused
   flickermovedrigid:<dx>,<dy> the instrument's own floor on FRAME's spectrum: FRAME's luminance shifted rigidly (a
                               Fourier shift, 64 px mirrored borders) by i (dx, dy) px, i = 0..3, each rounded to 8
                               bits, and flickermoved of those four; a series that only travelled, so a compensation
@@ -53,6 +71,20 @@ the printed number itself. METRIC is one of:
   sharp                       mean |4 L - up - down - left - right| of FRAME.png's luminance (0.299, 0.587, 0.114; 8-bit
                               levels) over the centre half (rows H/4..3H/4, columns W/4..3W/4): the picture's sharpness
   sharpband:<r0>,<r1>         the same over rows r0 H..r1 H, columns W/8..7W/8 (crawl.py's far 0.02,0.30, near 0.55,0.95)
+  sharpband:<x0>,<y0>,<x1>,<y1>
+                              the same over the box x0 W..x1 W, y0 H..y1 H (fractions of the width and height from the
+                              top-left; the path of FIELD_Barn's ring_s is 0.70,0.20,0.95,0.95)
+  bandstep:<x0>,<y0>,<x1>,<y1>
+                              the sharpest step down a column band (fractions of the width and height from the
+                              top-left): FRAME.png's Rec.709 luma (as p5, 0-255) averaged over the columns x0 W..x1 W
+                              per row; with a band of b = max(2, round(40 H / 1080)) rows, the largest
+                              |mean(rows y-b..y-1) - mean(rows y..y+b-1)| over y in [y0 H + b, y1 H - b). A line across
+                              the view (a ring on the ground) reads its step; a smooth field reads its natural bands
+  hueband:<x0>,<y0>,<x1>,<y1> the hue drift down a box (fractions as bandstep): FRAME.png's stored values over 255 to
+                              YIQ (I = 0.596 R - 0.274 G - 0.322 B, Q = 0.211 R - 0.523 G + 0.312 B); the box cut in
+                              bands of b rows (b as bandstep) from y0 H; per band with >= 200 pixels of I > 0.02 the
+                              mean atan2(Q, I); the result max - min over those bands, in radians. A path of one brown
+                              from the feet to the far end reads ~0; a hue rotated by distance or patch reads its range
   halo:<frame>                mean over FRAME.png of max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), Lref the
                               luminance of <frame> of the same run: the ringing (bright and dark rims) a resolve adds
                               outside the local range of a reference view
@@ -106,6 +138,10 @@ the printed number itself. METRIC is one of:
                               closure, written, identical, rewritten, missing, guid-mismatch, bytes, refused (a field the
                               line does not carry - refused on a plan that was not refused - is an error, not a zero);
                               fewer than n such lines is an error
+  boot:<key>                  a number of FRAME.boot.txt, the Runtime boot report DesertCtl `runtime-boot` has the
+                              Runtime write (key=value lines); <key> one of kBootReportKeys in
+                              Desert/Desert/Source/Engine/Core/BootReport.hpp (first-paint-ms, longest-gap-ms, ...);
+                              no file, no such line or a value that is not a number is an error, not a zero
   fly:<value>:<segment>       a fly measure of the run's `[FrameLog]` segment, lwc:<value> the `[LWC]` probe's mm:
                               scripts/Dev/fly_metrics.py reads them (its docstring lists the values); FRAME only
                               names the step the threshold belongs to
@@ -124,6 +160,7 @@ import math
 import os
 import re
 import sys
+from fractions import Fraction
 
 DUMP_BEGIN = "[Profiler] ---- per-pass breakdown"
 GPU_SYSTEM_TABLE = "GPU per system"  # the header of the per-system table that follows «GPU per pass» in a dump
@@ -558,6 +595,9 @@ MOVED_PAD = 32         # px of mirrored border about the frame before its FFT up
 MOVED_RIGID_FRAMES = 4         # frames of flickermovedrigid's rigidly shifted series (three pairs)
 MOVED_RIGID_PAD = 64           # px of mirrored border about the frame before flickermovedrigid's Fourier shift
 MOVED_MARGIN = MOVED_REACH + 1 + MOVED_KERNEL // MOVED_UPSAMPLE  # px about the window: integer + fractional reach + taps
+LAG_COLUMNS = (Fraction(1, 3), Fraction(2, 3))  # the lag kinds' window: the centre third of the columns (comment below)
+LAG_BAND_MIN_ROWS = 4 * MOVED_BLOCK  # rows: flickermovedlagexcessband's smallest band, moved_window's own floor (its
+# centre half starts at (H / 4) snapped down to MOVED_BLOCK, which must be >= MOVED_MARGIN > 0: H / 4 >= MOVED_BLOCK)
 
 
 def moved_window(img, name):
@@ -684,10 +724,24 @@ def luma(rgb):
     return Image.fromarray(np.asarray(rgb, dtype=np.uint8), "RGB").convert("L")
 
 
-def moved_series(frames, names):
-    """flickermoved of a block: the mean of moved_pair over its consecutive pairs (RGB frame arrays)."""
-    lumas = [luma(f) for f in frames]
-    pairs = [moved_pair(lumas[i], lumas[i - 1], names[i], names[i - 1]) for i in range(1, len(frames))]
+def column_window(frames, columns):
+    """RGB frame arrays cut to the columns floor(c0 W) .. floor(c1 W) of their width W, columns = (c0, c1) as
+    Fractions (exact: LAG_COLUMNS of a 1787 px frame are 595 .. 1191); None keeps the whole frames."""
+    if columns is None:
+        return frames
+    w = frames[0].shape[1]
+    c0, c1 = (math.floor(c * w) for c in columns)
+    return [f[:, c0:c1] for f in frames]
+
+
+def moved_series(frames, names, lag=1, columns=None):
+    """The mean of moved_pair over the pairs of a block (RGB frame arrays) `lag` frames apart, frame i against frame
+    i - lag, on column_window(frames, columns): flickermoved is lag 1 on the whole frames, flickermovedlag lag n on
+    LAG_COLUMNS."""
+    if not 1 <= lag < len(frames):
+        raise Refused(f"the block {names[0]} .. {names[-1]} ({len(frames)} frames) holds no pair {lag} frames apart")
+    lumas = [luma(f) for f in column_window(frames, columns)]
+    pairs = [moved_pair(lumas[i], lumas[i - lag], names[i], names[i - lag]) for i in range(lag, len(frames))]
     return sum(pairs) / len(pairs)
 
 
@@ -747,6 +801,16 @@ def rigid_metric(run, frame, arg):
 # one blurred down), and an absolute ceiling is gated at a stated sharpness, with a sharpness gate beside it. The
 # instrument itself has no floor that depends on the spectrum (S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md D1, Q5); the
 # matching stays because the amplitude of a ripple grows with the contrast of the detail it moves, not because of a floor.
+# Lag 1 reads sharpness, not drift (design S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1, Q2): the converged reference of
+# GRASS-ZERO read 5.130 against 1.233 for the realtime pan it bounds, and at equal sharpness the pan still read calmer
+# than its converged reference (flickermovedmatched -1.76, -1.91; scn-1207-131145, 145216). The lag kinds (flickermovedlag, flickermovedlagexcess) read drift: frame i
+# against frame i - n, n = 9 at a Spin 0.02 turn = 3.97 px at the frame centre, a whole number of pixels, where a
+# converged series reads the ruler's floor (0.035-0.039 per unit of sharp: bare ground and the held reference alike)
+# and a resolve whose picture drifts reads the drift. Only on LAG_COLUMNS, the centre third: off the centre a yaw turn
+# travels further (5.9 px at the edge at FOV 70), the travel is fractional again and the meter's own resampling
+# inflates a converged series - the held reference reads 2.201 on the centre third and 3.329 on the whole frame, while
+# realtime series move by under 5 % (scn-1207-145216, scn-1207-143303). The centre third keeps the travel within
+# 5.4 % of the centre's.
 MATCH_SIGMA_MAX = 3.0   # px: the widest gaussian the matching tries
 MATCH_STEPS = 20        # bisection steps of the gaussian's sigma over 0..MATCH_SIGMA_MAX
 MATCH_AT = 2.0 / 3.0    # the series' frame whose sharpness is matched: two thirds along it (10 of 0..15)
@@ -757,42 +821,49 @@ def laplacian(lum):
     return float(abs(4 * lum[1:-1, 1:-1] - lum[:-2, 1:-1] - lum[2:, 1:-1] - lum[1:-1, :-2] - lum[1:-1, 2:]).mean())
 
 
-def sharp_of(rgb, rows=None):
+def sharp_of(rgb, box=None):
     """`sharp` of an RGB frame array: the Laplacian of its luminance (0-255 levels) over the centre half (rows H/4 ..
-    3H/4, columns W/4 .. 3W/4); with rows = (r0, r1), `sharpband`: rows r0 H .. r1 H, columns W/8 .. 7W/8 (crawl.py's
-    far 0.02-0.30 and near 0.55-0.95 bands)."""
+    3H/4, columns W/4 .. 3W/4); with box = (x0, y0, x1, y1), `sharpband`: columns x0 W .. x1 W, rows y0 H .. y1 H
+    (fractions from the top-left; the two-number band r0, r1 is the box (1/8, r0, 7/8, r1), crawl.py's far 0.02-0.30
+    and near 0.55-0.95 bands)."""
     import numpy as np
     lum = np.asarray(luma(rgb), dtype=np.float64)
     h, w = lum.shape
-    if rows is None:
+    if box is None:
         part = lum[h // 4:3 * h // 4, w // 4:3 * w // 4]
     else:
-        part = lum[int(rows[0] * h):int(rows[1] * h), w // 8:w - w // 8]
+        # the right edge counts from the right (W - int((1 - x1) W)), so the band's 7W/8 stays W - W // 8 exactly
+        part = lum[int(box[1] * h):int(box[3] * h), int(box[0] * w):w - int((1.0 - box[2]) * w)]
     if part.shape[0] < 3 or part.shape[1] < 3:
         raise Refused(f"a {w}x{h} frame holds no 3x3 neighbourhood in the measured region")
     return laplacian(part)
 
 
 def sharp_metric(run, frame, kind, arg):
-    """sharp / sharpband:<r0>,<r1> of FRAME.png."""
+    """sharp / sharpband:<r0>,<r1> / sharpband:<x0>,<y0>,<x1>,<y1> of FRAME.png."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from frames_triage import load
-    rows = None
+    box = None
     if kind == "sharp":
         if arg:
             raise Refused("metric «sharp» takes no argument")
     else:
         try:
-            rows = tuple(float(v) for v in arg.split(","))
+            values = tuple(float(v) for v in arg.split(","))
         except ValueError:
-            rows = ()
-        if len(rows) != 2 or not 0.0 <= rows[0] < rows[1] <= 1.0:
-            raise Refused(f"metric «sharpband:{arg}» needs sharpband:<r0>,<r1>, 0 <= r0 < r1 <= 1 (fractions of the "
-                          "height from the top)")
+            values = ()
+        if len(values) == 2:
+            box = (0.125, values[0], 0.875, values[1])
+        elif len(values) == 4:
+            box = values
+        if box is None or not (0.0 <= box[0] < box[2] <= 1.0 and 0.0 <= box[1] < box[3] <= 1.0):
+            raise Refused(f"metric «sharpband:{arg}» needs sharpband:<r0>,<r1> (rows, 0 <= r0 < r1 <= 1, columns "
+                          "W/8..7W/8) or sharpband:<x0>,<y0>,<x1>,<y1> (a box, 0 <= x0 < x1 <= 1, 0 <= y0 < y1 <= 1); "
+                          "fractions of the width and height from the top-left")
     path = os.path.join(run, frame + ".png")
     if not os.path.isfile(path):
         raise Refused(f"{path} does not exist")
-    return sharp_of(load(path), rows)
+    return sharp_of(load(path), box)
 
 
 def gaussian(rgb, sigma):
@@ -887,6 +958,97 @@ def moved_matched_metric(run, frame, arg):
         moved_series(theirs, [f"{ref}_{i}.png" for i in indexes])
 
 
+def lag_args(kind, arg, with_ref):
+    """(first, n, ref stem or None) of flickermovedlag:<first>,<n> / flickermovedlagexcess:<first>,<n>,<ref>."""
+    parts = arg.split(",")
+    usage = f"{kind}:<first>,<n>" + (",<ref stem>" if with_ref else "")
+    if len(parts) != (3 if with_ref else 2) or not parts[0] or not parts[1].isdigit() or int(parts[1]) < 1 \
+            or (with_ref and (not parts[2] or parts[2].rpartition("_")[2].isdigit())):
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}: n >= 1 frames apart"
+                      + ("; the reference is a stem, it takes the indices of <first>" if with_ref else ""))
+    return parts[0], int(parts[1]), parts[2] if with_ref else None
+
+
+def lag_block(run, stem, start, last, n, kind):
+    """The block <stem>_<start> .. <stem>_<last> (RGB arrays) and its frame names; a block of n frames or fewer holds
+    no pair n apart and is Refused, a missing frame is Refused by load_series."""
+    if last - start < n:
+        raise Refused(f"{kind} at lag {n} needs {n + 1} frames or more; {stem}_{start} .. {stem}_{last} holds "
+                      f"{last - start + 1}")
+    return load_series(run, stem, start, last), [f"{stem}_{i}.png" for i in range(start, last + 1)]
+
+
+def lag_metric(run, frame, arg):
+    """flickermovedlag:<first>,<n>: moved_series of <first> .. FRAME at lag n on LAG_COLUMNS."""
+    kind = "flickermovedlag"
+    first, n, _ = lag_args(kind, arg, False)
+    stem, start, last = block_indexes(frame, first, kind)
+    frames, names = lag_block(run, stem, start, last, n, kind)
+    return moved_series(frames, names, n, LAG_COLUMNS)
+
+
+def lag_excess_metric(run, frame, arg):
+    """flickermovedlagexcess:<first>,<n>,<ref>: flickermovedlag of <first> .. FRAME minus flickermovedlag of <ref> on
+    the same indices scaled by sharp(series) / sharp(ref), both sharp on LAG_COLUMNS of the frame two thirds along:
+    the reference's drift brought to the series' contrast (a ripple's amplitude grows with the contrast it moves)."""
+    kind = "flickermovedlagexcess"
+    first, n, ref = lag_args(kind, arg, True)
+    return lag_excess(run, frame, kind, first, n, ref, lambda frames: column_window(frames, LAG_COLUMNS), sharp_of,
+                      "the centre third")
+
+
+def lag_excess_band_metric(run, frame, arg):
+    """flickermovedlagexcessband:<first>,<n>,<ref>,<r0>,<r1>: flickermovedlagexcess on the rows floor(r0 H) ..
+    floor(r1 H) of the LAG_COLUMNS window, both sharp the Laplacian of that whole band of the frame two thirds along.
+    r0, r1 are read exactly (Fraction of the text: 0.167 of 657 rows is row 109); a band of fewer than
+    LAG_BAND_MIN_ROWS rows is Refused."""
+    import numpy as np
+    kind = "flickermovedlagexcessband"
+    parts = arg.split(",")
+    usage = f"{kind}:<first>,<n>,<ref stem>,<r0>,<r1> with 0 <= r0 < r1 <= 1"
+    if len(parts) != 5:
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}")
+    first, n, ref = lag_args(kind, ",".join(parts[:3]), True)
+    try:
+        r0, r1 = Fraction(parts[3]), Fraction(parts[4])
+    except (ValueError, ZeroDivisionError):
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}") from None
+    if not 0 <= r0 < r1 <= 1:
+        raise Refused(f"metric «{kind}:{arg}» needs {usage}")
+
+    def band(frames):
+        h = frames[0].shape[0]
+        y0, y1 = math.floor(r0 * h), math.floor(r1 * h)
+        if y1 - y0 < LAG_BAND_MIN_ROWS:
+            raise Refused(f"{kind} band {parts[3]} .. {parts[4]} of a {h}-row frame holds rows {y0} .. {y1}: "
+                          f"{y1 - y0}, fewer than {LAG_BAND_MIN_ROWS}")
+        return [f[y0:y1] for f in column_window(frames, LAG_COLUMNS)]
+
+    return lag_excess(run, frame, kind, first, n, ref, band,
+                      lambda rgb: laplacian(np.asarray(luma(rgb), dtype=np.float64)),
+                      f"rows {parts[3]} .. {parts[4]} of the centre third")
+
+
+def lag_excess(run, frame, kind, first, n, ref, window, sharp, where):
+    """The lag excess of the block <first> .. FRAME over <ref> on the same indices, both cut by `window` (RGB frame
+    arrays -> the measured part of each): moved_series at lag n of the series minus that of the reference times
+    sharp(series) / sharp(ref), `sharp` read on the cut frame two thirds along; `where` names the window in a refusal."""
+    stem, start, last = block_indexes(frame, first, kind)
+    if ref == stem:
+        raise Refused(f"{kind} of block {stem} against itself is always 0")
+    mine, mine_names = lag_block(run, stem, start, last, n, kind)
+    theirs, theirs_names = lag_block(run, ref, start, last, n, kind)
+    if mine[0].shape != theirs[0].shape:
+        raise Refused(f"{ref}_{start}.png has another size than {stem}_{start}.png")
+    mine, theirs = window(mine), window(theirs)
+    at = matched_index(start, last) - start
+    mine_sharp = sharp(mine[at])
+    theirs_sharp = sharp(theirs[at])
+    if theirs_sharp <= 0.0:
+        raise Refused(f"{ref}_{start + at}.png reads sharp 0 on {where}: a flat reference scales nothing")
+    return moved_series(mine, mine_names, n) - moved_series(theirs, theirs_names, n) * mine_sharp / theirs_sharp
+
+
 def halo_metric(run, frame, arg):
     """halo:<ref>: the mean over FRAME of how far its luminance leaves the 3x3 range of <ref>'s (same run, same view):
     max(L - max3x3(Lref), 0) + max(min3x3(Lref) - L, 0), 0-255 levels. Ringing of a resolve (bright and dark rims along
@@ -911,6 +1073,81 @@ def halo_metric(run, frame, arg):
     over = np.maximum(lum - near.max(axis=0), 0.0)
     under = np.maximum(near.min(axis=0) - lum, 0.0)
     return float((over + under).mean())
+
+
+def bandstep_metric(run, frame, arg):
+    """bandstep:x0,y0,x1,y1 - the sharpest step between two adjacent bands of rows of FRAME.png's column band."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load, np
+
+    usage = "metric «bandstep» needs a region: bandstep:<x0>,<y0>,<x1>,<y1> (fractions of the frame, x0 < x1, y0 < y1)"
+    try:
+        x0, y0, x1, y1 = (float(v) for v in arg.split(","))
+    except ValueError:
+        raise Refused(usage)
+    if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+        raise Refused(f"{usage}; got {arg}")
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    rgb = load(path).astype(np.float64)
+    h, w = rgb.shape[0], rgb.shape[1]
+    band = max(2, int(round(40.0 * h / 1080.0)))
+    c0, c1 = int(round(x0 * w)), int(round(x1 * w))
+    first, stop = int(round(y0 * h)) + band, int(round(y1 * h)) - band
+    if c1 <= c0 or stop <= first:
+        raise Refused(f"bandstep:{arg} on a {w}x{h} frame holds no two {band}-row bands in columns {c0}..{c1}")
+    rows = (rgb[:, c0:c1, :3] @ np.array(REC709)).mean(axis=1)
+    sums = np.concatenate(([0.0], np.cumsum(rows)))
+    y = np.arange(first, stop)
+    above = (sums[y] - sums[y - band]) / band
+    below = (sums[y + band] - sums[y]) / band
+    return float(np.abs(above - below).max())
+
+
+# hueband: a pixel counts when its YIQ I (stored 0-255 values over 255) exceeds this - the warm side, where the hue
+# angle atan2(Q, I) is defined and stays inside (-pi/2, pi/2), so a plain mean of angles does not wrap.
+HUEBAND_MIN_I = 0.02
+# hueband: a band reads only with at least this many such pixels; a band of sky or blades alone is skipped.
+HUEBAND_MIN_PIXELS = 200
+# YIQ rows of the stored R, G, B (NTSC; the same matrix LandscapeSurface.glslh rotates the macro hue with).
+YIQ_I = (0.596, -0.274, -0.322)
+YIQ_Q = (0.211, -0.523, 0.312)
+
+
+def hueband_metric(run, frame, arg):
+    """hueband:x0,y0,x1,y1 - the spread of the mean YIQ hue angle between bands of rows of FRAME.png's box."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load, np
+
+    usage = "metric «hueband» needs a region: hueband:<x0>,<y0>,<x1>,<y1> (fractions of the frame, x0 < x1, y0 < y1)"
+    try:
+        x0, y0, x1, y1 = (float(v) for v in arg.split(","))
+    except ValueError:
+        raise Refused(usage)
+    if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+        raise Refused(f"{usage}; got {arg}")
+    path = os.path.join(run, frame + ".png")
+    if not os.path.isfile(path):
+        raise Refused(f"{path} does not exist")
+    rgb = load(path).astype(np.float64) / 255.0
+    h, w = rgb.shape[0], rgb.shape[1]
+    band = max(2, int(round(40.0 * h / 1080.0)))
+    c0, c1 = int(round(x0 * w)), int(round(x1 * w))
+    r0, r1 = int(round(y0 * h)), int(round(y1 * h))
+    box = rgb[r0:r1, c0:c1, :3]
+    i = box @ np.array(YIQ_I)
+    q = box @ np.array(YIQ_Q)
+    angles = []
+    for top in range(0, r1 - r0 - band + 1, band):
+        bi, bq = i[top:top + band], q[top:top + band]
+        warm = bi > HUEBAND_MIN_I
+        if int(warm.sum()) >= HUEBAND_MIN_PIXELS:
+            angles.append(float(np.arctan2(bq[warm], bi[warm]).mean()))
+    if len(angles) < 2:
+        raise Refused(f"hueband:{arg} on a {w}x{h} frame holds {len(angles)} band(s) of {band} rows with "
+                      f">= {HUEBAND_MIN_PIXELS} pixels of I > {HUEBAND_MIN_I}; a spread needs two")
+    return float(max(angles) - min(angles))
 
 
 def editor_log_lines(run):
@@ -953,6 +1190,37 @@ def migrate_metric(run, arg):
     return float(m.group(1))
 
 
+BOOT_REPORT_HPP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Desert", "Desert", "Source",
+                               "Engine", "Core", "BootReport.hpp")
+
+
+def boot_report_keys():
+    """kBootReportKeys, read from the header that defines them (one list: the C++ writer's)."""
+    with open(BOOT_REPORT_HPP, encoding="utf-8") as f:
+        m = re.search(r"kBootReportKeys\s*=\s*\{(.*?)\}", f.read(), re.S)
+    if not m:
+        raise Refused(f"{BOOT_REPORT_HPP} declares no kBootReportKeys")
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def boot_metric(run, frame, arg):
+    """boot:<key>: the number <key> of RUN/FRAME.boot.txt (Core/BootReport.hpp: one key=value per line)."""
+    keys = boot_report_keys()
+    if arg not in keys:
+        raise Refused(f"metric «boot» takes boot:<key>, <key> one of {', '.join(keys)}")
+    path = os.path.join(run, frame + ".boot.txt")
+    if not os.path.isfile(path):
+        raise Refused(f"no boot report {path}: the step `runtime-boot {frame} ...` did not write one")
+    with open(path, encoding="utf-8") as f:
+        values = dict(line.strip().split("=", 1) for line in f if "=" in line)
+    if arg not in values:
+        raise Refused(f"{path} has no «{arg}=» line")
+    try:
+        return float(values[arg])
+    except ValueError:
+        raise Refused(f"{path}: «{arg}={values[arg]}» is a name, not a number a threshold can compare")
+
+
 # ControlService.cpp ServiceChannel: a stretch of uncounted settling frames opens with NOT_SETTLED and closes with
 # SETTLED_AFTER; SceneRenderer.cpp's view reset (a camera cut) says HISTORY_RESET.
 HISTORY_RESET = "temporal history reset over"
@@ -990,6 +1258,8 @@ def measure(run, frame, metric, k, root):
     kind, _, arg = metric.partition(":")
     if kind == "migrate":
         return migrate_metric(run, arg)
+    if kind == "boot":
+        return boot_metric(run, frame, arg)
     if kind == "peak-mb":
         if arg:
             raise Refused("metric «peak-mb» takes no argument")
@@ -1025,12 +1295,22 @@ def measure(run, frame, metric, k, root):
         return moved_matched_metric(run, frame, arg)
     if kind == "flickermovedrigid":
         return rigid_metric(run, frame, arg)
+    if kind == "flickermovedlag":
+        return lag_metric(run, frame, arg)
+    if kind == "flickermovedlagexcess":
+        return lag_excess_metric(run, frame, arg)
+    if kind == "flickermovedlagexcessband":
+        return lag_excess_band_metric(run, frame, arg)
     if kind in ("flickerblockat", "flickermovedat"):
         return at_metric(run, frame, arg, kind)
     if kind in ("sharp", "sharpband"):
         return sharp_metric(run, frame, kind, arg)
     if kind == "halo":
         return halo_metric(run, frame, arg)
+    if kind == "bandstep":
+        return bandstep_metric(run, frame, arg)
+    if kind == "hueband":
+        return hueband_metric(run, frame, arg)
     if kind == "sparkle":
         if not arg:
             raise Refused("metric «sparkle» needs an argument: sparkle:<stem>[_<first>]")
@@ -1044,9 +1324,10 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickerblockat:, flickermovedat:, "
-                  "sharp, sharpband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
-                  "migrate:, fly:, lwc:, settle:after-cut)")
+                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
+                  "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
+                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "migrate:, boot:, fly:, lwc:, settle:after-cut)")
 
 
 def main(argv):

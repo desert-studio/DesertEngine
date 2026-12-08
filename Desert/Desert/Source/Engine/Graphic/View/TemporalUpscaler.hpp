@@ -20,16 +20,19 @@
 namespace Desert::Graphic::RDG
 {
     class Builder;
+    struct ShaderBindingLayout;
 }
 
 // TAA1 — THE TEMPORAL UPSCALER INTERFACE (UE: ITemporalUpscaler / UE::Renderer::Private::ITemporalUpscaler).
 //
 // One interface for every pass that turns the jittered RenderExtent scene colour (plus depth, velocity and its own
-// history) into the anti-aliased OutputExtent scene colour. The engine's own TAA (same extent) and TAAU (below
-// 100 %) are the first two implementations; a vendor upscaler (FSR, DLSS, XeSS, MetalFX) is a later implementation
-// behind the same interface and needs no change here — which is why nothing below names a vendor, a vendor
-// quality mode, or a vendor resource. What every implementation needs from the engine is exactly what UE hands
-// its upscalers: colour, depth, velocity, the jitter, the extents, the reset flag, the exposure.
+// history) into the anti-aliased OutputExtent scene colour. The engine's own methods - TAA (same extent or
+// Supersample), TAAU (below 100 %) and TSR - are ONE implementation, the temporal history chain
+// (TemporalSuperResolution, GRASS-TAA-ZERO): TAA and TAAU resolve through it under the TAA quality preset
+// (ReadTaaQuality), never through a resolve of their own; a vendor upscaler (FSR, DLSS, XeSS, MetalFX) is another
+// implementation behind the same interface and needs no change here — which is why nothing below names a vendor, a
+// vendor quality mode, or a vendor resource. What every implementation needs from the engine is exactly what UE
+// hands its upscalers: colour, depth, velocity, the jitter, the extents, the reset flag, the exposure.
 //
 // WHERE IT RUNS IN THE FRAME. After everything that lights the scene at RenderExtent (deferred composite, generic
 // and skinned forward geometry, glass, SSR, fog, clouds, particles — the Transparency phase), and BEFORE the post
@@ -66,9 +69,9 @@ namespace Desert::Graphic
         // the current frame's weight rises to UE's 1/4 by it.
         RDG::TextureRef ResponsiveAA;
         // Last frame's adapted luminance (AutoExposure.Previous, 1x1): the exposure input of the vendor upscalers
-        // alone (DLSSUpscaler, Fsr3Upscaler: their exposure pass). The engine's own resolves never read it: TAA and
-        // TSR weigh their samples by a constant, 1 / middle grey (TemporalSuperResolution.cpp MakeTsrParams,
-        // WeightExposure), so no history is weighed by a number the picture feeds back.
+        // alone (DLSSUpscaler, Fsr3Upscaler: their exposure pass). The engine's own chain never reads it: under
+        // every method it weighs its samples by a constant, 1 / middle grey (TemporalSuperResolution.cpp
+        // MakeTsrParams, WeightExposure), so no history is weighed by a number the picture feeds back.
         RDG::TextureRef Exposure;
         // What the base passes say about each pixel's material (ViewTargetFormats::kThinGeometryCoverage,
         // RenderExtent, ViewRasterTargets.hpp CreateViewThinGeometryCoverage): 0 nothing / unlit, 0.5 a regular
@@ -134,7 +137,8 @@ namespace Desert::Graphic
         [[nodiscard]] virtual std::string_view DebugName() const = 0; // pass names, logs
         [[nodiscard]] virtual TemporalMethod   Method() const    = 0;
 
-        // Whether this implementation can resolve @p split (TAA: Render == Output or Supersample; TAAU: Upscale).
+        // Whether this implementation can resolve @p split (the chain under TAA: Render == Output or Supersample;
+        // TAAU: Upscale; TSR: Upscale or Native).
         // SceneViewState::BeginFrame refuses a mismatch with both values named.
         [[nodiscard]] virtual bool Supports( const ResolutionSplit& split ) const = 0;
 
@@ -168,10 +172,10 @@ namespace Desert::Graphic
         [[nodiscard]] virtual float MaterialMipBias( const ResolutionSplit& split ) const;
 
         // Adds the method's passes. The written history (HistoryRefs::Current) must be written by these passes
-        // only; the output may alias it (TAA's output IS its new history) — the implementation says so by
-        // returning the same ref. Errors are a malformed call (a missing input, a history count different from
-        // HistoryDescs); a pass that fails while the graph executes is an RDG-FAULT1 pass fault, not an error
-        // here.
+        // only; the output may alias it (the chain's colour history when History == Output) — the implementation
+        // says so by returning the same ref. Errors are a malformed call (a missing input, a history count
+        // different from HistoryDescs); a pass that fails while the graph executes is an RDG-FAULT1 pass fault,
+        // not an error here.
         [[nodiscard]] virtual Common::ResultStr<TemporalUpscalerOutputs>
         AddPasses( RDG::Builder& graph, const ViewFrame& frame, const TemporalUpscalerInputs& inputs ) const = 0;
 
@@ -281,4 +285,9 @@ namespace Desert::Graphic
         struct PipelineHolder;
         std::unique_ptr<PipelineHolder> m_Pipeline;
     };
+
+    // The binding layout of SupersampleResolve.shader as the graph sees it (SupersampleResolve's two separable
+    // passes) - the C++ mirror of the shader's declarations. The ShaderCacheKey suite pins it against the compiled
+    // shader's reflection, and the backend re-validates it at record time.
+    [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& SupersampleResolveLayout();
 } // namespace Desert::Graphic
