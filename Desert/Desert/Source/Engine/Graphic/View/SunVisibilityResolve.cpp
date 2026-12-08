@@ -170,6 +170,15 @@ namespace Desert::Graphic
             if ( const auto checked = CheckExtent( graph, inputs.SunMask, "SunMaskTexture", width, height );
                  !checked )
                 return Common::MakeError<RDG::TextureRef>( checked.GetError() );
+        // Both programs are made on the first record, so a missing or broken one is this call's error, never the
+        // graph's at execution.
+        Program* program = m_Program.get();
+        for ( LazyComputePipeline* lazy : { &program->Trace, &program->Filter } )
+        {
+            std::string error;
+            if ( !lazy->Get( error ) )
+                return Common::MakeFormattedError<RDG::TextureRef>( "{}: {}", kTracePassName, error );
+        }
 
         RDG::TextureDesc desc;
         desc.Size                    = RDG::Extent3D{ width, height, 1 };
@@ -184,7 +193,6 @@ namespace Desert::Graphic
         const ShaderPush::SunContactTrace tracePush{
              .SunDirection = glm::vec4( inputs.SunDirection[0], inputs.SunDirection[1], inputs.SunDirection[2],
                                         sunMask ? 1.0f : 0.0f ) };
-        Program* program = m_Program.get();
         graph.AddPass(
              kTracePassName, RDG::PassFlags::Compute,
              [&]( RDG::PassBuilder& pass )
