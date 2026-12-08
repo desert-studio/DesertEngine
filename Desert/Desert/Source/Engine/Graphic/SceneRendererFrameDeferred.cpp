@@ -1072,6 +1072,10 @@ namespace Desert::Graphic
                                            .NormalRoughness = inputs.GBufferB,
                                            .SunMask         = sunIsMasked ? sunShadowMask : RDG::TextureRef{},
                                            .SunDirection    = { lightDir.x, lightDir.y, lightDir.z },
+                                           .Contact         = shadow.Contact,
+                                           .View            = { .InverseJitteredViewProjection =
+                                                                     frame.InvJitteredViewProjection,
+                                                                .JitteredWorldToClip = frame.JitteredViewProjection },
                                            .Width           = m_TargetFramebuffer->GetFramebufferWidth(),
                                            .Height          = m_TargetFramebuffer->GetFramebufferHeight() };
             const auto visibility = m_SunVisibility.AddPasses( graph, sun );
