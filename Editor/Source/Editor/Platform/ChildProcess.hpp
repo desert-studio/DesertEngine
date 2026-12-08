@@ -22,4 +22,17 @@ namespace Desert::Editor::Platform
     [[nodiscard]] Common::ResultStr<int> RunChildProcess( const std::filesystem::path&    executable,
                                                           const std::vector<std::string>& arguments,
                                                           const std::filesystem::path&    outputFile );
+
+    /// @p path as the UTF-8 text RunChildProcess expects (path::string() is the ANSI code page on Windows).
+    [[nodiscard]] inline std::string Utf8Argument( const std::filesystem::path& path )
+    {
+        const std::u8string text = path.u8string();
+        return std::string( text.begin(), text.end() );
+    }
+
+    /// A path from the UTF-8 text a child process wrote (a manifest, a log).
+    [[nodiscard]] inline std::filesystem::path PathFromUtf8( const std::string& text )
+    {
+        return std::filesystem::path( std::u8string( text.begin(), text.end() ) );
+    }
 } // namespace Desert::Editor::Platform

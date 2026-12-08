@@ -13,7 +13,7 @@
 namespace Desert::Editor
 {
     // Blender (.blend) support. Assimp's native .blend loader reads raw SDNA and is unreliable on modern
-    // Blender files, so — like UE/Unity/Godot — we don't parse .blend directly: we CONVERT it to an
+    // Blender files, so â€” like UE/Unity/Godot â€” we don't parse .blend directly: we CONVERT it to an
     // intermediate FBX by driving Blender headless (BlenderProcess.hpp), then hand that FBX to the normal
     // AssimpImporter. The cooked outputs end up keyed off the ORIGINAL .blend path (ImportManager serializes the
     // returned ImportResult against the source it was given), so the .blend is a first-class source just like an
@@ -46,7 +46,7 @@ namespace Desert::Editor
         }
 
     private:
-        // Where converted FBXs (and their copied textures) live — a DERIVED intermediate, so the DDC's
+        // Where converted FBXs (and their copied textures) live â€” a DERIVED intermediate, so the DDC's
         // BlendConvert bucket (deletable, never committed; AF8b took it out of the project's Cooked/ tree),
         // per-source subfolder so texture copies from different .blends never collide.
         static std::filesystem::path IntermediateFbx( const std::filesystem::path& blendPath )

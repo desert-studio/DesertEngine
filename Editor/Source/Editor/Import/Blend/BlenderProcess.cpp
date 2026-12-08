@@ -112,8 +112,8 @@ namespace Desert::Editor
             return Common::MakeError( blender.GetError() );
 
         std::vector<std::string> arguments = { "--background", "--factory-startup",  "--disable-autoexec",
-                                               blend.string(), "--python-exit-code", "1",
-                                               "--python",     script.string(),      "--" };
+                                               Platform::Utf8Argument( blend ), "--python-exit-code", "1",
+                                               "--python",     Platform::Utf8Argument( script ),      "--" };
         arguments.insert( arguments.end(), scriptArguments.begin(), scriptArguments.end() );
 
         LOG_INFO( "[Blend] {} runs {} over {}", blender.GetValue().string(), script.filename().string(),

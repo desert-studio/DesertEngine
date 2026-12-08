@@ -34,7 +34,9 @@ FORMAT_VERSION = 1
 
 # The engine's basis change: engine = P * blender (x, z, -y), lengths times 100 (metres -> centimetres).
 AXES = np.array( [ [ 1.0, 0.0, 0.0 ], [ 0.0, 0.0, 1.0 ], [ 0.0, -1.0, 0.0 ] ] )
-CM_PER_METRE = 100.0
+# Centimetres per Blender unit: 100 x the scene's unit scale (0.01 for a file authored in centimetres); export()
+# sets it from scene.unit_settings.scale_length before anything is converted.
+CM_PER_UNIT = 100.0
 
 # Photometric: 683 lm/W turns Blender's W/m2 and W/m2/sr into lux and cd/m2.
 LUMENS_PER_WATT = 683.0
@@ -68,7 +70,7 @@ def engine_vector( v ):
 
 
 def engine_point( v ):
-    return CM_PER_METRE * engine_vector( v )
+    return CM_PER_UNIT * engine_vector( v )
 
 
 def unit( v ):
@@ -594,7 +596,7 @@ class MaterialReader:
                 node.name ) )
             return
         self.entries[ 'blender.Height' ] = entry
-        self.entries[ 'blender.HeightScaleCm' ] = { 'Value': [ scale[ 0 ] * CM_PER_METRE, 0.0, 0.0, 0.0 ] }
+        self.entries[ 'blender.HeightScaleCm' ] = { 'Value': [ scale[ 0 ] * CM_PER_UNIT, 0.0, 0.0, 0.0 ] }
         self.entries[ 'blender.HeightCenter' ] = { 'Value': [ midlevel[ 0 ], 0.0, 0.0, 0.0 ] }
 
     def is_foliage( self, material ):
@@ -659,7 +661,7 @@ def read_mesh( mesh ):
         rank[ order ] = np.arange( order.size )
         triangles = rank[ inverse.reshape( -1 ) ].astype( np.uint32 ).reshape( -1, 3 )
         picked = corners[ first[ order ] ]
-        positions = ( co[ loop_vertex[ picked ] ].astype( np.float64 ) @ AXES.T * CM_PER_METRE ).astype( np.float32 )
+        positions = ( co[ loop_vertex[ picked ] ].astype( np.float64 ) @ AXES.T * CM_PER_UNIT ).astype( np.float32 )
         corner_normals = ( normals[ picked ].astype( np.float64 ) @ AXES.T ).astype( np.float32 )
         submeshes.append( ( slot, positions, corner_normals, uvs[ picked ], triangles ) )
     return submeshes, uv_layer is not None, triangle_count
@@ -669,7 +671,7 @@ def engine_matrices( blender ):
     """(N, 4, 4) Blender world matrices -> (N, 4, 4) engine matrices C M C^-1."""
     out = np.zeros_like( blender )
     out[ :, :3, :3 ] = AXES @ blender[ :, :3, :3 ] @ AXES.T
-    out[ :, :3, 3 ] = ( blender[ :, :3, 3 ] @ AXES.T ) * CM_PER_METRE
+    out[ :, :3, 3 ] = ( blender[ :, :3, 3 ] @ AXES.T ) * CM_PER_UNIT
     out[ :, 3, 3 ] = 1.0
     return out
 
@@ -719,8 +721,8 @@ def read_camera( ob_eval, scene, notes ):
         'Forward': list( unit( engine_vector( -m[ :3, 2 ] ) ) ),
         'Up': list( unit( engine_vector( m[ :3, 1 ] ) ) ),
         'VerticalFovDegrees': vertical_fov_degrees( data, scene ),
-        'NearCm': data.clip_start * CM_PER_METRE,
-        'FarCm': data.clip_end * CM_PER_METRE,
+        'NearCm': data.clip_start * CM_PER_UNIT,
+        'FarCm': data.clip_end * CM_PER_UNIT,
     }
 
 
@@ -1154,6 +1156,8 @@ def read_sky( bucket, scene, dome, camera_position, notes ):
 # --- main ----------------------------------------------------------------------------------------------------------
 
 def export( bucket, extensions ):
+    global CM_PER_UNIT
+    CM_PER_UNIT = 100.0 * bpy.context.scene.unit_settings.scale_length
     global CAPTURE
     scene = bpy.context.scene
     layer = bpy.context.view_layer
@@ -1200,6 +1204,7 @@ def export( bucket, extensions ):
                 name = m.name
                 if kind == 'volume':
                     entries = DEFAULT_MATERIAL_ENTRIES
+                    name = DEFAULT_MATERIAL_NAME
             material_rows.append( { 'Name': name, 'Entries': [ dict( { 'Key': k }, **v ) for k, v in
                                                                  sorted( entries.items() ) ] } )
         return material_index[ key ]

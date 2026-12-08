@@ -2,6 +2,7 @@
 
 #include <Editor/Import/Blend/BlenderProcess.hpp>
 #include <Editor/Import/TextureSourceFormats.hpp>
+#include <Editor/Platform/ChildProcess.hpp>
 
 #include <Common/Content/AssetGuid.hpp>
 #include <Common/Content/DerivedDataCache.hpp>
@@ -199,7 +200,7 @@ namespace Desert::Editor
                 return false;
             for ( const SourceFile& file : sources.GetValue().Files )
             {
-                const auto hash = HashFile( file.Path );
+                const auto hash = HashFile( Platform::PathFromUtf8( file.Path ) );
                 if ( !hash || hash.GetValue() != file.Hash )
                 {
                     LOG_INFO( "[SourceScene] {} changed since {} was exported", file.Path, entry.string() );
@@ -221,7 +222,7 @@ namespace Desert::Editor
             if ( !fs::create_directories( staging, ec ) )
                 return Common::MakeFormattedError( "cannot create {}: {}", staging.string(), ec.message() );
 
-            std::vector<std::string> arguments = { staging.string() };
+            std::vector<std::string> arguments = { Platform::Utf8Argument( staging ) };
             arguments.insert( arguments.end(), extensions.begin(), extensions.end() );
             const auto exported = RunBlenderScript( source, script, arguments, staging / "blender.log" );
             if ( !exported )
@@ -238,7 +239,7 @@ namespace Desert::Editor
             SourceFiles sources;
             for ( const std::string& file : manifest.GetValue().Sources )
             {
-                const auto hash = HashFile( file );
+                const auto hash = HashFile( Platform::PathFromUtf8( file ) );
                 if ( !hash )
                     return Common::MakeError( hash.GetError() );
                 sources.Files.push_back( { file, hash.GetValue() } );
@@ -257,7 +258,7 @@ namespace Desert::Editor
 
         std::filesystem::path InEntry( const std::filesystem::path& entry, const std::string& path )
         {
-            const std::filesystem::path p( path );
+            const std::filesystem::path p = Platform::PathFromUtf8( path );
             return p.is_absolute() ? p : entry / p;
         }
 
