@@ -1,0 +1,23 @@
+# GROUND-FIX-KO: the knock-out of GROUND-FIX D10 (design S:/aftmp/DESIGN-GROUND-FIX.md) - the path of FIELD_Barn reads softer than before the batch int/GRASS-FLICKER-FINAL at every distance (|Laplacian| over the path pixels of ring_s_albedo, bands of 60 rows 180-600: before 10.3 10.2 9.5 8.1 9.3 10.3 9.5 7.6, after 6.2 6.8 6.1 5.9 6.5 6.7 6.3 6.9). Candidates: the resolve (GRASS-TAA-ZERO put TAA into the TSR chain) and the anisotropic textureGrad of the RVT far away. The camera is ring_s of Scenarios/Landscape/GROUND-QUALITY.scn in the Albedo view (lighting out, the resolve in): ko_level the quality as shipped, ko_res100 Resolution.Percent 100 (no upscale), ko_aalow AntiAliasing Low. Read: sharpband:0.70,0.20,0.95,0.95 of ko_res100 and ko_aalow against ko_level; a rise over the noise 0.36 (sharpband ring_s, two runs of unchanged code) points at the resolve, no rise at the texture sampling. The threshold 8.5 is GROUND-QUALITY's ring_s_albedo bar (before the batch 8.32 / 8.41): the knock-out that passes it while ko_level fails carries the loss.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 60
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position -600,920,1800
+Когда --subject viewport set Camera.Direction 0,-0.5,1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure false
+Когда run View "View mode: Albedo"
+Когда frames 200
+Тогда-вид ko_level Albedo, the quality as shipped: the path of one brown with single stones from the feet to 24 m
+Порог ko_level sharpband:0.70,0.20,0.95,0.95 >= 8.5
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид ko_res100 Albedo at render resolution 100 %: the same path, as sharp as ko_level or sharper
+Порог ko_res100 sharpband:0.70,0.20,0.95,0.95 >= 8.5
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Quality "Quality: AntiAliasing Low"
+Когда frames 200
+Тогда-вид ko_aalow Albedo at AntiAliasing Low: the same path, as sharp as ko_level or sharper
+Порог ko_aalow sharpband:0.70,0.20,0.95,0.95 >= 8.5
