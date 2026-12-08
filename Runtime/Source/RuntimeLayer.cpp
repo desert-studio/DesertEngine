@@ -655,7 +655,7 @@ namespace Desert::Player
         for ( const std::string& movie : game.StartupMovies )
             settings.Movies.push_back( project / movie );
 
-        if ( Audio::AudioEngine::Get().GetNativeEngine() != nullptr )
+        if ( Audio::AudioEngine::Get().HasDevice() )
             m_StartupSound = std::make_unique<Media::MediaAudioOutput>();
         else
             LOG_WARN( "[StartupMovies] no audio device on this machine: the movies play their picture only" );
