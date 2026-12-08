@@ -10,8 +10,6 @@
 // Conventions: radians; yaw 0 faces -Z, positive yaw turns towards -X (the engine's entity yaw, measured
 // FIELD_Barn spawn walk 1802 -> 716 along -Z at yaw 0); pitch positive looks up.
 
-#include <Engine/ECS/Entity.hpp>
-
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
