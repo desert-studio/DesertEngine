@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -60,6 +61,15 @@ namespace Desert::Graphic::PipelineBuilds
         bool                                  HoldsDriverSlot = false; // admitted through Admit, not yet finished
     };
 
+    // Where a compile waiting for a driver slot stands in its role's queue. A compile whose caller blocks on it
+    // (GraphicsPipeline::Create, the synchronous answer) goes first: the thread waiting for it is the window's,
+    // and the precompiles behind which it would otherwise queue are the ones nobody is waiting for yet.
+    enum class AdmitOrder : uint8_t
+    {
+        InTurn,     ///< behind the compiles of its role already waiting (CreateAsync)
+        CallerWaits ///< ahead of them: its caller is blocked until it lands (Create)
+    };
+
     class Tracker
     {
     public:
@@ -73,9 +83,16 @@ namespace Desert::Graphic::PipelineBuilds
         // before Material ones, oldest first within a role. It never blocks a worker, so the JobSystem keeps its
         // other workers for the frame and for the pipeline-cache write while the driver is busy.
         // An admitted compile frees its slot in OnFinished, which starts the next waiting one.
-        void Admit( uint64_t ticket, std::function<void()> start );
+        // @p order: CallerWaits puts it at the front of its role's queue (see AdmitOrder).
+        void Admit( uint64_t ticket, AdmitOrder order, std::function<void()> start );
         // The compile is done (built or failed): nothing of the pipeline's inputs is read any more.
         void OnFinished( uint64_t ticket );
+
+        // The beat a caller wait (WaitUntil) gives every period: the application installs
+        // Core::KeepMainThreadAlive, so a main thread waiting on a compile keeps the window and the boot cover
+        // alive. Render core sits below the engine core and cannot call it directly.
+        using WaitBeat = void ( * )() noexcept;
+        void SetCallerWaitBeat( WaitBeat beat );
 
         // Compiles of @p role still running.
         size_t Pending( PipelineRole role ) const;
@@ -90,9 +107,10 @@ namespace Desert::Graphic::PipelineBuilds
         // Blocks until no compile is running. Shader hot-reload calls it before it replaces a shader's
         // modules, which a running compile is still reading.
         void WaitIdle();
-        // Blocks until @p done is true; re-asked after every OnFinished (DeferredLighting's submit-then-wait).
-        // MAIN THREAD ONLY: it does not help the pool, so a JobSystem worker waiting here is the
-        // "body waits for an Async" cycle JobSystem.hpp forbids.
+        // Blocks until @p done is true; re-asked after every OnFinished. A synchronous Create (VulkanPipeline)
+        // waits here for its worker compile.
+        // NOT ON A JOBSYSTEM WORKER: it does not help the pool, so a worker waiting here is the "body waits for
+        // an Async" cycle JobSystem.hpp forbids.
         void WaitUntil( const std::function<bool()>& done );
 
         // What a content pipeline request cost the CALLING thread (the frame): spec checks, layout, state
@@ -114,6 +132,7 @@ namespace Desert::Graphic::PipelineBuilds
 
         mutable std::mutex                    m_Mutex;
         std::condition_variable               m_Idle;
+        std::atomic<WaitBeat>                 m_CallerWaitBeat{ nullptr };
         std::chrono::nanoseconds              m_CallerBlocked{};
         std::chrono::nanoseconds              m_CallerBlockedMax{};
         std::array<size_t, 2>                 m_Pending{};
@@ -128,4 +147,17 @@ namespace Desert::Graphic::PipelineBuilds
     };
 
     Tracker& Get();
+
+    /// The slowest pipeline compile of this process so far and the totals, from VulkanPipeline's creation feedback
+    /// (RUNTIME-BOOT-SHOW D16). Thread-safe: the compiles finish on workers.
+    struct CompileStats
+    {
+        double      SlowestMs = 0.0;
+        std::string Slowest;
+        uint32_t    Created   = 0;
+        uint32_t    CacheHit  = 0;
+    };
+    /// One finished compile: @p name, its duration and whether the pipeline cache held it.
+    void RecordCompile( std::string_view name, double ms, bool cacheHit );
+    [[nodiscard]] CompileStats ReadCompileStats();
 } // namespace Desert::Graphic::PipelineBuilds

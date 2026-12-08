@@ -139,7 +139,7 @@ namespace Desert::Graphic::System
        MacroHueStrength / (radians). */ \
     X( glm::vec4, Detail, "Detail", glm::vec4( 0.0f ) ) \
     X( Vec4ArrayWeightLayers, LayerTint, "LayerTint", {} ) /* / Input k's LayerKTint. */ \
-    /* / Input k's (LayerKTileSize cm, LayerKBlend, LayerKNormalStrength, 0). */ \
+    /* / Input k's (LayerKTileSize cm, LayerKBlend, LayerKNormalStrength, LayerKHueVariation). */ \
     X( Vec4ArrayWeightLayers, LayerParams, "LayerParams", {} ) \
     /* / The weather's: x = Porosity (how much of the rain's film the ground soaks in, \
        Common/WeatherRain.glslh), / y, z, w = 0. */ \

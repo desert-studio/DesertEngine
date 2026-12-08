@@ -6,15 +6,15 @@
             "AREF": 1,
             "LGHT": 1,
             "PPRO": 1,
-            "SCNE": 77,
+            "SCNE": 81,
             "UNIT": 1,
             "WPAR": 14
         },
         "Dependencies": [
             "0987b34baece1a37e6f3e932edfde3ee", "0d8e27be1e6cbdd2bd4cdb498911c6bb", "0e67a9bfdff1b3cd7ed50e27dadc465e", "29c0297bfae66c14e7be6532e7ce1963", "3484bb954b28686f2f2c225c75dd9798", "3a128cc7205aa269d0fbaca6e09d04a0", "40bbdf25c81a389070d22ca642d72521", "4179fa72563a1de20aa8d5c9ed952532",
-            "544896472e3f0608af9d146f1c8cdf2b", "55d64d107f0770cf65fbc9d9748069a8", "6831a5786cc03c9521fd4e6f326f9e3c", "68ed858c29df507b310b98fa8035a3c1", "6d3a1f0e2b8c4e579a41c7d25e0b3f18", "6fc7758ca71aaf424936be96d961d61e", "832ac365bb3184684c6bf2c2044555d0", "89f24c160b149347c112214c4f1582bf",
-            "90535c2b9bef7d5d5acdf65b0668a0b1", "96b9613ab6105e2d4bf851bc19dbba55", "a1673396e31e144dceb4cbfad89d941c", "a2057248f4f9e4544442314944bed9a5", "bd014cc93e0decb975a67d81baac6278", "c1182528c70676f549e0667952d8daea", "c39ddb7d5965f1c080b50b71c51a6db6", "c5bd58b3033eb92bc9197a05839026b0",
-            "cadb04bde225c774a2597971f3d3a5db", "cd18c58242cd665c07470eccd72ba91d", "cdd32b25ecbf02877d37a24a5dba1e82", "e977b5bdbe6e5389a90775fb8551f535", "eaf8fb2f7d02639251cf1e3d8b9509e7", "ef6e7c4e137113f552595c56bedcb909", "f1310680ea846d17141c59441b901b55"
+            "544896472e3f0608af9d146f1c8cdf2b", "55d64d107f0770cf65fbc9d9748069a8", "6831a5786cc03c9521fd4e6f326f9e3c", "68ed858c29df507b310b98fa8035a3c1", "696ef13e06794f81abb420103958e9ca", "6d3a1f0e2b8c4e579a41c7d25e0b3f18", "6fc7758ca71aaf424936be96d961d61e", "832ac365bb3184684c6bf2c2044555d0",
+            "89f24c160b149347c112214c4f1582bf", "90535c2b9bef7d5d5acdf65b0668a0b1", "96b9613ab6105e2d4bf851bc19dbba55", "a1673396e31e144dceb4cbfad89d941c", "a2057248f4f9e4544442314944bed9a5", "bd014cc93e0decb975a67d81baac6278", "c1182528c70676f549e0667952d8daea", "c39ddb7d5965f1c080b50b71c51a6db6",
+            "c5bd58b3033eb92bc9197a05839026b0", "cadb04bde225c774a2597971f3d3a5db", "cd18c58242cd665c07470eccd72ba91d", "cdd32b25ecbf02877d37a24a5dba1e82", "e977b5bdbe6e5389a90775fb8551f535", "eaf8fb2f7d02639251cf1e3d8b9509e7", "ef6e7c4e137113f552595c56bedcb909", "f1310680ea846d17141c59441b901b55"
         ]
     },
     "SceneName": "FIELD_Barn",
@@ -155,17 +155,6 @@
             }
         },
         {
-            "id": 9200314146209650001,
-            "siblingIndex": 47,
-            "Tag": "PlayerStart",
-            "Translation": [-600.0, 600.0, 1800.0],
-            "Rotation": [0.0, 0.0, 0.0],
-            "Scale": [1.0, 1.0, 1.0],
-            "PlayerStart": {
-                "Tag": ""
-            }
-        },
-        {
             "id": 8180000000000003,
             "siblingIndex": 2,
             "Tag": "PostProcessVolume",
@@ -225,7 +214,6 @@
                     "ManualExposureEV100": 0.0,
                     "WhitePoint": 8.0,
                     "AutoExposure": true,
-                    "AutoExposureKey": 0.18000000715255737,
                     "AutoExposureLowPercent": 0.0,
                     "AutoExposureHighPercent": 95.0,
                     "AutoExposureSpeedUp": 1.5,
@@ -1676,6 +1664,17 @@
             }
         },
         {
+            "id": 9200314146209650001,
+            "siblingIndex": 47,
+            "Tag": "PlayerStart",
+            "Translation": [-600.0, 600.0, 1800.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.0, 1.0, 1.0],
+            "PlayerStart": {
+                "Tag": ""
+            }
+        },
+        {
             "id": 10737053701573360962,
             "siblingIndex": 28,
             "Tag": "ProceduralFoliage_FB_TreeB",
@@ -1971,11 +1970,25 @@
         },
         "RespawnDelay": 3.0,
         "WorldParameters": "",
-        "SplashSprite": {
-            "Guid": "",
-            "Path": ""
-        },
-        "SplashDuration": 0.0,
-        "SplashFade": 0.4000000059604645
+        "LoadingScreen": {
+            "Override": true,
+            "Screen": {
+                "Background": {
+                    "Guid": "311ab5e88b24b915933135fdc4c5a493",
+                    "Path": "assets:UI/Loading/BarnDusk.detex"
+                },
+                "Logo": {
+                    "Guid": "abc43f4d1adad4645fec6aa9be35fc57",
+                    "Path": "assets:UI/Loading/Logo.detex"
+                },
+                "Accent": [0.9300000071525574, 0.7099999785423279, 0.3799999952316284, 1.0],
+                "Progress": 0,
+                "ShowStage": 1,
+                "Tips": ["W A S D moves you; the mouse looks around.", "Hold Shift to sprint across the open sand.", "Space jumps - dune crests are easier to cross at a run.", "Press Esc to open the menu and change the settings.", "Walk into the barn on the field to travel to FIELD_Barn.", "Dunes drift with the wind: the ridges you see change with the light.", "The sun sets in the west - the long shadows point the way back east.", "Every scene can show its own loading screen; this one is the project's."],
+                "TipSeconds": 6.0,
+                "FadeOut": 0.4000000059604645,
+                "MinimumSeconds": 0.0
+            }
+        }
     }
 }

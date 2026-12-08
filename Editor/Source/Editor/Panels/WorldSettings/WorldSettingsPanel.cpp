@@ -5,13 +5,64 @@
 #include <Editor/Panels/PropertyEditor/PropertyEditorBuilder.hpp>
 
 #include <Engine/Core/Scene.hpp>
+#include <Engine/Core/SceneSettings.hpp>
+#include <Projects/GameSettings.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
 
 #include <ImGui/imgui.h>
 
+#include <memory>
+#include <string>
+#include <utility>
+
 namespace Desert::Editor
 {
     namespace ImGui = ::ImGui;
+
+    namespace
+    {
+        // One history entry for "the scene's loading screen changed": the override before and after. Weak, as
+        // WorldPartitionEditCommand: an entry whose world is closed answers false and is discarded.
+        class LoadingScreenOverrideEditCommand final : public ICommand
+        {
+        public:
+            LoadingScreenOverrideEditCommand( std::weak_ptr<::Desert::Core::Scene>     scene,
+                                              ::Desert::Project::LoadingScreenOverride before,
+                                              ::Desert::Project::LoadingScreenOverride after )
+                 : m_Scene( std::move( scene ) ), m_Before( std::move( before ) ), m_After( std::move( after ) )
+            {
+            }
+
+            [[nodiscard]] std::string GetLabel() const override
+            {
+                return "Loading Screen";
+            }
+
+            bool Undo() override
+            {
+                return Apply( m_Before );
+            }
+
+            bool Redo() override
+            {
+                return Apply( m_After );
+            }
+
+        private:
+            bool Apply( const ::Desert::Project::LoadingScreenOverride& value )
+            {
+                const std::shared_ptr<::Desert::Core::Scene> scene = m_Scene.lock();
+                if ( !scene )
+                    return false;
+                scene->GetSettings().LoadingScreen = value;
+                return true;
+            }
+
+            std::weak_ptr<::Desert::Core::Scene>     m_Scene;
+            ::Desert::Project::LoadingScreenOverride m_Before;
+            ::Desert::Project::LoadingScreenOverride m_After;
+        };
+    } // namespace
 
     // UE's World Settings: what the LEVEL is, and nothing else (SET1). The grade moved to PostProcessVolume
     // entities (Details), the shadow policy to the DirectionalLight (Details), and the machine-quality
@@ -36,6 +87,38 @@ namespace Desert::Editor
         // ranges, enum combos, asset pickers, per-field reset and undo all come from the PROPERTY metadata.
         PropertyEditorBuilder::Draw( &m_Scene->GetSettings(), "SceneSettings", m_AssetManager.get(),
                                      m_UIHelper.get() );
+
+        // UE's World Settings ▸ Loading Screen: off = the project default (shown, read only); on = this scene's
+        // own screen. One undo entry per edit (LoadingScreenEdit::Before at its end).
+        if ( Utils::ImGuiUtilities::SectionHeader( "Loading Screen", true ) )
+        {
+            ::Desert::Project::LoadingScreenOverride& loading = m_Scene->GetSettings().LoadingScreen;
+            const ::Desert::Project::LoadingScreenOverride before  = loading;
+            bool                                           enabled = loading.Override;
+            if ( ImGui::Checkbox( "Override Project Default", &enabled ) )
+            {
+                loading.Override = enabled;
+                CommandHistory::Get().PushCommand(
+                     std::make_unique<LoadingScreenOverrideEditCommand>( m_Scene, before, loading ) );
+            }
+            if ( loading.Override )
+            {
+                const LoadingScreenEdit edit = m_LoadingScreen.Draw( loading.Screen, m_AssetManager.get() );
+                if ( edit.Finished && edit.Before.has_value() )
+                {
+                    ::Desert::Project::LoadingScreenOverride was = loading;
+                    was.Screen                                   = *edit.Before;
+                    CommandHistory::Get().PushCommand(
+                         std::make_unique<LoadingScreenOverrideEditCommand>( m_Scene, std::move( was ), loading ) );
+                }
+                m_LoadingScreen.DrawPreview( loading.Screen );
+            }
+            else
+            {
+                ImGui::TextDisabled( "The project's default (Project Settings > Loading Screen):" );
+                m_LoadingScreen.DrawPreview( ::Desert::Project::CurrentGameSettings().LoadingScreen );
+            }
+        }
 
         // UE's World Settings > World Partition: the partition is a property of the world, drawn only on a
         // partitioned one. One undo entry per drag (before at activation, after at release).

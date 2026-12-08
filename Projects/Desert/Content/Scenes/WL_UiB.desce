@@ -5,7 +5,8 @@
         "Versions": {
             "AREF": 1,
             "LGHT": 1,
-            "SCNE": 78,
+            "PPRO": 1,
+            "SCNE": 81,
             "UNIT": 1,
             "WPAR": 14
         },
@@ -91,6 +92,10 @@
             "parent": 2001,
             "siblingIndex": 2,
             "Tag": "Value",
+            "UIBinding": {
+                "Key": "probe.value",
+                "Target": 0
+            },
             "UILayout": {
                 "AnchorMin": [0.0, 0.0],
                 "AnchorMax": [0.0, 0.0],
@@ -134,10 +139,6 @@
                 "GlowColor": [1.0, 0.699999988079071, 0.3499999940395355],
                 "GlowRadius": 6.0,
                 "GlowStrength": 0.5
-            },
-            "UIBinding": {
-                "Key": "probe.value",
-                "Target": 0
             }
         },
         {
@@ -145,6 +146,10 @@
             "parent": 2001,
             "siblingIndex": 3,
             "Tag": "Message",
+            "UIBinding": {
+                "Key": "probe.message",
+                "Target": 0
+            },
             "UILayout": {
                 "AnchorMin": [0.0, 0.0],
                 "AnchorMax": [0.0, 0.0],
@@ -188,10 +193,6 @@
                 "GlowColor": [1.0, 0.699999988079071, 0.3499999940395355],
                 "GlowRadius": 6.0,
                 "GlowStrength": 0.5
-            },
-            "UIBinding": {
-                "Key": "probe.message",
-                "Target": 0
             }
         },
         {
@@ -560,6 +561,20 @@
             }
         },
         {
+            "id": 4102,
+            "siblingIndex": 4,
+            "Tag": "Camera",
+            "Translation": [0.0, 0.0, 500.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.0, 1.0, 1.0],
+            "Camera": {
+                "AutoActivateForPlayer": true,
+                "FOV": 45.0,
+                "Near": 10.0,
+                "Far": 100000.0
+            }
+        },
+        {
             "id": 9084065380186892713,
             "siblingIndex": 3,
             "Tag": "PostProcessVolume",
@@ -619,7 +634,10 @@
                     "ManualExposureEV100": 0.5260688662528992,
                     "WhitePoint": 8.0,
                     "AutoExposure": false,
-                    "AutoExposureSpeed": 1.5,
+                    "AutoExposureLowPercent": 0.0,
+                    "AutoExposureHighPercent": 95.0,
+                    "AutoExposureSpeedUp": 1.5,
+                    "AutoExposureSpeedDown": 1.5,
                     "AutoExposureMinEV100": -2.6438562870025635,
                     "AutoExposureMaxEV100": 6.0,
                     "AutoExposureBias": 0.0,
@@ -637,10 +655,30 @@
                     "LocalExposureShadowThreshold": 0.0,
                     "LocalExposureHighlightThresholdStrength": 1.0,
                     "LocalExposureShadowThresholdStrength": 1.0,
-                    "EnableBloom": false,
+                    "BloomMethod": 0,
+                    "BloomIntensity": 0.0,
                     "BloomThreshold": 2.0,
-                    "BloomIntensity": 0.800000011920929,
+                    "BloomGaussianIntensity": 1.0,
+                    "BloomSizeScale": 4.0,
+                    "Bloom1Tint": [0.3465000092983246, 0.3465000092983246, 0.3465000092983246],
+                    "Bloom1Size": 0.30000001192092896,
+                    "Bloom2Tint": [0.1379999965429306, 0.1379999965429306, 0.1379999965429306],
+                    "Bloom2Size": 1.0,
+                    "Bloom3Tint": [0.11760000139474869, 0.11760000139474869, 0.11760000139474869],
+                    "Bloom3Size": 2.0,
+                    "Bloom4Tint": [0.06599999964237213, 0.06599999964237213, 0.06599999964237213],
+                    "Bloom4Size": 10.0,
+                    "Bloom5Tint": [0.06599999964237213, 0.06599999964237213, 0.06599999964237213],
+                    "Bloom5Size": 30.0,
+                    "Bloom6Tint": [0.061000000685453415, 0.061000000685453415, 0.061000000685453415],
+                    "Bloom6Size": 64.0,
+                    "BloomDirtMask": 0,
+                    "BloomDirtMaskIntensity": 0.0,
+                    "BloomDirtMaskTint": [0.5, 0.5, 0.5],
+                    "BloomConvolutionIntensity": 1.0,
                     "LensDispersion": 0.0,
+                    "BloomConvolutionKernel": 0,
+                    "BloomConvolutionScale": 1.0,
                     "DepthOfFieldFocalDistance": 0.0,
                     "DepthOfFieldFstop": 4.0,
                     "DepthOfFieldSensorWidth": 24.576000213623047,
@@ -675,20 +713,6 @@
                     "SubsurfaceScale": 1.0
                 }
             }
-        },
-        {
-            "id": 4102,
-            "siblingIndex": 4,
-            "Tag": "Camera",
-            "Translation": [0.0, 0.0, 500.0],
-            "Rotation": [0.0, 0.0, 0.0],
-            "Scale": [1.0, 1.0, 1.0],
-            "Camera": {
-                "AutoActivateForPlayer": true,
-                "FOV": 45.0,
-                "Near": 10.0,
-                "Far": 100000.0
-            }
         }
     ],
     "Settings": {
@@ -704,11 +728,25 @@
         },
         "RespawnDelay": 3.0,
         "WorldParameters": "",
-        "SplashSprite": {
-            "Guid": "",
-            "Path": ""
-        },
-        "SplashDuration": 0.0,
-        "SplashFade": 0.4000000059604645
+        "LoadingScreen": {
+            "Override": false,
+            "Screen": {
+                "Background": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "Logo": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "Accent": [0.9300000071525574, 0.7099999785423279, 0.3799999952316284, 1.0],
+                "Progress": 0,
+                "ShowStage": 1,
+                "Tips": [],
+                "TipSeconds": 6.0,
+                "FadeOut": 0.4000000059604645,
+                "MinimumSeconds": 0.0
+            }
+        }
     }
 }

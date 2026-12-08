@@ -9,9 +9,19 @@
 #include <Engine/Core/EngineRendererClient.hpp>
 #include <Engine/Reflection/ReflectionRegistry.hpp>
 
+#include <Engine/Core/BootCoverHost.hpp>
+#include <Engine/Core/MainThreadKeepAlive.hpp>
+#include <Engine/Graphic/PipelineBuilds.hpp>
+
+#include <array>
+#include <atomic>
 #include <functional>
 #include <mutex>
+#include <optional>
+#include <future>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <Engine/Assets/AssetEviction.hpp>
@@ -21,6 +31,7 @@
 #include <Engine/Graphic/ViewResources.hpp>
 
 #include <Common/Core/EngineThread.hpp>
+#include <Common/Core/JobSystem.hpp>
 #include <Common/Core/Profiler.hpp>
 #include <Common/Settings/MachineSettings.hpp>
 
@@ -51,6 +62,45 @@ namespace Desert::Engine
              { "app.renderer", "Starting the renderer", 2.2, PhaseCountKind::Timed },
         };
     }
+
+    namespace
+    {
+        // The logging threshold of the slow-frame split (Application::Run, '[Frame]'): a frame longer than this
+        // writes where its time went.
+        constexpr double kSlowFrameMs = 100.0;
+
+        // What the cover's stage line says while a phase runs: the phase's label in ApplicationStartupPhases.
+        std::string PhaseLabel( const std::string_view key )
+        {
+            const std::vector<Core::StartupPhaseSpec> phases = ApplicationStartupPhases();
+            const auto found = std::ranges::find( phases, key, &Core::StartupPhaseSpec::Key );
+            DESERT_VERIFY( found != phases.end(), "'{}' is not a phase of ApplicationStartupPhases", key );
+            return found->Label;
+        }
+
+        // THE BRING-UP JOB (RUNTIME-BOOT-SHOW D2; UE's FSlowTask keeps Slate ticking the same way). The device
+        // bring-up holds a thread for seconds; run on the main thread it left the window unanswered for that long
+        // and Windows marked it "Not Responding". @p work runs as one job of the JobSystem (the pool has nothing
+        // else to run this early) while the calling (main) thread answers the OS and lets @p follow show where the
+        // work is (its phase, the boot cover's stage, bar and motion) every kBootCoverPeriodMs - inside the
+        // keep-alive's bound, so the cover's motion paints on its period; returns once the work has finished. The
+        // work's results travel in what it captured: an error is a value there, read by the caller afterwards.
+        template <typename Work, typename Follow>
+        void RunWhileMainThreadAnswers( Work& work, Follow& follow )
+        {
+            static_assert( std::is_nothrow_invocable_v<Work&>, "the bring-up work must be noexcept" );
+            constexpr std::chrono::duration<double, std::milli> kWait{ Core::kBootCoverPeriodMs };
+            static_assert( kWait <= Core::kKeepAlivePeriod, "the cover's period is inside the keep-alive's bound" );
+            const std::future<void> finished =
+                 Common::JobSystem::Get().Async( [&work]() noexcept { work(); }, Common::JobPriority::High );
+            while ( finished.wait_for( kWait ) != std::future_status::ready )
+            {
+                Core::KeepMainThreadAlive();
+                follow();
+            }
+            follow();
+        }
+    } // namespace
 
     Application::Application( const ApplicationInfo& appInfo ) : m_ApplicationInfo( appInfo )
     {
@@ -84,7 +134,6 @@ namespace Desert::Engine
         windowSpec.Title     = appInfo.Title;
         windowSpec.VSync     = appInfo.Display.VSync;
         windowSpec.Decorated = appInfo.Decorated;
-        windowSpec.Visible   = appInfo.Visible;
         windowSpec.Mode      = appInfo.Display.Mode;
         // The two monitor-sized modes take their size from the monitor in the platform window's Init.
         if ( appInfo.Display.UsesResolution() )
@@ -133,57 +182,138 @@ namespace Desert::Engine
             m_WindowEventNode = m_Events.Attach<Window>( m_ApplicationEventNode, *m_Window );
             m_Window->SetEventTree( m_Events );
             m_Window->Init();
+
+            // THE BOOT COVER (Core/BootCover.hpp): the window was created hidden; the cover composes the project's
+            // loading screen on a worker and puts the window on screen with it already painted. A host that shows
+            // the window itself (the editor, from behind its splash) has none.
+            if ( appInfo.Visible )
+            {
+                if ( !appInfo.ProcessStart )
+                    LOG_WARN( "[BootCover] the host gave no ApplicationInfo::ProcessStart; the cover's times count "
+                              "from the Application's constructor and leave out what the process spent before it" );
+                m_BootCover = std::make_unique<Core::BootCoverHost>(
+                     *m_Window, appInfo.ProcessStart.value_or( Core::BootCoverHost::Clock::now() ) );
+            }
         }
 
-        // 1. Create RendererContext (Vulkan Instance)
-        beginPhase( "app.instance" );
+        // THE MAIN THREAD ANSWERS FROM HERE ON (RUNTIME-BOOT-SHOW): a start step that holds it calls
+        // Core::KeepMainThreadAlive, which reaches the window's KeepAlive through this scope, and every call and
+        // beat lets the boot cover paint what is due (its picture, its motion) until a layer releases it.
+        std::function<void()> paintDue;
+        if ( m_BootCover )
+            paintDue = [cover = m_BootCover.get()] { cover->PaintDue(); };
+        m_KeepAlive.emplace( [window = m_Window.get()] { window->KeepAlive(); }, std::move( paintDue ) );
+        // A main thread waiting on a pipeline compile beats like any other main-thread wait (LOADING-GAP D2).
+        Graphic::PipelineBuilds::Get().SetCallerWaitBeat( &Core::KeepMainThreadAlive );
+
+        // THE PHASES THE BRING-UP JOB RUNS. The job says which one it has reached; the main thread begins it
+        // on the host's progress (BeginPhase stays on the main thread), names it as the main thread's step and
+        // gives it to the cover's stage line; every follow moves the cover's bar from the host's progress.
+        struct BootPhase
         {
-            const Core::ScopedWorkItem instanceItem( startupSink, "Vulkan instance" );
-            m_RendererContext = Graphic::RendererContext::Create( m_Window );
+            std::string_view Key;
+            std::string      Label;
+        };
+        const std::array<BootPhase, 3> bootPhases{ {
+             { "app.instance", PhaseLabel( "app.instance" ) },
+             { "app.device", PhaseLabel( "app.device" ) },
+             { "app.renderer", PhaseLabel( "app.renderer" ) },
+        } };
+        std::atomic<size_t>            reachedPhase{ 0 }; // index into bootPhases; written by the bring-up job
+        size_t                         followedPhase = 0;
+        const auto                     enterPhase    = [&]( const size_t index )
+        {
+            beginPhase( bootPhases[index].Key );
+            Core::SetMainThreadStep( bootPhases[index].Label );
+            if ( m_BootCover )
+                m_BootCover->SetStage( bootPhases[index].Label );
+        };
+        auto followPhases = [&]
+        {
+            const size_t reached = reachedPhase.load( std::memory_order_acquire );
+            while ( followedPhase < reached )
+                enterPhase( ++followedPhase );
+            if ( !m_BootCover )
+                return;
+            // The host's progress is read on this thread alone until a layer takes it over (Sample has one
+            // reader at a time).
+            if ( appInfo.Startup != nullptr )
+                m_BootCover->SetProgress( static_cast<float>(
+                     appInfo.Startup->Sample( Core::StartupClock::now(), m_BootCover->MinVisibleStep() ).Fraction ) );
+            m_BootCover->PaintDue();
+        };
+        enterPhase( 0 );
+        // The boot picture is composed with the first phase's stage line already in it.
+        if ( m_BootCover )
+            m_BootCover->StartBootPicture();
 
-            // 2. Partially initialize EngineContext
-            EngineContext::CreateInstance().Initialize( m_Window, nullptr, m_RendererContext );
-        }
-
-        beginPhase( "app.device" );
-        // 3. Create Device (the machine's store was loaded at step 0)
+        // 1-5 OFF THE MAIN THREAD (the bring-up job): the Vulkan instance, the device and its allocators - the
+        // seconds the main thread used to stand still for.
         // A REFUSED DEVICE IS AN ERROR WITH A LIST, NOT A CRASH. DeviceCaps names every required capability
-        // the GPU lacks; construction stops here, EntryPoint sees StartupRefusal() and skips OnCreate/Run,
-        // and the process ends with that message and a failing exit code. Not std::exit: worker threads
-        // already exist (TeardownOrder.StdExitAppearsOnlyBeforeTheApplicationExists).
-        auto device = [startupSink]
+        // the GPU lacks; construction stops once the job is over, EntryPoint sees StartupRefusal() and skips
+        // OnCreate/Run, and the process ends with that message and a failing exit code. Not std::exit: worker
+        // threads already exist (TeardownOrder.StdExitAppearsOnlyBeforeTheApplicationExists).
+        std::optional<std::string> deviceRefusal;
+        auto                       bringUpDevice = [&]() noexcept
         {
-            const Core::ScopedWorkItem deviceItem( startupSink, "device" );
-            return Device::Create();
-        }();
-        if ( !device )
+            // 1. Create RendererContext (Vulkan Instance)
+            {
+                const Core::ScopedWorkItem instanceItem( startupSink, "Vulkan instance" );
+                m_RendererContext = Graphic::RendererContext::Create( m_Window );
+
+                // 2. Partially initialize EngineContext
+                EngineContext::CreateInstance().Initialize( m_Window, nullptr, m_RendererContext );
+            }
+
+            // 3. Create Device (the machine's store was loaded at step 0)
+            reachedPhase.store( 1, std::memory_order_release );
+            auto device = [startupSink]
+            {
+                const Core::ScopedWorkItem deviceItem( startupSink, "device" );
+                return Device::Create();
+            }();
+            if ( !device )
+            {
+                deviceRefusal = device.GetError();
+                return;
+            }
+            m_Device = device.ExtractValue();
+
+            // 4. Register Device
+            EngineContext::GetInstance().SetDevice( m_Device );
+
+            // 5. Init Context (Allocators)
+            const Core::ScopedWorkItem allocatorsItem( startupSink, "allocators" );
+            m_RendererContext->Init();
+        };
+        RunWhileMainThreadAnswers( bringUpDevice, followPhases );
+        if ( deviceRefusal )
         {
-            m_StartupRefusal = device.GetError();
+            m_StartupRefusal = *deviceRefusal;
             LOG_ERROR( "[Device] cannot start: {}", m_StartupRefusal );
             Close( EXIT_FAILURE );
             return;
         }
-        m_Device = device.ExtractValue();
 
-        // 4. Register Device
-        EngineContext::GetInstance().SetDevice( m_Device );
-
-        // 5. Init Context (Allocators)
-        {
-            const Core::ScopedWorkItem allocatorsItem( startupSink, "allocators" );
-            m_RendererContext->Init();
-        }
-
-        // 6. Setup SwapChain
-        beginPhase( "app.renderer" );
+        // 6. Setup SwapChain - on the main thread: the surface is the window's (on macOS glfwCreateWindowSurface
+        // gives the content view its layer, which AppKit allows on the main thread only).
+        reachedPhase.store( 2, std::memory_order_relaxed );
+        followPhases();
+        // The one start step left holding the main thread: a beat on each side lets the cover paint what is due, and
+        // its own step name charges the paint gap it makes to it (BootCover::LongestPaintGapAt).
+        Core::NoteMainThreadBeat();
+        Core::SetMainThreadStep( "swap chain" );
         {
             const Core::ScopedWorkItem swapChainItem( startupSink, "swap chain" );
             auto                       swapChainResult = m_Window->SetupSwapChain( m_Device );
             DESERT_VERIFY( swapChainResult.IsSuccess(), "Failed to setup SwapChain" );
         }
+        Core::NoteMainThreadBeat();
+        Core::SetMainThreadStep( bootPhases[followedPhase].Label );
         const Core::ScopedWorkItem rendererItem( startupSink, "renderer" );
 
-        // 7. Initialize Global Renderer
+        // 7. Initialize Global Renderer - off the main thread again (the BRDF LUT, the fallback textures),
+        // its two refusals carried back as values and refused here as before.
         //
         // ITS RESULT WAS DISCARDED. Renderer::Init returns BoolResultStr and can fail for two reasons that
         // matter — no rendering API was selected, and the BRDF LUT could not be created — after either of
@@ -195,12 +325,24 @@ namespace Desert::Engine
         // then the renderer starts (API, BRDF LUT).
         LOG_INFO( "[Reflection] {} reflected type(s) registered",
                   Reflection::ReflectionRegistry::Get().All().size() );
-        const auto clientAttached =
-            Graphic::Renderer::GetInstance().AttachClient( std::make_unique<EngineRendererClient>() );
-        DESERT_VERIFY( clientAttached.IsSuccess(), "Failed to attach the renderer client: {}", clientAttached.GetError() );
-        const auto rendererReady = Graphic::Renderer::GetInstance().Init();
-        DESERT_VERIFY( rendererReady.IsSuccess(), "Failed to initialize the renderer: {}",
-                       rendererReady.GetError() );
+        std::optional<std::string> clientRefusal;
+        std::optional<std::string> rendererRefusal;
+        auto                       startRenderer = [&]() noexcept
+        {
+            const auto clientAttached =
+                 Graphic::Renderer::GetInstance().AttachClient( std::make_unique<EngineRendererClient>() );
+            if ( !clientAttached.IsSuccess() )
+            {
+                clientRefusal = clientAttached.GetError();
+                return;
+            }
+            const auto rendererReady = Graphic::Renderer::GetInstance().Init();
+            if ( !rendererReady.IsSuccess() )
+                rendererRefusal = rendererReady.GetError();
+        };
+        RunWhileMainThreadAnswers( startRenderer, followPhases );
+        DESERT_VERIFY( !clientRefusal, "Failed to attach the renderer client: {}", clientRefusal.value_or( "" ) );
+        DESERT_VERIFY( !rendererRefusal, "Failed to initialize the renderer: {}", rendererRefusal.value_or( "" ) );
 
         // A DEVICE CAN BE LOST BEFORE THE FIRST FRAME. Everything above uploads to the GPU — the BRDF LUT,
         // the fallback textures, the swapchain's images — and on this machine another process's GPU reset
@@ -387,6 +529,13 @@ namespace Desert::Engine
         };
         while ( m_IsRunningApplication )
         {
+            // THE SLOW-FRAME SPLIT: a stamp at the top of the iteration, one at the start of steps 3, 4, 4b, 5, 6, 7
+            // and 8, and one at the end of step 8; the parts sum to the frame. A frame over kSlowFrameMs says where its
+            // time went in one '[Frame]' line after step 8 (a log only, nothing is gated by it). 'prepare' is the
+            // iteration's head through step 2 (on the frame the boot cover is released, its last tick); 'frame-wait' is
+            // step 3, the GPU fence and the render task's earlier frames; 'sync' is step 4b, frame N-1's render work.
+            const auto stepPrepare = std::chrono::steady_clock::now();
+
             // Frame boundary for the profiler (publishes last frame, flips Optick's frame). Placed at the
             // very top so every scope below — acquire, update, UI, present — is attributed to this frame.
             DESERT_PROFILE_FRAME( "Frame" );
@@ -408,6 +557,30 @@ namespace Desert::Engine
             {
                 DESERT_PROFILE_SCOPE( "ProcessEvents" );
                 m_Window->ProcessEvents();
+            }
+
+            // 1a. THE BOOT COVER IS HELD: NOTHING IS PRESENTED (Core/BootCover.hpp). The platform paints the loading
+            // screen; the layers advance their start in OnCoverTick instead of a frame, and the one that can present
+            // the same screen through the swapchain releases the cover there - this iteration then runs a whole
+            // frame, and its present is the first. Still held: the cover paints what is due and the loop waits out
+            // the rest of the cover's period, BEFORE ANY FRAME IS BEGUN (the drawable-area skip below says why that
+            // makes `continue` safe). A tick whose slices took longer than the period does not wait at all.
+            if ( m_BootCover && m_BootCover->IsHeld() )
+            {
+                const auto tickStart = std::chrono::steady_clock::now();
+                for ( const auto& layer : m_LayerStack )
+                {
+                    DESERT_PROFILE_SCOPE( "Layers: OnCoverTick" );
+                    layer->OnCoverTick();
+                }
+                if ( m_BootCover->IsHeld() )
+                {
+                    m_BootCover->PaintDue();
+                    std::this_thread::sleep_until(
+                         tickStart + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                          std::chrono::duration<double, std::milli>( Core::kBootCoverPeriodMs ) ) );
+                    continue;
+                }
             }
 
             // 1b. STAND THE WHOLE FRAME DOWN WHILE THERE IS NOTHING TO DRAW INTO.
@@ -522,6 +695,7 @@ namespace Desert::Engine
                 Runtime::ResourceRegistry::GetTextureService()->UpdateStreaming();
             }
 
+            const auto stepFrameWait = std::chrono::steady_clock::now();
             // 3. Start recording commands for this frame. Its first statement is the frame's one CPU wait on the GPU
             // (row "Wait for GPU": the fence of frame N-k, k = frames in flight, VulkanRendererAPI::BeginFrame), so
             // everything above it in this iteration overlaps the GPU still executing earlier frames.
@@ -590,6 +764,7 @@ namespace Desert::Engine
             if ( endRunOnRenderFailure() )
                 break;
 
+            const auto stepUpdate = std::chrono::steady_clock::now();
             // 4. Update layers (Scene rendering to offscreen buffers)
             for ( const auto& layer : m_LayerStack )
             {
@@ -599,6 +774,7 @@ namespace Desert::Engine
                     ReportLayerFailure( "OnUpdate", layer.get(), updated.GetError() );
             }
 
+            const auto stepSync = std::chrono::steady_clock::now();
             // 4b. THE FRAME BOUNDARY (UE FFrameEndSync with one frame of lag, OVERLAP-ON-1). Frame N-1's render
             // work - views, interface, submit and present - has finished before this frame's interface is painted,
             // and N-1 is announced (its presented notifications, then the commands deferred behind it). The head
@@ -614,6 +790,7 @@ namespace Desert::Engine
             if ( endRunOnRenderFailure() )
                 break;
 
+            const auto stepUi = std::chrono::steady_clock::now();
             // 5. UI Rendering
             {
                 DESERT_PROFILE_SCOPE( "UI Render" );
@@ -650,6 +827,7 @@ namespace Desert::Engine
                     if ( std::function<void()> notify = layer->CaptureFramePresented( handedOver ) )
                         captured.push_back( std::move( notify ) );
             }
+            const auto stepPresent = std::chrono::steady_clock::now();
             // 6. Submit all recorded commands and Present. No fence wait here (GPU-COST-11): the only block left in
             // this row is vkQueuePresentKHR's own ("Vulkan: Present", a full presentation queue under FIFO vsync);
             // the GPU throttle is step 3's "Wait for GPU".
@@ -673,6 +851,10 @@ namespace Desert::Engine
                                                    return sent;
                                                } );
                 }
+                // The frame is handed to the presenter: the first present after Release is the cover's hand-off
+                // sample; later gaps are the layer's.
+                if ( m_BootCover )
+                    m_BootCover->NotePresent();
                 if ( handedOver )
                     FrameManager::GetInstance().NextFrame();
                 // Inline the result is here already; handed over, at the next check (step 4b).
@@ -680,6 +862,7 @@ namespace Desert::Engine
                     break;
             }
 
+            const auto stepPresented = std::chrono::steady_clock::now();
             // 7. The frame's announcement. Nothing is read back here: a picture of the frame was copied in its own
             // submission by a job its layer captured before step 6. A layer that must not answer a question before
             // a frame has answered it gets its instant once the frame is out - now inline, else at step 4b.
@@ -694,11 +877,26 @@ namespace Desert::Engine
                     deliverPresented();
             }
 
+            const auto stepPersist = std::chrono::steady_clock::now();
             // 8. Pipelines the driver built this frame go to disk now rather than only at a clean exit.
             {
                 DESERT_PROFILE_SCOPE( "PersistPipelineCache" );
                 if ( const auto persisted = m_Device->PersistPipelineCache(); !persisted )
                     LOG_WARN( "[PipelineCache] not written: {}", persisted.GetError() );
+            }
+
+            {
+                const auto stepEnd = std::chrono::steady_clock::now();
+                const auto ms      = []( const std::chrono::steady_clock::time_point from,
+                                         const std::chrono::steady_clock::time_point to )
+                { return std::chrono::duration<double, std::milli>( to - from ).count(); };
+                if ( const double frameMs = ms( stepPrepare, stepEnd ); frameMs > kSlowFrameMs )
+                    LOG_INFO( "[Frame] {:.1f} ms step '{}' prepare {:.1f} frame-wait {:.1f} update {:.1f} sync {:.1f} "
+                              "ui {:.1f} present {:.1f} presented {:.1f} persist {:.1f}",
+                              frameMs, Core::MainThreadStep(), ms( stepPrepare, stepFrameWait ),
+                              ms( stepFrameWait, stepUpdate ), ms( stepUpdate, stepSync ), ms( stepSync, stepUi ),
+                              ms( stepUi, stepPresent ), ms( stepPresent, stepPresented ), ms( stepPresented, stepPersist ),
+                              ms( stepPersist, stepEnd ) );
             }
 
             if ( !threadsCensused )
@@ -748,6 +946,9 @@ namespace Desert::Engine
         DESERT_PROFILE_SCOPE( "PresentInterimFrame" );
         if ( const auto presented = window.PresentFinalImage(); !presented.IsSuccess() )
             return Common::MakeError( std::format( "presenting the interim frame: {}", presented.GetError() ) );
+        // A blocking load's interim frame is a present: the cover's hand-off sample when it is the first after
+        // Release.
+        Core::NoteApplicationPresent();
         if ( const auto prepared = window.PrepareNextFrame( *EngineContext::GetInstance().GetRendererContext() );
              !prepared.IsSuccess() )
             return Common::MakeError(

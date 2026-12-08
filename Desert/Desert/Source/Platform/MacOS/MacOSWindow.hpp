@@ -6,6 +6,9 @@
 
 #include <Common/Core/Events/WindowEvents.hpp>
 
+#include <cstdint>
+#include <span>
+
 namespace Desert::Platform::MacOS
 {
     class MacOSWindow : public Desert::Window
@@ -17,6 +20,10 @@ namespace Desert::Platform::MacOS
         virtual Common::ResultStr<bool> Init() override;
 
         virtual void ProcessEvents() override;
+        void         KeepAlive() override;
+        [[nodiscard]] bool ShowCover( const CoverPicture& picture ) override;
+        [[nodiscard]] bool PaintCoverMotion( std::span<const CoverRect> rects, const glm::vec4& accent ) override;
+        void               EndCover() override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
         {
@@ -40,6 +47,7 @@ namespace Desert::Platform::MacOS
         }
 
         [[nodiscard]] bool HasDrawableArea() const override;
+        [[nodiscard]] glm::uvec2 GetFramebufferSize() const override;
         [[nodiscard]] float GetContentScale() const override;
 
         [[nodiscard]] Common::BoolResultStr SetWindowMode( WindowMode mode, uint32_t width,
@@ -110,5 +118,33 @@ namespace Desert::Platform::MacOS
         // monitor-covering mode turns off; the windowed modes give the request back (SetWindowMode).
         bool                                m_RequestedFrame = true;
         std::shared_ptr<Graphic::SwapChain> m_SwapChain;
+
+        // THE BOOT COVER (Window::ShowCover): a borderless child window showing the loading-screen picture and the
+        // motion rects, laid over the content area by the first ShowCover and taken off by EndCover. A child window
+        // and not a subview: the surface makes the content view host a CAMetalLayer, and a layer-hosting view does
+        // not show subviews. The handle is the child NSWindow, retained by Cocoa::InstallCover. Main thread only.
+        void*    m_Cover        = nullptr;
+        uint32_t m_CoverWidth   = 0; // the picture's pixels, the space the motion rects are given in
+        uint32_t m_CoverHeight  = 0;
     };
+
+    // THE COCOA HALF OF THE BOOT COVER AND THE KEEP-ALIVE (MacOSWindowCocoa.mm): AppKit is Objective-C, and this
+    // window's source is C++. Every function runs on the main thread, the one AppKit allows.
+    namespace Cocoa
+    {
+        /// Orders the cover - a borderless child window whose content is the picture, stretched to it - over
+        /// @p window's content area. Returns the retained child NSWindow; null, said in the log, when AppKit gives
+        /// no window to lay it over.
+        [[nodiscard]] void* InstallCover( GLFWwindow* window );
+        /// Follows the content area, swaps the picture (straight RGBA8 sRGB, top row first) and draws now.
+        void ShowCoverPicture( GLFWwindow* window, void* cover, const CoverPicture& picture );
+        /// Follows the content area, lays the motion rects (picture pixels of a pictureWidth x pictureHeight
+        /// picture) over the picture in the sRGB accent and draws now.
+        void PaintCoverMotion( GLFWwindow* window, void* cover, std::span<const CoverRect> rects,
+                               uint32_t pictureWidth, uint32_t pictureHeight, float red, float green, float blue );
+        /// Takes the cover off and releases it; the swapchain's layer is what the content area shows from then.
+        void RemoveCover( GLFWwindow* window, void* cover );
+        /// [NSApp nextEventMatchingMask:… dequeue:NO]: the application answers, and no event is taken.
+        void KeepAlive();
+    } // namespace Cocoa
 } // namespace Desert::Platform::MacOS

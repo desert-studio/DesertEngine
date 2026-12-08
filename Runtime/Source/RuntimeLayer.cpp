@@ -80,8 +80,21 @@
 #include <Common/Core/KeyCodes.hpp>
 
 #include <Engine/UI/Ecs/LoadingOverlay.hpp>
+#include <Engine/Assets/ShaderBoot.hpp>
+#include <Engine/Core/BootReport.hpp>
+#include <Engine/Graphic/PipelineBuilds.hpp>
+#include <Engine/Core/MainThreadKeepAlive.hpp>
+#include <Engine/Core/BootSequence.hpp>
+#include <Engine/Core/BootCover.hpp>
+#include <Engine/Core/StartupProgress.hpp>
+#include <Engine/Reflection/ReflectionRegistry.hpp>
+#include <Engine/Reflection/ReflectionSerializer.hpp>
+#include <Common/Json/Document.hpp>
+#include <Common/Core/Constants.hpp>
+#include <Common/Core/JobSystem.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -106,26 +119,6 @@ namespace
 {
     // The runtime present reports every failed import/pass under one prefix.
     constexpr std::string_view kRuntimePresentErrorFormat = "[Runtime] present: {}";
-
-    /// The device image behind an authored sprite handle, or nullptr if the project has none. Both the
-    /// loading cover and the authored splash ask this, and they used to ask it in two hand-copied
-    /// blocks -- which is how the two of them would have drifted apart the first time either was fixed.
-    Desert::Graphic::Image2D* ResolveSpriteImage( const Desert::Assets::AssetHandle& handle )
-    {
-        auto* textures = Desert::Runtime::ResourceRegistry::GetTextureService();
-        if ( textures == nullptr )
-            return nullptr;
-        auto* tex = textures->Get( handle );
-        if ( tex == nullptr )
-            return nullptr;
-        auto* images = Desert::Runtime::GetImageService();
-        if ( images == nullptr )
-            return nullptr;
-        auto* img = dynamic_cast<Desert::Graphic::Image2D*>( images->Resolve( tex->GetImageHandle() ) );
-        if ( img == nullptr || img->GetWidth() == 0 || img->GetHeight() == 0 )
-            return nullptr;
-        return img;
-    }
 
     /// Centre @p img over a @p w x @p h surface, scaled to FIT (letterboxed, never cropped, never
     /// stretched): a splash authored at one aspect must not be distorted by the player's window.
@@ -186,24 +179,185 @@ namespace
         }
         return { w, h };
     }
+
+    // THE RUNTIME'S BOOT PHASES, ONE TABLE: the plan rows Main.cpp adds after the application's, and the keys and
+    // labels the boot steps report under (the label is what the loading screen shows and the log names). The
+    // shader rows are reported by Assets::ShaderBoot itself. Seconds: the estimate of a start with no history.
+    struct RuntimeBootPhase
+    {
+        std::string_view             Key;
+        std::string_view             Label;
+        double                       Seconds;
+        Desert::Core::PhaseCountKind Count;
+    };
+    using Desert::Core::PhaseCountKind;
+    constexpr RuntimeBootPhase kRuntimeBootPhases[] = {
+         { "runtime.registry", "Reading the cooked asset registry", 1.9, PhaseCountKind::Timed },
+         { "runtime.sound", "Loading sound classes", 0.05, PhaseCountKind::Timed },
+         { "shaders.load", "Loading shaders", 0.1, PhaseCountKind::Planned },
+         { "shaders.maps", "Building program shader maps", 4.0, PhaseCountKind::Planned },
+         { "shaders.passes", "Building pass shader maps", 4.0, PhaseCountKind::Planned },
+         { "shaders.register", "Creating shader programs", 6.0, PhaseCountKind::Planned },
+         { "runtime.clips", "Indexing animation clips", 0.05, PhaseCountKind::Timed },
+         { "runtime.strings", "Requesting string tables", 0.3, PhaseCountKind::Timed },
+         { "runtime.systems", "Making the world's systems", 0.2, PhaseCountKind::Timed },
+         { "runtime.renderer", "Building the renderer", 3.0, PhaseCountKind::Timed },
+         { "runtime.init", "Initialising the systems", 0.5, PhaseCountKind::Timed },
+         { "runtime.world", "Reading the cooked world (index, always-loaded cell)", 1.0, PhaseCountKind::Timed },
+         { "runtime.scenefile", "Reading the scene file", 1.0, PhaseCountKind::Timed },
+         { "runtime.deserialise", "Deserialising the scene", 3.0, PhaseCountKind::Timed },
+         { "runtime.closure", "Reading the scene's content", 5.0, PhaseCountKind::Timed },
+         { "runtime.renderer.scene", "Building the renderer for the loaded scene", 0.5, PhaseCountKind::Timed },
+         { "runtime.scene.init", "Initialising the loaded scene", 2.0, PhaseCountKind::Timed },
+         { "runtime.play", "Beginning play", 0.5, PhaseCountKind::Timed },
+         { "runtime.stream", "Starting world streaming", 0.5, PhaseCountKind::Timed },
+         { "runtime.open", "Opening the world", 0.1, PhaseCountKind::Timed },
+         { "runtime.settle", "Settling the world's content", 5.0, PhaseCountKind::Timed },
+    };
+    // The step that walks the four shader phases itself (no key: BootSequence begins none for it).
+    constexpr std::string_view kShaderStepLabel = "Compiling shaders";
+    // The main thread's share of a tick while the boot runs: the rest of the tick presents the loading screen.
+    constexpr std::chrono::milliseconds kBootSlice{ 8 };
+
+    [[nodiscard]] std::string_view BootLabel( const std::string_view key )
+    {
+        for ( const RuntimeBootPhase& phase : kRuntimeBootPhases )
+            if ( phase.Key == key )
+                return phase.Label;
+        DESERT_VERIFY( false, "boot phase '{}' is not in kRuntimeBootPhases", key );
+        return {};
+    }
+
+    [[nodiscard]] Desert::Core::BootStep SlicedStep( const std::string_view key, Desert::Core::SlicedBody body )
+    {
+        return Desert::Core::BootStep{ std::string( BootLabel( key ) ), std::string( key ), std::move( body ), {} };
+    }
+
+    [[nodiscard]] Desert::Core::BootStep WorkerStep( const std::string_view key, Desert::Core::WorkerBody body )
+    {
+        return Desert::Core::BootStep{ std::string( BootLabel( key ) ), std::string( key ), {}, std::move( body ) };
+    }
+
+    // A main-thread body that is one call: done when it returns, its refusal the step's (the boot's, a switch's).
+    [[nodiscard]] Desert::Core::SlicedBody OnceBody( std::function<Common::BoolResultStr()> body )
+    {
+        return [body = std::move( body )](
+                    std::chrono::steady_clock::time_point ) -> Common::ResultStr<Desert::Core::StepState>
+        {
+            if ( const auto done = body(); !done )
+                return Common::MakeError<Desert::Core::StepState>( done.GetError() );
+            return Common::MakeSuccess( Desert::Core::StepState::Done );
+        };
+    }
+
+    [[nodiscard]] Desert::Core::BootStep OnceStep( const std::string_view                  key,
+                                                   std::function<Common::BoolResultStr()> body )
+    {
+        return SlicedStep( key, OnceBody( std::move( body ) ) );
+    }
+
+    // A LEVEL SWITCH'S STEP: no boot phase (a switch has no plan); its label is the stage its screen shows.
+    [[nodiscard]] Desert::Core::BootStep SwitchStep( std::string label, Desert::Core::SlicedBody body )
+    {
+        return Desert::Core::BootStep{ std::move( label ), std::string(), std::move( body ), {} };
+    }
+
+    [[nodiscard]] double MsSince( const Desert::Core::StartupClock::time_point start )
+    {
+        return std::chrono::duration<double, std::milli>( Desert::Core::StartupClock::now() - start ).count();
+    }
+
+    // THE PRESENT'S PROGRAMS (the blit and Render2D's four), the ones the ShaderBoot adopts first: once they resolve
+    // the loading screen moves from the application's boot cover to this host's own Render2D.
+    constexpr std::string_view kPresentPrograms[] = { "SwapchainBlit", "UI2D", "UIText", "UIGlass", "UIRetainer" };
+
+    /// THE LEVEL'S LOADING SCREEN: its scene settings' override (SceneSettings::LoadingScreen, read through the
+    /// reflection like every other scene setting), else @p projectDefault (GameSettings::LoadingScreen).
+    [[nodiscard]] Desert::Project::LoadingScreenSettings
+    SceneLoadingScreen( const std::optional<Common::Json::Value>&   settingsJson,
+                        const Desert::Project::LoadingScreenSettings& projectDefault )
+    {
+        Desert::Core::SceneSettings settings;
+        if ( settingsJson.has_value() )
+            if ( const auto* type = Desert::Reflection::ReflectionRegistry::Get().Find( "SceneSettings" ) )
+            {
+                Common::Json::Issues issues;
+                Desert::Reflection::DeserializeReflected(
+                     *type, &settings, Common::Json::Root( *settingsJson, Common::Json::Path().Key( "Settings" ) ),
+                     issues );
+                Common::Json::ReportIssues( issues, "scene settings (loading screen)" );
+            }
+        return Desert::Project::ResolveLoadingScreen( settings.LoadingScreen, projectDefault );
+    }
+
+    /// The first level's screen, ON A WORKER at attach: the same file choice as the boot's (a cooked world's
+    /// always-loaded cell, else the .desce), parsed, its settings read. A refusal names the file.
+    [[nodiscard]] Common::ResultStr<Desert::Project::LoadingScreenSettings>
+    ReadSceneLoadingScreen( const std::string& path, const Desert::Project::LoadingScreenSettings& projectDefault )
+    {
+        using Result = Desert::Project::LoadingScreenSettings;
+        std::string json;
+        auto        cooked = Desert::Core::ReadCookedWorld( path );
+        if ( !cooked )
+            return Common::MakeError<Result>( cooked.GetError() );
+        if ( auto world = cooked.ExtractValue(); world.has_value() )
+            json = std::move( world->AlwaysLoadedJson );
+        else
+        {
+            auto read = Desert::Core::ExternalEntities::ReadSceneFileText( path );
+            if ( !read )
+                return Common::MakeError<Result>( read.GetError() );
+            json = read.ExtractValue();
+        }
+        auto loadable = Desert::Core::ParseLoadableScene( path, json );
+        if ( !loadable )
+            return Common::MakeError<Result>( loadable.GetError() );
+        return Common::MakeSuccess( SceneLoadingScreen( loadable.GetValue().Scene.Settings, projectDefault ) );
+    }
+
+    /// THE LAUNCH'S FIRST TIP: the process start in whole wall-clock seconds, so every launch opens on another
+    /// tip and the application's boot cover, composing the first picture from the same start, agrees.
+    [[nodiscard]] uint32_t LaunchTipStart( const Desert::Core::StartupClock::time_point processStart )
+    {
+        const auto sinceStart = Desert::Core::StartupClock::now() - processStart;
+        const auto launched   = std::chrono::system_clock::now() -
+                              std::chrono::duration_cast<std::chrono::system_clock::duration>( sinceStart );
+        return static_cast<uint32_t>(
+             std::chrono::duration_cast<std::chrono::seconds>( launched.time_since_epoch() ).count() );
+    }
 } // namespace
 
 namespace Desert::Player
 {
+    std::vector<Core::StartupPhaseSpec> RuntimeLayer::StartupPhases()
+    {
+        std::vector<Core::StartupPhaseSpec> plan;
+        for ( const RuntimeBootPhase& phase : kRuntimeBootPhases )
+            plan.push_back( Core::StartupPhaseSpec{ std::string( phase.Key ), std::string( phase.Label ),
+                                                    phase.Seconds, phase.Count } );
+        return plan;
+    }
+
 #if DESERT_DEV_INSTRUMENTS
     RuntimeLayer::RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                                std::optional<MovieRenderRequest> movie,
-                                ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application )
+                                std::optional<MovieRenderRequest> movie, RuntimeTravelRequest travel,
+                                ::Desert::Audio::SoundClassRegistry& soundClasses, RuntimeStartup& startup,
+                                Engine::Application* application )
          : Common::Layer( "RuntimeLayer" ), m_ScenePathOverride( std::move( scenePathOverride ) ),
            m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses ),
-           m_Movie( std::move( movie ) )
+           m_Startup( startup ), m_Movie( std::move( movie ) )
 #else
     RuntimeLayer::RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
-                                ::Desert::Audio::SoundClassRegistry& soundClasses, Engine::Application* application )
+                                ::Desert::Audio::SoundClassRegistry& soundClasses, RuntimeStartup& startup,
+                                Engine::Application* application )
          : Common::Layer( "RuntimeLayer" ), m_ScenePathOverride( std::move( scenePathOverride ) ),
-           m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses )
+           m_PlayRequest( std::move( play ) ), m_Application( application ), m_SoundClasses( soundClasses ),
+           m_Startup( startup )
 #endif
     {
+#if DESERT_DEV_INSTRUMENTS
+        m_Travel = std::move( travel );
+#endif
         m_AssetManager = std::make_shared<Assets::AssetManager>();
         // Filled by the "Indexing animation clips" stage of the boot, the same call the editor makes. This
         // layer once built a library, handed it to AnimationECSSystem and never put a clip in it, so every
@@ -233,199 +387,252 @@ namespace Desert::Player
     {
         if ( !m_QualityStart )
             return m_QualityStart;
-        // The runtime presents the frame + draws UI/splash with the engine's own Render2D (set up lazily on
-        // the first present, once the swapchain framebuffer exists).
-
-        // The runtime does NOT cook: it plays what the editor cooked. Assets load from the project's
-        // Cooked/ tree (missing cooked content = open the project in the editor once).
-        // EVERY PRELOAD IS A NAMED, TIMED STAGE — and until now this host had no startup timing at all.
-        //
-        // The editor has had it since a client watched a boot for five minutes without being able to say
-        // which stage was spending them. The shipping runtime, which is the process a player actually
-        // starts, had thirteen preload calls in a flat sequence and one log line, `[Runtime] Scene
-        // loaded`, which arrives after all of it. §0.4 of the world programme makes "start-up time does
-        // not grow with the size of the map" one of four acceptance criteria, so the host the criterion
-        // is about was the host nobody could measure. The stage LABELS deliberately match the editor's
-        // wording where the work is the same, so two logs can be put side by side.
-        // FIRST, AND IT IS THE STAGE EVERY OTHER ONE NOW DEPENDS ON. The preloads below used to begin
-        // with a `recursive_directory_iterator` over a content root — sixteen of them, every boot — and
-        // that walk was the only thing in this process that minted handles wholesale. It reads one file
-        // instead, and publishes every row's identity into `Common::AssetPathIndex` before a single
-        // asset exists, so a handle read out of a `.desce` names its file with nothing having been
-        // walked. `[ContentScan] boot finished` at the tail of this function is what says so.
-        //
-        // RETURNED, not logged and stepped over: a cooked game whose registry will not parse has no
-        // content it can find, and starting with an empty project would be the silent substitution §1.4
-        // forbids — a black screen whose reason is one line up in a log the player does not have.
-        const auto registry = m_Boot.Run( "Reading the cooked asset registry",
-                                          []
-                                          {
-                                              // A packaged game carries the registry its packager cooked; a loose
-                                              // run (a development checkout) has no cooked registry and gathers
-                                              // one like the editor.
-                                              return Common::Utils::FileSystem::Exists(
-                                                          Common::Utils::AssetRegistry::DefaultPath() )
-                                                          ? Assets::ContentRegistry::LoadCooked()
-                                                          : Assets::ContentRegistry::Gather();
-                                          } );
-        if ( !registry )
-            return Common::MakeError( registry.GetError() );
-        LOG_INFO( "[ContentRegistry] {} row(s), {} handle(s) bound before anything was loaded",
-                  Assets::ContentRegistry::Get().Count(), registry.GetValue() );
-
-        // The class set before anything can play: a sound names its class asset, the mix must hold it.
-        if ( const auto classes =
-                  m_Boot.Run( "Loading sound classes",
-                              [this] { return Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager ); } );
-             !classes )
-            return classes;
-
-        // The whole content boot (AL1-9): every other kind is created from its registry row when named.
-        if ( const auto shaders =
-                  m_Boot.Run( "Compiling shaders", [this] { return Assets::CompileShaders( m_AssetManager ); } );
-             !shaders )
-            return shaders;
-        m_Boot.Run( "Indexing animation clips",
-                    [this] { Assets::IndexAnimationClips( *m_AssetManager, *m_AnimationLibrary ); } );
-        // Order-free. A packaged game reads its `.destrings` out of Content.dpak through the same VFS as
-        // everything else, so the player sees the language the build boots in with no extra plumbing.
-        m_Boot.Run( "Requesting string tables", [this] { Assets::RequestStringTables( m_AssetManager ); } );
-
-        const Core::WorldServices services{ m_AssetManager.get(), m_AnimationLibrary.get() };
-        if ( const auto made = m_Boot.Run( "Making the world's systems",
-                                           [&] { return Core::CreateWorldSystems( *m_Scene, services ); } );
-             !made )
-            return made;
-
-        if ( const auto init = m_Boot.Run( "Initialising the systems", [this] { return m_Scene->Init(); } );
-             !init )
-            return init;
-
+#if DESERT_DEV_INSTRUMENTS
+        // The movie's own target first: it needs no content, and every frame of the boot composes into it.
+        if ( m_Movie.has_value() )
+            if ( const auto made = InitMovieTarget(); !made )
+                return made;
+#endif
         // Scene: --scene override, else the project's default scene.
-        std::string scenePath = m_ScenePathOverride;
-        if ( scenePath.empty() )
-            scenePath = Project::ProjectContext::DefaultScenePath();
-
-        // What the streamer starts from, once Play has spawned the pawn it streams around (below).
-        std::optional<Core::CookedWorldStart> world;
-        std::string                           sceneJson;
-        bool                                  sceneLoaded = false;
-        if ( !scenePath.empty() && Common::Utils::FileSystem::Exists( scenePath ) ) // VFS-aware
-        {
-            Core::SceneSerializer serializer( m_Scene.get(), m_AssetManager.get() );
-            // RETURNED, not logged and stepped over: a cooked game whose boot scene will not load has
-            // nothing to run, and starting on an empty world would be the silent substitution §1.4 forbids
-            // - the player would see a black screen and the reason would be one line up in a log they do
-            // not have. The read's / loader's error already names the file (and the version and the fix).
-            // THE READ AND THE PARSE ARE SEPARATE STAGES. On the 12 MB, 50 179-entity world scene these
-            // two are the boot, and they fail for different reasons — one is the disk (or the pak), the
-            // other is the JSON. A single "Loading scene" stage would have made the two indistinguishable
-            // in the one log that gets sent back from a player's machine.
-            // A COOKED WORLD BESIDE THE SCENE IS WHAT A GAME LOADS (WorldStreamer.hpp): its index and its
-            // always-loaded cell, and nothing else before the first frame — the cells are read on workers as
-            // the camera wants them. The .desce is read only when no cook sits beside it.
-            auto cooked = m_Boot.Run( "Reading the cooked world (index, always-loaded cell)",
-                                      [&scenePath] { return Core::ReadCookedWorld( scenePath ); } );
-            if ( !cooked )
-                return Common::MakeError( cooked.GetError() );
-            world = cooked.ExtractValue();
-            if ( world.has_value() )
-                sceneJson = std::move( world->AlwaysLoadedJson );
-            else
-            {
-                auto read = m_Boot.Run( "Reading the scene file", [&scenePath]
-                                        { return Core::ExternalEntities::ReadSceneFileText( scenePath ); } );
-                if ( !read )
-                    return Common::MakeError( read.GetError() );
-                sceneJson = read.ExtractValue();
-            }
-            if ( const auto loaded =
-                      m_Boot.Run( "Deserialising the scene",
-                                  [&] { return serializer.DeserializeFromJson( sceneJson, scenePath ); } );
-                 !loaded )
-                return Common::MakeError( loaded.GetError() );
-            m_Scene->SetFilePath( scenePath );
-            // The first level's dependency closure is read by the loader's workers while the boot waits,
-            // exactly as a scene switch does, so the game's first frame is whole (AL1-8b).
-            (void)Runtime::AwaitSceneClosure( *m_Scene );
-            if ( const auto init =
-                      m_Boot.Run( "Initialising the loaded scene", [this] { return m_Scene->Init(); } );
-                 !init )
-                return init;
-            sceneLoaded = true;
-            LOG_INFO( "[Runtime] Scene loaded: {}", scenePath );
-        }
-        else
-        {
+        m_ScenePath   = m_ScenePathOverride.empty() ? Project::ProjectContext::DefaultScenePath() : m_ScenePathOverride;
+        m_SceneExists = !m_ScenePath.empty() && Common::Utils::FileSystem::Exists( m_ScenePath ); // VFS-aware
+        if ( !m_SceneExists )
             LOG_WARN( "[Runtime] No scene to load ('{}') — starting empty. Set DefaultScene in the "
                       ".deproj or pass --scene <path>.",
-                      scenePath );
-        }
+                      m_ScenePath );
+        // NOTHING LOADS HERE. The attach runs before the application's loop, so a boot inside it is a window
+        // nobody pumps (D1); it only lays the steps out, and OnUpdate advances them a slice per tick while the
+        // loading screen is presented between the slices.
+        BuildBootSequence();
 
-        // PLAY, BUT NOT YET PRESENTED. The state is Play from here because Play is what binds the view to
-        // the scene's own CameraComponent (`Scene::UpdateActiveCameraSource`): a loading frame rendered
-        // from anywhere else would ask the renderer for the content of a view the game is never going to
-        // show, and the gate below would then open on the wrong answer. What the loading state suspends
-        // is TIME, not the render — see the zero timestep in OnUpdate.
-        // Through Core::BeginPlay, the editor's Play: the level's DefaultPawn at its PlayerStart, then the
-        // view target. A packaged game that cannot place its player says so and does not run.
-        if ( const auto began = Core::BeginPlay( *m_Scene, *m_AssetManager, m_PlayRequest ); !began )
-        {
-            return Common::MakeError( "Play refused for '" + scenePath + "': " + began.GetError() );
-        }
-        // A game has no Edit mode and never saves its world, so a partitioned one streams from its first
-        // frame: only its streaming sources' neighbourhood is ever entities. AFTER BeginPlay, because the pawn
-        // is the player's source (WorldStreamer.hpp, THE SOURCES) and a PlayerStart loads Global.
-        if ( sceneLoaded )
-        {
-            auto streamer =
-                 m_Boot.Run( "Starting world streaming",
-                             [&]
-                             {
-                                 return world.has_value()
-                                             ? Core::WorldStreamer::BeginCooked( *m_Scene, *m_AssetManager,
-                                                                                 std::move( *world ) )
-                                             : Core::WorldStreamer::Begin( *m_Scene, *m_AssetManager, sceneJson,
-                                                                           std::filesystem::path( scenePath ) );
-                             } );
-            if ( !streamer )
-                return Common::MakeError( streamer.GetError() );
-            m_WorldStreamer = streamer.ExtractValue();
-        }
-        // AND THE WORLD IS NOW THE GATE'S SUBJECT. Nothing it wants has been asked for yet: the cloud
-        // kinds are demand-driven, so the first frame is where the asking happens.
-        // TriggerSplash() is NOT called here any more. It used to start the authored splash at the top of
-        // the boot, so the duration a designer picked was spent racing a file read instead of being seen;
-        // it is armed on the tick the gate opens (OnContentReady), over a world that is actually there.
-        m_Content.BeginWorld( Assets::ContentWorkNow().Started );
-
-        m_Boot.LogSummary();
-        // AND HERE THE BOOT IS OVER, which is what turns every later synchronous load into a reported
-        // hitch. This line and not `Renderer::BeginFrame`: the runtime presents splash frames while it
-        // boots, and a phase keyed on the first frame would have marked the whole preload as in-frame.
-        // See Engine/Assets/SyncLoadLedger.hpp.
-        Assets::SyncLoadLedger::NoteBootFinished();
-#if DESERT_DEV_INSTRUMENTS
-        LOG_INFO( "[SyncLoad] boot finished — {}", Assets::SyncLoadLedger::Report() );
-        LOG_INFO( "[Memory] boot finished — {}", Graphic::MemoryReadout::Take().Report() );
-#endif
-        // HOW MANY HANDLES CAN NAME THEIR OWN FILE BY THE TIME THE BOOT IS OVER. The eager preloader's
-        // directory walk is what mints them, so this number IS the size of the path->handle inverse the
-        // engine has at that moment — and therefore the exact quantity the demand-driven model has to
-        // reproduce some other way once the walk stops happening (GAP_ANALYSIS T2.4). Beside the two
-        // lines above because it answers the same question they do: what did the boot buy.
-        LOG_INFO( "[AssetPathIndex] boot finished — {} handle(s) can name their own path",
-                  Common::AssetPathIndex::Size() );
-        // AND WHAT IT COST TO MINT THEM. The line above is only an achievement next to this one: the
-        // same count reached with directory walks and reached without them are two different boots, and
-        // nothing else in the process can tell them apart (§T2.4).
-        LOG_INFO( "[ContentScan] boot finished — {}", Common::Utils::ContentScanLedger::Report() );
-#if DESERT_DEV_INSTRUMENTS
-        if ( m_Movie.has_value() )
-            return InitMovieTarget(); // rendering a movie is not launching the game: no startup movies
-#endif
-        BeginStartupMovies();
+        // THE SCREEN. The application's boot cover is kept (asked once: it is null to ask for after its release);
+        // the first picture is the first level's own screen, read on a worker with its scene file.
+        m_Cover           = Core::ApplicationBootCover();
+        m_LoadingSince    = m_Startup.ProcessStart;
+        m_TipStart        = LaunchTipStart( m_Startup.ProcessStart );
+        m_LoadingComposer = MakeLoadingComposer();
+        const Project::LoadingScreenSettings projectScreen = Project::CurrentGameSettings().LoadingScreen;
+        if ( m_SceneExists )
+            m_BootScreenRead = Common::JobSystem::Get().Async(
+                 [path = m_ScenePath, projectScreen]() noexcept { return ReadSceneLoadingScreen( path, projectScreen ); } );
+        else
+            m_LoadingComposer->SetSettings( projectScreen );
         return BOOLSUCCESS;
+    }
+
+    void RuntimeLayer::BuildBootSequence()
+    {
+        using Clock    = std::chrono::steady_clock;
+        using StepDone = Common::ResultStr<Core::StepState>;
+        m_BootSequence = std::make_unique<Core::BootSequence>( "Runtime", m_Startup.Progress.get() );
+        Core::BootSequence& boot = *m_BootSequence;
+
+        // The runtime does NOT cook: it plays what the editor cooked. EVERY PRELOAD IS A NAMED, TIMED STEP, labelled
+        // as the editor's stages where the work is the same, so two logs can be put side by side.
+        // FIRST, AND THE STEP EVERY OTHER ONE DEPENDS ON: one file read publishes every row's identity into
+        // `Common::AssetPathIndex` before a single asset exists. ON A WORKER (D6): the read is the disk's, not the
+        // frame's. REFUSED, not stepped over: a cooked game whose registry will not parse has no content it can find.
+        boot.Add( WorkerStep( "runtime.registry",
+                              []() -> Common::BoolResultStr
+                              {
+                                  // A packaged game carries the registry its packager cooked; a loose run (a
+                                  // development checkout) has no cooked registry and gathers one like the editor.
+                                  const auto registry =
+                                       Common::Utils::FileSystem::Exists( Common::Utils::AssetRegistry::DefaultPath() )
+                                            ? Assets::ContentRegistry::LoadCooked()
+                                            : Assets::ContentRegistry::Gather();
+                                  if ( !registry )
+                                      return Common::MakeError( registry.GetError() );
+                                  LOG_INFO( "[ContentRegistry] {} row(s), {} handle(s) bound before anything was "
+                                            "loaded",
+                                            Assets::ContentRegistry::Get().Count(), registry.GetValue() );
+                                  return BOOLSUCCESS;
+                              } ) );
+
+        // The class set before anything can play: a sound names its class asset, the mix must hold it.
+        boot.Add( OnceStep( "runtime.sound",
+                            [this] { return Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager ); } ) );
+
+        // THE SHADERS, SLICED (D9): Assets::ShaderBoot builds the maps on workers and publishes under the deadline,
+        // reporting its own four phases. When it is done the present's shaders exist, and the loading screen moves
+        // from the window's platform paint to Render2D.
+        boot.Add( Core::BootStep{ std::string( kShaderStepLabel ), std::string(),
+                                  [this]( const Clock::time_point deadline ) -> StepDone
+                                  {
+                                      if ( !m_ShaderBoot )
+                                          m_ShaderBoot = std::make_unique<Assets::ShaderBoot>(
+                                               m_AssetManager, m_Startup.Progress.get(),
+                                               std::vector<std::string>( std::begin( kPresentPrograms ),
+                                                                         std::end( kPresentPrograms ) ) );
+                                      auto advanced = m_ShaderBoot->Advance( deadline );
+                                      // The present's programs are adopted first: the screen leaves the cover
+                                      // as soon as they resolve, while the rest of the programs still build.
+                                      if ( advanced && !m_ShadersReady && PresentProgramsReady() )
+                                          m_ShadersReady = true;
+                                      if ( advanced && advanced.GetValue() == Core::StepState::Done )
+                                      {
+                                          m_ShaderBoot.reset();
+                                          m_ShadersReady = true;
+                                      }
+                                      return advanced;
+                                  },
+                                  {} } );
+        boot.Add( OnceStep( "runtime.clips",
+                            [this]() -> Common::BoolResultStr
+                            {
+                                Assets::IndexAnimationClips( *m_AssetManager, *m_AnimationLibrary );
+                                return BOOLSUCCESS;
+                            } ) );
+        // Order-free. A packaged game reads its `.destrings` out of Content.dpak through the same VFS.
+        boot.Add( OnceStep( "runtime.strings",
+                            [this]() -> Common::BoolResultStr
+                            {
+                                Assets::RequestStringTables( m_AssetManager );
+                                return BOOLSUCCESS;
+                            } ) );
+        boot.Add( OnceStep( "runtime.systems",
+                            [this]
+                            {
+                                const Core::WorldServices services{ m_AssetManager.get(), m_AnimationLibrary.get() };
+                                return Core::CreateWorldSystems( *m_Scene, services );
+                            } ) );
+
+        // THE RENDERER, BUILT A STAGE AT A TIME BEFORE EACH Scene::Init (D10): Init's own build loop then finds
+        // every stage built and returns, instead of building them all inside one call.
+        boot.Add( SlicedStep( "runtime.renderer", RendererBuildBody() ) );
+        boot.Add( OnceStep( "runtime.init", [this] { return m_Scene->Init(); } ) );
+
+        if ( m_SceneExists )
+        {
+            // THE READ AND THE PARSE ARE SEPARATE STEPS: they fail for different reasons, one the disk (or the
+            // pak), the other the JSON. A COOKED WORLD BESIDE THE SCENE IS WHAT A GAME LOADS (WorldStreamer.hpp):
+            // its index and its always-loaded cell; the .desce is read only when no cook sits beside it. Both
+            // reads ON A WORKER. RETURNED, not stepped over: a cooked game whose boot scene will not load has
+            // nothing to run; the read's error already names the file.
+            boot.Add( WorkerStep( "runtime.world",
+                                  [this]() -> Common::BoolResultStr
+                                  {
+                                      auto cooked = Core::ReadCookedWorld( m_ScenePath );
+                                      if ( !cooked )
+                                          return Common::MakeError( cooked.GetError() );
+                                      m_World = cooked.ExtractValue();
+                                      if ( m_World.has_value() )
+                                          m_SceneJson = std::move( m_World->AlwaysLoadedJson );
+                                      return BOOLSUCCESS;
+                                  } ) );
+            boot.Add( WorkerStep( "runtime.scenefile",
+                                  [this]() -> Common::BoolResultStr
+                                  {
+                                      if ( m_World.has_value() )
+                                          return BOOLSUCCESS; // the cooked world carried the always-loaded cell
+                                      auto read = Core::ExternalEntities::ReadSceneFileText( m_ScenePath );
+                                      if ( !read )
+                                          return Common::MakeError( read.GetError() );
+                                      m_SceneJson = read.ExtractValue();
+                                      return BOOLSUCCESS;
+                                  } ) );
+            boot.Add( OnceStep( "runtime.deserialise",
+                                [this]() -> Common::BoolResultStr
+                                {
+                                    Core::SceneSerializer serializer( m_Scene.get(), m_AssetManager.get() );
+                                    if ( const auto loaded = serializer.DeserializeFromJson( m_SceneJson, m_ScenePath );
+                                         !loaded )
+                                        return Common::MakeError( loaded.GetError() );
+                                    m_Scene->SetFilePath( m_ScenePath );
+                                    return BOOLSUCCESS;
+                                } ) );
+            // THE FIRST LEVEL'S DEPENDENCY CLOSURE, POLLED (D19): its reads start on the loader's workers and each
+            // slice asks whether the meshes and materials have landed (Runtime::ClosureArriving, which never
+            // blocks) and whether ANY started read is still outstanding (Assets::ContentWorkNow: the texture
+            // source reads StartClosureReads began are among them, and nothing streams yet). Only when both are
+            // zero does AwaitClosure run: its AwaitOne calls then find every read landed and only build.
+            boot.Add( SlicedStep( "runtime.closure", ClosureBody() ) );
+            boot.Add( SlicedStep( "runtime.renderer.scene", RendererBuildBody() ) );
+            boot.Add( OnceStep( "runtime.scene.init",
+                                [this]() -> Common::BoolResultStr
+                                {
+                                    if ( const auto init = m_Scene->Init(); !init )
+                                        return init;
+                                    LOG_INFO( "[Runtime] Scene loaded: {}", m_ScenePath );
+                                    return BOOLSUCCESS;
+                                } ) );
+        }
+
+        // PLAY, BUT NOT YET PRESENTED. Play binds the view to the scene's own CameraComponent, so a loading frame
+        // renders the view the game will show; what the loading state suspends is TIME (OnUpdate's zero step).
+        // Through Core::BeginPlay, the editor's Play: the level's DefaultPawn at its PlayerStart, then the view.
+        boot.Add( OnceStep( "runtime.play",
+                            [this]() -> Common::BoolResultStr
+                            {
+                                if ( const auto began = Core::BeginPlay( *m_Scene, *m_AssetManager, m_PlayRequest );
+                                     !began )
+                                    return Common::MakeError( "Play refused for '" + m_ScenePath +
+                                                              "': " + began.GetError() );
+                                return BOOLSUCCESS;
+                            } ) );
+        // A game never saves its world, so a partitioned one streams from its first frame. AFTER BeginPlay: the
+        // pawn is the player's streaming source.
+        if ( m_SceneExists )
+            boot.Add( OnceStep( "runtime.stream", StreamBody() ) );
+
+        // AND THE WORLD IS NOW THE GATE'S SUBJECT.
+        boot.Add( OnceStep( "runtime.open",
+                            [this]() -> Common::BoolResultStr
+                            {
+                                m_Content.BeginWorld( Assets::ContentWorkNow().Started );
+                                m_WorldBegun = true;
+                                // HERE THE PRELOAD IS OVER, which turns every later synchronous load into a reported
+                                // hitch (Engine/Assets/SyncLoadLedger.hpp).
+                                Assets::SyncLoadLedger::NoteBootFinished();
+#if DESERT_DEV_INSTRUMENTS
+                                LOG_INFO( "[SyncLoad] boot finished — {}", Assets::SyncLoadLedger::Report() );
+                                LOG_INFO( "[Memory] boot finished — {}", Graphic::MemoryReadout::Take().Report() );
+#endif
+                                // How many handles can name their own file, and what minting them cost (§T2.4).
+                                LOG_INFO( "[AssetPathIndex] boot finished — {} handle(s) can name their own path",
+                                          Common::AssetPathIndex::Size() );
+                                LOG_INFO( "[ContentScan] boot finished — {}",
+                                          Common::Utils::ContentScanLedger::Report() );
+#if DESERT_DEV_INSTRUMENTS
+                                if ( m_Movie.has_value() )
+                                    return BOOLSUCCESS; // rendering a movie is not launching the game: no movies
+#endif
+                                BeginStartupMovies();
+                                return BOOLSUCCESS;
+                            } ) );
+        // THE LAST STEP IS THE GATE: the start is over when the world is complete (ContentGate opens), so the
+        // bar reaches 1 on the frame the loading screen gives way to the game.
+        boot.Add( SlicedStep( "runtime.settle",
+                              [this]( const Clock::time_point ) -> StepDone {
+                                  return Common::MakeSuccess( m_Content.Loading() ? Core::StepState::More
+                                                                                  : Core::StepState::Done );
+                              } ) );
+    }
+
+    void RuntimeLayer::FinishBoot()
+    {
+        m_BootSequence->LogSummary();
+        // This start's phase times join the history, so the next start's estimate is this machine's (D17).
+        if ( !m_Startup.Progress )
+            return;
+        if ( const auto saved = Core::SaveStartupHistory( m_Startup.HistoryFile, m_Startup.History,
+                                                          m_Startup.Progress->Timings() );
+             !saved )
+            LOG_ERROR( "[Startup] the phase times of this start were not kept ('{}'): {}",
+                       m_Startup.HistoryFile.string(), saved.GetError() );
+    }
+
+    void RuntimeLayer::ApplyPendingUICompositeResize()
+    {
+        if ( !m_PendingUICompositeResize )
+            return;
+        const auto [compositeW, compositeH] = *m_PendingUICompositeResize;
+        m_PendingUICompositeResize.reset();
+        if ( const auto resized = ResizeUIComposite( compositeW, compositeH ); !resized )
+        {
+            LOG_ERROR( "[Runtime] the UI composite: {}", resized.GetError() );
+            m_PresentReady = false; // nothing is built against a live composite: the present re-inits
+        }
     }
 
     void RuntimeLayer::BeginStartupMovies()
@@ -499,11 +706,6 @@ namespace Desert::Player
                   m_Content.Loading() ? "still loading" : "complete" );
         m_StartupMovies.reset(); // the player first: it holds the sound's pointer
         m_StartupSound.reset();
-        if ( m_SplashAfterMovies )
-        {
-            m_SplashAfterMovies = false;
-            TriggerSplash();
-        }
     }
 
     bool RuntimeLayer::StartupMoviesPlaying() const
@@ -600,7 +802,17 @@ namespace Desert::Player
 
     Common::BoolResultStr RuntimeLayer::OnDetach()
     {
-        m_StartupMovies.reset(); // before the sound: the player holds its pointer
+        // A CLOSE DURING THE BOOT (the window is pumped while it runs): the sequence waits for its worker step,
+        // whose body writes this layer's members, and the shader boot for its jobs, before anything they touch
+        // is torn down below.
+        m_SceneSwitch.reset(); // the same rule for a level switch's worker
+        m_BootSequence.reset();
+        m_ShaderBoot.reset();
+        if ( m_BootScreenRead.valid() )
+            m_BootScreenRead.wait(); // reads only its own copies, and is waited before the process goes on
+        m_LoadingComposer.reset();  // waits for its compose jobs
+        m_LoadingPainter.Release(); // a GPU image: released while the device is alive
+        m_StartupMovies.reset();    // before the sound: the player holds its pointer
         m_StartupSound.reset();
         m_StartupPicture.reset(); // a GPU image: released while the device is alive
         // Release the present GPU resources while the device is still alive (before engine teardown).
@@ -616,127 +828,602 @@ namespace Desert::Player
         return BOOLSUCCESS;
     }
 
-    Common::BoolResultStr RuntimeLayer::LoadSceneInternal( const std::string& path )
+    Core::SlicedBody RuntimeLayer::ClosureBody()
     {
-        // ASKED BEFORE ANYTHING IS TORN DOWN. Clear() below drops every entity of the scene that is running,
-        // so finding out afterwards that the target will not load would leave the game in an empty world it
-        // cannot get out of. The loader asks the same question again and its answer is the authoritative
-        // one; this is only the difference between a switch that does not happen and a game that ends.
-        // The same choice as the boot's: a cooked world beside the scene, else the .desce.
-        auto cooked = Core::ReadCookedWorld( path );
-        if ( !cooked )
+        // THE LEVEL'S DEPENDENCY CLOSURE, POLLED (D19): its reads start on the loader's workers and each slice asks
+        // whether the meshes and materials have landed (Runtime::ClosureArriving, which never blocks) and whether
+        // ANY started read is still outstanding (Assets::ContentWorkNow: the texture source reads StartClosureReads
+        // began are among them). Only when both are zero does AwaitClosure run: its AwaitOne calls then only build.
+        return [this]( const std::chrono::steady_clock::time_point ) -> Common::ResultStr<Core::StepState>
         {
-            return Common::MakeFormattedError<bool>( "Scene switch refused, the running scene is untouched: {}",
-                                                     cooked.GetError() );
-        }
-        std::optional<Core::CookedWorldStart> world = cooked.ExtractValue();
-        std::string                           json;
-        if ( world.has_value() )
-            json = std::move( world->AlwaysLoadedJson );
-        else
-        {
-            auto jsonRead = Core::ExternalEntities::ReadSceneFileText( path );
-            if ( !jsonRead )
+            if ( !m_ClosureStarted )
             {
-                return Common::MakeFormattedError<bool>(
-                     "Scene switch refused, the running scene is untouched: {}", jsonRead.GetError() );
+                m_ClosureStarted = true;
+                m_SceneClosure   = Runtime::SceneDependencies( *m_Scene );
+                Runtime::StartClosureReads( m_SceneClosure );
+                const std::string_view texture = Common::Content::KindName( Common::Content::ContentKind::Texture );
+                for ( const auto& row : m_SceneClosure )
+                    if ( row.Kind != texture )
+                        m_ClosurePolled.push_back( row );
+                return Common::MakeSuccess( Core::StepState::More );
             }
-            json = jsonRead.ExtractValue();
-        }
-        auto loadable = Core::ParseLoadableScene( path, json );
-        if ( !loadable )
-        {
-            return Common::MakeFormattedError<bool>( "Scene switch refused, the running scene is untouched: {}",
-                                                     loadable.GetError() );
-        }
-
-        EngineContext::GetInstance().GetDevice()->WaitIdle(); // scene teardown frees GPU resources
-        m_WorldStreamer.reset();                              // streams the world about to be cleared
-        m_Scene->Clear();                                     // keeps the gameplay systems, drops the entities
-
-        // EVERY RENDER-TEXTURE CAPTURE goes with the world Clear emptied: a capture is
-        // keyed by the ELEMENT ENTITY, and an entity id is unique only inside its registry. Carrying one
-        // across a scene switch would hand the new level's entity 7 the world the old level's entity 7 was
-        // showing — the same false identity UICanvasContext::Registry warns about, with a whole scene
-        // behind it. Destroying them is also what returns their renderer slots to the level being loaded.
-        if ( m_UIRenderTextures )
-        {
-            m_UIRenderTextures->Reset();
-        }
-
-        Core::SceneSerializer serializer( m_Scene.get(), m_AssetManager.get() );
-        if ( const auto loaded = serializer.Deserialize( loadable.ExtractValue(), path ); !loaded )
-        {
-            return Common::MakeFormattedError<bool>( "Scene switch failed after teardown: {}", loaded.GetError() );
-        }
-        m_Scene->SetFilePath( path );
-        // The level's dependency closure is read by the loader's workers while the switch waits (AL1-8b).
-        (void)Runtime::AwaitSceneClosure( *m_Scene );
-        if ( const auto init = m_Scene->Init(); !init )
-        {
-            return Common::MakeFormattedError<bool>( "Scene switch init failed: {}", init.GetError() );
-        }
-        // Play first: the spawned pawn is the source the streamer begins around.
-        if ( const auto began = Core::BeginPlay( *m_Scene, *m_AssetManager, {} ); !began )
-        {
-            return Common::MakeFormattedError<bool>( "Play refused for '{}': {}", path, began.GetError() );
-        }
-        auto streamer =
-             world.has_value()
-                  ? Core::WorldStreamer::BeginCooked( *m_Scene, *m_AssetManager, std::move( *world ) )
-                  : Core::WorldStreamer::Begin( *m_Scene, *m_AssetManager, json, std::filesystem::path( path ) );
-        if ( !streamer )
-        {
-            return Common::MakeFormattedError<bool>( "Scene switch could not stream the world: {}",
-                                                     streamer.GetError() );
-        }
-        m_WorldStreamer = streamer.ExtractValue();
-        // THE SAME GATE AS THE BOOT'S, and this is the half that would have been forgotten. A level switch
-        // is a second world handed over at run time — its clouds, its layouts, its themes are read on
-        // demand exactly like the first one's — so a loading state that covered only the boot would ship
-        // the defect back into the game the moment a door was opened.
-        m_Content.BeginWorld( Assets::ContentWorkNow().Started );
-        m_LoadingFramesPresented = 0;
-        LOG_INFO( "[Runtime] Switched scene: {}", path );
-        return Common::MakeSuccess( true );
+            if ( Runtime::ClosureArriving( m_ClosurePolled, 0.0f ) != 0 || Assets::ContentWorkNow().Outstanding != 0 )
+                return Common::MakeSuccess( Core::StepState::More );
+            const Runtime::ClosureResidency residency = Runtime::AwaitClosure( m_SceneClosure );
+            LOG_INFO( "[Runtime] the scene's content: {} row(s), {} read(s), {} drawable mesh(es) resident",
+                      residency.Rows, residency.Reads, residency.DrawableMeshes );
+            m_SceneClosure.clear();
+            m_ClosurePolled.clear();
+            return Common::MakeSuccess( Core::StepState::Done );
+        };
     }
 
-    void RuntimeLayer::TriggerSplash()
+    Core::SlicedBody RuntimeLayer::RendererBuildBody()
     {
-        const auto& s = m_Scene->GetSettings();
-        if ( s.SplashDuration > 0.0f )
+        // THE RENDERER, BUILT A STAGE AT A TIME BEFORE Scene::Init (D10): Init's own loop then finds it built.
+        return [this]( const std::chrono::steady_clock::time_point deadline ) -> Common::ResultStr<Core::StepState>
         {
-            m_SplashSprite   = s.SplashSprite;
-            m_SplashDuration = s.SplashDuration;
-            m_SplashFade     = s.SplashFade;
-            m_SplashTimer    = s.SplashDuration;
+            while ( !m_SceneRenderer->AdvanceRendererBuild() )
+                if ( std::chrono::steady_clock::now() >= deadline )
+                    return Common::MakeSuccess( Core::StepState::More );
+            return Common::MakeSuccess( Core::StepState::Done );
+        };
+    }
+
+    std::function<Common::BoolResultStr()> RuntimeLayer::StreamBody()
+    {
+        // A game never saves its world, so a partitioned one streams from its first frame. AFTER BeginPlay: the
+        // pawn is the player's streaming source.
+        return [this]() -> Common::BoolResultStr
+        {
+            auto streamer = m_World.has_value()
+                                 ? Core::WorldStreamer::BeginCooked( *m_Scene, *m_AssetManager, std::move( *m_World ) )
+                                 : Core::WorldStreamer::Begin( *m_Scene, *m_AssetManager, m_SceneJson,
+                                                               std::filesystem::path( m_ScenePath ) );
+            if ( !streamer )
+                return Common::MakeError( streamer.GetError() );
+            m_WorldStreamer = streamer.ExtractValue();
+            m_World.reset();
+            m_SceneJson.clear();
+            return BOOLSUCCESS;
+        };
+    }
+
+    Common::BoolResultStr RuntimeLayer::BeginSceneSwitch( const std::string& path )
+    {
+        if ( m_SceneSwitch )
+            return Common::MakeFormattedError<bool>( "a level switch is running; the travel to '{}' is refused", path );
+        m_SwitchCovered = false;
+        m_SwitchShown   = false;
+        m_SwitchOpened  = false;
+        m_SceneSwitch   = std::make_unique<Core::BootSequence>( "SceneSwitch", nullptr );
+        Core::BootSequence& seq = *m_SceneSwitch;
+
+        // ASKED BEFORE ANYTHING IS TORN DOWN, ON A WORKER while the running level still plays: finding out after
+        // Clear() that the target will not load would leave the game in an empty world it cannot leave. The same
+        // file choice as the boot's: a cooked world beside the scene, else the .desce.
+        seq.Add( Core::BootStep{
+             std::string( BootLabel( "runtime.scenefile" ) ), std::string(), {},
+             [this, path]() -> Common::BoolResultStr
+             {
+                 static constexpr std::string_view kRefused = "Scene switch refused, the running scene is untouched: {}";
+                 auto                       cooked   = Core::ReadCookedWorld( path );
+                 if ( !cooked )
+                     return Common::MakeFormattedError<bool>( kRefused, cooked.GetError() );
+                 m_World = cooked.ExtractValue();
+                 if ( m_World.has_value() )
+                     m_SceneJson = std::move( m_World->AlwaysLoadedJson );
+                 else
+                 {
+                     auto read = Core::ExternalEntities::ReadSceneFileText( path );
+                     if ( !read )
+                         return Common::MakeFormattedError<bool>( kRefused, read.GetError() );
+                     m_SceneJson = read.ExtractValue();
+                 }
+                 auto loadable = Core::ParseLoadableScene( path, m_SceneJson );
+                 if ( !loadable )
+                     return Common::MakeFormattedError<bool>( kRefused, loadable.GetError() );
+                 m_SwitchScene = std::make_unique<Core::LoadableScene>( loadable.ExtractValue() );
+                 return BOOLSUCCESS;
+             } } );
+        // THE TARGET LEVEL'S SCREEN, then one presented frame of it: from that present on the running level is not
+        // seen again, and only then is it torn down (OnFramePresented sets m_SwitchShown).
+        seq.Add( SwitchStep(
+             "Showing the level's loading screen",
+             [this, begun = false]( std::chrono::steady_clock::time_point ) mutable -> Common::ResultStr<Core::StepState>
+             {
+                 if ( !begun )
+                 {
+                     begun = true;
+                     m_LoadingPainter.Release();
+                     m_Picture.reset();
+                     m_PictureTaken = false;
+                     m_FadeStart.reset();
+                     m_LoadingComposer = MakeLoadingComposer();
+                     m_LoadingComposer->SetSettings(
+                          SceneLoadingScreen( m_SwitchScene->Scene.Settings, Project::CurrentGameSettings().LoadingScreen ) );
+                     // Without a present nothing of the running level reaches the screen either.
+                     m_SwitchCovered = !m_PresentReady;
+                 }
+                 return Common::MakeSuccess( m_SwitchShown || !m_PresentReady ? Core::StepState::Done
+                                                                              : Core::StepState::More );
+             } ) );
+        seq.Add( SwitchStep( "Unloading the running level",
+                             OnceBody(
+                                  [this]() -> Common::BoolResultStr
+                                  {
+                                      EngineContext::GetInstance().GetDevice()->WaitIdle(); // teardown frees GPU resources
+                                      m_WorldStreamer.reset();   // streams the world about to be cleared
+                                      m_Scene->Travel().Cancel(); // a travel the running level queued goes with it
+                                      m_Scene->Clear();          // keeps the gameplay systems, drops the entities
+                                      // EVERY RENDER-TEXTURE CAPTURE goes with the world Clear emptied: a capture is
+                                      // keyed by the element entity, unique only inside its registry, and destroying
+                                      // them returns their renderer slots to the level being loaded.
+                                      if ( m_UIRenderTextures )
+                                          m_UIRenderTextures->Reset();
+                                      return BOOLSUCCESS;
+                                  } ) ) );
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.deserialise" ) ),
+                             OnceBody(
+                                  [this, path]() -> Common::BoolResultStr
+                                  {
+                                      Core::SceneSerializer serializer( m_Scene.get(), m_AssetManager.get() );
+                                      const auto loaded = serializer.Deserialize( std::move( *m_SwitchScene ), path );
+                                      m_SwitchScene.reset();
+                                      if ( !loaded )
+                                          return Common::MakeFormattedError<bool>(
+                                               "Scene switch failed after teardown: {}", loaded.GetError() );
+                                      m_Scene->SetFilePath( path );
+                                      m_ScenePath      = path;
+                                      m_ClosureStarted = false;
+                                      m_SceneClosure.clear();
+                                      m_ClosurePolled.clear();
+                                      return BOOLSUCCESS;
+                                  } ) ) );
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.closure" ) ), ClosureBody() ) );
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.renderer.scene" ) ), RendererBuildBody() ) );
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.scene.init" ) ),
+                             OnceBody(
+                                  [this]() -> Common::BoolResultStr
+                                  {
+                                      if ( const auto init = m_Scene->Init(); !init )
+                                          return Common::MakeFormattedError<bool>( "Scene switch init failed: {}",
+                                                                                   init.GetError() );
+                                      return BOOLSUCCESS;
+                                  } ) ) );
+        // Play first: the spawned pawn is the source the streamer begins around.
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.play" ) ),
+                             OnceBody(
+                                  [this, path]() -> Common::BoolResultStr
+                                  {
+                                      if ( const auto began = Core::BeginPlay( *m_Scene, *m_AssetManager, {} ); !began )
+                                          return Common::MakeFormattedError<bool>( "Play refused for '{}': {}", path,
+                                                                                   began.GetError() );
+                                      return BOOLSUCCESS;
+                                  } ) ) );
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.stream" ) ), OnceBody( StreamBody() ) ) );
+        // THE SAME GATE AS THE BOOT'S: a level switch is a second world handed over at run time, its clouds and
+        // layouts read on demand like the first one's, so the screen stays until it is complete.
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.open" ) ),
+                             OnceBody(
+                                  [this, path]() -> Common::BoolResultStr
+                                  {
+                                      m_Content.BeginWorld( Assets::ContentWorkNow().Started );
+                                      m_LoadingFramesPresented = 0;
+                                      m_SwitchOpened           = true;
+#if DESERT_DEV_INSTRUMENTS
+                                      m_TravelArrived = m_TravelStart.has_value();
+#endif
+                                      LOG_INFO( "[Runtime] Switched scene: {}", path );
+                                      return BOOLSUCCESS;
+                                  } ) ) );
+        seq.Add( SwitchStep( std::string( BootLabel( "runtime.settle" ) ),
+                             [this]( std::chrono::steady_clock::time_point ) -> Common::ResultStr<Core::StepState> {
+                                 return Common::MakeSuccess( m_Content.Loading() ? Core::StepState::More
+                                                                                 : Core::StepState::Done );
+                             } ) );
+        LOG_INFO( "[Runtime] level travel to '{}': {} step(s); the running level plays until its screen is up", path,
+                  seq.Count() );
+        return BOOLSUCCESS;
+    }
+
+    void RuntimeLayer::AdvanceSceneSwitch()
+    {
+        if ( !m_SceneSwitch )
+            return;
+        const auto advanced = m_SceneSwitch->Advance( kBootSlice );
+        if ( !advanced )
+        {
+            LOG_ERROR( "[Runtime] Level travel failed: {}", advanced.GetError() );
+            EndSceneSwitch();
+#if DESERT_DEV_INSTRUMENTS
+            if ( m_TravelStart.has_value() )
+            {
+                LOG_ERROR( "[Travel] the measured travel to '{}' failed", m_Travel.Scene );
+                m_Application->Close( 1 );
+            }
+#endif
+            return;
         }
+        if ( advanced.GetValue() )
+        {
+            m_SceneSwitch->LogSummary();
+            EndSceneSwitch();
+        }
+    }
+
+    void RuntimeLayer::EndSceneSwitch()
+    {
+        m_SceneSwitch.reset(); // first: it waits for its worker, which writes the members below
+        m_SwitchScene.reset();
+        m_World.reset();
+        m_SceneJson.clear();
+        m_SwitchCovered = false;
+        m_SwitchShown   = false;
+        m_SwitchOpened  = false;
+    }
+
+    Common::BoolResultStr RuntimeLayer::AdvanceBoot()
+    {
+        // THE BOOT, A SLICE PER TICK (D1). A refusal is the attach's refusal it used to be: logged once, and the
+        // application closes with 1.
+        if ( m_BootFailed || !m_BootSequence || m_BootSequence->Finished() )
+            return BOOLSUCCESS;
+        const auto advanced = m_BootSequence->Advance( kBootSlice );
+        if ( !advanced )
+        {
+            m_BootFailed = true;
+            LOG_ERROR( "[Runtime] the boot failed: {}", advanced.GetError() );
+            m_Application->Close( 1 );
+            return Common::MakeError( advanced.GetError() );
+        }
+        if ( advanced.GetValue() )
+            FinishBoot();
+        return BOOLSUCCESS;
+    }
+
+    bool RuntimeLayer::PresentProgramsReady()
+    {
+        auto* shaders = Runtime::ResourceRegistry::GetShaderService();
+        if ( shaders == nullptr )
+            return false;
+        for ( const std::string_view name : kPresentPrograms )
+            if ( !shaders->GetByName( std::string( name ) ) )
+                return false;
+        return true;
+    }
+
+    std::shared_ptr<Graphic::Framebuffer> RuntimeLayer::ComposeTarget() const
+    {
+        // A movie composes into its own offscreen target of the requested size; the game into the back buffer.
+#if DESERT_DEV_INSTRUMENTS
+        if ( m_Movie.has_value() )
+            return m_MovieTarget;
+#endif
+        return Graphic::Renderer::GetInstance().GetCompositeFramebuffer();
+    }
+
+    Common::BoolResultStr RuntimeLayer::EnsurePresent()
+    {
+        if ( m_PresentReady || !m_ShadersReady )
+            return BOOLSUCCESS;
+        const auto target = ComposeTarget();
+        if ( !target || target->GetFramebufferWidth() == 0 || target->GetFramebufferHeight() == 0 )
+            return BOOLSUCCESS; // a minimised window has no target: the present is built when it has one
+        return InitPresent( target );
+    }
+
+    void RuntimeLayer::OnCoverTick()
+    {
+        const auto release = [this]
+        {
+            if ( m_Cover != nullptr && m_Cover->IsHeld() )
+                m_Cover->Release();
+        };
+        Assets::AsyncAssetLoader::Get().Pump();
+        if ( !AdvanceBoot() )
+        {
+            release(); // logged and closing: the loop's frames end the run
+            return;
+        }
+        if ( const auto present = EnsurePresent(); !present )
+        {
+            LOG_ERROR( "[Runtime] present init failed: {}", present.GetError() );
+            release(); // the cover would be held forever; the frames retry the present and say so
+            return;
+        }
+        TickLoadingScreen();
+        // THE HAND-OFF: this host can draw the very picture the cover shows, so the same loop iteration presents it.
+        if ( m_PresentReady && m_PictureTaken )
+            release();
+    }
+
+    std::unique_ptr<UI::LoadingScreenComposer> RuntimeLayer::MakeLoadingComposer() const
+    {
+        return std::make_unique<UI::LoadingScreenComposer>( Common::JobSystem::Get(),
+                                                            Common::Constants::Path::ASSETS_PATH,
+                                                            Common::Constants::Path::FONTS_PATH / "Roboto-Regular.ttf" );
+    }
+
+    void RuntimeLayer::TickLoadingScreen()
+    {
+        const auto now = Core::StartupClock::now();
+        // THE FIRST LEVEL'S SCREEN, once the worker has read it out of the scene file.
+        if ( m_BootScreenRead.valid() &&
+             m_BootScreenRead.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready )
+        {
+            auto read = m_BootScreenRead.get();
+            if ( !read )
+                LOG_ERROR( "[Runtime] the loading screen of '{}' was not read, the project's is shown: {}", m_ScenePath,
+                           read.GetError() );
+            if ( m_LoadingComposer )
+                m_LoadingComposer->SetSettings( read ? read.GetValue() : Project::CurrentGameSettings().LoadingScreen );
+        }
+        bool movieFrame = StartupMoviesPlaying();
+#if DESERT_DEV_INSTRUMENTS
+        movieFrame = movieFrame || m_Movie.has_value();
+#endif
+
+        // THE PICTURE, composed on workers at the frame's size with this tick's stage, tip and progress; handed to
+        // the cover while it is held, and to this host's painter once the present exists.
+        if ( m_LoadingComposer && !m_BootScreenRead.valid() )
+        {
+            const Project::LoadingScreenSettings& settings = m_LoadingComposer->Settings();
+            const auto                            target   = ComposeTarget();
+            uint32_t width  = target ? target->GetFramebufferWidth() : 0;
+            uint32_t height = target ? target->GetFramebufferHeight() : 0;
+            if ( width == 0 || height == 0 )
+            {
+                const auto window = EngineContext::GetInstance().GetWindow();
+                width             = window->GetWidth();
+                height            = window->GetHeight();
+            }
+            UI::LoadingScreenState state;
+            state.Development   = DESERT_DEV_INSTRUMENTS != 0;
+            const bool showStage = settings.ShowStage == Project::LoadingStageVisibility::Always ||
+                                   ( settings.ShowStage == Project::LoadingStageVisibility::DevOnly && state.Development );
+            if ( m_SceneSwitch )
+            {
+                const size_t count = std::max<size_t>( 1, static_cast<size_t>( m_SceneSwitch->Count() ) );
+                const size_t index = std::min( static_cast<size_t>( m_SceneSwitch->CurrentIndex() ), count );
+                m_LoadingFraction  = static_cast<float>( index ) / static_cast<float>( count );
+                if ( showStage )
+                    state.Stage = std::format( "{} {}/{}", m_SceneSwitch->CurrentLabel(), std::min( index + 1, count ),
+                                               count );
+            }
+            else if ( m_BootSequence && !m_BootSequence->Finished() && m_Startup.Progress )
+            {
+                // The smallest bar step a player can see: one pixel of a bar a third of the width wide.
+                const double minVisibleStep =
+                     std::clamp( 1.0 / std::max( 1.0, static_cast<double>( width ) * 0.34 ), 0.0005, 0.1 );
+                const auto view   = m_Startup.Progress->Sample( now, minVisibleStep );
+                m_LoadingFraction = static_cast<float>( view.Fraction );
+                if ( showStage )
+                    state.Stage = std::format( "{} {}/{}", view.Phase, view.PhaseNumber, view.PhaseCount );
+            }
+            else
+                m_LoadingFraction = 1.0f;
+            state.Fraction          = m_LoadingFraction;
+            const double tipSeconds = std::max( 0.5, static_cast<double>( settings.TipSeconds ) );
+            state.TipIndex          = m_TipStart + static_cast<uint32_t>(
+                                                  std::chrono::duration<double>( now - m_LoadingSince ).count() / tipSeconds );
+            m_LoadingComposer->Request( width, height, state );
+            if ( auto picture = m_LoadingComposer->Poll() )
+            {
+                m_Picture = picture;
+                if ( m_Cover != nullptr && m_Cover->IsHeld() )
+                    m_Cover->SetPicture( std::move( picture ) );
+            }
+            if ( m_Cover != nullptr && m_Cover->IsHeld() )
+                m_Cover->SetProgress( m_LoadingFraction );
+            if ( m_Picture && m_PresentReady )
+            {
+                if ( const auto uploaded = m_LoadingPainter.Upload( *m_Picture ); !uploaded )
+                    LOG_ERROR( "[Runtime] the loading screen's picture did not reach the GPU (black is shown): {}",
+                               uploaded.GetError() );
+                m_Picture.reset();
+                // A switch's screen is up from its first picture: the running level gives way to it from this tick.
+                if ( !m_PictureTaken && m_SceneSwitch && !m_SwitchCovered )
+                {
+                    m_SwitchCovered = true;
+                    m_LoadingSince  = now;
+                }
+                m_PictureTaken = true;
+            }
+        }
+
+        // COVERING: until the world is open and complete, while a switch's screen is up, and for the authored
+        // minimum once a picture shows (not under a movie, which owns the frame).
+        bool covers = !m_WorldBegun || m_Content.Loading() || ( m_SceneSwitch && m_SwitchCovered );
+        if ( !covers && !movieFrame && m_LoadingComposer && m_LoadingPainter.HasPicture() && !m_FadeStart.has_value() &&
+             std::chrono::duration<double>( now - m_LoadingSince ).count() <
+                  static_cast<double>( m_LoadingComposer->Settings().MinimumSeconds ) )
+            covers = true;
+        m_ScreenCovers = covers;
+        if ( covers )
+        {
+            m_FadeStart.reset();
+            m_ScreenAlpha = 1.0f;
+            return;
+        }
+        if ( m_SceneSwitch || !m_LoadingComposer )
+        {
+            m_ScreenAlpha = 0.0f; // a switch whose screen is not up yet, or no screen at all: the level is the frame
+            return;
+        }
+        // FADING (LoadingScreenSettings::FadeOut) over the first frames of the level; then the screen goes.
+        if ( !m_FadeStart.has_value() )
+            m_FadeStart = now;
+        const double fadeOut = static_cast<double>( m_LoadingComposer->Settings().FadeOut );
+        const double faded   = std::chrono::duration<double>( now - *m_FadeStart ).count();
+        m_ScreenAlpha        = movieFrame || fadeOut <= 0.0 || !m_LoadingPainter.HasPicture()
+                                    ? 0.0f
+                                    : static_cast<float>( 1.0 - faded / fadeOut );
+        if ( m_ScreenAlpha > 0.0f )
+            return;
+        m_ScreenAlpha = 0.0f;
+        m_LoadingPainter.Release();
+        m_LoadingComposer.reset();
+        m_Picture.reset();
+        m_PictureTaken = false;
     }
 
 #if DESERT_DEV_INSTRUMENTS
     void RuntimeLayer::RecordShotIfDue()
     {
         const auto& shot = RuntimeShot::Get();
-        if ( !shot.Active() || m_ShotRecorded )
+        // THE LOADING SCREEN'S SHOT (--boot-shot): the first frame presented with the authored picture.
+        const bool bootDue = !shot.BootShot.empty() && m_BootShot == BootShotState::Waiting && m_FrameIsLoading;
+        // THE GAME'S SHOT (--shot): counted in GAME frames from 1 (m_GameFrames already counts this one), so a
+        // slower boot photographs the same moment of play rather than a loading screen.
+        const bool gameDue = shot.Active() && !m_ShotRecorded && m_FrameShowsGame && m_GameFrames == shot.Frames;
+        // THE MEASURED TRAVEL'S TWO (--travel): its first loading screen, the travelled level's first game frame.
+        const bool travelLoadingDue = m_TravelStart.has_value() && m_SceneSwitch &&
+                                      m_TravelLoadingShot == BootShotState::Waiting && m_FrameIsLoading;
+        const bool travelDue = m_TravelArrived && m_TravelShot == BootShotState::Waiting && m_FrameShowsGame;
+        if ( !bootDue && !gameDue && !travelLoadingDue && !travelDue )
             return;
-        // Counted in PRESENTED frames, from 1: m_PresentedFrames still holds the count BEFORE this one.
-        if ( m_PresentedFrames + 1 != shot.Frames )
-            return;
+        // Decided either way: OnFramePresented collects it, and a capture that was refused fails the collect.
+        if ( bootDue )
+            m_BootShot = BootShotState::Recorded;
+        else if ( gameDue )
+            m_ShotRecorded = true;
+        else if ( travelLoadingDue )
+            m_TravelLoadingShot = BootShotState::Recorded;
+        else
+            m_TravelShot = BootShotState::Recorded;
 
         const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
         if ( !swapChain )
         {
             LOG_ERROR( "[Shot] there is no swapchain to capture the presented frame from." );
-            m_ShotRecorded = true; // refused, but decided: OnFramePresented ends the run with a status
             return;
         }
         if ( const auto recorded = swapChain->RecordFrameCapture(); !recorded )
-        {
             LOG_ERROR( "[Shot] {}", recorded.GetError() );
-            m_ShotRecorded = true;
+    }
+
+    Common::BoolResultStr RuntimeLayer::WriteCapturedFrame( const std::string& file )
+    {
+        // The capture's own write (the device idle, the PNG) is the measuring tool's time, not the game's: the gap
+        // between presents restarts when it ends, on every return.
+        struct RestartGap
+        {
+            Core::StartupClock::time_point& At;
+            ~RestartGap() { At = Core::StartupClock::now(); }
+        } restartGap{ m_LastPresentAt };
+        const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
+        if ( !swapChain )
+            return Common::MakeError( "the swapchain went away before the captured frame could be collected" );
+        const std::filesystem::path path( file );
+        if ( path.has_parent_path() && !path.parent_path().empty() )
+        {
+            std::error_code ec;
+            std::filesystem::create_directories( path.parent_path(), ec );
+            if ( ec && !std::filesystem::exists( path.parent_path() ) )
+                return Common::MakeFormattedError<bool>( "could not create '{}': {}", path.parent_path().string(),
+                                                         ec.message() );
+        }
+        // The copy was submitted with this frame; waiting is what makes the staging buffer readable.
+        Graphic::Renderer::GetInstance().WaitDeviceIdle();
+        uint32_t   width  = 0;
+        uint32_t   height = 0;
+        const auto pixels = swapChain->TakeCapturedFrameRGBA8( width, height );
+        if ( !pixels )
+            return Common::MakeError( pixels.GetError() );
+        stbi_flip_vertically_on_write( 0 );
+        if ( stbi_write_png( file.c_str(), static_cast<int>( width ), static_cast<int>( height ), 4,
+                             pixels.GetValue().data(), static_cast<int>( width ) * 4 ) == 0 )
+            return Common::MakeFormattedError<bool>( "stb_image_write refused to write '{}'", file );
+        LOG_INFO( "[Shot] wrote presented frame {} -> {} ({}x{})", m_PresentedFrames, file, width, height );
+        return BOOLSUCCESS;
+    }
+
+    void RuntimeLayer::WriteBootReportIfAsked()
+    {
+        const auto& shot = RuntimeShot::Get();
+        if ( shot.BootReport.empty() )
+            return;
+        Core::BootReport report;
+        // FIRST PAINT: the application's boot cover's first picture (it paints before any layer runs), else this
+        // host's first present. FIRST LOADING: the authored picture's first time on screen, whichever showed it.
+        const double coverPicture = m_Cover != nullptr ? m_Cover->FirstPictureMs() : 0.0;
+        report.FirstPaintMs       = coverPicture > 0.0 ? coverPicture : m_CoverHandoffMs;
+        report.FirstLoadingMs     = coverPicture > 0.0 && ( m_FirstLoadingMs == 0.0 || coverPicture < m_FirstLoadingMs )
+                                         ? coverPicture
+                                         : m_FirstLoadingMs;
+        report.LoadingLagMs       = std::max( 0.0, report.FirstLoadingMs - report.FirstPaintMs );
+        report.CoverHandoffMs     = m_CoverHandoffMs;
+        report.FirstGameFrameMs   = m_FirstGameFrameMs;
+        // THE LONGEST GAP, one owner per phase: the cover's paints while it was held plus its one hand-off sample
+        // (the first present after Release), then this host's presents (the frame shot taken out, RestartGap). The
+        // larger, named by its owner ('cover:' or 'host:' before the step label) - the BOOT's, frozen at the first
+        // write (the first game frame): a travel's rewrite reports its own gap apart.
+        if ( !m_BootGap )
+        {
+            const double coverGap = m_Cover != nullptr ? m_Cover->LongestPaintGapMs() : 0.0;
+            if ( m_Cover != nullptr && coverGap >= m_HostGapMs )
+                m_BootGap.emplace( coverGap, "cover:" + m_Cover->LongestPaintGapAt() );
+            else
+                m_BootGap.emplace( m_HostGapMs,
+                                   "host:" + ( m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt ) );
+        }
+        report.LongestGapMs = m_BootGap->first;
+        report.LongestGapAt = m_BootGap->second;
+        const Graphic::PipelineBuilds::CompileStats pipelines = Graphic::PipelineBuilds::ReadCompileStats();
+        report.SlowestPipelineMs = pipelines.SlowestMs;
+        report.SlowestPipeline   = pipelines.Slowest;
+        report.PipelinesCreated  = pipelines.Created;
+        report.PipelinesCacheHit = pipelines.CacheHit;
+        report.TravelLoadingMs   = m_TravelLoadingMs;
+        report.TravelGapMs       = m_TravelGapMs;
+        report.TravelFrameMs     = m_TravelFrameMs;
+        if ( const auto written = Core::WriteBootReport( shot.BootReport, report ); !written )
+        {
+            LOG_ERROR( "[Boot] the boot report: {}", written.GetError() );
+            m_ShotExitCode = 1;
             return;
         }
-        m_ShotRecorded = true;
+        LOG_INFO( "[Boot] first paint {:.1f} ms, first loading screen {:.1f} ms, hand-off {:.1f} ms, first game frame "
+                  "{:.1f} ms, longest gap {:.1f} ms at '{}'; travel: screen {:.1f} ms, gap {:.1f} ms, frame {:.1f} ms "
+                  "-> {}",
+                  report.FirstPaintMs, report.FirstLoadingMs, report.CoverHandoffMs, report.FirstGameFrameMs,
+                  report.LongestGapMs, report.LongestGapAt, report.TravelLoadingMs, report.TravelGapMs,
+                  report.TravelFrameMs, shot.BootReport );
+    }
+
+    void RuntimeLayer::BeginMeasuredTravel()
+    {
+        // THE WORLD'S OWN TRAVEL, the call a UI button or a script makes: queued now, begun at the next tick.
+        if ( const auto opened = m_Scene->Travel().Open( m_Travel.Scene ); !opened )
+        {
+            LOG_ERROR( "[Travel] '{}': {}", m_Travel.Scene, opened.GetError() );
+            m_Application->Close( 1 );
+            return;
+        }
+        m_TravelStart = Core::StartupClock::now();
+        LOG_INFO( "[Travel] to '{}', timed from this frame", m_Travel.Scene );
+    }
+
+    void RuntimeLayer::MeasureTravelPresent( const double gapMs )
+    {
+        if ( !m_TravelStart.has_value() || m_TravelFrameMs > 0.0 )
+            return;
+        m_TravelGapMs      = std::max( m_TravelGapMs, gapMs );
+        const double since = MsSince( *m_TravelStart );
+        if ( gapMs > 100.0 )
+        {
+            using Graphic::PipelineRole;
+            const auto& builds = Graphic::PipelineBuilds::Get();
+            LOG_INFO( "[Travel] present gap {:.1f} ms at {:.1f} ms, step '{}', pipelines finished {} pending {}", gapMs,
+                      since, Core::MainThreadStep(),
+                      builds.Finished( PipelineRole::Engine ) + builds.Finished( PipelineRole::Material ),
+                      builds.Pending( PipelineRole::Engine ) + builds.Pending( PipelineRole::Material ) );
+        }
+        if ( m_FrameIsLoading && m_SceneSwitch && m_TravelLoadingMs == 0.0 )
+            m_TravelLoadingMs = since;
+        if ( m_TravelArrived && m_FrameShowsGame )
+            m_TravelFrameMs = since;
     }
 
 #endif // DESERT_DEV_INSTRUMENTS
@@ -746,6 +1433,9 @@ namespace Desert::Player
         ++m_PresentedFrames;
         if ( m_StartupMovies && m_StartupPictureCurrent )
             m_StartupMovies->NotifyFramePresented(); // the first shown frame of a movie starts its clock
+        // A switch's screen is on screen: the running level is not seen again, and its teardown may begin.
+        if ( m_SceneSwitch && m_SwitchCovered && m_FrameCovered )
+            m_SwitchShown = true;
 #if DESERT_DEV_INSTRUMENTS
         if ( m_Movie.has_value() )
         {
@@ -760,65 +1450,91 @@ namespace Desert::Player
         // above as the only statement, rather than leaving a function whose body is all preprocessor.
         return;
 #else
-        const auto& shot = RuntimeShot::Get();
-        if ( !shot.Active() || !m_ShotRecorded )
-            return;
-
-        int exitCode = 0;
-
-        const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
-        if ( !swapChain )
+        const auto& shot      = RuntimeShot::Get();
+        const auto  presentAt = Core::StartupClock::now();
+        const double gapMs    = m_LastPresentAt == Core::StartupClock::time_point{}
+                                     ? 0.0
+                                     : std::chrono::duration<double, std::milli>( presentAt - m_LastPresentAt ).count();
+        m_LastPresentAt       = presentAt;
+        const double sinceStart = MsSince( m_Startup.ProcessStart );
+        if ( m_CoverHandoffMs == 0.0 )
+            m_CoverHandoffMs = sinceStart;
+        if ( m_FrameIsLoading && m_FirstLoadingMs == 0.0 )
+            m_FirstLoadingMs = sinceStart;
+        if ( m_FirstGameFrameMs == 0.0 && gapMs > m_HostGapMs )
         {
-            LOG_ERROR( "[Shot] the swapchain went away before the captured frame could be collected." );
-            exitCode = 1;
+            m_HostGapMs = gapMs;
+            m_HostGapAt = m_BootSequence && !m_BootSequence->Finished() ? std::string( m_BootSequence->CurrentLabel() )
+                                                                        : std::string( "the content gate" );
+        }
+        if ( m_FrameDrawsGame && m_FirstGameFrameMs == 0.0 )
+            m_FirstGameFrameMs = sinceStart;
+        MeasureTravelPresent( gapMs );
+
+        if ( m_BootShot == BootShotState::Recorded )
+        {
+            m_BootShot = BootShotState::Collected;
+            if ( const auto written = WriteCapturedFrame( shot.BootShot ); !written )
+            {
+                LOG_ERROR( "[Shot] the loading screen: {}", written.GetError() );
+                m_ShotExitCode = 1;
+            }
+        }
+        if ( m_TravelLoadingShot == BootShotState::Recorded )
+        {
+            m_TravelLoadingShot = BootShotState::Collected;
+            if ( const auto written = WriteCapturedFrame( m_Travel.LoadingShot() ); !written )
+            {
+                LOG_ERROR( "[Shot] the travel's loading screen: {}", written.GetError() );
+                m_ShotExitCode = 1;
+            }
+        }
+        // THE TRAVELLED LEVEL'S FIRST GAME FRAME ENDS A MEASURED RUN, after the report is rewritten with its timers.
+        if ( m_TravelShot == BootShotState::Recorded )
+        {
+            m_TravelShot = BootShotState::Collected;
+            if ( const auto written = WriteCapturedFrame( m_Travel.Shot ); !written )
+            {
+                LOG_ERROR( "[Shot] the travelled level: {}", written.GetError() );
+                m_ShotExitCode = 1;
+            }
+            if ( m_TravelLoadingShot != BootShotState::Collected )
+            {
+                LOG_ERROR( "[Shot] the travel to '{}' presented no loading screen before its first game frame",
+                           m_Travel.Scene );
+                m_ShotExitCode = 1;
+            }
+            WriteBootReportIfAsked();
+            m_Application->Close( m_ShotExitCode );
+            return;
+        }
+        if ( m_FrameShowsGame && !m_BootReportWritten )
+        {
+            m_BootReportWritten = true;
+            WriteBootReportIfAsked();
+        }
+        if ( !shot.Active() || !m_ShotRecorded || m_ShotCollected )
+            return;
+        m_ShotCollected = true;
+
+        if ( const auto written = WriteCapturedFrame( shot.Output ); !written )
+        {
+            LOG_ERROR( "[Shot] {}", written.GetError() );
+            m_ShotExitCode = 1;
         }
         else
         {
-            const std::filesystem::path file( shot.Output );
-            if ( file.has_parent_path() && !file.parent_path().empty() )
-            {
-                std::error_code ec;
-                std::filesystem::create_directories( file.parent_path(), ec );
-                if ( ec && !std::filesystem::exists( file.parent_path() ) )
-                    LOG_ERROR( "[Shot] could not create '{}': {}", file.parent_path().string(), ec.message() );
-            }
-
-            // The copy was submitted with this frame; waiting is what makes the staging buffer readable.
-            Graphic::Renderer::GetInstance().WaitDeviceIdle();
-
-            uint32_t   width  = 0;
-            uint32_t   height = 0;
-            const auto pixels = swapChain->TakeCapturedFrameRGBA8( width, height );
-            if ( !pixels )
-            {
-                LOG_ERROR( "[Shot] {}", pixels.GetError() );
-                exitCode = 1;
-            }
-            else
-            {
-                stbi_flip_vertically_on_write( 0 );
-                const bool written =
-                     stbi_write_png( shot.Output.c_str(), static_cast<int>( width ), static_cast<int>( height ), 4,
-                                     pixels.GetValue().data(), static_cast<int>( width ) * 4 ) != 0;
-                if ( !written )
-                {
-                    LOG_ERROR( "[Shot] stb_image_write refused to write '{}'.", shot.Output );
-                    exitCode = 1;
-                }
-                else
-                {
-                    LOG_INFO( "[Shot] wrote presented frame {} of the GAME -> {} ({}x{}); the world was "
-                              "{} at that frame.",
-                              shot.Frames, shot.Output, width, height,
-                              m_Content.Loading() ? "still loading" : "complete" );
-                    // HDR-OUTPUT p4: on an HDR output the PNG is the SDR rendition; the HDR one's peak goes to the
-                    // log.
-                    m_SceneRenderer->LogHdrRenditionPeak();
-                }
-            }
+            LOG_INFO( "[Shot] that was game frame {}; the world was {} at that frame.", shot.Frames,
+                      m_Content.Loading() ? "still loading" : "complete" );
+            // HDR-OUTPUT p4: on an HDR output the PNG is the SDR rendition; the HDR one's peak goes to the log.
+            m_SceneRenderer->LogHdrRenditionPeak();
         }
-
-        m_Application->Close( exitCode );
+        if ( m_ShotExitCode == 0 && m_Travel.Active() )
+        {
+            BeginMeasuredTravel(); // the run now ends on the travelled level's frame
+            return;
+        }
+        m_Application->Close( m_ShotExitCode );
 #endif // DESERT_DEV_INSTRUMENTS
     }
 
@@ -831,63 +1547,58 @@ namespace Desert::Player
                   m_Content.FramesWaited(), m_LoadingFramesPresented, m_Content.ElapsedMs(),
                   Assets::AsyncAssetLoader::Get().StartedCount() );
 
-        // THE AUTHORED SPLASH STARTS HERE, over a world that exists. Armed at the top of the boot (where
-        // it used to be) its duration was spent on top of frames the player was not going to see anyway,
-        // so a two-second splash was two seconds of nothing in particular.
-        // A STARTUP MOVIE STILL UP is told the game is ready (it ends now unless the project waits for the
-        // movies), and the splash waits for the movies' end rather than running out under them.
+        // A STARTUP MOVIE STILL UP is told the game is ready (it ends now unless the project waits for the movies).
         if ( m_StartupMovies )
             m_StartupMovies->NotifyContentReady();
-        if ( StartupMoviesPlaying() )
-            m_SplashAfterMovies = true;
-        else
-            TriggerSplash();
     }
 
-    void RuntimeLayer::DrawLoadingScreen( Graphic::Render2D::DrawList2D& dl, float w, float h )
+    bool RuntimeLayer::DrawLoadingScreen( Graphic::Render2D::DrawList2D& dl, float w, float h )
     {
-        // FULLY OPAQUE AND FULL-SCREEN, FIRST. The scene's blit is skipped while this is up, so the
-        // swapchain image underneath is whatever the previous frame left; an alpha < 1 here would show the
-        // last frame of the level being left, which is the frame a level switch exists to replace.
-        dl.AddRectFilled( { 0.0f, 0.0f }, { w, h }, glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f ) );
-
-        // The world's own splash image, if it names one. Read from the scene's settings rather than from
-        // m_SplashSprite: that field belongs to the authored splash ANIMATION, which does not start until
-        // the gate opens, and borrowing it would have coupled "what the loading screen shows" to "has the
-        // splash been armed yet" -- two facts with one field, and the loading screen would have been blank
-        // for exactly the scenes that bothered to author an image.
-        const Assets::AssetHandle sprite = m_Scene->GetSettings().SplashSprite;
-        if ( auto* img = ResolveSpriteImage( sprite ) )
-            DrawFittedSprite( dl, *img, w, h, 1.0f );
-
-        // AND SOMETHING THAT MOVES. A still loading screen is indistinguishable from a hung game, and this
-        // cover cannot rely on a font (fonts are assets, and the point of this screen is that the assets are not
-        // here yet). The strip is the engine's one (Engine/UI/Ecs/LoadingOverlay.hpp), driven by the PRESENTED
-        // frame count so an unattended capture of frame N is reproducible.
-        UI::DrawLoadingStrip( dl, w, h, m_LoadingFramesPresented );
+        // FULLY OPAQUE AND FULL-SCREEN, FIRST, while it covers. The scene's blit is skipped then, so the swapchain
+        // image underneath is whatever the previous frame left; an alpha < 1 here would show the last frame of the
+        // level being left, which is the frame a level switch exists to replace.
+        if ( m_ScreenCovers )
+            dl.AddRectFilled( { 0.0f, 0.0f }, { w, h }, glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f ) );
+        if ( !m_LoadingComposer || !m_LoadingPainter.HasPicture() )
+            return false;
+        // THE AUTHORED PICTURE the cover showed, the same pixels, with its motion (bar, spinner) on top.
+        m_LoadingPainter.Draw( dl, w, h, m_LoadingComposer->Settings(), m_LoadingFraction, MsSince( m_LoadingSince ),
+                               m_ScreenAlpha );
+        return true;
     }
 
     Common::BoolResultStr RuntimeLayer::OnUpdate( const Common::Timestep& ts )
     {
-        // ONE PUMP PER TICK, and without this line the shipping host would read a cloud volume on a
-        // worker and never hear that it landed -- the completion delegate is what uploads it. The
-        // editor's copy is at the head of its own OnUpdate for the same reason and is asserted beside
-        // it by `AsyncAssetPump`.
+        // A BOOT THAT FAILED HAS SAID SO (returned below once, the application closing with 1); nothing else runs.
+        if ( m_BootFailed )
+            return BOOLSUCCESS;
+
+        // ONE PUMP PER TICK, the boot's ticks included (the scene closure's reads land through it), and without
+        // this line the shipping host would read a cloud volume on a worker and never hear that it landed. The
+        // editor's copy is at the head of its own OnUpdate for the same reason (`AsyncAssetPump`).
         Assets::AsyncAssetLoader::Get().Pump();
 
-        // THE LOADING STATE, TICKED HERE AND NOWHERE ELSE. The rule it applies -- nothing outstanding AND
-        // the frame just rendered asked for nothing new, and never before the second frame -- is one
-        // implementation shared with the editor (Engine/Assets/ContentGate.hpp), because two hosts
-        // holding two copies of a two-condition rule is how one of them ends up holding one condition.
-        //
-        // The marker this replaced said the same thing to the LOG and to nothing else. A log line is not
-        // a state: nothing could branch on it, so the frames it described were presented anyway.
+        // THE LOADING STATE, TICKED HERE AND NOWHERE ELSE, once the boot has handed it the world. The rule it
+        // applies is one implementation shared with the editor (Engine/Assets/ContentGate.hpp). Not while a
+        // startup movie owns the frame: no scene is rendered then, so nothing is ordered.
+        if ( m_WorldBegun )
         {
-            // Not while a startup movie owns the frame: no scene is rendered then, so nothing is ordered,
-            // and a gate ticked over frames that asked for nothing would open on a world nobody has read.
             const auto work = Assets::ContentWorkNow();
             if ( !StartupMoviesPlaying() && m_Content.Tick( work.Outstanding, work.Started ) )
                 OnContentReady();
+        }
+
+        // THE BOOT, A SLICE PER TICK (D1): the window is pumped every tick and the loading screen presented after
+        // the slice; then a level switch's slice on the same budget; then the screen, which shows the stage reached.
+        if ( const auto booted = AdvanceBoot(); !booted )
+            return booted;
+        AdvanceSceneSwitch();
+        TickLoadingScreen();
+        // Until the world is open there is no level to tick: only the loading screen's composite follows the window.
+        if ( !m_WorldBegun )
+        {
+            ApplyPendingUICompositeResize();
+            return BOOLSUCCESS;
         }
 
         // A press (any mouse button, edge) skips a startup movie; keys arrive through OnKeyPressed.
@@ -909,16 +1620,22 @@ namespace Desert::Player
         if ( StartupMoviesPlaying() )
             return BOOLSUCCESS;
 
-        if ( m_SplashTimer > 0.0f )
-            m_SplashTimer -= ts.GetMilliseconds() * 0.001f;
+        // BETWEEN A SWITCH'S SCREEN AND ITS OPEN THERE IS NO LEVEL TO TICK: the one left is not shown any more and
+        // the next one is not built yet; only the screen's composite follows the window.
+        if ( m_SceneSwitch && m_SwitchCovered && !m_SwitchOpened )
+        {
+            ApplyPendingUICompositeResize();
+            return BOOLSUCCESS;
+        }
 
-        // THE FRAME BOUNDARY OF A LEVEL TRAVEL (UEngine::TickWorldTravel): a travel queued last frame -- by a
-        // UI button, a Lua `level.open`, C++ gameplay -- is applied here, before any recording starts
-        // (Clear() destroys GPU resources -- same rule as the resize below).
-        if ( const auto travelled = m_Scene->Travel().TickTravel( [this]( const std::string& path )
-                                                                  { return LoadSceneInternal( path ); } );
-             !travelled )
-            LOG_ERROR( "[Runtime] Level travel failed: {}", travelled.GetError() );
+        // THE FRAME BOUNDARY OF A LEVEL TRAVEL (UEngine::TickWorldTravel): a travel queued last frame -- by a UI
+        // button, a Lua `level.open`, C++ gameplay -- begins the sliced switch here (BeginSceneSwitch), before any
+        // recording starts. One at a time: a travel queued while one runs waits for its end.
+        if ( !m_SceneSwitch )
+            if ( const auto travelled = m_Scene->Travel().TickTravel( [this]( const std::string& path )
+                                                                      { return BeginSceneSwitch( path ); } );
+                 !travelled )
+                LOG_ERROR( "[Runtime] Level travel failed: {}", travelled.GetError() );
 
         // Window-size changes resize the scene target here — before any recording starts (destroying
         // framebuffers mid-frame is a device loss).
@@ -930,16 +1647,7 @@ namespace Desert::Player
                                              static_cast<float>( m_PendingResize->second ) );
             m_PendingResize.reset();
         }
-        if ( m_PendingUICompositeResize )
-        {
-            const auto [compositeW, compositeH] = *m_PendingUICompositeResize;
-            m_PendingUICompositeResize.reset();
-            if ( const auto resized = ResizeUIComposite( compositeW, compositeH ); !resized )
-            {
-                LOG_ERROR( "[Runtime] the UI composite: {}", resized.GetError() );
-                m_PresentReady = false; // nothing is built against a live composite: the present re-inits
-            }
-        }
+        ApplyPendingUICompositeResize();
 
         // Same safe-point garbage collection as the editor (scripts can invalidate materials live).
         if ( auto* materialService = ::Desert::Runtime::ResourceRegistry::GetMaterialService() )
@@ -963,12 +1671,12 @@ namespace Desert::Player
         // HDR-OUTPUT p4 (the editor's EditorLayer does the same from its control channel): on an HDR output the
         // --shot frame is drawn through the SDR output transform, so the PNG is the SDR frame as on an SDR
         // display, and the tonemap keeps the HDR transform of that frame for its peak (OnFramePresented logs it).
-        // The frame is known in advance here: presented frames count from 1, m_PresentedFrames is the count so
+        // The frame is known in advance here: game frames count from 1, m_GameFrames is the count so
         // far.
         {
             const auto& shot = RuntimeShot::Get();
-            Graphic::SetSdrCaptureRendition( shot.Active() && !m_ShotRecorded &&
-                                             m_PresentedFrames + 1 == shot.Frames );
+            Graphic::SetSdrCaptureRendition( shot.Active() && !m_ShotRecorded && !m_ScreenCovers &&
+                                             m_ScreenAlpha <= 0.0f && m_GameFrames + 1 == shot.Frames );
         }
 #endif
 
@@ -1005,7 +1713,7 @@ namespace Desert::Player
         m_UIFrameDtSeconds        = ts.GetSeconds();
         const bool moviePlaying   = StartupMoviesPlaying();
         if ( const auto frame = m_Scene->OnUpdate(
-                  m_Content.Loading() || streamingWaits || moviePlaying ? Common::Timestep( 0.0f ) : ts );
+                  m_ScreenCovers || streamingWaits || moviePlaying ? Common::Timestep( 0.0f ) : ts );
              !frame )
             return Common::MakeError( frame.GetError() );
 
@@ -1096,7 +1804,7 @@ namespace Desert::Player
 
     // The runtime's frame present: ONE graph node whose colour target is this frame's back buffer (imported
     // through Renderer::ImportBackBuffer). It clears it, blits the scene's final image fullscreen (bound through
-    // RDG::PassBindings), then draws the UI canvas + splash with the engine's Render2D batcher. No interface
+    // RDG::PassBindings), then draws the UI canvas + loading screen with the engine's Render2D batcher. No interface
     // toolkit is in this process at all — Desert/Tests/Engine/ImGuiBoundary is the census that keeps it that way.
     Common::BoolResultStr RuntimeLayer::OnUIRender()
     {
@@ -1111,18 +1819,16 @@ namespace Desert::Player
         // recorded.
         std::shared_ptr<Graphic::Image2D> presented;
         bool                              drawUI = false;
-        // A movie composes into its own offscreen target of the requested size; the game into the back buffer.
-        // The present resources (blit + 2D pipelines) are made for whichever of the two this process composes to.
-#if DESERT_DEV_INSTRUMENTS
-        const auto composeTarget = m_Movie.has_value() ? m_MovieTarget : renderer.GetCompositeFramebuffer();
-#else
-        const auto composeTarget = renderer.GetCompositeFramebuffer();
-#endif
+        // The present resources (blit + 2D pipelines) are made for whichever target this process composes to.
+        const auto composeTarget = ComposeTarget();
+        m_FrameShowsGame         = false;
+        m_FrameDrawsGame         = false;
+        m_FrameCovered           = false;
+        m_FrameIsLoading         = false;
         if ( const auto swapFb = composeTarget )
         {
-            if ( !m_PresentReady )
-                if ( const auto r = InitPresent( swapFb ); !r )
-                    LOG_ERROR( "[Runtime] present init failed: {}", r.GetError() );
+            if ( const auto r = EnsurePresent(); !r )
+                LOG_ERROR( "[Runtime] present init failed: {}", r.GetError() );
 
             const uint32_t width  = swapFb->GetFramebufferWidth();
             const uint32_t height = swapFb->GetFramebufferHeight();
@@ -1150,7 +1856,7 @@ namespace Desert::Player
                 // reach the swapchain. Skipping the blit rather than drawing an opaque rectangle over it
                 // is deliberate: a cover is only as opaque as whoever edits it next leaves it, and this way
                 // the undercooked image is not in the swapchain to begin with.
-                const bool loading = m_Content.Loading();
+                const bool loading = m_ScreenCovers; // the gate, a switch's screen, the authored minimum
 #if DESERT_DEV_INSTRUMENTS
                 // Frame 0 of a movie is the first frame of a complete world; loading frames are not written.
                 m_MovieFrameDrawn = m_Movie.has_value() && !loading;
@@ -1166,7 +1872,7 @@ namespace Desert::Player
                     presented = m_Scene->GetFinalImage();
                 }
 
-                // UI + splash via Render2D, composed on top of it.
+                // UI + the loading screen via Render2D, composed on top of it.
                 m_Render2D->BeginFrame( { 0.0f, 0.0f, w, h } );
                 auto& dl = m_Render2D->GetDrawList();
 
@@ -1178,7 +1884,8 @@ namespace Desert::Player
                 else if ( loading )
                 {
                     ++m_LoadingFramesPresented;
-                    DrawLoadingScreen( dl, w, h );
+                    m_FrameCovered   = true;
+                    m_FrameIsLoading = DrawLoadingScreen( dl, w, h );
 
                     // KEYS AND CLICKS MADE AT A LOADING SCREEN ARE NOT INPUT TO THE GAME. Without this the
                     // accumulators keep filling while the cover is up and empty themselves into the first
@@ -1188,6 +1895,13 @@ namespace Desert::Player
                 }
                 else
                 {
+                    m_FrameDrawsGame = true;
+                    // A game frame is one the player sees whole: not one under the screen's fade.
+                    if ( m_ScreenAlpha <= 0.0f )
+                    {
+                        ++m_GameFrames;
+                        m_FrameShowsGame = true;
+                    }
                     glm::mat4        vp( 1.0f );
                     const glm::mat4* vpPtr = nullptr;
                     if ( auto cam = m_Scene->GetMainCamera().lock() )
@@ -1249,23 +1963,9 @@ namespace Desert::Player
                     for ( const std::string& msg : uiMessages )
                         m_Scene->GetUIWorld().Messages.Push( msg );
 
-                    if ( m_SplashTimer > 0.0f )
-                    {
-                        const float elapsed = m_SplashDuration - m_SplashTimer;
-                        float       a       = 1.0f;
-                        if ( m_SplashFade > 0.0f )
-                        {
-                            if ( elapsed < m_SplashFade )
-                                a = elapsed / m_SplashFade; // fade in
-                            else if ( m_SplashTimer < m_SplashFade )
-                                a = m_SplashTimer / m_SplashFade; // fade out
-                        }
-                        a = std::clamp( a, 0.0f, 1.0f );
-
-                        dl.AddRectFilled( { 0.0f, 0.0f }, { w, h }, glm::vec4( 0.0f, 0.0f, 0.0f, a ) ); // fade
-                        if ( auto* img = ResolveSpriteImage( m_SplashSprite ) )
-                            DrawFittedSprite( dl, *img, w, h, a );
-                    }
+                    // THE SCREEN FADES INTO THE LEVEL (LoadingScreenSettings::FadeOut): over its UI, under the menu.
+                    if ( m_ScreenAlpha > 0.0f )
+                        DrawLoadingScreen( dl, w, h ); // the bool says whether the picture drew; the fade needs no answer
                     // The Esc quality menu (or its corner label) over everything the level drew.
                     m_QualityMenu.Draw( dl, w, h );
                 }
@@ -1298,7 +1998,7 @@ namespace Desert::Player
         // The acquired image has no picture of its own: without its writer the frame has none (cleared to black).
         graph.SetFaultPolicy( backBufferRef, Graphic::RDG::ExternalFaultPolicy::FrameFatal );
         Graphic::RDG::TextureRef target     = backBufferRef;
-        auto                     targetLoad = Graphic::RDG::LoadOp::ClearColor( 0.1f, 0.1f, 0.1f, 1.0f );
+        auto                     targetLoad = Graphic::RDG::LoadOp::ClearColor( 0.0f, 0.0f, 0.0f, 1.0f );
 #if DESERT_DEV_INSTRUMENTS
         // --render-movie: the same node composes into the movie's offscreen target (imported per frame), which
         // CollectMovieFrame reads back after the present; the back buffer is only cleared (below).
