@@ -121,8 +121,7 @@ namespace Desert::Graphic::System
 
     // A grass mesh's bounding radius about its root (cm at scale 1, from its local bounds): its bounds' half
     // diagonal plus the centre's horizontal offset - what the far LOD measures an instance's screen size by
-    // (GrassRenderer::PrepareVariety) and the ground's far cover the meshes' far LOD distance by
-    // (LandscapeECSSystem: TerrainInstance::GrassCoverFarLodRadius).
+    // (GrassRenderer::PrepareVariety).
     [[nodiscard]] inline float GrassFarLodRadius( const Common::Math::AABB& bounds )
     {
         const glm::vec3 centre = ( bounds.Min + bounds.Max ) * 0.5f;
