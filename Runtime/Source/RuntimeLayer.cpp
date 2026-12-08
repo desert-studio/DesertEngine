@@ -52,6 +52,8 @@
 // does not need the declaration either.
 #if DESERT_DEV_INSTRUMENTS
 #include <stb_image/stb_image_write.h>
+#include <Engine/Core/Glfw.hpp>
+#include <rflcpp/rfl/enums.hpp>
 #endif
 
 #include <Common/Utilities/FileSystem.hpp>
@@ -366,10 +368,17 @@ namespace Desert::Player
         Desert::Runtime::ResourceRegistry::BindOnDemandAssets( m_AssetManager );
         // The machine's quality, from this player's own directory (per PRODUCT: two games are two budgets), BEFORE
         // the renderer: SceneRenderer::Init bakes the MSAA sample count into its pipelines.
+        // A capture is an UNATTENDED run (QualityBoot::Persistence::ThisProcess): its --shot-aa changes this process
+        // only, and the player's machine.json is byte-for-byte what it was before the run.
+        auto persistence = Graphic::QualityBoot::Persistence::MachineFile;
+#if DESERT_DEV_INSTRUMENTS
+        if ( RuntimeShot::Get().Active() )
+            persistence = Graphic::QualityBoot::Persistence::ThisProcess;
+#endif
         m_QualityStart = Graphic::QualityBoot::Start(
              Common::Settings::GameUserDirectory( Desert::Project::ProjectContext::Current().Name ) /
                   "machine.json",
-             Graphic::QualityBoot::Persistence::MachineFile );
+             persistence );
         // The game's view IS the window, so here — and only here — the window's size is the view's, at the
         // extent the first present asks for (GameViewExtent). Built at the window's full pixels and resized on
         // that present, a Retina game allocated the whole native-resolution target set once and left it owed
@@ -388,6 +397,9 @@ namespace Desert::Player
         if ( !m_QualityStart )
             return m_QualityStart;
 #if DESERT_DEV_INSTRUMENTS
+        // After the player's settings were applied (Main.cpp OnCreate), so their group levels cannot drop it.
+        if ( const auto applied = ApplyShotAntiAliasing(); !applied )
+            return applied;
         // The movie's own target first: it needs no content, and every frame of the boot composes into it.
         if ( m_Movie.has_value() )
             if ( const auto made = InitMovieTarget(); !made )
@@ -1276,7 +1288,9 @@ namespace Desert::Player
         const bool bootDue = !shot.BootShot.empty() && m_BootShot == BootShotState::Waiting && m_FrameIsLoading;
         // THE GAME'S SHOT (--shot): counted in GAME frames from 1 (m_GameFrames already counts this one), so a
         // slower boot photographs the same moment of play rather than a loading screen.
-        const bool gameDue = shot.Active() && !m_ShotRecorded && m_FrameShowsGame && m_GameFrames == shot.Frames;
+        // A SERIES (--shot-count) records its next frame on each following game frame.
+        const bool gameDue = shot.Active() && !m_ShotPending && m_ShotNext < shot.Count && m_FrameShowsGame &&
+                             m_GameFrames == shot.Frames + m_ShotNext;
         // THE MEASURED TRAVEL'S TWO (--travel): its first loading screen, the travelled level's first game frame.
         const bool travelLoadingDue = m_TravelStart.has_value() && m_SceneSwitch &&
                                       m_TravelLoadingShot == BootShotState::Waiting && m_FrameIsLoading;
@@ -1287,7 +1301,7 @@ namespace Desert::Player
         if ( bootDue )
             m_BootShot = BootShotState::Recorded;
         else if ( gameDue )
-            m_ShotRecorded = true;
+            m_ShotPending = true;
         else if ( travelLoadingDue )
             m_TravelLoadingShot = BootShotState::Recorded;
         else
@@ -1301,6 +1315,63 @@ namespace Desert::Player
         }
         if ( const auto recorded = swapChain->RecordFrameCapture(); !recorded )
             LOG_ERROR( "[Shot] {}", recorded.GetError() );
+    }
+
+    Common::BoolResultStr RuntimeLayer::ApplyShotAntiAliasing() const
+    {
+        const std::string& name = RuntimeShot::Get().AntiAliasing;
+        if ( name.empty() )
+            return BOOLSUCCESS;
+        namespace SC = Common::Scalability;
+        // The device's own list, as the quality menu offers it: a method this machine does not run is refused with
+        // the names it does, never replaced by another.
+        std::string offered;
+        for ( const SC::AntiAliasingMethod method : SC::QualityState::Catalog().AntiAliasingMethods )
+        {
+            const std::string_view methodName = rfl::enum_to_string( method );
+            if ( methodName != name )
+            {
+                offered += offered.empty() ? "" : ", ";
+                offered += methodName;
+                continue;
+            }
+            const auto report = SC::QualityState::SetOverride(
+                 SC::Parameter::AntiAliasingMethod, static_cast<SC::ParameterValue>( method ) );
+            if ( !report.Refused.empty() )
+                return Common::MakeFormattedError<bool>( "--shot-aa {}: {}", name, report.Refused );
+            LOG_INFO( "[Shot] anti-aliasing method {} for this run (QualityState override, not saved)", name );
+            return BOOLSUCCESS;
+        }
+        return Common::MakeFormattedError<bool>( "--shot-aa '{}' is not a method this device offers; it offers: {}",
+                                                 name, offered );
+    }
+
+    void RuntimeLayer::SendHeldKey( const bool pressed )
+    {
+        // The window's installed callback, read the way GLFW allows (set returns the previous one, put back at
+        // once): the press then takes the route of a real key, the window's event routing to OnKeyPressed.
+        static_assert( GLFW_KEY_A == 'A' && GLFW_KEY_Z == 'Z' && GLFW_KEY_0 == '0' && GLFW_KEY_9 == '9',
+                       "RuntimeShot::HoldKey is the key's ASCII code, which GLFW uses as the key code" );
+        m_HoldPressed      = pressed;
+        auto* const window = static_cast<GLFWwindow*>( EngineContext::GetInstance().GetNativeWindowHandle() );
+        if ( window == nullptr )
+        {
+            LOG_ERROR( "[Shot] --shot-hold: there is no window to press the key in" );
+            m_ShotExitCode = 1;
+            return;
+        }
+        const GLFWkeyfun callback = glfwSetKeyCallback( window, nullptr );
+        glfwSetKeyCallback( window, callback );
+        if ( callback == nullptr )
+        {
+            LOG_ERROR( "[Shot] --shot-hold: the window has no key callback to press the key through" );
+            m_ShotExitCode = 1;
+            return;
+        }
+        const int key = static_cast<int>( RuntimeShot::Get().HoldKey );
+        callback( window, key, glfwGetKeyScancode( key ), pressed ? GLFW_PRESS : GLFW_RELEASE, 0 );
+        LOG_INFO( "[Shot] --shot-hold: key {} {} at game frame {}", RuntimeShot::Get().HoldKey,
+                  pressed ? "pressed" : "released", m_GameFrames + ( pressed ? 1u : 0u ) );
     }
 
     Common::BoolResultStr RuntimeLayer::WriteCapturedFrame( const std::string& file )
@@ -1513,22 +1584,28 @@ namespace Desert::Player
             m_BootReportWritten = true;
             WriteBootReportIfAsked();
         }
-        if ( !shot.Active() || !m_ShotRecorded || m_ShotCollected )
+        if ( !shot.Active() || !m_ShotPending )
             return;
-        m_ShotCollected = true;
-
-        if ( const auto written = WriteCapturedFrame( shot.Output ); !written )
+        m_ShotPending        = false;
+        const uint32_t index = m_ShotNext++;
+        // A frame that could not be written fails the series at its close (exit 1); the rest are still taken, so
+        // the log names every missing one.
+        if ( const auto written = WriteCapturedFrame( shot.FramePath( index ) ); !written )
         {
-            LOG_ERROR( "[Shot] {}", written.GetError() );
+            LOG_ERROR( "[Shot] frame {} of {}: {}", index, shot.Count, written.GetError() );
             m_ShotExitCode = 1;
         }
         else
         {
-            LOG_INFO( "[Shot] that was game frame {}; the world was {} at that frame.", shot.Frames,
+            LOG_INFO( "[Shot] that was game frame {}; the world was {} at that frame.", shot.Frames + index,
                       m_Content.Loading() ? "still loading" : "complete" );
             // HDR-OUTPUT p4: on an HDR output the PNG is the SDR rendition; the HDR one's peak goes to the log.
             m_SceneRenderer->LogHdrRenditionPeak();
         }
+        if ( m_ShotNext < shot.Count )
+            return; // the series goes on
+        if ( m_HoldPressed )
+            SendHeldKey( false ); // released after the series' last frame, as a player lets the key go
         if ( m_ShotExitCode == 0 && m_Travel.Active() )
         {
             BeginMeasuredTravel(); // the run now ends on the travelled level's frame
@@ -1675,8 +1752,12 @@ namespace Desert::Player
         // far.
         {
             const auto& shot = RuntimeShot::Get();
-            Graphic::SetSdrCaptureRendition( shot.Active() && !m_ShotRecorded && !m_ScreenCovers &&
-                                             m_ScreenAlpha <= 0.0f && m_GameFrames + 1 == shot.Frames );
+            Graphic::SetSdrCaptureRendition( shot.Active() && m_ShotNext < shot.Count && !m_ScreenCovers &&
+                                             m_ScreenAlpha <= 0.0f && m_GameFrames + 1 == shot.Frames + m_ShotNext );
+            // --shot-hold: the key goes down before the world steps on its game frame, and stays down.
+            if ( shot.HoldKey != 0 && !m_HoldPressed && m_ShotNext < shot.Count &&
+                 m_GameFrames + 1 >= shot.HoldFromFrame )
+                SendHeldKey( true );
         }
 #endif
 
