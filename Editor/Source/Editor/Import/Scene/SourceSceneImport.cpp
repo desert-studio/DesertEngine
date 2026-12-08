@@ -34,6 +34,8 @@ namespace Desert::Editor
         struct StoredSceneImport
         {
             std::string                SourceHash;
+            std::string                DefaultPawn; ///< SourceSceneBuildOptions the scene was built with
+            float                      MinCollidingSizeCm = 0.0f;
             std::vector<StoredTexture> Textures;
             SourceSceneReport          Report;
         };
@@ -47,9 +49,10 @@ namespace Desert::Editor
         }
 
         // The stored report of @p reportPath when it states @p sourceHash and every texture it lists still
-        // hashes to what it stored; nullopt otherwise (logged when the file is there and does not parse).
+        // hashes to what it stored, built with @p options; nullopt otherwise (logged when the file is there and does not parse).
         std::optional<SourceSceneReport> StoredReportIfCurrent( const fs::path&    reportPath,
-                                                                const std::string& sourceHash )
+                                                                const std::string& sourceHash,
+                                                            const SourceSceneBuildOptions& options )
         {
             const auto read = Common::Utils::FileSystem::ReadFileContentIfExists( reportPath );
             if ( !read || !read.GetValue().has_value() )
@@ -62,7 +65,8 @@ namespace Desert::Editor
                 return std::nullopt;
             }
             const StoredSceneImport& stored = parsed.value();
-            if ( stored.SourceHash != sourceHash )
+            if ( stored.SourceHash != sourceHash || stored.DefaultPawn != options.DefaultPawn ||
+                 stored.MinCollidingSizeCm != options.MinCollidingSizeCm )
                 return std::nullopt;
             for ( const StoredTexture& texture : stored.Textures )
             {
@@ -78,7 +82,7 @@ namespace Desert::Editor
             LOG_INFO(
                  "[SceneImport] source={} instances={} objects={} meshes={} materials={} textures={} fields={} "
                  "excluded={} approximated={}",
-                 source.generic_string(), report.Source.Instances, report.Source.Objects, report.MeshesWritten,
+                 source.generic_string(), report.InstancesWritten, report.ObjectsWritten, report.MeshesWritten,
                  report.MaterialsWritten, report.TexturesWritten, report.FoliageFields, report.Excluded.size(),
                  report.Approximated.size() );
         }
@@ -99,7 +103,7 @@ namespace Desert::Editor
 
         std::error_code ec;
         if ( fs::is_regular_file( scenePath, ec ) )
-            if ( auto stored = StoredReportIfCurrent( reportPath, sourceHash.GetValue() ) )
+            if ( auto stored = StoredReportIfCurrent( reportPath, sourceHash.GetValue(), options ) )
             {
                 stored->UpToDate = true;
                 LogImport( file, *stored );
@@ -112,7 +116,9 @@ namespace Desert::Editor
                                                        scene.GetError() );
 
         StoredSceneImport stored;
-        stored.SourceHash = sourceHash.GetValue();
+        stored.SourceHash         = sourceHash.GetValue();
+        stored.DefaultPawn        = options.DefaultPawn;
+        stored.MinCollidingSizeCm = options.MinCollidingSizeCm;
         for ( const ImportedMaterial& material : scene.GetValue().Materials )
             for ( const auto& [key, entry] : material.Source.Entries )
             {
