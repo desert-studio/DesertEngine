@@ -17,6 +17,7 @@ refused with the one allowed form. Every allowed build is written to LEDGER with
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -53,7 +54,10 @@ def build_segments(cmd):
     """The shell segments of @p cmd that RUN a build: the first word is the build entry itself or a runner of it."""
     out = []
     for segment in re.split(r"&&|\|\||[;|\n(]", HEREDOC.sub("", cmd)):
-        words = segment.strip().split()
+        try:
+            words = shlex.split(segment.strip(), posix=True)  # a quoted VAR="a b" prefix is one word
+        except ValueError:
+            words = segment.strip().split()
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words = words[1:]
         while words and RUNNERS.match(words[0].strip("\"'")):
