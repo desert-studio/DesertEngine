@@ -1239,14 +1239,6 @@ namespace Desert::Player
                     }
                 }
             }
-            if ( m_Picture && m_PresentReady )
-            {
-                if ( const auto uploaded = m_LoadingPainter.Upload( *m_Picture ); !uploaded )
-                    LOG_ERROR( "[Runtime] the loading screen's picture did not reach the GPU (its fade is not "
-                               "drawn): {}",
-                               uploaded.GetError() );
-                m_Picture.reset();
-            }
         }
 
         // COVERING: until the world is open and complete, while a switch's screen is up, and for the authored
@@ -1257,6 +1249,15 @@ namespace Desert::Player
                   static_cast<double>( m_LoadingComposer->Settings().MinimumSeconds ) )
             covers = true;
         m_ScreenCovers = covers;
+        // THE FADE'S PICTURE: the presenter's last one, uploaded once, the tick the screen stops covering. While it
+        // covers, the presenter draws it and this host's painter draws nothing, so nothing is uploaded here.
+        if ( !covers && m_Picture && m_PresentReady && !m_LoadingPainter.HasPicture() )
+        {
+            if ( const auto uploaded = m_LoadingPainter.Upload( *m_Picture ); !uploaded )
+                LOG_ERROR( "[Runtime] the loading screen's picture did not reach the GPU (its fade is not drawn): {}",
+                           uploaded.GetError() );
+            m_Picture.reset();
+        }
         if ( covers )
         {
             m_FadeStart.reset();
@@ -1686,8 +1687,8 @@ namespace Desert::Player
         const bool covers = m_ScreenCovers && !StartupMoviesPlaying();
         if ( covers && !m_Presenter->IsHeld() )
         {
-            if ( m_SceneSwitch )
-                m_Presenter->ResetGap(); // a travel's gap is its own, not the boot's
+            // Each hold's gap is its own: read and kept (the largest) at its hand-back, ReleasePresenter.
+            m_Presenter->ResetGap();
             m_Presenter->Hold( Core::LoadingHoldMode::WorldFrames );
         }
         else if ( !covers && m_Presenter->IsHeld() )
@@ -1727,8 +1728,8 @@ namespace Desert::Player
             m_TravelGapMs = std::max( m_TravelGapMs, gapMs );
             LOG_INFO( "[Travel] presenter gap {:.1f} ms at '{}'", gapMs, m_Presenter->LongestPresentGapAt() );
         }
-        else if ( !m_BootGap )
-            m_BootPresenterGap.emplace( gapMs, std::string( m_Presenter->LongestPresentGapAt() ) );
+        else if ( !m_BootGap && ( !m_BootPresenterGap || gapMs > m_BootPresenterGap->first ) )
+            m_BootPresenterGap.emplace( gapMs, m_Presenter->LongestPresentGapAt() );
         m_LastPresentAt = now; // this host's gaps count from the hand-back
 #endif
         if ( m_FadeStart )
