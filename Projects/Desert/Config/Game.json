@@ -5,11 +5,11 @@
     "WaitForMoviesToComplete": true,
     "LoadingScreen": {
         "Background": {
-            "Guid": "",
+            "Guid": "0fb09030363463541d02ef9e5296e158",
             "Path": "assets:UI/Loading/Dunes.detex"
         },
         "Logo": {
-            "Guid": "",
+            "Guid": "abc43f4d1adad4645fec6aa9be35fc57",
             "Path": "assets:UI/Loading/Logo.detex"
         },
         "Accent": [
