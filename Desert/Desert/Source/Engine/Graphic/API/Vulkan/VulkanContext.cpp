@@ -313,6 +313,9 @@ namespace Desert::Graphic::API::Vulkan
         // request raised after that check by the frame still in flight (an OUT_OF_DATE acquire or present) stays
         // pending for the next boundary, whose check joins first; the frame between is not presented, the answer
         // an OUT_OF_DATE acquire always had.
+        // NOR WHILE THE LOADING PRESENTER HOLDS THE SWAPCHAIN (LOADING-GAP-3): ApplyFrameBoundaryRebuild returns
+        // at once then, the presenter thread applies the request between its presents, and a request still pending
+        // at its Release is applied by the first boundary after it (here).
         if ( !::Desert::Engine::RenderTask::Get().InFlight() )
             SP_CAST( VulkanSwapChain, window->GetWindowSwapChain() )->GetOutput()->ApplyFrameBoundaryRebuild();
 

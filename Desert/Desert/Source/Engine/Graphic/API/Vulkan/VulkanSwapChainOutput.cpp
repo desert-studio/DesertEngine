@@ -35,6 +35,10 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( !Graphic::DeviceLost::AllowWork() )
             return;
+        // The loading presenter holds the swapchain: the request is its own to apply, between its presents
+        // (ApplyPresenterRebuild); one still pending when it releases is applied by the next boundary.
+        if ( m_SwapChain->HeldByPresenter() )
+            return;
 
         // EVT-2c: a resize only REQUESTS a rebuild; it is applied here, at the frame boundary before anything of
         // the frame is recorded, so no frame ever records against a swapchain that changed under it. The acquire
@@ -57,6 +61,14 @@ namespace Desert::Graphic::API::Vulkan
             return false;
         if ( m_Acquired )
             return true;
+        // Core::LoadingPresenter's rule: while it holds the swapchain no other code acquires an image. A frame that
+        // imports the back buffer then is a caller that broke the rule; it is submitted without the output.
+        if ( m_SwapChain->HeldByPresenter() )
+        {
+            LOG_ERROR( "[AcquireNextImage] refused: the loading presenter holds the swapchain; a frame recorded "
+                       "while it holds must not import the back buffer." );
+            return false;
+        }
 
         // THE SWAPCHAIN IS EXTERNALLY SYNCHRONISED (vkAcquireNextImageKHR and vkQueuePresentKHR both name it):
         // the present runs on the submit thread (VK-SUBMIT-THREAD), so the acquire holds the same mutex and first
@@ -173,6 +185,54 @@ namespace Desert::Graphic::API::Vulkan
         // Present is the OTHER place the loss surfaces first (a submit executes asynchronously, so the
         // frame that killed the device is usually already gone by the time anyone is told). The frame loop
         // asks DeviceLost::IsLost() after this returns, before it waits any fence of the dead device.
+    }
+
+    Common::ResultStr<Graphic::AcquireStatus> VulkanSwapChainOutput::AcquireForPresenter( VkSemaphore imageAcquired,
+                                                                                         uint32_t&   imageIndex )
+    {
+        std::unique_lock<std::mutex> swapchainLock( m_PresentMutex );
+        // An image a frame handed to the submit thread before the hold is presented first: the application may
+        // hold one unpresented image of a minImageCount + 1 swapchain, not two.
+        if ( m_PresentsIssued != m_PresentsTaken )
+        {
+            DESERT_PROFILE_WAIT( "Vulkan: wait for previous present" );
+            m_PresentIssued.wait( swapchainLock, [this]() { return m_PresentsIssued == m_PresentsTaken; } );
+        }
+        const auto acquired = m_SwapChain->AcquireNextImage( imageAcquired, &imageIndex );
+        if ( acquired.IsSuccess() && acquired.GetValue() == Graphic::AcquireStatus::OutOfDate )
+            m_SwapChain->RequestRebuildAtCurrentSize();
+        return acquired;
+    }
+
+    Common::BoolResultStr VulkanSwapChainOutput::PresentForPresenter( const uint32_t imageIndex,
+                                                                      VkSemaphore    renderComplete )
+    {
+        DESERT_PROFILE_WAIT( "Vulkan: Present" );
+        if ( !Graphic::DeviceLost::AllowWork() )
+            return Common::MakeError( "the device is lost; the loading presenter's image is not presented." );
+        const std::scoped_lock swapchainLock( m_PresentMutex );
+        const auto& queue = SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() )->GetGraphicsQueue();
+        // OUT_OF_DATE / SUBOPTIMAL request the rebuild inside QueuePresent and answer success: the image is given back.
+        const auto presented = QueuePresent( queue, imageIndex, renderComplete );
+        if ( !presented.IsSuccess() )
+            return Common::MakeFormattedError<bool>( "vkQueuePresentKHR: {}", presented.GetError() );
+        return BOOLSUCCESS;
+    }
+
+    Common::ResultStr<bool> VulkanSwapChainOutput::ApplyPresenterRebuild()
+    {
+        if ( !Graphic::DeviceLost::AllowWork() )
+            return Common::MakeError<bool>( "the device is lost; the swapchain is not rebuilt." );
+        if ( !m_SwapChain->RebuildPending() )
+            return Common::MakeSuccess( false );
+        {
+            // The rebuild destroys the images and the swapchain a present the submit thread still owes names.
+            std::unique_lock<std::mutex> swapchainLock( m_PresentMutex );
+            m_PresentIssued.wait( swapchainLock, [this]() { return m_PresentsIssued == m_PresentsTaken; } );
+        }
+        // Release() inside waits the device idle (and drains the submit thread through WaitIdle), so nothing still
+        // reads the images it destroys; the presenter's own beats are fenced before it calls this.
+        return m_SwapChain->ApplyRequestedRebuild();
     }
 
     Common::ResultStr<VkResult> VulkanSwapChainOutput::QueuePresent( VkQueue queue, uint32_t imageIndex,

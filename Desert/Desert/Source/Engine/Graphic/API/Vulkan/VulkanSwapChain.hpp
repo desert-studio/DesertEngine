@@ -7,11 +7,13 @@
 #include <Engine/Graphic/SwapchainAcquire.hpp>
 
 #include <Engine/Graphic/SwapChain.hpp>
+#include <Engine/Graphic/SwapChainSurface.hpp>
 #include <Engine/Graphic/Framebuffer.hpp>
 #include <Engine/Graphic/PixelPack.hpp>
 #include <Engine/Graphic/RDG/RDGResources.hpp>
 #include <Engine/Graphic/ViewMemory.hpp>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -26,8 +28,8 @@ namespace Desert::Graphic::API::Vulkan
         VulkanSwapChain( const GLFWwindow* window );
         ~VulkanSwapChain() override;
 
-        void Init( const VkInstance instance, const std::shared_ptr<Engine::Device>& device );
-
+        /// Any thread, after Graphic::CreateSwapChainSurface: formats, present mode, images, views. Refuses when
+        /// the surface was not created first; it never creates it.
         Common::ResultStr<bool> CreateSwapChain( const std::shared_ptr<Engine::Device>& device, uint32_t* width,
                                               uint32_t* height ) override;
 
@@ -150,7 +152,36 @@ namespace Desert::Graphic::API::Vulkan
         ResolveCapturedFrame( const CapturedFrameTicket& ticket ) override;
         void ReleaseCapturedFrame( const CapturedFrameTicket& ticket ) override;
 
-    private:
+        // ── THE LOADING PRESENTER'S SIDE (Core::LoadingPresenter, VulkanLoadingPresenter) ──────────────────────
+        // While the presenter holds the swap chain it alone acquires and presents, from its own thread, with its
+        // own semaphores; the frame's AcquireImage refuses and the frame boundary applies no rebuild (the
+        // presenter applies it between its presents). Both halves hold the output's swapchain mutex, as the
+        // frame's acquire and the submit thread's present do.
+
+        /// Set by the presenter on Hold, cleared once its last present completed (Release).
+        void               SetHeldByPresenter( bool held ) noexcept;
+        [[nodiscard]] bool HeldByPresenter() const noexcept
+        {
+            return m_HeldByPresenter.load( std::memory_order_acquire );
+        }
+        /// The presenter's acquire, signalling @p imageAcquired. OUT_OF_DATE requests the rebuild the presenter
+        /// applies before its next present (ApplyRebuildForPresenter).
+        [[nodiscard]] Common::ResultStr<Graphic::AcquireStatus> AcquireForPresenter( VkSemaphore imageAcquired,
+                                                                                     uint32_t&   imageIndex );
+        /// The presenter's present of @p imageIndex, waiting @p renderComplete. OUT_OF_DATE / SUBOPTIMAL request
+        /// the rebuild; neither is a failure.
+        [[nodiscard]] Common::BoolResultStr PresentForPresenter( uint32_t imageIndex, VkSemaphore renderComplete );
+        /// On the presenter thread, between two presents: applies a pending rebuild (resize, pacing). True when
+        /// the swap chain was rebuilt; false when nothing was pending or the window has no area.
+        [[nodiscard]] Common::ResultStr<bool> ApplyRebuildForPresenter();
+        /// The layout a presented image is read back as (the pack's source); refused when the surface cannot
+        /// be read (no TRANSFER_SRC) or its format has no layout.
+        [[nodiscard]] Common::ResultStr<Graphic::PackedPixelSource> CapturePixelSource() const;
+
+        // ── A READBACK'S STAGING, SHARED BY THE FRAME CAPTURE AND THE LOADING PRESENTER'S CAPTURE ─────────────
+        // One read and one pack for every swap chain readback; the presenter fills a CapturedStaging of its own
+        // (its copy, its fence) and hands it to a worker that reads, packs and releases it.
+
         /// A collected capture as the surface held it: the staging bytes, before the RGBA8 pack.
         struct CapturedFrame
         {
@@ -175,24 +206,26 @@ namespace Desert::Graphic::API::Vulkan
             VkFence  Ready  = VK_NULL_HANDLE;
         };
 
-        /// TakeCapturedFrameRGBA8 in three halves, so only the first is the frame's (WQH p2). On a 4112x2580
-        /// window the copy out of the staging (~0.3-0.6 s: the readback memory reads slowly on the CPU) and the
-        /// RGBA8 pack (~0.85 s) were the shot's frame (UE: FRHIGPUTextureReadback is read and FImageWriteQueue
-        /// converts and encodes off the game thread). Detach: on the frame, after the render task handed the frame to
-        /// the submit thread - takes the staging out of the swapchain and queues a fence behind the frame (an empty
-        /// submit, in queue order); it waits for no GPU work and touches no memory.
-        [[nodiscard]] Common::ResultStr<CapturedStaging> DetachCapturedFrame();
-        /// Read: on any thread - waits the detach's fence (the copy has landed), then maps, invalidates and copies
-        /// the staging out. The buffer must stay alive.
+        /// Read: on any thread - waits the staging's fence (the copy has landed), then maps, invalidates and
+        /// copies the staging out. The buffer must stay alive.
         [[nodiscard]] static Common::ResultStr<CapturedFrame> ReadCapturedStaging( const CapturedStaging& staging );
-        /// Release: on the game thread once nothing reads it - the staging goes to the allocator's deferred
-        /// deletion. Idempotent.
+        /// Release: once nothing reads it - waits and destroys the fence, the staging goes to the allocator's
+        /// deferred deletion (its queues are shared by threads). Idempotent.
         static void ReleaseCapturedStaging( CapturedStaging& staging );
 
         /// The pack half, on any thread: tightly packed 8-bit RGBA, alpha forced opaque (the surface is
         /// VK_COMPOSITE_ALPHA_OPAQUE; nothing is obliged to leave alpha meaningful).
         [[nodiscard]] static Common::ResultStr<std::vector<uint8_t>>
         PackCapturedFrame( const CapturedFrame& frame );
+
+    private:
+        /// TakeCapturedFrameRGBA8 in three halves, so only the first is the frame's (WQH p2). On a 4112x2580
+        /// window the copy out of the staging (~0.3-0.6 s: the readback memory reads slowly on the CPU) and the
+        /// RGBA8 pack (~0.85 s) were the shot's frame (UE: FRHIGPUTextureReadback is read and FImageWriteQueue
+        /// converts and encodes off the game thread). Detach: on the frame, after the render task handed the frame
+        /// to the submit thread - takes the staging out of the swapchain and queues a fence behind the frame (an
+        /// empty submit, in queue order); it waits for no GPU work and touches no memory.
+        [[nodiscard]] Common::ResultStr<CapturedStaging> DetachCapturedFrame();
 
     public:
 
@@ -209,7 +242,15 @@ namespace Desert::Graphic::API::Vulkan
         [[nodiscard]] Common::BoolResultStr ImportBackBuffer( ::Desert::Graphic::RDG::ExternalTexture& into );
 
     private:
-        void InitSurface( GLFWwindow* window, const VkInstance instance );
+        /// Graphic::CreateSwapChainSurface's body (main thread): the window surface on the engine's instance,
+        /// checked presentable from @p device's graphics family. Idempotent.
+        [[nodiscard]] Common::BoolResultStr InitSurface( const VulkanLogicalDevice& device );
+        /// CreateSwapChain's first step: the device, and the surface's format and colour space. Refuses without a
+        /// surface.
+        [[nodiscard]] Common::BoolResultStr Init( const std::shared_ptr<Engine::Device>& device );
+
+        friend Common::BoolResultStr Graphic::CreateSwapChainSurface( SwapChain&            swapChain,
+                                                                      const Engine::Device& device );
 
     private:
         // ALL FOUR ARE [[nodiscard]] NOW, AND THREE OF THEM WERE NOT. Their results were dropped at every
@@ -242,6 +283,10 @@ namespace Desert::Graphic::API::Vulkan
         uint32_t m_Height = 0u;
 
         Graphic::SwapchainRebuildRequest m_RebuildRequest;
+
+        /// The loading presenter holds the swap chain (SetHeldByPresenter): no frame acquires, no frame boundary
+        /// rebuilds.
+        std::atomic<bool> m_HeldByPresenter{ false };
 
         /// Answered once by the surface at creation (CreateSwapChain) rather than re-derived per capture:
         /// the usage flags the images were actually made with are what decide this, and asking the surface
