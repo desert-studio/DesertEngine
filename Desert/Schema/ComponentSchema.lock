@@ -41,6 +41,8 @@ MaxStepHeight: float
 MaxWalkSpeedCrouched: float
 CrouchedHeight: float
 MaxSwimSpeed: float
+OrientRotationToMovement: bool
+RotationRateDeg: float
 JumpAction: string
 SprintAction: string
 CrouchAction: string
@@ -513,8 +515,14 @@ LightFunctionScale: vec3
 [SpringArm] Version 1
 TargetArmLength: float
 SocketOffset: vec3
+UsePawnControlRotation: bool
+MinArmLength: float
+MaxArmLength: float
+ZoomInterpSpeed: float
 DoCollisionTest: bool
 ProbeSize: float
+ProbeChannel: string
+ReleaseInterpSpeed: float
 EnableCameraLag: bool
 CameraLagSpeed: float
 
