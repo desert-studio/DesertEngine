@@ -12,4 +12,5 @@ set(DESERT_SOURCES
     "RuntimeLayer.cpp"
     "RuntimeLayer.hpp"
     "RuntimeShot.hpp"
+    "RuntimeTravelRequest.hpp"
 )
