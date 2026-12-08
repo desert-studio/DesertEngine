@@ -14,7 +14,7 @@ Shader "TerrainRayHit"
     //                bindless table at the ray cone's level; the albedo times the material's Tint, metallic 0 as the
     //                G-buffer writes it, the interpolated vertex normal facing the ray (the raster draws the tile
     //                with Cull None) as the geometric normal; then the world's rain (Programs/Terrain/TerrainRain.glslh,
-    //                the raster's own call: film, puddles, ripples at the cone's mip) before the grass's far cover,
+    //                the raster's own call: film, puddles, ripples at the cone's mip) before the grass's cover,
     //                whose leaf area a puddle buries as the raster's cover. No lighting: the ray generation lights the
     //                payload. The rain reads the view's WorldParameters and rain occlusion: every ray generation
     //                that traces this table declares them (Common/RayTracingSceneReads.glslh);
@@ -52,10 +52,10 @@ Shader "TerrainRayHit"
                 const float    viewDistance = distance( position, cameraUB.CameraPos );
                 TerrainSurface s = EvaluateLandscapeSurface( tile, row.MaterialValues, position, Ng, viewDistance, w0, w1 );
                 s.Albedo *= row.Tint.rgb;
-                // The grass field's far cover as the raster lays it (GRASS-FIELD), seen along the ray: the ray's
-                // origin view is the one whose blades are thinned out. The payload's model is DefaultLit, so the
-                // cover's transmitted light is the raster's alone.
-                LandscapeGrassCover grass = LandscapeGrassCoverAt( tile, w0, w1, viewDistance, cameraUB.GrassLens );
+                // The grass layers' understory as the raster lays it (GRASS-DOME), seen along the ray: the same
+                // cover at every distance from every origin, so a reflection or a GI ray meets the ground the raster
+                // shows. The payload's model is DefaultLit, so the cover's transmitted light is the raster's alone.
+                LandscapeGrassCover grass = LandscapeGrassCoverAt( tile, w0, w1 );
                 // The world's rain on the ground (the raster's DesertApplyLandscapeRain, with the row's Porosity):
                 // standing water buries the cover's leaf area as it does the raster's cover.
                 float metallic      = 0.0;
