@@ -20,9 +20,9 @@
 
 namespace Desert::Project
 {
-    REFLECT()
     struct LoadingArtRef
     {
+        REFLECT()
         PROPERTY( DisplayName( "Guid" ), ReadOnly )
         std::string Guid; ///< the texture asset's header GUID; empty = no image
         PROPERTY( DisplayName( "Path" ), ReadOnly )
@@ -32,7 +32,6 @@ namespace Desert::Project
         [[nodiscard]] bool operator==( const LoadingArtRef& ) const = default;
     };
 
-    REFLECT()
     enum class LoadingProgressStyle
     {
         Bar,     ///< a thin bar along the bottom band, filled by StartupProgress / the scene load's fraction
@@ -40,7 +39,6 @@ namespace Desert::Project
         None     ///< nothing moves but the tips
     };
 
-    REFLECT()
     enum class LoadingStageVisibility
     {
         Always,  ///< the technical stage line ("Building the renderer 14/25") in every build
@@ -48,9 +46,9 @@ namespace Desert::Project
         Never
     };
 
-    REFLECT()
     struct LoadingScreenSettings
     {
+        REFLECT()
         PROPERTY( DisplayName( "Background" ), Category( "Loading Screen" ) )
         LoadingArtRef Background; ///< covers the window (cover fit, centred crop); empty = the accent-free black
         PROPERTY( DisplayName( "Logo" ), Category( "Loading Screen" ) )
@@ -74,9 +72,9 @@ namespace Desert::Project
     };
 
     /// The per-scene override (SceneSettings::LoadingScreen): Override=false means "the project default".
-    REFLECT()
     struct LoadingScreenOverride
     {
+        REFLECT()
         PROPERTY( DisplayName( "Override Project Default" ), Category( "Loading Screen" ) )
         bool Override = false;
         PROPERTY( DisplayName( "Screen" ), Category( "Loading Screen" ) )
