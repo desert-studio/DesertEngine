@@ -10,12 +10,8 @@ namespace Desert::UI
 {
     namespace
     {
-        [[nodiscard]] bool Ready( const std::future<std::shared_ptr<const LoadingScreenArt>>& job )
-        {
-            return job.valid() && job.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready;
-        }
-
-        [[nodiscard]] bool Ready( const std::future<LoadingScreenPicture>& job )
+        template <typename T>
+        [[nodiscard]] bool Ready( const std::future<T>& job )
         {
             return job.valid() && job.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready;
         }
@@ -61,6 +57,8 @@ namespace Desert::UI
             m_ArtJob.wait();
         if ( m_ComposeJob.valid() )
             m_ComposeJob.wait();
+        if ( m_BackdropJob.valid() )
+            m_BackdropJob.wait();
     }
 
     bool LoadingScreenComposer::Same( const Key& a, const Key& b )
@@ -103,22 +101,40 @@ namespace Desert::UI
         {
             m_ArtJobGeneration = m_Generation;
             m_ArtJob           = m_Jobs.Async(
-                 [settings = m_Settings, root = m_AssetsRoot, font = m_FontFile, previous = m_Art,
+                 [jobs = &m_Jobs, settings = m_Settings, root = m_AssetsRoot, font = m_FontFile, previous = m_Art,
                   queued = std::chrono::steady_clock::now()]() noexcept -> std::shared_ptr<const LoadingScreenArt>
                  {
                      const auto start = std::chrono::steady_clock::now();
                      auto       art   = std::make_shared<LoadingScreenArt>();
-                     art->Background  = DecodeNamed( settings.Background, root, "background" );
-                     art->Logo        = DecodeNamed( settings.Logo, root, "logo" );
-                     art->FontTtf     = previous ? previous->FontTtf : ReadFont( font );
-                     const auto end   = std::chrono::steady_clock::now();
+                     // The background, the logo and the font side by side; each index writes its own member.
+                     // A parallel loop and not three joined futures: the caller works too, so the job never
+                     // waits on work only another worker can run.
+                     jobs->ParallelFor(
+                          3,
+                          [&]( size_t part )
+                          {
+                              if ( part == 0 )
+                                  art->Background = DecodeNamed( settings.Background, root, "background" );
+                              else if ( part == 1 )
+                                  art->Logo = DecodeNamed( settings.Logo, root, "logo" );
+                              else
+                                  art->FontTtf = previous ? previous->FontTtf : ReadFont( font );
+                          },
+                          Common::JobPriority::High );
+                     const auto end = std::chrono::steady_clock::now();
                      LOG_INFO( "[LoadingScreen] art queued {:.1f} ms decode {:.1f} ms",
                                std::chrono::duration<double, std::milli>( start - queued ).count(),
                                std::chrono::duration<double, std::milli>( end - start ).count() );
                      return art;
-                 } );
+                 },
+                 Common::JobPriority::High );
         }
 
+        if ( Ready( m_BackdropJob ) )
+        {
+            m_Backdrop    = std::make_shared<const LoadingScreenBackdrop>( m_BackdropJob.get() );
+            m_BackdropKey = m_BackdropJobKey;
+        }
         std::shared_ptr<const LoadingScreenPicture> finished;
         if ( Ready( m_ComposeJob ) )
         {
@@ -129,23 +145,47 @@ namespace Desert::UI
         }
 
         const bool artCurrent = m_Art && m_ArtGeneration == m_Generation;
-        if ( !m_ComposeJob.valid() && artCurrent && m_Wanted &&
-             ( !m_Composed || !Same( *m_Wanted, *m_Composed ) ) )
+        const bool idle       = !m_BackdropJob.valid() && !m_ComposeJob.valid();
+        if ( !idle || !artCurrent || !m_Wanted )
+            return finished;
+
+        // The backdrop first, once per screen and size; then the overlay of the newest state over it.
+        const BackdropKey wanted{ m_Wanted->Generation, m_Wanted->Width, m_Wanted->Height };
+        if ( !m_Backdrop || !( m_BackdropKey == wanted ) )
+        {
+            m_BackdropJobKey = wanted;
+            m_BackdropJob    = m_Jobs.Async(
+                 [settings = m_Settings, art = m_Art, key = wanted,
+                  queued = std::chrono::steady_clock::now()]() noexcept
+                 {
+                     const auto start    = std::chrono::steady_clock::now();
+                     auto       backdrop = ComposeLoadingBackdrop( settings, *art, key.Width, key.Height );
+                     const auto end      = std::chrono::steady_clock::now();
+                     LOG_INFO( "[LoadingScreen] backdrop queued {:.1f} ms built {:.1f} ms {}x{}",
+                               std::chrono::duration<double, std::milli>( start - queued ).count(),
+                               std::chrono::duration<double, std::milli>( end - start ).count(), key.Width,
+                               key.Height );
+                     return backdrop;
+                 },
+                 Common::JobPriority::High );
+        }
+        else if ( !m_Composed || !Same( *m_Wanted, *m_Composed ) )
         {
             m_Composed   = m_Wanted;
             m_ComposeJob = m_Jobs.Async(
-                 [settings = m_Settings, art = m_Art, key = *m_Wanted, revision = ++m_Revision,
-                  queued = std::chrono::steady_clock::now()]() noexcept
+                 [settings = m_Settings, art = m_Art, backdrop = m_Backdrop, key = *m_Wanted,
+                  revision = ++m_Revision, queued = std::chrono::steady_clock::now()]() noexcept
                  {
                      const auto start   = std::chrono::steady_clock::now();
-                     auto       picture = ComposeLoadingScreen( settings, *art, key.Width, key.Height, key.State, revision );
+                     auto       picture = ComposeLoadingOverlay( settings, *art, *backdrop, key.State, revision );
                      const auto end     = std::chrono::steady_clock::now();
                      LOG_INFO( "[LoadingScreen] compose queued {:.1f} ms built {:.1f} ms {}x{}",
                                std::chrono::duration<double, std::milli>( start - queued ).count(),
                                std::chrono::duration<double, std::milli>( end - start ).count(), key.Width,
                                key.Height );
                      return picture;
-                 } );
+                 },
+                 Common::JobPriority::High );
         }
         return finished;
     }
