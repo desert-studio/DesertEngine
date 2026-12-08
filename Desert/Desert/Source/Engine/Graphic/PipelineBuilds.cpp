@@ -1,4 +1,5 @@
 #include <Engine/Graphic/PipelineBuilds.hpp>
+#include <Engine/Core/MainThreadKeepAlive.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -149,10 +150,15 @@ namespace Desert::Graphic::PipelineBuilds
     {
         // @p done reads pipelines' own state (an atomic each), never this tracker, so it is asked OUTSIDE the
         // lock; an OnFinished between the question and the wait is caught by the bounded wait.
+        // A caller wait answers the OS and the boot cover on their period, the same contract as
+        // RunWhileMainThreadAnswers (Application.cpp): off the main thread KeepMainThreadAlive does nothing.
         while ( !done() )
         {
-            std::unique_lock lock( m_Mutex );
-            m_Idle.wait_for( lock, std::chrono::milliseconds( 10 ) );
+            {
+                std::unique_lock lock( m_Mutex );
+                m_Idle.wait_for( lock, std::chrono::milliseconds( 10 ) );
+            }
+            Core::KeepMainThreadAlive();
         }
     }
 

@@ -103,13 +103,18 @@ namespace Desert::UI
         {
             m_ArtJobGeneration = m_Generation;
             m_ArtJob           = m_Jobs.Async(
-                 [settings = m_Settings, root = m_AssetsRoot, font = m_FontFile,
-                  previous = m_Art]() noexcept -> std::shared_ptr<const LoadingScreenArt>
+                 [settings = m_Settings, root = m_AssetsRoot, font = m_FontFile, previous = m_Art,
+                  queued = std::chrono::steady_clock::now()]() noexcept -> std::shared_ptr<const LoadingScreenArt>
                  {
-                     auto art        = std::make_shared<LoadingScreenArt>();
-                     art->Background = DecodeNamed( settings.Background, root, "background" );
-                     art->Logo       = DecodeNamed( settings.Logo, root, "logo" );
-                     art->FontTtf    = previous ? previous->FontTtf : ReadFont( font );
+                     const auto start = std::chrono::steady_clock::now();
+                     auto       art   = std::make_shared<LoadingScreenArt>();
+                     art->Background  = DecodeNamed( settings.Background, root, "background" );
+                     art->Logo        = DecodeNamed( settings.Logo, root, "logo" );
+                     art->FontTtf     = previous ? previous->FontTtf : ReadFont( font );
+                     const auto end   = std::chrono::steady_clock::now();
+                     LOG_INFO( "[LoadingScreen] art queued {:.1f} ms decode {:.1f} ms",
+                               std::chrono::duration<double, std::milli>( start - queued ).count(),
+                               std::chrono::duration<double, std::milli>( end - start ).count() );
                      return art;
                  } );
         }
@@ -129,8 +134,18 @@ namespace Desert::UI
         {
             m_Composed   = m_Wanted;
             m_ComposeJob = m_Jobs.Async(
-                 [settings = m_Settings, art = m_Art, key = *m_Wanted, revision = ++m_Revision]() noexcept
-                 { return ComposeLoadingScreen( settings, *art, key.Width, key.Height, key.State, revision ); } );
+                 [settings = m_Settings, art = m_Art, key = *m_Wanted, revision = ++m_Revision,
+                  queued = std::chrono::steady_clock::now()]() noexcept
+                 {
+                     const auto start   = std::chrono::steady_clock::now();
+                     auto       picture = ComposeLoadingScreen( settings, *art, key.Width, key.Height, key.State, revision );
+                     const auto end     = std::chrono::steady_clock::now();
+                     LOG_INFO( "[LoadingScreen] compose queued {:.1f} ms built {:.1f} ms {}x{}",
+                               std::chrono::duration<double, std::milli>( start - queued ).count(),
+                               std::chrono::duration<double, std::milli>( end - start ).count(), key.Width,
+                               key.Height );
+                     return picture;
+                 } );
         }
         return finished;
     }

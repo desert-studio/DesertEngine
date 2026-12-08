@@ -83,6 +83,7 @@
 #include <Engine/Assets/ShaderBoot.hpp>
 #include <Engine/Core/BootReport.hpp>
 #include <Engine/Graphic/PipelineBuilds.hpp>
+#include <Engine/Core/MainThreadKeepAlive.hpp>
 #include <Engine/Core/BootSequence.hpp>
 #include <Engine/Core/BootCover.hpp>
 #include <Engine/Core/StartupProgress.hpp>
@@ -1407,6 +1408,15 @@ namespace Desert::Player
             return;
         m_TravelGapMs      = std::max( m_TravelGapMs, gapMs );
         const double since = MsSince( *m_TravelStart );
+        if ( gapMs > 100.0 )
+        {
+            using Graphic::PipelineRole;
+            const auto& builds = Graphic::PipelineBuilds::Get();
+            LOG_INFO( "[Travel] present gap {:.1f} ms at {:.1f} ms, step '{}', pipelines finished {} pending {}", gapMs,
+                      since, Core::MainThreadStep(),
+                      builds.Finished( PipelineRole::Engine ) + builds.Finished( PipelineRole::Material ),
+                      builds.Pending( PipelineRole::Engine ) + builds.Pending( PipelineRole::Material ) );
+        }
         if ( m_FrameIsLoading && m_SceneSwitch && m_TravelLoadingMs == 0.0 )
             m_TravelLoadingMs = since;
         if ( m_TravelArrived && m_FrameShowsGame )

@@ -704,10 +704,12 @@ namespace Desert::Graphic::API::Vulkan
         // into the message queue ("Not Responding"). The compile goes to a worker through the same driver slots
         // (at the front of its role's queue: its caller is blocked) and the caller waits in WaitUntil, the one
         // wait where the window's thread is kept alive. The cost is the same compile; the slots now bound it too.
+        // A waited compile runs at High priority: at Normal it queued behind the boot's shader Prepare jobs and
+        // held the loading screen still for ~1.5 s (LOADING-GAP D1).
         const bool callerWaits = where == CompileOn::CallingThread;
         PipelineBuilds::Get().Admit(
              ticket, callerWaits ? PipelineBuilds::AdmitOrder::CallerWaits : PipelineBuilds::AdmitOrder::InTurn,
-             [work]
+             [work, callerWaits]
              {
                  const auto run = [work]() noexcept
                  {
@@ -717,7 +719,8 @@ namespace Desert::Graphic::API::Vulkan
                      work->Done.set_value();
                  };
                  // The pool shutting down refuses the job: it runs here, so the promise is kept (as Async does).
-                 if ( !Common::JobSystem::Get().Submit( run ) )
+                 const auto priority = callerWaits ? Common::JobPriority::High : Common::JobPriority::Normal;
+                 if ( !Common::JobSystem::Get().Submit( run, priority ) )
                      run();
              } );
         if ( !callerWaits )
