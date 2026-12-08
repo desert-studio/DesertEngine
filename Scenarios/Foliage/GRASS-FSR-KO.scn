@@ -46,3 +46,5 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 6 --series dlsscs0 --warmup 200
 Тогда-вид dlsscs0_5 DLSS on the same settings: the reference; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Resolution.Sharpness Level"
+Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
