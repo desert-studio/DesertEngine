@@ -424,6 +424,8 @@ set(DESERT_SOURCES
     "Programs/Shadows/RayTracedLocalShadow.shader"
     "Programs/Shadows/RayTracedLocalShadowPack.shader"
     "Programs/Shadows/RayTracedSunShadow.shader"
+    "Programs/Shadows/SunContactTrace.shader"
+    "Programs/Shadows/SunVisibilityFilter.shader"
     "Programs/Shadows/VirtualShadowMapAllocate.shader"
     "Programs/Shadows/VirtualShadowMapClear.shader"
     "Programs/Shadows/VirtualShadowMapClearArgs.shader"
