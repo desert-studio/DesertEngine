@@ -10,11 +10,11 @@
 // ClipToResurrectionClip). Layout only: MakeTsrParams (TemporalSuperResolution.hpp) fills it.
 //
 // THE TEMPORAL CYCLE (GRASS-FLICKER-SRC, GRASS-FLICKER-RESIDUE): TSR.UpdateHistory closes
-// ViewFrame::NoiseCycleLength as the TAA resolve does, through the same functions of
-// Common/TemporalAntiFlicker.glslh. Cycle* below are filled by MakeTsrParams from ViewFrame (NoiseCycleLength,
-// NoiseIndex) exactly as TemporalAA.cpp fills TemporalAAParams.
-// REST IS ONE DEFINITION: a TSR pixel is at rest exactly when a TAA pixel is - AntiFlickerCycleRest on its luma
-// envelope, travel, velocity and responsive mark - and its cycle is kept exactly while the pixel is on screen and
+// ViewFrame::NoiseCycleLength through the functions of Common/TemporalAntiFlicker.glslh, under every method the
+// chain resolves (TSR, TAA, TAAU: GRASS-TAA-ZERO). Cycle* below are filled by MakeTsrParams from ViewFrame
+// (NoiseCycleLength, NoiseIndex).
+// REST IS ONE DEFINITION: a pixel is at rest exactly when AntiFlickerCycleRest says so on its luma envelope,
+// travel, velocity and responsive mark - and its cycle is kept exactly while the pixel is on screen and
 // CycleHistoryValid is 1. No TSR heuristic (shading rejection, parallax disocclusion, resurrection, validity
 // clamping) enters the rest test or restarts the cycle: at zero velocity they measure the jitter, not a change of
 // the scene, and a change of the scene leaves the envelope.

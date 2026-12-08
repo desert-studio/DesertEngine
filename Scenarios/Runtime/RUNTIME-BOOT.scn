@@ -1,0 +1,22 @@
+# RUNTIME-BOOT: Runtime.exe boots the default scene cold and warm behind the project's authored loading screen, then travels to FIELD_Barn behind its override
+Когда runtime-boot cold Projects/Desert/Desert.deproj
+Тогда cold_loading the authored screen: dune key art full bleed, DESERT logo top-left, one tip bottom-left, amber bar, stage line (Development)
+Тогда cold the first game frame of the default scene, no loading screen
+Когда runtime-boot warm Projects/Desert/Desert.deproj --travel Content/Scenes/FIELD_Barn.desce
+Тогда warm_loading the same authored screen as cold_loading, same layout
+Тогда warm the first game frame of the default scene, warm pipeline cache
+Тогда warm_travel_loading FIELD_Barn's override: barn-dusk art, same logo, tip and bar layout
+Тогда warm_travel the first game frame of FIELD_Barn: barn, field and sky
+Порог cold boot:first-paint-ms <= 1000
+Порог cold boot:loading-lag-ms <= 17
+Порог cold boot:longest-gap-ms <= 100
+Порог cold boot:first-game-frame-ms <= 120000
+Порог cold boot:slowest-pipeline-ms <= 5000
+Порог cold_loading mean >= 0.12
+Порог warm boot:first-paint-ms <= 1000
+Порог warm boot:loading-lag-ms <= 17
+Порог warm boot:longest-gap-ms <= 100
+Порог warm boot:first-game-frame-ms <= 20000
+Порог warm boot:slowest-pipeline-ms <= 200
+Порог warm boot:travel-loading-ms <= 100
+Порог warm boot:travel-gap-ms <= 100

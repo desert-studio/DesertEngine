@@ -66,8 +66,8 @@ namespace Desert::Graphic::ViewTargetFormats
     // the G-buffer AND of the scene target, written by the passes that write the view's depth, as the velocity.
     inline constexpr ImageFormat kThinGeometryCoverage = ImageFormat::R8_UNORM;
     // The blade edge (GRASS-ROOT, Shaders Common/BladeEdgeCoverage.glslh - the texel's layout is that file's):
-    // where the nearest edge of the grass blade that owns each pixel runs, the blade's opacity and the ownership
-    // flag, 8 bits each. The last colour slot of "Grass: Visibility Resolve" and of no other pass, never a slot of
+    // where the nearest edge of the grass blade or card that owns each pixel runs, the blade's opacity and the ownership
+    // flag, 8 bits each. The last colour slot of both grass resolves (GrassBladeResolveLayout) and of no other pass, never a slot of
     // the G-buffer's layout; "Grass: Edge Composite" is its one reader (View/BladeEdgeComposite.hpp).
     // RGBA8F is the engine's R8G8B8A8_UNORM (kSSAO's rgba8, the DBuffer's RGBA8).
     inline constexpr ImageFormat kBladeEdge = ImageFormat::RGBA8F;

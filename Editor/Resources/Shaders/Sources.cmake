@@ -475,7 +475,6 @@ set(DESERT_SOURCES
     "Programs/TemporalAA/Sharpen.shader"
     "Programs/TemporalAA/SpatialUpscale.shader"
     "Programs/TemporalAA/SupersampleResolve.shader"
-    "Programs/TemporalAA/TemporalAA.shader"
     "Programs/TemporalAA/UpscalerExposure.shader"
     "Programs/TemporalSuperResolution/TSRClearPrevTextures.shader"
     "Programs/TemporalSuperResolution/TSRDecimateHistory.shader"

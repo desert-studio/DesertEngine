@@ -669,7 +669,6 @@ namespace Desert::Graphic
         f.RasterRect = glm::vec4( 0.0f, 0.0f, static_cast<float>( f.Split.Render.Width ),
                                   static_cast<float>( f.Split.Render.Height ) );
         f.Method     = method.GetValue();
-        f.Quality    = inputs.Quality;
 
         f.View           = inputs.View;
         f.InvView        = glm::inverse( inputs.View );

@@ -57,13 +57,13 @@ namespace Desert::Graphic::System
 
     uint64_t GrassRenderer::TilePoolCap() const
     {
-        return std::min( TilePoolCeilingRecords( m_Quality ) * kGrassTileRecordBytes, m_TilePoolBudget.Grant() );
+        return TilePoolCeilingRecords( m_Quality ) * kGrassTileRecordBytes;
     }
 
     void GrassRenderer::DeclareTilePoolBudget()
     {
-        const uint64_t desired = TilePoolCeilingRecords( m_Quality ) * kGrassTileRecordBytes;
-        const uint64_t minimum = std::min( uint64_t{ ViewRowBudget( m_Quality ) } * kGrassTileRecordBytes, desired );
+        const uint64_t desired = TilePoolCap();
+        const uint64_t minimum = desired;
         uint64_t       held    = 0u;
         for ( const TileSegment& segment : m_TileSegments )
             if ( segment.Buffer )
@@ -417,8 +417,8 @@ namespace Desert::Graphic::System
                 if ( !gpu.TilePoolCapped )
                 {
                     LOG_INFO( "[Grass] a variety's tile pool is held at {} of the {} pages it wants: the tile pools "
-                              "hold {:.0f} MB of their {:.0f} MB ceiling (the Foliage tier's records, or less the "
-                              "video memory grants); builds that find no page stay unbuilt",
+                              "hold {:.0f} MB of their {:.0f} MB ceiling (the Foliage tier's records, held whatever "
+                              "the video memory grants); builds that find no page stay unbuilt",
                               std::max( held, most ), pages, static_cast<double>( others ) / ( 1024.0 * 1024.0 ),
                               static_cast<double>( cap ) / ( 1024.0 * 1024.0 ) );
                 }

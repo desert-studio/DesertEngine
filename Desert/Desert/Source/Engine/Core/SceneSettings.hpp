@@ -5,6 +5,7 @@
 #include <Common/Core/Units.hpp>
 #include <Engine/Assets/Common.hpp>
 #include <CoreReflection/ReflectionMacros.hpp>
+#include <Projects/LoadingScreenSettings.hpp>
 
 namespace Desert::Core
 {
@@ -147,12 +148,6 @@ namespace Desert::Core
         // carries the fields keeps them: SceneSerializer::Deserialize preserves every key it cannot name,
         // writes it back on save, and names it once in a load warning.
 
-        // Splash screen: an image the standalone Runtime shows full-screen when THIS scene loads (the boot
-        // scene's splash is the game's startup splash). Duration 0 = no splash; Fade = in/out seconds.
-        // Asset<TextureAsset> for the reason UIPanelData::Sprite gives: it names the asset type to the
-        // resolver, without which the slot serializes as an empty string. SceneSerializer had to gain a
-        // resolver for this one field — the settings block was written without one, which is what put a
-        // raw 64-bit handle through the JSON double round trip.
         // UE's GameMode DefaultPawnClass: the prefab Play spawns at the level's PlayerStart and gives the
         // player (Core::BeginPlay). Unset = a level without a player — a cinematic, a benchmark.
         PROPERTY( DisplayName( "Default Pawn" ), Category( "Game Mode" ), Asset<PrefabAsset> )
@@ -176,12 +171,15 @@ namespace Desert::Core
         PROPERTY( DisplayName( "World Parameters" ), Category( "Rendering" ), Asset<WorldParametersAsset> )
         Assets::AssetHandle WorldParameters;
 
-        PROPERTY( DisplayName( "Splash Sprite" ), Category( "Splash" ), Asset<TextureAsset> )
-        Assets::AssetHandle SplashSprite;
-        PROPERTY( DisplayName( "Splash Duration" ), Category( "Splash" ), Range( 0.0f, 10.0f ) )
-        float SplashDuration = 0.0f;
-        PROPERTY( DisplayName( "Splash Fade" ), Category( "Splash" ), Range( 0.0f, 3.0f ) )
-        float SplashFade = 0.4f;
+        // UE's per-map loading screen: the screen shown while THIS scene loads (the boot, when it is the default
+        // scene, and every travel into it). Override false = the project's own (GameSettings::LoadingScreen);
+        // Project::ResolveLoadingScreen is the one rule. Its art is {Guid, Path} - the Path is what the boot
+        // cover decodes before the asset registry exists. Hidden: World Settings draws it with the loading-screen
+        // editor and its live preview (Editor/Panels/LoadingScreen), not as raw rows. It replaced SplashSprite /
+        // SplashDuration / SplashFade (scene v81), which were one field set serving two mechanisms - the
+        // post-load splash animation and the loading image.
+        PROPERTY( DisplayName( "Loading Screen" ), Category( "Loading Screen" ), Hidden )
+        Project::LoadingScreenOverride LoadingScreen;
     };
 
     // The registry context's link to its Scene's settings (registry.ctx holds a pointer, as HierarchyRevisionLink

@@ -478,6 +478,8 @@ set(DESERT_SOURCES
     "Editor/Panels/Landscape/LandscapeLayerCommands.hpp"
     "Editor/Panels/Landscape/LandscapePanel.cpp"
     "Editor/Panels/Landscape/LandscapePanel.hpp"
+    "Editor/Panels/LoadingScreen/LoadingScreenEditor.cpp"
+    "Editor/Panels/LoadingScreen/LoadingScreenEditor.hpp"
     "Editor/Panels/Localization/LanguageCommands.cpp"
     "Editor/Panels/Localization/LanguageCommands.hpp"
     "Editor/Panels/Localization/LocalizationPanel.cpp"

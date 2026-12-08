@@ -6,8 +6,11 @@ set(DESERT_SOURCES
     "MovieRender.hpp"
     "PackagedContent.cpp"
     "PackagedContent.hpp"
+    "QualityMenu.cpp"
+    "QualityMenu.hpp"
     "RuntimeCrashTest.hpp"
     "RuntimeLayer.cpp"
     "RuntimeLayer.hpp"
     "RuntimeShot.hpp"
+    "RuntimeTravelRequest.hpp"
 )

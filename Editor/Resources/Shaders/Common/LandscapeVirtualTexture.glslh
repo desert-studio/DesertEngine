@@ -10,7 +10,9 @@
 // asks, which the selection made resident before the frame drew. This header declares the page table, the four
 // atlases and their sampler state (below). Two readers: the landscape's own
 // G-buffer, which includes Common/LandscapeSurface.glslh first and reads the layer blend as a TerrainLayer
-// (LandscapeVirtualLayer), and any surface that blends into the ground (Mesh/Surface/SurfaceLandscapeBlend.glslh),
+// (LandscapeVirtualLayer) - as the CACHE of EvaluateLandscapeLayers, with the share of the pixel the cache answers
+// (a page coarser than the pixel's footprint hands the pixel to the per-pixel blend; UE: RVT Blend with material) -
+// and any surface that blends into the ground (Mesh/Surface/SurfaceLandscapeBlend.glslh),
 // which reads LandscapeVirtualGround - colour, normal, roughness, occlusion, world height and the ground's world
 // normal - without the landscape's material text.
 
@@ -40,6 +42,11 @@ const uint kLandscapeVirtualPageStride  = 136u;
 const uint kLandscapeVirtualHeaderEye        = 19u;
 const uint kLandscapeVirtualHeaderLevelBias  = 22u;
 const uint kLandscapeVirtualHeaderPixelAngle = 25u;
+// THE ATLASES' ANISOTROPY: the major axis of a footprint is read at most this many times its minor axis, both in the
+// level a pixel reads (LandscapeVirtualFootprintLevel) and in the atlas gradients (LandscapeVirtualAtlasGrad). Equal
+// to the ceiling of the atlases' sampler (FrameGraphRefs.hpp, the RVT atlases' LinearClamp().WithAnisotropy( 4 )):
+// a larger sampler ceiling would never be asked, a smaller one would blur the major axis these gradients allow.
+const float kLandscapeVirtualAnisotropy = 4.0;
 
 // Word 7 of the header: 0 for a view without the RVT (forward, scene capture, no tile) - the caller blends per pixel.
 bool LandscapeVirtualEnabled()
@@ -74,12 +81,28 @@ bool LandscapeVirtualAtlasUV( vec2 p0, uint mip, out vec2 uv )
     return true;
 }
 
-// THE LEVEL a point reads: the larger of its footprint's level (@p dx / @p dy the screen derivatives of the world
-// point's xz, taken by the caller before any discard: the minor axis, at most a quarter of the major, as the atlas
-// is sampled bilinearly) and its view level - LandscapeVirtualViewLevel of LandscapeVirtualPageSet.hpp, the formula
-// the selection used, with the eye, pixel angle and level bias of the page table header - plus the view's
-// MaterialMipBias, as every material texture. @p p0 the point in mip0 texels, @p m0 the floor level, @p f the
-// fraction to the next.
+// Mip0 texels per cm of the RVT's square (header words 2, the extent in cm, and 24, log2 of the mip0 side).
+float LandscapeVirtualTexelsPerCm()
+{
+    return float( 1u << VirtualPageTable[24] ) / uintBitsToFloat( VirtualPageTable[2] );
+}
+
+// THE FOOTPRINT'S LEVEL, unclamped: the level whose texel a pixel's footprint covers (@p dx / @p dy the screen
+// derivatives of the world point's xz, cm, taken by the caller before any discard) - its minor axis, at most
+// 1 / kLandscapeVirtualAnisotropy of the major, as the atlas is sampled anisotropically. Negative where the pixel is
+// finer than a mip0 texel.
+float LandscapeVirtualFootprintLevel( vec2 dx, vec2 dy )
+{
+    const float k  = LandscapeVirtualTexelsPerCm();
+    const float lx = length( dx ) * k;
+    const float ly = length( dy ) * k;
+    return log2( max( max( min( lx, ly ), max( lx, ly ) / kLandscapeVirtualAnisotropy ), 1.0e-6 ) );
+}
+
+// THE LEVEL a point reads: the larger of its footprint's level (LandscapeVirtualFootprintLevel) and its view level -
+// LandscapeVirtualViewLevel of LandscapeVirtualPageSet.hpp, the formula the selection used, with the eye, pixel angle
+// and level bias of the page table header - plus the view's MaterialMipBias, as every material texture, clamped to
+// the levels the RVT has. @p p0 the point in mip0 texels, @p m0 the floor level, @p f the fraction to the next.
 void LandscapeVirtualLevel( vec3 worldPosition, vec2 dx, vec2 dy, out vec2 p0, out uint m0, out float f )
 {
     const vec2  origin = vec2( uintBitsToFloat( VirtualPageTable[0] ), uintBitsToFloat( VirtualPageTable[1] ) );
@@ -87,13 +110,7 @@ void LandscapeVirtualLevel( vec3 worldPosition, vec2 dx, vec2 dy, out vec2 p0, o
     const float size   = float( 1u << VirtualPageTable[24] );
     const uint  mips   = VirtualPageTable[4];
     p0                 = ( worldPosition.xz - origin ) / extent * size;
-    const vec2  gx     = dx / extent * size;
-    const vec2  gy     = dy / extent * size;
-    const float lx     = length( gx );
-    const float ly     = length( gy );
-    const float major  = max( lx, ly );
-    const float minor  = min( lx, ly );
-    const float footprintLevel = log2( max( max( minor, 0.25 * major ), 1.0e-6 ) );
+    const float footprintLevel = LandscapeVirtualFootprintLevel( dx, dy );
 
     const vec3  eye           = vec3( uintBitsToFloat( VirtualPageTable[kLandscapeVirtualHeaderEye + 0u] ),
                                       uintBitsToFloat( VirtualPageTable[kLandscapeVirtualHeaderEye + 1u] ),
@@ -203,12 +220,36 @@ bool LandscapeVirtualGround( vec3 worldPosition, vec2 dx, vec2 dy, out Landscape
 
 #ifdef LANDSCAPE_SURFACE_GLSLH
 // THE LAYER FORM, for the landscape's own G-buffer (Common/LandscapeSurface.glslh included first: TerrainLayer,
-// TerrainMixLayer).
-TerrainLayer LandscapeVirtualDecode( vec2 uv )
+// TerrainMixLayer, TerrainFlatLayer).
+
+// THE ATLAS GRADIENTS of level @p mip for a footprint whose screen derivatives are @p tx / @p ty in mip0 texels: the
+// derivatives in the level's texels, the major axis bounded to kLandscapeVirtualAnisotropy times the minor and both
+// to the page border (kLandscapeVirtualPageBorder texels), then in atlas uv. An anisotropic read spreads its taps
+// along the major axis, half of it either side of the point, plus one bilinear texel: at most 2 + 1 texels, inside the
+// 4-texel border, so a tap never reads the neighbouring slot's page.
+void LandscapeVirtualAtlasGrad( vec2 tx, vec2 ty, uint mip, out vec2 gx, out vec2 gy )
 {
-    const vec3   c = textureLod( sampler2D( LandscapeVirtualColorAtlas, LandscapeVirtualSampler ), uv, 0.0 ).rgb;
-    const vec3   n = textureLod( sampler2D( LandscapeVirtualNormalAtlas, LandscapeVirtualSampler ), uv, 0.0 ).rgb;
-    const float  o = textureLod( sampler2D( LandscapeVirtualOcclusionAtlas, LandscapeVirtualSampler ), uv, 0.0 ).r;
+    const float toLevel = 1.0 / float( 1u << mip );
+    vec2        a       = tx * toLevel;
+    vec2        b       = ty * toLevel;
+    const float la      = length( a );
+    const float lb      = length( b );
+    const float bound   = min( kLandscapeVirtualAnisotropy * min( la, lb ), float( kLandscapeVirtualPageBorder ) );
+    if ( la > bound )
+        a *= bound / la;
+    if ( lb > bound )
+        b *= bound / lb;
+    const float toAtlas = 1.0 / float( VirtualPageTable[6] * kLandscapeVirtualPageStride );
+    gx                  = a * toAtlas;
+    gy                  = b * toAtlas;
+}
+
+// The layer texel at atlas @p uv, read with the atlas gradients @p gx / @p gy (LandscapeVirtualAtlasGrad).
+TerrainLayer LandscapeVirtualDecode( vec2 uv, vec2 gx, vec2 gy )
+{
+    const vec3   c = textureGrad( sampler2D( LandscapeVirtualColorAtlas, LandscapeVirtualSampler ), uv, gx, gy ).rgb;
+    const vec3   n = textureGrad( sampler2D( LandscapeVirtualNormalAtlas, LandscapeVirtualSampler ), uv, gx, gy ).rgb;
+    const float  o = textureGrad( sampler2D( LandscapeVirtualOcclusionAtlas, LandscapeVirtualSampler ), uv, gx, gy ).r;
     TerrainLayer l;
     l.Albedo    = c * c * 2.0;
     const vec2 xy = n.xy * 2.0 - 1.0;
@@ -220,10 +261,18 @@ TerrainLayer LandscapeVirtualDecode( vec2 uv )
 }
 
 // The layer blend at world point @p worldPosition from the RVT (@p dx / @p dy and the level: LandscapeVirtualLevel),
-// trilinear between two pages. False when no page answers (the caller blends per pixel).
-bool LandscapeVirtualLayer( vec3 worldPosition, vec2 dx, vec2 dy, out TerrainLayer layer )
+// trilinear between two pages, and @p share, the part of the pixel the cache answers:
+// clamp( 1 - ( lodRead - lodWanted ), 0, 1 ), lodRead the level actually read (m0 + f, or m0 when the next level's page
+// is not resident) after the view level, the pool's level bias and the clamp to mip0, lodWanted the footprint's own
+// level plus MaterialMipBias, unclamped (negative where the pixel is finer than mip0). 1: the page is as fine as the
+// pixel; 0: the caller blends the layers per pixel alone; between: over one level, the two mixed, so there is no seam.
+// At share 0 no atlas is read and @p layer is a flat placeholder. False when no page answers (the caller blends per
+// pixel).
+bool LandscapeVirtualLayer( vec3 worldPosition, vec2 dx, vec2 dy, out TerrainLayer layer, out float share )
 {
     const uint mips = VirtualPageTable[4];
+    layer           = TerrainFlatLayer( vec3( 0.0 ) );
+    share           = 0.0;
     vec2       p0;
     uint       m0;
     float      f;
@@ -232,10 +281,27 @@ bool LandscapeVirtualLayer( vec3 worldPosition, vec2 dx, vec2 dy, out TerrainLay
     vec2 uvA;
     if ( !LandscapeVirtualAtlasUV( p0, m0, uvA ) )
         return false;
-    layer = LandscapeVirtualDecode( uvA );
-    vec2 uvB;
-    if ( f > 1.0 / 255.0 && m0 + 1u < mips && LandscapeVirtualAtlasUV( p0, m0 + 1u, uvB ) )
-        layer = TerrainMixLayer( layer, LandscapeVirtualDecode( uvB ), f );
+    vec2        uvB       = vec2( 0.0 );
+    const bool  readB     = f > 1.0 / 255.0 && m0 + 1u < mips && LandscapeVirtualAtlasUV( p0, m0 + 1u, uvB );
+    const float lodRead   = float( m0 ) + ( readB ? f : 0.0 );
+    const float lodWanted = LandscapeVirtualFootprintLevel( dx, dy ) + cameraUB.MaterialMipBias;
+    share                 = clamp( 1.0 - ( lodRead - lodWanted ), 0.0, 1.0 );
+    if ( share <= 1.0 / 255.0 )
+    {
+        share = 0.0;
+        return true;
+    }
+
+    const float k = LandscapeVirtualTexelsPerCm();
+    vec2        gx;
+    vec2        gy;
+    LandscapeVirtualAtlasGrad( dx * k, dy * k, m0, gx, gy );
+    layer = LandscapeVirtualDecode( uvA, gx, gy );
+    if ( readB )
+    {
+        LandscapeVirtualAtlasGrad( dx * k, dy * k, m0 + 1u, gx, gy );
+        layer = TerrainMixLayer( layer, LandscapeVirtualDecode( uvB, gx, gy ), f );
+    }
     return true;
 }
 #endif // LANDSCAPE_SURFACE_GLSLH

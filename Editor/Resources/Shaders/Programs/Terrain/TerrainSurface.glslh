@@ -14,9 +14,9 @@
         // binding 0, generated from ShaderProtocols::Camera and written by SceneFrameBinding::ApplyTo
         // (TerrainRenderer::ApplySceneFrame). Its unjittered ViewProjection / PrevViewProjection give the velocity,
         // the jittered pair the forward program's contact-shadow march, CameraPos the eye, PreExposure the forward
-        // program's scene-colour write and GrassLens the far cover's view half (Common/LandscapeGrassCover.glslh) -
-        // the same block the landscape's ray tracing hit reads (TerrainRayHit.glslh). The per-terrain half (Params,
-        // ground and layer colours) is this draw's TerrainInstances row, see the note above Vertex.
+        // program's scene-colour write - the same block the landscape's ray tracing hit reads (TerrainRayHit.glslh).
+        // The per-terrain half (Params, ground and layer colours) is this draw's TerrainInstances row, see the note
+        // above Vertex.
         #include <Common/CameraUB.glslh>
 
         // THE TERRAIN'S VELOCITY (Graphic::kVelocityFormat), written by both programs that write the view's depth
@@ -105,6 +105,20 @@
             return texture( LayerHeightTexture, vec3( uv, slice ), cameraUB.MaterialMipBias );
         }
 
+        // The raster's layer map mean (LandscapeSurface.glslh): slice @p slice of map kind @p kind's bound array at its
+        // top level, the map's average over its tile (the arrays carry their full mip chain, TerrainLayerInputs).
+        vec4 LandscapeLayerMapMean( int k, int kind, float slice )
+        {
+            const vec3 centre = vec3( 0.5, 0.5, slice );
+            if ( kind == 0 )
+                return textureLod( LayerAlbedoTexture, centre, float( textureQueryLevels( LayerAlbedoTexture ) - 1 ) );
+            if ( kind == 1 )
+                return textureLod( LayerNormalTexture, centre, float( textureQueryLevels( LayerNormalTexture ) - 1 ) );
+            if ( kind == 2 )
+                return textureLod( LayerArmTexture, centre, float( textureQueryLevels( LayerArmTexture ) - 1 ) );
+            return textureLod( LayerHeightTexture, centre, float( textureQueryLevels( LayerHeightTexture ) - 1 ) );
+        }
+
         // The landscape material's values the ground reads, from this draw's material row (the hit group's row
         // carries the same values: TerrainRenderer::GetFrameMaterials).
         LandscapeMaterial TerrainMaterial()
@@ -122,23 +136,32 @@
             m.LayerTint[5]   = Material.Layer5Tint;
             m.LayerTint[6]   = Material.Layer6Tint;
             m.LayerTint[7]   = Material.Layer7Tint;
-            m.LayerParams[0] = vec4( Material.Layer0TileSize, float( Material.Layer0Blend ), Material.Layer0NormalStrength, 0.0 );
-            m.LayerParams[1] = vec4( Material.Layer1TileSize, float( Material.Layer1Blend ), Material.Layer1NormalStrength, 0.0 );
-            m.LayerParams[2] = vec4( Material.Layer2TileSize, float( Material.Layer2Blend ), Material.Layer2NormalStrength, 0.0 );
-            m.LayerParams[3] = vec4( Material.Layer3TileSize, float( Material.Layer3Blend ), Material.Layer3NormalStrength, 0.0 );
-            m.LayerParams[4] = vec4( Material.Layer4TileSize, float( Material.Layer4Blend ), Material.Layer4NormalStrength, 0.0 );
-            m.LayerParams[5] = vec4( Material.Layer5TileSize, float( Material.Layer5Blend ), Material.Layer5NormalStrength, 0.0 );
-            m.LayerParams[6] = vec4( Material.Layer6TileSize, float( Material.Layer6Blend ), Material.Layer6NormalStrength, 0.0 );
-            m.LayerParams[7] = vec4( Material.Layer7TileSize, float( Material.Layer7Blend ), Material.Layer7NormalStrength, 0.0 );
+            m.LayerParams[0] = vec4( Material.Layer0TileSize, float( Material.Layer0Blend ), Material.Layer0NormalStrength,
+                                     Material.Layer0HueVariation );
+            m.LayerParams[1] = vec4( Material.Layer1TileSize, float( Material.Layer1Blend ), Material.Layer1NormalStrength,
+                                     Material.Layer1HueVariation );
+            m.LayerParams[2] = vec4( Material.Layer2TileSize, float( Material.Layer2Blend ), Material.Layer2NormalStrength,
+                                     Material.Layer2HueVariation );
+            m.LayerParams[3] = vec4( Material.Layer3TileSize, float( Material.Layer3Blend ), Material.Layer3NormalStrength,
+                                     Material.Layer3HueVariation );
+            m.LayerParams[4] = vec4( Material.Layer4TileSize, float( Material.Layer4Blend ), Material.Layer4NormalStrength,
+                                     Material.Layer4HueVariation );
+            m.LayerParams[5] = vec4( Material.Layer5TileSize, float( Material.Layer5Blend ), Material.Layer5NormalStrength,
+                                     Material.Layer5HueVariation );
+            m.LayerParams[6] = vec4( Material.Layer6TileSize, float( Material.Layer6Blend ), Material.Layer6NormalStrength,
+                                     Material.Layer6HueVariation );
+            m.LayerParams[7] = vec4( Material.Layer7TileSize, float( Material.Layer7Blend ), Material.Layer7NormalStrength,
+                                     Material.Layer7HueVariation );
             m.Weather        = vec4( Material.Porosity, 0.0, 0.0, 0.0 );
             return m;
         }
 
         // The ground at this fragment. The weightmap pages are sampled here, at the fragment's sample coordinate
         // (the texel centre of sample i is (i + 0.5) / size, so the filter blends neighbouring samples as the mesh
-        // interpolates them); UE's Landscape Visibility Mask discards a hole (the shadow casters,
-        // TerrainShadow.shader, discard on the same test).
-        TerrainSurface EvaluateTerrainSurfaceHere( out vec4 w0, out vec4 w1, out float dist )
+        // interpolates them); UE's Landscape Visibility Mask discards a hole on them (the shadow casters,
+        // TerrainShadow.shader, discard on the same test). @p w0 / @p w1 return THE layer weights here, after the
+        // height blend (LandscapeBlendedWeights): the ones the ground's albedo is blended by, whichever path drew it.
+        TerrainSurface EvaluateTerrainSurfaceHere( out vec4 w0, out vec4 w1 )
         {
 #ifdef DESERT_TERRAIN_VIRTUAL_TEXTURE
             // The footprint of the ground at this pixel, before any discard (derivatives need the whole quad).
@@ -167,25 +190,47 @@
 #endif
             }
             // Distance to the camera for the far tiling: from the view block's eye, as the ray tracing hit measures it.
-            dist = length( v_WorldPos - cameraUB.CameraPos );
+            const float             dist = length( v_WorldPos - cameraUB.CameraPos );
+            const LandscapeMaterial m    = TerrainMaterial();
+            // Pass 1 before the virtual texture's branch on a tile with grass cover: the cache holds the blended
+            // layers but not their weights, and the cover reads the weights wherever the cache answers (the page
+            // render runs the same pass on the same maps, LandscapeVirtualTexturePage.shader); its height fetches then
+            // stay out of the branch a quad may split. A tile with no cover (tile-uniform) runs it only where the
+            // per-pixel blend needs it.
+            const bool weightsAhead = LandscapeTileHasGrassCover( CurrentTerrain );
+            if ( weightsAhead )
+                LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
 #ifdef DESERT_TERRAIN_VIRTUAL_TEXTURE
-            // The weightmap above stays per pixel (the hole discard, the grass cover); the layer blend comes from
-            // the RVT's pages where one answers (UE: the landscape's base pass samples its RVT).
+            // RVT is the cache of EvaluateLandscapeLayers: read where its level is not coarser than the pixel,
+            // blended over one level, per pixel nearer (UE: RVT Blend with material). The per-pixel blend's
+            // implicit-derivative fetches run in a branch a quad splits only where the cache's share crosses
+            // 1 - 1/255: there a neighbour returned early, the per-pixel lane's mip is undefined, and its weight
+            // 1 - share is bounded by share's step between neighbouring pixels (about 0.03: log2 of their distance
+            // ratio at the 15 m crossing; the selection keeps level m0 + 1 resident with m0, so share does not jump)
+            // plus 1/255.
             TerrainLayer virtualLayer;
-            if ( LandscapeVirtualEnabled() && LandscapeVirtualLayer( v_WorldPos, virtualDx, virtualDy, virtualLayer ) )
-                return LandscapeSurfaceOf( virtualLayer, normalize( v_Normal ) );
+            float        virtualShare;
+            if ( LandscapeVirtualEnabled() &&
+                 LandscapeVirtualLayer( v_WorldPos, virtualDx, virtualDy, virtualLayer, virtualShare ) )
+            {
+                if ( virtualShare >= 1.0 - 1.0 / 255.0 )
+                    return LandscapeSurfaceOf( virtualLayer, normalize( v_Normal ) );
+                if ( !weightsAhead )
+                    LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
+                const TerrainLayer perPixel = LandscapeLayersOfWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
+                return LandscapeSurfaceOf( virtualShare > 0.0 ? TerrainMixLayer( perPixel, virtualLayer, virtualShare )
+                                                              : perPixel,
+                                           normalize( v_Normal ) );
+            }
 #endif
-            return EvaluateLandscapeSurface( CurrentTerrain, TerrainMaterial(), v_WorldPos, normalize( v_Normal ), dist, w0, w1 );
-        }
-        TerrainSurface EvaluateTerrainSurface()
-        {
-            vec4  w0, w1;
-            float dist;
-            return EvaluateTerrainSurfaceHere( w0, w1, dist );
+            if ( !weightsAhead )
+                LandscapeBlendedWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 );
+            return LandscapeSurfaceOf( LandscapeLayersOfWeights( CurrentTerrain, m, v_WorldPos, dist, w0, w1 ),
+                                       normalize( v_Normal ) );
         }
 
-        // GRASS-FIELD: the ground with the grass field's far cover over it (Common/LandscapeGrassCover.glslh) - the
-        // blades the generator thinned out by this distance, carried on by the ground. @p tint is the landscape
+        // GRASS-DOME: the ground with its grass layers' understory over it (Common/LandscapeGrassCover.glslh) - the
+        // same cover at every distance and in every view, the blades standing over it. @p tint is the landscape
         // material's Tint: it colours the ground beneath, not the blades. Returns the surface with the tinted
         // albedo; @p transmission is the pixel's TwoSidedFoliage SubsurfaceColor, @p cover the cover's share,
         // @p opacity the blades' subsurface Opacity (UE's pin, the payload's CustomData.a).
@@ -193,14 +238,17 @@
                                                       out float opacity )
         {
             vec4           w0, w1;
-            float          dist;
-            TerrainSurface s = EvaluateTerrainSurfaceHere( w0, w1, dist );
+            TerrainSurface s = EvaluateTerrainSurfaceHere( w0, w1 );
             s.Albedo *= tint;
             // Towards the eye, in world space.
             vec3 V = normalize( cameraUB.CameraPos - v_WorldPos );
-            const LandscapeGrassCover c = LandscapeGrassCoverAt( CurrentTerrain, w0, w1, dist, cameraUB.GrassLens );
+            // The cover by the blended weights: it lies where its layer shows, not where the stones won the pixel.
+            const LandscapeGrassCover c = LandscapeGrassCoverAt( CurrentTerrain, w0, w1 );
             opacity                     = c.Opacity;
-            cover = LandscapeApplyGrassCover( c, V, normalize( v_Normal ), s.Albedo, s.N, s.Roughness, s.AO,
+            // The colour the tinted ground varies about, for the cover to carry the ground's detail.
+            const vec3 groundMean =
+                 c.Lai > 0.0 ? LandscapeGroundMeanAlbedo( CurrentTerrain, TerrainMaterial(), w0, w1 ) * tint : vec3( 1.0 );
+            cover = LandscapeApplyGrassCover( c, groundMean, V, normalize( v_Normal ), s.Albedo, s.N, s.Roughness, s.AO,
                                               transmission );
             return s;
         }

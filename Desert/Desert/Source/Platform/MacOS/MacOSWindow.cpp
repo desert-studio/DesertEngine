@@ -13,6 +13,9 @@
 #include <Engine/Graphic/RendererContext.hpp>
 #include <Engine/Graphic/Renderer.hpp>
 
+#include <glm/common.hpp>
+#include <glm/gtc/color_space.hpp>
+
 namespace Desert::Platform::MacOS
 {
 
@@ -107,14 +110,10 @@ namespace Desert::Platform::MacOS
                 // bottom. Four fifths of the work area is a window that is obviously not maximized and
                 // obviously still usable.
                 //
-                // ONLY A VISIBLE WINDOW IS ZOOMED AT CREATION. The hint makes GLFW call -zoom: (Cocoa) /
-                // create with WS_MAXIMIZE (Win32) on a window the editor keeps hidden behind its splash,
-                // and a zoom is a window-manager operation on a window that is not meant to be on screen
-                // yet. A hidden window keeps the restore size and is maximized by Show().
-                if ( m_Data.Specification.Visible )
-                    glfwWindowHint( GLFW_MAXIMIZED, GLFW_TRUE );
-                else
-                    m_MaximizeOnShow = true;
+                // NEVER ZOOMED AT CREATION. Every window is created hidden (Window.hpp) - behind the editor's
+                // splash or until the boot cover shows it - and a zoom is a window-manager operation on a window
+                // that is not on screen yet. It keeps the restore size and is maximized by Show().
+                m_MaximizeOnShow = true;
                 int wx, wy, ww, wh;
                 glfwGetMonitorWorkarea( monitor, &wx, &wy, &ww, &wh );
                 width  = (uint32_t)( ww * 4 / 5 );
@@ -125,9 +124,9 @@ namespace Desert::Platform::MacOS
             m_Data.Specification.Height = height;
         }
 
-        // Through the hint, so a hidden window is never on screen for even one frame; reset below with the
-        // other sticky hint.
-        glfwWindowHint( GLFW_VISIBLE, m_Data.Specification.Visible ? GLFW_TRUE : GLFW_FALSE );
+        // Hidden through the hint, so the window is never on screen for even one frame before Show / ShowCover;
+        // reset below with the other sticky hint.
+        glfwWindowHint( GLFW_VISIBLE, GLFW_FALSE );
         m_GLFWWindow =
              glfwCreateWindow( (int)width, (int)height, m_Data.Specification.Title.c_str(), nullptr, nullptr );
 
@@ -149,11 +148,11 @@ namespace Desert::Platform::MacOS
         if ( !wantsFrame && m_GLFWWindow )
         {
             glfwSetWindowAttrib( m_GLFWWindow, GLFW_DECORATED, GLFW_FALSE );
-            // Dropping the title bar grows the CONTENT rect (setStyleMask keeps the frame rect), and a
-            // window that was created maximized is no longer zoomed afterwards. Re-issue it so the
-            // OS's own maximized flag and the window agree from the first frame.
-            if ( fillsMonitor && !coverTaskbar && m_Data.Specification.Visible )
-                glfwMaximizeWindow( m_GLFWWindow );
+            // Dropping the title bar grows the CONTENT rect (setStyleMask keeps the frame rect); the zoom that
+            // fills the monitor is owed to Show(), on a window that is on screen, so the OS's own maximized flag
+            // and the window agree from the first frame.
+            if ( fillsMonitor && !coverTaskbar )
+                m_MaximizeOnShow = true;
         }
 
         if ( setPos && m_GLFWWindow )
@@ -318,6 +317,60 @@ namespace Desert::Platform::MacOS
         return Common::MakeSuccess( true );
     }
 
+    // The application answers the window server and no event is taken off the queue: no GLFW callback runs and no
+    // engine event is routed (Window::KeepAlive).
+    void MacOSWindow::KeepAlive()
+    {
+        Cocoa::KeepAlive();
+    }
+
+    // ON THE MAIN THREAD. The first call shows the window - created hidden - and lays the cover over its content
+    // area (a child of a hidden parent would be ordered on screen alone); every call swaps the picture and draws.
+    bool MacOSWindow::ShowCover( const CoverPicture& picture )
+    {
+        if ( m_GLFWWindow == nullptr || picture.Width == 0 || picture.Height == 0 ||
+             picture.Rgba.size() != size_t( picture.Width ) * picture.Height * 4u )
+        {
+            LOG_ERROR( "[Window] boot cover refused: a {}x{} picture with {} bytes", picture.Width, picture.Height,
+                       picture.Rgba.size() );
+            return false;
+        }
+        if ( m_Cover == nullptr )
+        {
+            if ( glfwGetWindowAttrib( m_GLFWWindow, GLFW_VISIBLE ) == GLFW_FALSE )
+                Show();
+            m_Cover = Cocoa::InstallCover( m_GLFWWindow );
+            if ( m_Cover == nullptr )
+                return false;
+        }
+        m_CoverWidth  = picture.Width;
+        m_CoverHeight = picture.Height;
+        Cocoa::ShowCoverPicture( m_GLFWWindow, m_Cover, picture );
+        return true;
+    }
+
+    // ON THE MAIN THREAD, every kBootCoverPeriodMs while the cover is held.
+    bool MacOSWindow::PaintCoverMotion( const std::span<const CoverRect> rects, const glm::vec4& accent )
+    {
+        if ( m_Cover == nullptr )
+            return false;
+        const glm::vec3 srgb = glm::convertLinearToSRGB( glm::clamp( glm::vec3( accent ), 0.0f, 1.0f ) );
+        Cocoa::PaintCoverMotion( m_GLFWWindow, m_Cover, rects, m_CoverWidth, m_CoverHeight, srgb.r, srgb.g, srgb.b );
+        return true;
+    }
+
+    // ON THE MAIN THREAD: the cover comes off once the swapchain is about to present the same screen
+    // (BootCover::Release) and before the window dies; idempotent.
+    void MacOSWindow::EndCover()
+    {
+        if ( m_Cover == nullptr )
+            return;
+        Cocoa::RemoveCover( m_GLFWWindow, m_Cover );
+        m_Cover       = nullptr;
+        m_CoverWidth  = 0;
+        m_CoverHeight = 0;
+    }
+
     MacOSWindow::MacOSWindow( const WindowSpecification& specification )
     {
         m_Data.Specification = specification;
@@ -434,19 +487,21 @@ namespace Desert::Platform::MacOS
         return std::max( 1.0f, std::max( x, y ) );
     }
 
+    glm::uvec2 MacOSWindow::GetFramebufferSize() const
+    {
+        int width  = 0;
+        int height = 0;
+        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
+        return { static_cast<uint32_t>( std::max( width, 0 ) ), static_cast<uint32_t>( std::max( height, 0 ) ) };
+    }
+
     bool MacOSWindow::HasDrawableArea() const
     {
         // Mirrors WindowsWindow: the FRAMEBUFFER size, asked of GLFW, because the cached specification
         // deliberately keeps the last non-degenerate size across a minimise. On a Retina display the
         // framebuffer is also the size that matters — it is the one the surface is built at.
-        int width  = 0;
-        int height = 0;
-        glfwGetFramebufferSize( m_GLFWWindow, &width, &height );
-
-        if ( width < 0 || height < 0 )
-            return false;
-
-        return Graphic::IsUsableViewExtent( static_cast<uint32_t>( width ), static_cast<uint32_t>( height ) );
+        const glm::uvec2 pixels = GetFramebufferSize();
+        return Graphic::IsUsableViewExtent( pixels.x, pixels.y );
     }
 
     uint32_t MacOSWindow::GetWidth() const
@@ -490,6 +545,8 @@ namespace Desert::Platform::MacOS
         // FROM this native window, so they go first (Vulkan forbids a surface outliving its window), then the
         // window, then GLFW itself once no window is left.
         m_SwapChain.reset();
+        // The cover is a child of the native window: taken off and released before the window dies.
+        EndCover();
         if ( m_GLFWWindow != nullptr )
         {
             glfwDestroyWindow( m_GLFWWindow );

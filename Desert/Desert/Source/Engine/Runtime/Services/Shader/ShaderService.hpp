@@ -7,13 +7,63 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <shared_mutex>
+#include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Desert::Runtime
 {
+    /**
+     * THE CPU HALF OF ONE SHADER FILE'S REGISTRATION, built before Register and on any thread (RUNTIME-BOOT-SHOW
+     * D7). Register used to build it itself - reading every map back out of the shader map cache on the main
+     * thread (4 765 ms / 2 512 calls at the Runtime's start, after the workers had just built the same maps). Now
+     * the caller builds it (ShaderBoot on the job system for the whole registry, BuildShaderFile for one file) and
+     * Register only creates the device objects from it and publishes them.
+     */
+    struct ShaderFileBuild
+    {
+        /// The default program's map, or why it did not build. Unset for a file that is source rather than a
+        /// program (a Volume medium, a DeformStamp, a Particle fragment: ShaderService::IsProgramSource false).
+        std::optional<Core::ShaderMapOutcome> Program;
+        /// Every named pass that is a program of its own (ShaderService::PassRequestsOf), by pass name.
+        std::vector<std::pair<std::string, Core::ShaderMapOutcome>> Passes;
+    };
+
+    /**
+     * ONE SHADER FILE MADE READY TO PUBLISH (LOADING-SCREEN D6): what ShaderService::Prepare builds on any thread
+     * from the file's ShaderFileBuild - the device objects of every program of the file (modules, reflection, set
+     * layouts), or the text of a file that is source rather than a program - and ShaderService::Adopt publishes on
+     * the owning thread with no device call. The registry-wide start prepares on the job system and adopts by
+     * deadline (Assets::ShaderBoot); Register is the two in a row.
+     */
+    struct PreparedShader
+    {
+        enum class Kind : std::uint8_t
+        {
+            Program,          ///< Program and Passes are set
+            ParticleFragment, ///< registered by name, never built (VFX-04)
+            Stamp,            ///< Source is the DeformStamp body
+            Medium            ///< Source is the Volume medium body, Properties its schema
+        };
+        std::shared_ptr<Assets::ShaderAsset> Asset;
+        Assets::AssetHandle                  Handle;
+        std::filesystem::path                File;
+        std::string                          Stem; ///< the program name the file claims
+        Kind                                 Role = Kind::Program;
+        std::shared_ptr<Graphic::Shader>     Program;
+        /// Every "<Shader>/<Pass>" name of the file with its program (the default pass names Program itself).
+        std::vector<std::pair<std::string, std::shared_ptr<Graphic::Shader>>> Passes;
+        std::string                                                    Source;
+        std::shared_ptr<const std::vector<Core::Formats::ShaderParam>> Properties;
+        /// Prepared before the device existed: Program is set, no pass is, and Adopt answers that error after it
+        /// published the name.
+        bool DeviceMissing = false;
+    };
+
     /**
      * THREADS (CPU-IMAGE-RACE-2; UE: FShaderCompilingManager's maps under one FCriticalSection). The service is
      * asked from the game thread (registration, hot reload, MaterialService under its own lock, the VFX presets),
@@ -33,7 +83,32 @@ namespace Desert::Runtime
         // registration: a file under SHADERDIR_PATH takes its name from a project file (which is evicted and
         // logged), and any other second file of a held stem is refused with an error naming both files. The
         // name is claimed again inside the exclusive hold that writes it.
-        Common::BoolResultStr            Register( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset );
+        // @p built is the file's CPU half (BuildShaderFile, or ShaderBoot's batch of it); Register builds no map
+        // and reads none. Register is Adopt( Prepare( ... ) ) on the calling thread - the one implementation.
+        Common::BoolResultStr Register( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset,
+                                        const ShaderFileBuild&                      built );
+        // THE DEVICE HALF, ANY THREAD (as FinishVariant's): the stem's claim asked once (shared lock, a cheap
+        // refusal), the file classified (program, particle fragment, stamp, medium) and every program of it created
+        // from @p built - modules, reflection, set layouts. Writes nothing of the service. A program file whose
+        // @p built carries no program map, or lacks a pass its program declares, is refused by name.
+        [[nodiscard]] Common::ResultStr<PreparedShader>
+        Prepare( const std::shared_ptr<Assets::ShaderAsset>& shaderAsset, const ShaderFileBuild& built ) const;
+        // THE PUBLICATION, the owning thread: the stem claimed again under the exclusive hold (a file adopted since
+        // Prepare may hold it now: refused, its programs released unused), the maps written, the programs a write
+        // replaces released after the hold. No device call, no compile.
+        Common::BoolResultStr Adopt( PreparedShader prepared );
+
+        // THE ONE RULE OF WHICH FILE IS A PROGRAM: false for a Volume medium, a DeformStamp and a Particle
+        // fragment, which are source compiled into other programs and get no map of their own. Device-free, any
+        // thread.
+        [[nodiscard]] static bool IsProgramSource( const std::string& source );
+        // The named passes of @p program that are programs of their own (every one but the pass the default
+        // program IS), as requests of the same file, given its built map. Device-free, any thread.
+        [[nodiscard]] static std::vector<Core::ShaderMapRequest>
+        PassRequestsOf( const Core::ShaderMapRequest& program, const Core::ShaderMap& built );
+        // The CPU half of ONE file, sequentially, on the calling thread (any thread): the program map and its
+        // passes' maps. The registry-wide start builds the same on the job system (Assets::ShaderBoot).
+        [[nodiscard]] static ShaderFileBuild BuildShaderFile( const Assets::ShaderAsset& shaderAsset );
         std::shared_ptr<Graphic::Shader> Get( const Assets::AssetHandle& handle ) const;
         std::shared_ptr<Graphic::Shader> GetByName( const std::string& name ) const;
         // The program @p name ("<Stem>" or "<Stem>/<Pass>") only when its stem is held by @p owner, the template

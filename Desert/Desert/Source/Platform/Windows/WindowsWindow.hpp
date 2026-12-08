@@ -6,6 +6,11 @@
 
 #include <Common/Core/Events/WindowEvents.hpp>
 
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
 namespace Desert::Platform::Windows
 {
     class WindowsWindow : public Desert::Window
@@ -17,6 +22,10 @@ namespace Desert::Platform::Windows
         virtual Common::ResultStr<bool> Init() override;
 
         virtual void ProcessEvents() override;
+        void         KeepAlive() override;
+        [[nodiscard]] bool ShowCover( const CoverPicture& picture ) override;
+        [[nodiscard]] bool PaintCoverMotion( std::span<const CoverRect> rects, const glm::vec4& accent ) override;
+        void               EndCover() override;
 
         [[nodiscard]] virtual const std::string& GetTitle() const override
         {
@@ -40,6 +49,7 @@ namespace Desert::Platform::Windows
         }
 
         [[nodiscard]] bool HasDrawableArea() const override;
+        [[nodiscard]] glm::uvec2 GetFramebufferSize() const override;
         [[nodiscard]] float GetContentScale() const override;
 
         [[nodiscard]] Common::BoolResultStr SetWindowMode( WindowMode mode, uint32_t width,
@@ -93,6 +103,27 @@ namespace Desert::Platform::Windows
         /// through the resize callback yet. See the definition for why one frame of staleness matters.
         void RefreshCachedSize();
 
+        // Puts the cover's window procedure in front of GLFW's (the first ShowCover); false when Win32 refused.
+        [[nodiscard]] bool InstallCover();
+
+    public:
+        // THE BOOT COVER (Window::ShowCover) - the window procedure GLFW gave the native window, wrapped so that
+        // WM_PAINT is answered with the loading-screen picture and the motion rects while nothing else draws into
+        // the window. Win32 types are held as integers so this header does not open <windows.h>; the painting is in
+        // the .cpp. Public only for the window procedure there, which reaches it through a window property. Window
+        // thread only: ShowCover, PaintCoverMotion, EndCover and the procedure all run on it.
+        struct Cover
+        {
+            intptr_t             PreviousProc = 0; // GLFW's WNDPROC, given back by EndCover
+            bool                 Installed    = false;
+            std::vector<uint8_t> Bgra;              // the picture, top-down BGRA8 (a GDI DIB's byte order)
+            int32_t              Width  = 0;        // picture pixels
+            int32_t              Height = 0;
+            std::vector<CoverRect> MotionAreas;     // the layout's Bar and Spinner, repainted on every motion step
+            std::vector<CoverRect> Motion;          // the motion rects last given, picture pixels
+            uint32_t               Accent = 0;      // COLORREF, sRGB
+        };
+
     private:
         struct WindowData
         {
@@ -110,5 +141,6 @@ namespace Desert::Platform::Windows
         // monitor-covering mode turns off; the windowed modes give the request back (SetWindowMode).
         bool                                m_RequestedFrame = true;
         std::shared_ptr<Graphic::SwapChain> m_SwapChain;
+        Cover                               m_Cover;
     };
 } // namespace Desert::Platform::Windows

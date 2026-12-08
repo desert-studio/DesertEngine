@@ -90,6 +90,7 @@ namespace Desert::Editor
 
         DrawGameSection();
         DrawMoviesSection();
+        DrawLoadingScreenSection();
         DrawRenderingSection();
         DrawWorldPartitionSection();
         DrawNetSection();
@@ -114,6 +115,18 @@ namespace Desert::Editor
         if ( ImGui::IsItemDeactivatedAfterEdit() )
             Commit();
         Utils::ImGuiUtilities::EndPropertyRow();
+    }
+
+    // UE Project Settings ▸ Default Loading Screen: the boot cover, the Runtime's first loading frames and every
+    // scene switch show it unless the scene states its own. Written to Game.json when an edit ends.
+    void ProjectSettingsPanel::DrawLoadingScreenSection()
+    {
+        if ( !Utils::ImGuiUtilities::SectionHeader( "Loading Screen" ) )
+            return;
+        // No AssetManager here: a texture is taken once imported (.detex), and a source image is refused by name.
+        if ( m_LoadingScreen.Draw( m_Edit.LoadingScreen, nullptr ).Finished )
+            Commit();
+        m_LoadingScreen.DrawPreview( m_Edit.LoadingScreen );
     }
 
     void ProjectSettingsPanel::DrawMoviesSection()

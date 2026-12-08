@@ -1,8 +1,9 @@
 #ifndef TEMPORAL_ANTI_FLICKER_GLSLH
 #define TEMPORAL_ANTI_FLICKER_GLSLH
 //
-// Temporal anti-flicker, one source for both resolves: TSR (below, the moire error), TAA (THE LUMA ENVELOPE) and
-// both (THE CYCLE ACCUMULATOR at the end). The per-pixel flickering history of a temporal accumulator and the moire error it widens
+// Temporal anti-flicker of the engine's one temporal history chain (TSR, and TAA / TAAU through it: GRASS-TAA-ZERO):
+// the moire error below (TSR.RejectShading), the cycle envelope and THE CYCLE ACCUMULATOR at the end
+// (TSR.UpdateHistory). The per-pixel flickering history of a temporal accumulator and the moire error it widens
 // the shading-rejection box by, so a detail that oscillates under the jitter (sub-pixel grass, far leaves) keeps its
 // history instead of being rejected every frame. Ported line for line from UE 5.8
 // Engine/Shaders/Private/TemporalSuperResolution/TSRShadingAnalysis.ush ComputeMoireError :215-491; the constants
@@ -183,12 +184,6 @@ vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// THE LUMA ENVELOPE: the same relaxation for a resolve that holds no neighbourhood tile (TemporalAA.shader, one
-// invocation per output pixel, no shared memory for ComputeMoireError's 3x3 convolutions). UE TSRRejectShading.usf
-// :464-520 widens the rejection of a static (bIsStatic) flickering pixel to the luma range it oscillated over, and
-// :644-720 (ThinGeometryRelaxation) does it for thin geometry, still or moving. The resolve widens a still thin
-// pixel's box to both cycles and a moving one's to the open cycle (AntiFlickerRelaxedRange).
-//
 // THE CYCLE ENVELOPE (TAA-CYCLE). The range a pixel oscillates over is the range of ONE TEMPORAL CYCLE: the jitter
 // and every per-frame noise repeat together every CycleLength frames (ViewFrame::NoiseCycleLength), so a pixel at
 // rest shows its whole range once per cycle and again in the next, up to the frame noise that does not recur
@@ -199,17 +194,8 @@ vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float
 // decayed by about JitterSequenceLength / CycleLength of its range (11 / 33 at TAAU 87 %) when a jitter phase's peak
 // recurs, so that peak lies outside it every cycle and no jittered pixel would ever be at rest.
 //
-// Which pixel is relaxed is a material class, never content: the relaxation weight of its thin-geometry coverage
-// (Common/ThinGeometryCoverage.glslh DesertThinGeometryRelaxationWeight, UE's HistoryRelaxationWeight) is 1 for the
-// two-sided foliage shading model (grass, leaves, bushes) and 0 for a regular surface or none.
-//
-// IN MOTION (GRASS-ZERO D5). A sub-pixel blade's coverage changes with the jitter whether the camera stands or
-// moves, so a moving thin pixel is relaxed too (UE TSRRejectShading.usf :644-720 relaxes thin geometry with no
-// bIsStatic gate): its box widens to the OPEN cycle's range (AntiFlickerRelaxedRange), the range its reprojected
-// point showed since phase 0, never a closed cycle it may have shown on another surface. A regular surface keeps
-// the frame's own box in motion.
-// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the cycle and
-// widens the box to both cycles), from 2 x it is moving (UE bIsStatic false: a regular surface's envelope restarts).
+// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the cycle), from
+// 2 x it is moving (UE bIsStatic false: the envelope restarts at the frame's box).
 const float kAntiFlickerStillPixels = 0.25;
 // AT REST (the cycle accumulator): the pixel travels less than this many output pixels over a whole cycle. A pixel
 // at rest outputs its closed cycle's mean unfiltered at the one texel the reprojection lands in, so a pixel that
@@ -238,7 +224,7 @@ const float kAntiFlickerHalfEncodingError = 1.0 / 1024.0;
 // THE STORED TRAVEL (GRASS-ZERO D1). The travel is measured over the history alone, never from this frame's box: a
 // box that moves at one end only (a blade over a black gap) shows no travel on the frame it sets a record, and with
 // a travel judged from that frame it left rest there (the meadow at rest kept 0.038 / 255, TAA-CYCLE
-// scn-1202-212429). The travel history ("TAA.CycleTravel", RG16F beside the envelope, linear and pre-exposed as it)
+// scn-1202-212429). The travel history (TSR.History.CycleTravel, beside the envelope, linear and pre-exposed as it)
 // holds x the CLOSED cycle's travel, which the rest test reads, and y the OPEN cycle's travel so far, its running
 // max: the open range's width less the narrowest box since phase 0 (AntiFlickerCycleTravel). Phase 0 closes y into
 // x as the envelope closes its open range, so x and the envelope's closed range always describe the same cycle. A
@@ -252,35 +238,13 @@ float AntiFlickerStillness(float velocityPixels)
 }
 
 // The envelope this frame from the reprojected one @p prevEnvelope (xy closed, zw open), this frame's box @p box
-// (x min, y max) and @p cyclePhase (0 .. CycleLength - 1, TemporalAAParams::CyclePhase): phase 0 closes the open
+// (x min, y max) and @p cyclePhase (0 .. CycleLength - 1, TsrParams::CyclePhase): phase 0 closes the open
 // cycle into xy and opens a new one at the box; any other phase widens the open range by the box.
 vec4 AntiFlickerCycleEnvelope(vec4 prevEnvelope, vec2 box, float cyclePhase)
 {
     if (cyclePhase < 0.5)
         return vec4(prevEnvelope.zw, box);
     return vec4(prevEnvelope.xy, min(prevEnvelope.z, box.x), max(prevEnvelope.w, box.y));
-}
-
-// The whole range an envelope holds (the closed cycle and the open one): what a still box is widened to.
-vec2 AntiFlickerEnvelopeRange(vec4 envelope)
-{
-    return vec2(min(envelope.x, envelope.z), max(envelope.y, envelope.w));
-}
-
-// The range a thin pixel's luma box is widened to: both cycles (AntiFlickerEnvelopeRange) when still, the open
-// cycle alone (@p envelope zw, which holds this frame's box) when moving, linear in @p stillness between. Every
-// range holds the frame's box, so the widening only ever widens.
-vec2 AntiFlickerRelaxedRange(vec4 envelope, float stillness)
-{
-    return mix(envelope.zw, AntiFlickerEnvelopeRange(envelope), stillness);
-}
-
-// How much of the cycle hold a pixel keeps for the next frame: all of it on a still pixel and on relaxed thin
-// geometry (@p relaxation, its reprojected point keeps its open cycle while it moves: AntiFlickerRelaxedRange), none
-// on a moving regular surface (its history lands on another surface next frame; its hold would ghost there).
-float AntiFlickerHold(float stillness, float relaxation)
-{
-    return max(stillness, relaxation);
 }
 
 // What the envelope history keeps for the next frame: the cycle hold, or this frame's box where @p hold is 0.
@@ -312,8 +276,7 @@ vec2 AntiFlickerTravelToKeep(vec2 travel, float hold)
     return travel * hold;
 }
 
-// Whether a pixel is AT REST for the cycle accumulator (TemporalAA.shader step 7, TSRUpdateHistory.shader THE
-// CYCLE): it travels under
+// Whether a pixel is AT REST for the cycle accumulator (TSRUpdateHistory.shader THE CYCLE): it travels under
 // kAntiFlickerRestTravelPixels over a cycle of @p cycleLength frames at @p velocityPixels per frame, the responsive
 // mask leaves it whole (@p responsive 0), and this frame's box @p frameBox lies inside @p closedRange, the range the
 // pixel showed over its last closed cycle (AntiFlickerCycleEnvelope's xy), within kAntiFlickerRestExcursion of
@@ -331,7 +294,7 @@ bool AntiFlickerCycleRest(vec2 closedRange, float closedTravel, vec2 frameBox, f
 
 // ---------------------------------------------------------------------------------------------------------------
 // THE CYCLE ACCUMULATOR (TAA-CYCLE, GRASS-FLICKER-SRC): the hold, the accumulation and the close of one temporal
-// cycle, one source for both resolves (TemporalAA.shader steps 7b-7d, TSRUpdateHistory.shader THE CYCLE). A pixel
+// cycle (TSRUpdateHistory.shader THE CYCLE, under every method the chain resolves). A pixel
 // at rest (AntiFlickerCycleRest plus the resolve's own terms) through a whole cycle closes it into the exact mean of
 // one sample sequence; that mean stands as its history and output until the next cycle closes. The accumulator is a
 // history of the resolve's own (linear and pre-exposed as its colour history): rgb the sum of weight x filtered over

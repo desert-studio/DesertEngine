@@ -26,6 +26,7 @@
 #include <Engine/Core/Application.hpp>
 #include <Engine/EntryPoint.hpp>
 #include <Engine/Core/SaveGame.hpp>
+#include <Engine/Core/StartupProgress.hpp>
 #include <Projects/ProjectContext.hpp>
 #include <Projects/StartupLayout.hpp>
 #include <Engine/Settings/GameUserSettings.hpp>
@@ -50,6 +51,7 @@
 #include "MovieRender.hpp"
 #include "RuntimeLayer.hpp"
 #include "RuntimeShot.hpp"
+#include "RuntimeTravelRequest.hpp"
 #include <Engine/Audio/SoundClassRegistry.hpp>
 
 #include <cstdlib>
@@ -66,15 +68,22 @@ namespace Desert::Player
     // ProjectDefaults = no player file yet: a first launch, whose quality is the machine's (AdoptMachineQuality).
     static Settings::GameUserSettingsSource s_UserSettingsSource = Settings::GameUserSettingsSource::PlayerFile;
     static std::filesystem::path            s_UserDirectory;
+    // The process start as near as the host can read it: initialised with the binary's statics, before main. The
+    // start's clock (StartupProgress) and the boot report's times (--boot-report) count from it.
+    static const Core::StartupClock::time_point s_ProcessStart = Core::StartupClock::now();
 #if DESERT_DEV_INSTRUMENTS
     static std::optional<MovieRenderRequest>
          s_Movie; // --render-movie: offline render of a level (MovieRender.hpp)
+    static RuntimeTravelRequest s_Travel; // --travel: the measured travel after the game shot (RuntimeTravelRequest.hpp)
 #endif
 
     class RuntimeApp : public Engine::Application
     {
     public:
-        explicit RuntimeApp( const Engine::ApplicationInfo& appinfo ) : Engine::Application( appinfo )
+        // @p startup owns the progress @p appinfo.Startup points at: the base reports its phases into it while this
+        // object is constructed, so it is made before the application and moved in with it.
+        RuntimeApp( const Engine::ApplicationInfo& appinfo, RuntimeStartup startup )
+             : Engine::Application( appinfo ), m_Startup( std::move( startup ) )
         {
         }
 
@@ -84,9 +93,11 @@ namespace Desert::Player
             // A movie is rendered on fixed time: frame N is at N / fps of world time on every run.
             if ( s_Movie.has_value() )
                 SetFixedDeltaTime( s_Movie->FrameStep() );
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, m_SoundClasses, this );
+            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, s_Travel,
+                                                         m_SoundClasses, m_Startup, this );
 #else
-            auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, m_SoundClasses, this );
+            auto layer =
+                 std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, m_SoundClasses, m_Startup, this );
 #endif
             // A FIRST LAUNCH (UE RunHardwareBenchmark + ApplyHardwareBenchmarkResults): no player file, so the
             // levels loaded are the project's defaults (Epic). The layer's constructor started the machine's
@@ -145,6 +156,9 @@ namespace Desert::Player
         // reference. Constructed with the application, before any content is read, so the SoundClassDef payload
         // type is registered ahead of the first class asset's parse.
         ::Desert::Audio::SoundClassRegistry m_SoundClasses;
+        // THE START'S PROGRESS AND ITS HISTORY: the application reports its phases, the layer its boot steps and
+        // the loading screen reads it (D17).
+        RuntimeStartup m_Startup;
     };
 } // namespace Desert::Player
 
@@ -170,7 +184,8 @@ namespace Desert::Player
 // One list, one refusal, one text — a new development flag is a new row here, not a second copy.
 static void RefuseDevelopmentFlags( int argc, char** argv )
 {
-    static constexpr const char* kDevelopmentFlags[] = { "--shot", "--shot-frames", "--render-movie" };
+    static constexpr const char* kDevelopmentFlags[] = { "--shot", "--shot-frames", "--boot-report", "--boot-shot",
+                                                           "--render-movie", "--travel", "--travel-shot" };
     for ( int i = 1; i < argc; ++i )
         for ( const char* flag : kDevelopmentFlags )
             if ( std::strcmp( argv[i], flag ) == 0 )
@@ -256,6 +271,11 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     {
         FailStartup( parsed.GetError(), 2 );
     }
+    // THE MEASURED TRAVEL follows the game shot it needs, refused the same way (RuntimeTravelRequest.hpp).
+    if ( auto travel = Desert::Player::ParseRuntimeTravel( shotArgs, Desert::Player::RuntimeShot::Get() ); !travel )
+        FailStartup( travel.GetError(), 2 );
+    else
+        Desert::Player::s_Travel = travel.ExtractValue();
 #endif
 
     // THE MOVIE RENDER (UE Movie Render Queue): the level it names replaces --scene, and a malformed request is
@@ -483,5 +503,25 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     }
 #endif
 
-    return std::make_unique<Desert::Player::RuntimeApp>( appInfo );
+    // THE START'S PROGRESS (Engine/Core/StartupProgress.hpp), as the editor makes its own: the engine's phases then
+    // the layer's boot steps, each weighed by what it took on this player's previous starts.
+    Desert::Player::RuntimeStartup startup;
+    startup.ProcessStart = Desert::Player::s_ProcessStart;
+    startup.HistoryFile  = Desert::Player::s_UserDirectory / "StartupHistory.json";
+    if ( auto loaded = Desert::Core::LoadStartupHistory( startup.HistoryFile ); loaded )
+        startup.History = loaded.ExtractValue();
+    else
+        LOG_WARN( "[Startup] no phase timings from a previous start ('{}': {}); this start is weighed by the "
+                  "defaults",
+                  startup.HistoryFile.string(), loaded.GetError() );
+    std::vector<Desert::Core::StartupPhaseSpec> plan = ApplicationStartupPhases();
+    for ( Desert::Core::StartupPhaseSpec& phase : Desert::Player::RuntimeLayer::StartupPhases() )
+        plan.push_back( std::move( phase ) );
+    startup.Progress =
+         std::make_unique<Desert::Core::StartupProgress>( std::move( plan ), startup.History, startup.ProcessStart );
+    appInfo.Startup = startup.Progress.get();
+    // The application's boot cover counts its first picture (and the launch's first tip) from the same start.
+    appInfo.ProcessStart = startup.ProcessStart;
+
+    return std::make_unique<Desert::Player::RuntimeApp>( appInfo, std::move( startup ) );
 }
