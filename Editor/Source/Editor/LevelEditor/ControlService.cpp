@@ -25,6 +25,7 @@
 #include "Editor/Core/Selection/ModelingStateProperties.hpp"
 #include "Editor/Panels/Foliage/FoliageToolProperties.hpp"
 #include "Editor/Panels/FileExplorer/MigrateDialog.hpp"
+#include "Editor/Import/SourceScene.hpp"
 #include "Editor/Core/Selection/ViewportMode.hpp"
 #include "Editor/Core/Selection/SelectionManager.hpp"
 #include "Editor/Core/Selection/UIPreview.hpp"
@@ -1974,6 +1975,43 @@ namespace Desert::Editor
                     return Control::Response::Failure( request.Id, migrated.GetError() );
                 Common::Json::Object payload;
                 payload["report"] = Common::Json::Value( migrated.GetValue() );
+                return Control::Response::Success( request.Id, std::move( payload ) );
+            }
+            case Control::Op::ImportScene:
+            {
+                // The one scene import (SourceScene.hpp ImportSourceScene: read, build, one [SceneImport] line,
+                // the stored report for an unchanged source); a refusal answers with its reason as the error.
+                SourceSceneBuildOptions options;
+                options.DefaultPawn = request.ImportPawn;
+                const auto imported = ImportSourceScene( request.ImportSource, request.ImportScene, options );
+                if ( !imported )
+                    return Control::Response::Failure( request.Id, imported.GetError() );
+                const SourceSceneReport& report = imported.GetValue();
+                const auto               count  = []( const uint64_t value )
+                { return Common::Json::Value( static_cast<int64_t>( value ) ); };
+                const auto subjects = []( const std::vector<SourceSceneNote>& notes )
+                {
+                    Common::Json::Value::Array named;
+                    named.reserve( notes.size() );
+                    for ( const auto& note : notes )
+                        named.push_back( Common::Json::Value( note.Subject + ": " + note.Reason ) );
+                    return Common::Json::Value( std::move( named ) );
+                };
+                Common::Json::Object payload;
+                payload["sourceInstances"] = count( report.Source.Instances );
+                payload["sourceObjects"]   = count( report.Source.Objects );
+                payload["sourceMeshes"]    = count( report.Source.UniqueMeshes );
+                payload["sourceTriangles"] = count( report.Source.Triangles );
+                payload["instances"]       = count( report.InstancesWritten );
+                payload["objects"]         = count( report.ObjectsWritten );
+                payload["meshes"]          = count( report.MeshesWritten );
+                payload["materials"]       = count( report.MaterialsWritten );
+                payload["textures"]        = count( report.TexturesWritten );
+                payload["fields"]          = count( report.FoliageFields );
+                payload["colliding"]       = count( report.CollidingMeshes );
+                payload["upToDate"]        = Common::Json::Value( report.UpToDate );
+                payload["excluded"]        = subjects( report.Excluded );
+                payload["approximated"]    = subjects( report.Approximated );
                 return Control::Response::Success( request.Id, std::move( payload ) );
             }
 
