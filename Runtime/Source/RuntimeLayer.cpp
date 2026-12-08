@@ -1355,15 +1355,18 @@ namespace Desert::Player
         report.LoadingLagMs       = std::max( 0.0, report.FirstLoadingMs - report.FirstPaintMs );
         report.CoverHandoffMs     = m_CoverHandoffMs;
         report.FirstGameFrameMs   = m_FirstGameFrameMs;
-        // THE LONGEST GAP: the cover's paints while it was held, this host's presents after it, the larger - the
-        // BOOT's, frozen at the first write (the first game frame): a travel's rewrite reports its own gap apart.
+        // THE LONGEST GAP, one owner per phase: the cover's paints while it was held plus its one hand-off sample
+        // (the first present after Release), then this host's presents (the frame shot taken out, RestartGap). The
+        // larger, named by its owner ('cover:' or 'host:' before the step label) - the BOOT's, frozen at the first
+        // write (the first game frame): a travel's rewrite reports its own gap apart.
         if ( !m_BootGap )
         {
             const double coverGap = m_Cover != nullptr ? m_Cover->LongestPaintGapMs() : 0.0;
             if ( m_Cover != nullptr && coverGap >= m_HostGapMs )
-                m_BootGap.emplace( coverGap, m_Cover->LongestPaintGapAt() );
+                m_BootGap.emplace( coverGap, "cover:" + m_Cover->LongestPaintGapAt() );
             else
-                m_BootGap.emplace( m_HostGapMs, m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt );
+                m_BootGap.emplace( m_HostGapMs,
+                                   "host:" + ( m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt ) );
         }
         report.LongestGapMs = m_BootGap->first;
         report.LongestGapAt = m_BootGap->second;

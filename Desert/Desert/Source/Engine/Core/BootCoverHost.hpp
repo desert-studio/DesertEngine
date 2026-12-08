@@ -15,8 +15,11 @@
 //
 // WHO PAINTS WHEN. PaintDue is the keep-alive's hook (Core::KeepAliveScope) and the loop's cover tick, so it runs
 // inside every long main-thread wait as well as between slices: it shows a newer picture at once and repaints the
-// motion every kBootCoverPeriodMs. Every completed paint, then (after Release) every present, is one sample of the
-// paint gap.
+// motion every kBootCoverPeriodMs. Every completed paint is one sample of the paint gap.
+//
+// THE GAP HAS ONE OWNER PER PHASE. The cover owns it while held, plus exactly one hand-off sample: the first
+// present after Release, measured from the cover's last paint. Every later present is the presenting layer's gap
+// (it excludes its own measuring tool, the frame shot), so NotePresent returns at once after the hand-off.
 //
 // A PICTURE GIVEN FROM OUTSIDE (BootCover::SetPicture, a layer's own compose) WINS for good: from the first one
 // on, the host composes nothing of its own (no stage or size recompose); it still paints the motion from the
@@ -73,8 +76,11 @@ namespace Desert::Core
         /// Main thread: the stage line (Development builds, or LoadingStageVisibility::Always). A change
         /// recomposes on a worker, one compose in flight at a time.
         void SetStage( std::string_view stage );
-        /// Main thread: one present was handed over - the paint-gap sample once the cover is released.
+        /// Main thread: one present was handed over. The first one after Release is the cover's hand-off sample
+        /// (logged as `[BootCover] hand-off gap`); every other call does nothing.
         void NotePresent();
+        /// The hand-off sample: the last cover paint to the first present after Release (0 until it happened).
+        [[nodiscard]] double HandOffGapMs() const;
         /// The smallest bar change a painter can show (one pixel of the bar), for StartupProgress::Sample.
         [[nodiscard]] double MinVisibleStep() const;
 
@@ -131,9 +137,12 @@ namespace Desert::Core
         std::optional<Clock::time_point> m_LastPaint;
         double                           m_LongestGapMs = 0.0;
         std::string                      m_LongestGapAt;
+        std::string                      m_LastPaintAt;            ///< the main-thread step of m_LastPaint
+        double                           m_HandOffGapMs   = 0.0;
+        bool                             m_HandOffSampled = false; ///< main thread only
     };
 
-    /// Main thread: a present was handed over outside Application::Run (PresentInterimFrame) - the paint-gap
-    /// sample of this thread's cover host, if there is one.
+    /// Main thread: a present was handed over outside Application::Run (PresentInterimFrame) - NotePresent of
+    /// this thread's cover host, if there is one.
     void NoteApplicationPresent();
 } // namespace Desert::Core

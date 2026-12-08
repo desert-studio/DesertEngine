@@ -65,6 +65,10 @@ namespace Desert::Engine
 
     namespace
     {
+        // A frame longer than this writes its step split (Application::Run, '[Frame]'): the boot and travel paint
+        // gap target, so every frame that breaks it says where its time went.
+        constexpr double kSlowFrameMs = 100.0;
+
         // What the cover's stage line says while a phase runs: the phase's label in ApplicationStartupPhases.
         std::string PhaseLabel( const std::string_view key )
         {
@@ -540,6 +544,11 @@ namespace Desert::Engine
                 m_EngineStats.Update();
             }
 
+            // THE SLOW-FRAME SPLIT: a stamp at the start of steps 1-8 and one at the end of step 8. A frame over
+            // kSlowFrameMs says where its time went in one '[Frame]' line after step 8 (a log only, nothing is gated
+            // by it). Steps 1-2 carry the event pump and, on the frame the boot cover is released, its last tick.
+            const auto stepPrepare = std::chrono::steady_clock::now();
+
             // 1. Pump GLFW events before touching any GPU resources.
             // Resize/close callbacks can destroy descriptor sets and framebuffers; they must
             // fire outside of a recording session, before PrepareNextFrame applies a requested rebuild.
@@ -684,6 +693,7 @@ namespace Desert::Engine
                 Runtime::ResourceRegistry::GetTextureService()->UpdateStreaming();
             }
 
+            const auto stepGpuWait = std::chrono::steady_clock::now();
             // 3. Start recording commands for this frame. Its first statement is the frame's one CPU wait on the GPU
             // (row "Wait for GPU": the fence of frame N-k, k = frames in flight, VulkanRendererAPI::BeginFrame), so
             // everything above it in this iteration overlaps the GPU still executing earlier frames.
@@ -752,6 +762,7 @@ namespace Desert::Engine
             if ( endRunOnRenderFailure() )
                 break;
 
+            const auto stepUpdate = std::chrono::steady_clock::now();
             // 4. Update layers (Scene rendering to offscreen buffers)
             for ( const auto& layer : m_LayerStack )
             {
@@ -776,6 +787,7 @@ namespace Desert::Engine
             if ( endRunOnRenderFailure() )
                 break;
 
+            const auto stepUi = std::chrono::steady_clock::now();
             // 5. UI Rendering
             {
                 DESERT_PROFILE_SCOPE( "UI Render" );
@@ -812,6 +824,7 @@ namespace Desert::Engine
                     if ( std::function<void()> notify = layer->CaptureFramePresented( handedOver ) )
                         captured.push_back( std::move( notify ) );
             }
+            const auto stepPresent = std::chrono::steady_clock::now();
             // 6. Submit all recorded commands and Present. No fence wait here (GPU-COST-11): the only block left in
             // this row is vkQueuePresentKHR's own ("Vulkan: Present", a full presentation queue under FIFO vsync);
             // the GPU throttle is step 3's "Wait for GPU".
@@ -835,7 +848,8 @@ namespace Desert::Engine
                                                    return sent;
                                                } );
                 }
-                // The frame is handed to the presenter: one sample of the paint gap once the cover is released.
+                // The frame is handed to the presenter: the first present after Release is the cover's hand-off
+                // sample; later gaps are the layer's.
                 if ( m_BootCover )
                     m_BootCover->NotePresent();
                 if ( handedOver )
@@ -845,6 +859,7 @@ namespace Desert::Engine
                     break;
             }
 
+            const auto stepPresented = std::chrono::steady_clock::now();
             // 7. The frame's announcement. Nothing is read back here: a picture of the frame was copied in its own
             // submission by a job its layer captured before step 6. A layer that must not answer a question before
             // a frame has answered it gets its instant once the frame is out - now inline, else at step 4b.
@@ -859,11 +874,26 @@ namespace Desert::Engine
                     deliverPresented();
             }
 
+            const auto stepPersist = std::chrono::steady_clock::now();
             // 8. Pipelines the driver built this frame go to disk now rather than only at a clean exit.
             {
                 DESERT_PROFILE_SCOPE( "PersistPipelineCache" );
                 if ( const auto persisted = m_Device->PersistPipelineCache(); !persisted )
                     LOG_WARN( "[PipelineCache] not written: {}", persisted.GetError() );
+            }
+
+            {
+                const auto stepEnd = std::chrono::steady_clock::now();
+                const auto ms      = []( const std::chrono::steady_clock::time_point from,
+                                         const std::chrono::steady_clock::time_point to )
+                { return std::chrono::duration<double, std::milli>( to - from ).count(); };
+                if ( const double frameMs = ms( stepPrepare, stepEnd ); frameMs > kSlowFrameMs )
+                    LOG_INFO( "[Frame] {:.1f} ms step '{}' prepare {:.1f} gpu-wait {:.1f} update {:.1f} ui {:.1f} "
+                              "present {:.1f} presented {:.1f} persist {:.1f}",
+                              frameMs, Core::MainThreadStep(), ms( stepPrepare, stepGpuWait ),
+                              ms( stepGpuWait, stepUpdate ), ms( stepUpdate, stepUi ), ms( stepUi, stepPresent ),
+                              ms( stepPresent, stepPresented ),
+                              ms( stepPresented, stepPersist ), ms( stepPersist, stepEnd ) );
             }
 
             if ( !threadsCensused )
@@ -913,7 +943,8 @@ namespace Desert::Engine
         DESERT_PROFILE_SCOPE( "PresentInterimFrame" );
         if ( const auto presented = window.PresentFinalImage(); !presented.IsSuccess() )
             return Common::MakeError( std::format( "presenting the interim frame: {}", presented.GetError() ) );
-        // A blocking load's interim frame is a present: one sample of the paint gap.
+        // A blocking load's interim frame is a present: the cover's hand-off sample when it is the first after
+        // Release.
         Core::NoteApplicationPresent();
         if ( const auto prepared = window.PrepareNextFrame( *EngineContext::GetInstance().GetRendererContext() );
              !prepared.IsSuccess() )
