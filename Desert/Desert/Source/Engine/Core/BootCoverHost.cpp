@@ -285,22 +285,19 @@ namespace Desert::Core
             return;
         m_HandOffSampled = true;
         const Clock::time_point now = Clock::now();
-        double                  gap = 0.0;
+        std::optional<double>   gap;
         std::string             lastPaintAt;
         {
             const std::scoped_lock lock( m_GapMutex );
-            gap            = m_LastPaint ? CoverMsBetween( *m_LastPaint, now ) : 0.0;
-            m_HandOffGapMs = gap;
-            lastPaintAt    = m_LastPaintAt;
+            if ( m_LastPaint )
+                gap = CoverMsBetween( *m_LastPaint, now );
+            lastPaintAt = m_LastPaintAt;
         }
         RecordPaint( now );
-        LOG_INFO( "[BootCover] hand-off gap {:.1f} ms (last cover paint at '{}')", gap, lastPaintAt );
-    }
-
-    double BootCoverHost::HandOffGapMs() const
-    {
-        const std::scoped_lock lock( m_GapMutex );
-        return m_HandOffGapMs;
+        if ( gap )
+            LOG_INFO( "[BootCover] hand-off gap {:.1f} ms (last cover paint at '{}')", *gap, lastPaintAt );
+        else
+            LOG_INFO( "[BootCover] hand-off: no cover paint before the first present" );
     }
 
     double BootCoverHost::MinVisibleStep() const

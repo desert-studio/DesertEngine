@@ -65,8 +65,8 @@ namespace Desert::Engine
 
     namespace
     {
-        // A frame longer than this writes its step split (Application::Run, '[Frame]'): the boot and travel paint
-        // gap target, so every frame that breaks it says where its time went.
+        // The logging threshold of the slow-frame split (Application::Run, '[Frame]'): a frame longer than this
+        // writes where its time went.
         constexpr double kSlowFrameMs = 100.0;
 
         // What the cover's stage line says while a phase runs: the phase's label in ApplicationStartupPhases.
@@ -529,6 +529,13 @@ namespace Desert::Engine
         };
         while ( m_IsRunningApplication )
         {
+            // THE SLOW-FRAME SPLIT: a stamp at the top of the iteration, one at the start of steps 3, 4, 4b, 5, 6, 7
+            // and 8, and one at the end of step 8; the parts sum to the frame. A frame over kSlowFrameMs says where its
+            // time went in one '[Frame]' line after step 8 (a log only, nothing is gated by it). 'prepare' is the
+            // iteration's head through step 2 (on the frame the boot cover is released, its last tick); 'frame-wait' is
+            // step 3, the GPU fence and the render task's earlier frames; 'sync' is step 4b, frame N-1's render work.
+            const auto stepPrepare = std::chrono::steady_clock::now();
+
             // Frame boundary for the profiler (publishes last frame, flips Optick's frame). Placed at the
             // very top so every scope below — acquire, update, UI, present — is attributed to this frame.
             DESERT_PROFILE_FRAME( "Frame" );
@@ -543,11 +550,6 @@ namespace Desert::Engine
                 DESERT_PROFILE_SCOPE( "EngineStats" );
                 m_EngineStats.Update();
             }
-
-            // THE SLOW-FRAME SPLIT: a stamp at the start of steps 1-8 and one at the end of step 8. A frame over
-            // kSlowFrameMs says where its time went in one '[Frame]' line after step 8 (a log only, nothing is gated
-            // by it). Steps 1-2 carry the event pump and, on the frame the boot cover is released, its last tick.
-            const auto stepPrepare = std::chrono::steady_clock::now();
 
             // 1. Pump GLFW events before touching any GPU resources.
             // Resize/close callbacks can destroy descriptor sets and framebuffers; they must
@@ -693,7 +695,7 @@ namespace Desert::Engine
                 Runtime::ResourceRegistry::GetTextureService()->UpdateStreaming();
             }
 
-            const auto stepGpuWait = std::chrono::steady_clock::now();
+            const auto stepFrameWait = std::chrono::steady_clock::now();
             // 3. Start recording commands for this frame. Its first statement is the frame's one CPU wait on the GPU
             // (row "Wait for GPU": the fence of frame N-k, k = frames in flight, VulkanRendererAPI::BeginFrame), so
             // everything above it in this iteration overlaps the GPU still executing earlier frames.
@@ -772,6 +774,7 @@ namespace Desert::Engine
                     ReportLayerFailure( "OnUpdate", layer.get(), updated.GetError() );
             }
 
+            const auto stepSync = std::chrono::steady_clock::now();
             // 4b. THE FRAME BOUNDARY (UE FFrameEndSync with one frame of lag, OVERLAP-ON-1). Frame N-1's render
             // work - views, interface, submit and present - has finished before this frame's interface is painted,
             // and N-1 is announced (its presented notifications, then the commands deferred behind it). The head
@@ -888,12 +891,12 @@ namespace Desert::Engine
                                          const std::chrono::steady_clock::time_point to )
                 { return std::chrono::duration<double, std::milli>( to - from ).count(); };
                 if ( const double frameMs = ms( stepPrepare, stepEnd ); frameMs > kSlowFrameMs )
-                    LOG_INFO( "[Frame] {:.1f} ms step '{}' prepare {:.1f} gpu-wait {:.1f} update {:.1f} ui {:.1f} "
-                              "present {:.1f} presented {:.1f} persist {:.1f}",
-                              frameMs, Core::MainThreadStep(), ms( stepPrepare, stepGpuWait ),
-                              ms( stepGpuWait, stepUpdate ), ms( stepUpdate, stepUi ), ms( stepUi, stepPresent ),
-                              ms( stepPresent, stepPresented ),
-                              ms( stepPresented, stepPersist ), ms( stepPersist, stepEnd ) );
+                    LOG_INFO( "[Frame] {:.1f} ms step '{}' prepare {:.1f} frame-wait {:.1f} update {:.1f} sync {:.1f} "
+                              "ui {:.1f} present {:.1f} presented {:.1f} persist {:.1f}",
+                              frameMs, Core::MainThreadStep(), ms( stepPrepare, stepFrameWait ),
+                              ms( stepFrameWait, stepUpdate ), ms( stepUpdate, stepSync ), ms( stepSync, stepUi ),
+                              ms( stepUi, stepPresent ), ms( stepPresent, stepPresented ), ms( stepPresented, stepPersist ),
+                              ms( stepPersist, stepEnd ) );
             }
 
             if ( !threadsCensused )

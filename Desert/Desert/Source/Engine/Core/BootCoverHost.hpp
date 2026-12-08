@@ -79,8 +79,6 @@ namespace Desert::Core
         /// Main thread: one present was handed over. The first one after Release is the cover's hand-off sample
         /// (logged as `[BootCover] hand-off gap`); every other call does nothing.
         void NotePresent();
-        /// The hand-off sample: the last cover paint to the first present after Release (0 until it happened).
-        [[nodiscard]] double HandOffGapMs() const;
         /// The smallest bar change a painter can show (one pixel of the bar), for StartupProgress::Sample.
         [[nodiscard]] double MinVisibleStep() const;
 
@@ -138,7 +136,6 @@ namespace Desert::Core
         double                           m_LongestGapMs = 0.0;
         std::string                      m_LongestGapAt;
         std::string                      m_LastPaintAt;            ///< the main-thread step of m_LastPaint
-        double                           m_HandOffGapMs   = 0.0;
         bool                             m_HandOffSampled = false; ///< main thread only
     };
 
