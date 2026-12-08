@@ -1,4 +1,4 @@
-# GRASS-FINAL: the FIELD_Barn meadow in a camera turn read by the drift ruler (design S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1, D10): the pan series of GRASS-IDEAL's pose list under TAA, TSR with a 200 % history and TSR at the High tier's own history, each gated by flickermovedlag (frame i against frame i - 9, the centre third of the columns, where 9 frames of the Spin 0.02 turn are a whole number of pixels) against a reference of the SAME picture: the same poses held 128 frames each at the same Resolution 100 % (gttaa, gt200), not a 200 % render, whose render-pixel grass floor and LOD draw thinner blades. Wind 0. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка, plus the frames its sharpness gates read; every burst writes every frame of its series.
+# GRASS-FINAL: the FIELD_Barn meadow in a camera turn read by the drift ruler (design S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1, D10; TAA's turn holds the line of TSR 200 %, flickermovedlag < 2.85, since TAA resolves through the one history chain: design S:/aftmp/DESIGN-GRASS-TAA-ZERO.md, the chain read 2.763): the pan series of GRASS-IDEAL's pose list under TAA, TSR with a 200 % history and TSR at the High tier's own history, each gated by flickermovedlag (frame i against frame i - 9, the centre third of the columns, where 9 frames of the Spin 0.02 turn are a whole number of pixels) against a reference of the SAME picture: the same poses held 128 frames each at the same Resolution 100 % (gttaa, gt200), not a 200 % render, whose render-pixel grass floor and LOD draw thinner blades. Wind 0. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка, plus the frames its sharpness gates read; every burst writes every frame of its series.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано run Quality "Quality: Textures High"
@@ -64,7 +64,7 @@
 Порог highpan_15 flickermovedlag:highpan_0,9 < 2.85
 Порог highpan_15 flickermovedlagexcess:highpan_0,9,gt200 < 1.2
 Порог gt200_15 flickermovedlag:gt200_0,9 < 2.4
-Порог taapan_15 flickermovedlag:taapan_0,9 < 4.40
+Порог taapan_15 flickermovedlag:taapan_0,9 < 2.85
 Порог tsr200pan_10 sharp > 47
 Порог highpan_10 sharp > 47
 Порог gt200_10 sharp < 54
