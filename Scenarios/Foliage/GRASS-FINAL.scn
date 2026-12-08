@@ -1,0 +1,70 @@
+# GRASS-FINAL: the FIELD_Barn meadow in a camera turn read by the drift ruler (design S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md D1, D10): the pan series of GRASS-IDEAL's pose list under TAA, TSR with a 200 % history and TSR at the High tier's own history, each gated by flickermovedlag (frame i against frame i - 9, the centre third of the columns, where 9 frames of the Spin 0.02 turn are a whole number of pixels) against a reference of the SAME picture: the same poses held 128 frames each at the same Resolution 100 % (gttaa, gt200), not a 200 % render, whose render-pixel grass floor and LOD draw thinner blades. Wind 0. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка, plus the frames its sharpness gates read; every burst writes every frame of its series.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series taastill --warmup 200
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series taapan --warmup 60
+Тогда-вид taapan_15 TAA's turn is not worse than До `taapan_15`.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series gttaa --hold 128 --warmup 200
+Тогда-вид gttaa_15 the held TAA reference is the picture of `taastill` at that pose.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда frames 16 --series tsr200still --warmup 200
+Тогда-вид tsr200still_0 the meadow at rest looks as in До `tsr200still_0`: near blades as sharp, same colour, nothing dissolved in the near field.
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series tsr200pan --warmup 60
+Тогда-вид tsr200pan_10 TSR with a 200 % history, camera turn, pose 10 (the sharpness gate's frame)
+Тогда-вид tsr200pan_15 flipping `tsr200pan_6..15` the mid and far field travel as one pattern; clumps and flowers have soft edges like the blades, no crawling grain on them.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series gt200 --hold 128 --warmup 200
+Тогда-вид gt200_10 REFERENCE, TSR with a 200 % history, each pose held 128 frames at Resolution 100 %, pose 10 (the sharpness gate's frame)
+Тогда-вид gt200_15 the held reference shows the blade count and width of `tsr200still`, not the thinner blades of the 200 % render reference.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series highpan --warmup 60
+Тогда-вид highpan_10 TSR at the High tier's own history, camera turn, pose 10 (the sharpness gate's frame)
+Тогда-вид highpan_15 the High tier's turn is the picture of `tsr200pan_15`: no smear in motion, no snap to sharp at the stop.
+Когда --subject viewport set Camera.Spin 0
+# Gates (design S:/aftmp/DESIGN-GRASS-FLICKER-FINAL.md, its Приёмка). Lag 9 on the centre third (flickermovedlag; 3.97 px of travel at the frame centre, a whole number of pixels), measured on До S:/DesertEngine-scratch/GRASS-IDEAL/frames/scn-1207-143303: tsr200pan 3.040, tsrpan (High, 100 % history) 5.181, taapan 4.338; the 200 % render reference of GRASS-ZERO reads 2.201. highpan over gt200 at highpan's contrast: До 3.63 against the 200 % render reference, TSR200 1.10. Sharpness: tsr200pan_10 49.5, tsrpan_10 40.4, the 200 % render reference 56.9 (gt200 holds the realtime render resolution, so it draws the realtime picture: sharp under 54). Noise 0.16 of 255 (two plays), lag 9 agrees to two decimals. Frame time, read by the lead in editor.log: tsr200pan and highpan median <= 15.5 ms (До 15.0-15.2 and 13.4).
+Порог tsr200pan_15 flickermovedlag:tsr200pan_0,9 < 2.85
+Порог highpan_15 flickermovedlag:highpan_0,9 < 2.85
+Порог highpan_15 flickermovedlagexcess:highpan_0,9,gt200 < 1.2
+Порог gt200_15 flickermovedlag:gt200_0,9 < 2.4
+Порог taapan_15 flickermovedlag:taapan_0,9 < 4.40
+Порог tsr200pan_10 sharp > 47
+Порог highpan_10 sharp > 47
+Порог gt200_10 sharp < 54
