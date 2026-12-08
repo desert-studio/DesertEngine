@@ -11,6 +11,7 @@
 
 #include <Engine/Core/BootCoverHost.hpp>
 #include <Engine/Core/MainThreadKeepAlive.hpp>
+#include <Engine/Graphic/PipelineBuilds.hpp>
 
 #include <array>
 #include <atomic>
@@ -198,6 +199,8 @@ namespace Desert::Engine
         if ( m_BootCover )
             paintDue = [cover = m_BootCover.get()] { cover->PaintDue(); };
         m_KeepAlive.emplace( [window = m_Window.get()] { window->KeepAlive(); }, std::move( paintDue ) );
+        // A main thread waiting on a pipeline compile beats like any other main-thread wait (LOADING-GAP D2).
+        Graphic::PipelineBuilds::Get().SetCallerWaitBeat( &Core::KeepMainThreadAlive );
 
         // THE PHASES THE BRING-UP JOB RUNS. The job says which one it has reached; the main thread begins it
         // on the host's progress (BeginPhase stays on the main thread), names it as the main thread's step and

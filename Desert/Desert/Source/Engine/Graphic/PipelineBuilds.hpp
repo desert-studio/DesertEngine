@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -87,6 +88,12 @@ namespace Desert::Graphic::PipelineBuilds
         // The compile is done (built or failed): nothing of the pipeline's inputs is read any more.
         void OnFinished( uint64_t ticket );
 
+        // The beat a caller wait (WaitUntil) gives every period: the application installs
+        // Core::KeepMainThreadAlive, so a main thread waiting on a compile keeps the window and the boot cover
+        // alive. Render core sits below the engine core and cannot call it directly.
+        using WaitBeat = void ( * )() noexcept;
+        void SetCallerWaitBeat( WaitBeat beat );
+
         // Compiles of @p role still running.
         size_t Pending( PipelineRole role ) const;
         // Monotonic: compiles ever started. ContentGate's second condition ("the frame just rendered
@@ -125,6 +132,7 @@ namespace Desert::Graphic::PipelineBuilds
 
         mutable std::mutex                    m_Mutex;
         std::condition_variable               m_Idle;
+        std::atomic<WaitBeat>                 m_CallerWaitBeat{ nullptr };
         std::chrono::nanoseconds              m_CallerBlocked{};
         std::chrono::nanoseconds              m_CallerBlockedMax{};
         std::array<size_t, 2>                 m_Pending{};
