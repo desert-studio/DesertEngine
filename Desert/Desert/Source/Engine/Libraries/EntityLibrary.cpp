@@ -10,6 +10,8 @@
 #include <Engine/Libraries/ScriptWorld.hpp>
 #include <Engine/ECS/System/PhysicsBodyLifetime.hpp>
 #include <Engine/ECS/System/PhysicsECSSystem.hpp>
+#include <Engine/ECS/System/CharacterMovement.hpp>
+#include <Engine/Gameplay/PawnControl.hpp>
 #include <Engine/Geometry/PrimitiveType.hpp>
 #include <Engine/Reflection/FunctionThunk.hpp>
 
@@ -18,9 +20,7 @@
 #include <Engine/ECS/CameraComponent.hpp>
 #include <Engine/ECS/MaterialComponent.hpp>
 #include <Engine/ECS/MaterialParamOverride.hpp>
-#include <Engine/ECS/RelationshipComponent.hpp>
 #include <Engine/ECS/SocketAttachmentComponent.hpp>
-#include <Engine/ECS/SpringArmComponent.hpp>
 #include <Engine/ECS/StaticMeshComponent.hpp>
 #include <Engine/ECS/TagComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
@@ -202,35 +202,51 @@ namespace Desert::Libraries
         return cc != nullptr && cc->Swimming;
     }
 
+    namespace
+    {
+        // The character's control rotation (emplaced seeded from its facing on first use), or null for an entity
+        // that is no character - the verbs are no-ops there.
+        Gameplay::ControlRotationComponent* ControlOf( const ECS::Entity& entity )
+        {
+            if ( Get<ECS::CharacterControllerComponent>( entity ) == nullptr ||
+                 Get<ECS::TransformComponent>( entity ) == nullptr )
+                return nullptr;
+            return &ECS::CharacterMovement::ControlRotationOf( *entity.GetRegistry(), entity.GetHandle() );
+        }
+    } // namespace
+
     void CharacterLibrary::AddYaw( ECS::Entity entity, float radians )
     {
-        if ( const auto* t = Get<ECS::TransformComponent>( entity ) )
-        {
-            glm::vec3 rotation = t->GetRotation();
-            rotation.y += radians;
-            entity.SetLocalRotation( rotation );
-        }
+        if ( auto* control = ControlOf( entity ) )
+            Gameplay::AddControlYaw( *control, radians );
     }
 
     void CharacterLibrary::AddCameraPitch( ECS::Entity entity, float radians )
     {
-        const auto* rel = Get<ECS::RelationshipComponent>( entity );
-        if ( rel == nullptr )
-            return;
-        entt::registry& reg = *entity.GetRegistry();
-        for ( entt::entity const child : rel->Children )
-        {
-            // A spring arm takes the pitch (UE: the arm follows the control rotation) and swings its camera
-            // with it; without one the camera child itself tilts.
-            if ( ( reg.has<ECS::SpringArmComponent>( child ) || reg.has<ECS::CameraComponent>( child ) ) &&
-                 reg.has<ECS::TransformComponent>( child ) )
-            {
-                glm::vec3 rot = reg.get<ECS::TransformComponent>( child ).GetRotation();
-                rot.x         = glm::clamp( rot.x + radians, glm::radians( -85.0f ), glm::radians( 85.0f ) );
-                ECS::SetLocalRotation( reg, child, rot );
-                break;
-            }
-        }
+        if ( auto* control = ControlOf( entity ) )
+            Gameplay::AddControlPitch( *control, radians );
+    }
+
+    float CharacterLibrary::ControlYaw( ECS::Entity entity )
+    {
+        const auto* control = ControlOf( entity );
+        return control != nullptr ? control->Yaw : 0.0f;
+    }
+
+    void CharacterLibrary::AddArmZoom( ECS::Entity entity, float deltaCm )
+    {
+        if ( Get<ECS::CharacterControllerComponent>( entity ) != nullptr )
+            Gameplay::AddArmZoom( *entity.GetRegistry(), entity.GetHandle(), deltaCm );
+    }
+
+    // ── PawnProbeLibrary ──
+
+    std::string PawnProbeLibrary::Report( const std::string& tag )
+    {
+        const Core::WorldContext* context = ScriptWorldContext( "PawnProbe", "report" );
+        if ( context == nullptr )
+            return {};
+        return PawnProbe::Report( context->World->GetRegistry(), tag );
     }
 
     // ── ProjectileLibrary ──
