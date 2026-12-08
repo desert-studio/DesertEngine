@@ -520,7 +520,7 @@ namespace Desert::Graphic::API::Vulkan
             if ( res != VK_SUCCESS )
             {
                 if ( NoteIfDeviceLost( res, "vkWaitForFences", __FILE__, __LINE__ ) )
-                m_Broken = true; // lost: no beat runs again
+                    m_Broken = true; // lost: no beat runs again
                 LogOnce( kLogFence, std::format( "waiting a beat's fence failed: {}", VkResultToString( res ) ) );
             }
             slot.Submitted = false;
@@ -677,7 +677,15 @@ namespace Desert::Graphic::API::Vulkan
 
         // A rebuild requested while held (resize, OUT_OF_DATE) is this thread's: the frame boundary skips it.
         // Its Release idles the device, so the beats in flight are complete before the images go.
-        if ( const auto rebuilt = m_SwapChain->ApplyRebuildForPresenter(); !rebuilt.IsSuccess() )
+        // ONLY UNDER SkipFrames: under WorldFrames the game thread records frames that read the swap chain's
+        // composite target and back buffer textures (RuntimeLayer::OnUIRender), which the rebuild re-creates; a
+        // rebuild here would race them. There the request stays pending, an OUT_OF_DATE image is not presented
+        // (the gap shows it) and the first frame boundary after Release applies it.
+        const bool mayRebuild = m_Mode.load( std::memory_order_acquire ) == Core::LoadingHoldMode::SkipFrames;
+        Common::ResultStr<bool> rebuilt = Common::MakeSuccess( false );
+        if ( mayRebuild )
+            rebuilt = m_SwapChain->ApplyRebuildForPresenter();
+        if ( !rebuilt.IsSuccess() )
         {
             LogOnce( kLogRebuild, std::format( "the swap chain rebuild failed: {}", rebuilt.GetError() ) );
             return;
@@ -695,7 +703,7 @@ namespace Desert::Graphic::API::Vulkan
             if ( waited != VK_SUCCESS )
             {
                 if ( NoteIfDeviceLost( waited, "vkWaitForFences", __FILE__, __LINE__ ) )
-                m_Broken = true; // lost: no beat runs again
+                    m_Broken = true; // lost: no beat runs again
                 LogOnce( kLogFence,
                          std::format( "waiting a beat's fence failed: {}", VkResultToString( waited ) ) );
                 return;
@@ -773,7 +781,13 @@ namespace Desert::Graphic::API::Vulkan
                 return;
             }
             if ( !Graphic::SignalsSemaphore( acquired.GetValue() ) )
-                return; // OUT_OF_DATE: the rebuild was requested; the next beat applies it
+            {
+                if ( !mayRebuild )
+                    LogOnce( kLogRebuild,
+                             "the swap chain is out of date under WorldFrames: no present until Release "
+                             "(the frame boundary applies the rebuild)" );
+                return; // OUT_OF_DATE: the rebuild was requested; SkipFrames applies it on the next beat
+            }
         }
 
         // A render-complete semaphore per image: a present's wait is consumed once that image is acquired again.
@@ -850,11 +864,10 @@ namespace Desert::Graphic::API::Vulkan
 
         if ( submitted != VK_SUCCESS )
         {
-            if ( NoteIfDeviceLost( submitted, "vkQueueSubmit", __FILE__, __LINE__ ) )
-                m_Broken = true; // lost: no beat runs again
             m_Broken = true;
-            LogOnce( kLogSubmit, std::format( "the beat's submit failed: {}; the presenter stops",
-                                              VkResultToString( submitted ) ) );
+            const bool lost = NoteIfDeviceLost( submitted, "vkQueueSubmit", __FILE__, __LINE__ );
+            LogOnce( kLogSubmit, std::format( "the beat's submit failed: {}{}; the presenter stops",
+                                              VkResultToString( submitted ), lost ? " (device lost)" : "" ) );
             if ( captureBuffer != VK_NULL_HANDLE )
                 Allocator().RT_DestroyBuffer( captureBuffer, static_cast<VmaAllocation>( captureAllocation ) );
             FailCaptures( captures, "the beat that carried the capture was not submitted" );
