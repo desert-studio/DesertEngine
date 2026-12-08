@@ -13,3 +13,4 @@
 Тогда-вид cam_main the untitled Basic level from the main_anim_camera pose: no Namaqualand content
 Когда frames 60
 Тогда-вид cam_main_again the same view sixty frames later
+Порог cam_main_again flicker:cam_main <= 2.0
