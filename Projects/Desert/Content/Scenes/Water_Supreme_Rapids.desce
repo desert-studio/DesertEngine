@@ -6,7 +6,7 @@
             "AREF": 1,
             "LGHT": 1,
             "PPRO": 1,
-            "SCNE": 77,
+            "SCNE": 81,
             "UNIT": 1,
             "WPAR": 14
         },
@@ -147,13 +147,15 @@
                     "Path": ""
                 },
                 "OceanExtents": [51200.0, 51200.0],
-                "TargetWaveMaskDepth": 2048.0,
                 "WaterMaterial": {
                     "Guid": "7012a81f62884202b922e14c2317132a",
                     "Path": "assets:Water/Materials/M_Water_River.demat"
                 },
                 "Type": 1,
-                "RiverSpline": [-6000.0, 90.0, 0.0, -1200.0, 90.0, 0.0, -400.0, 60.0, 0.0, 400.0, 0.0, 0.0, 6000.0, 0.0, 0.0],
+                "RiverSpline": [
+                    -6000.0, 90.0, 0.0, -1200.0, 90.0, 0.0, -400.0, 60.0,
+                    0.0, 400.0, 0.0, 0.0, 6000.0, 0.0, 0.0
+                ],
                 "RiverWidth": 800.0,
                 "RiverDepth": 150.0,
                 "RiverFlowSpeed": 260.0,
@@ -172,6 +174,114 @@
                     "ShoreBiasCm": 3000.0,
                     "Seed": 1
                 }
+            }
+        },
+        {
+            "id": 4300000000000000301,
+            "siblingIndex": 7,
+            "Tag": "Rock_Left",
+            "Translation": [-300.0, 30.0, -240.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.399999976158142, 1.2000000476837158, 1.2000000476837158],
+            "Collider": {
+                "Shape": 0,
+                "HalfExtents": [50.0, 50.0, 50.0],
+                "Radius": 50.0,
+                "HalfHeight": 50.0,
+                "Axis": 1,
+                "Center": [0.0, 0.0, 0.0]
+            },
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1000.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "PhysicsActor"
+            },
+            "StaticMesh": {
+                "Primitive": "Cube",
+                "MeshHandle": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "MaterialSlots": [
+                    {
+                        "Guid": "d15c0de0a5713e5d15c0de0a5713e501",
+                        "Path": "assets:Materials/M_DisplaceStones.demat"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 4300000000000000302,
+            "siblingIndex": 8,
+            "Tag": "Rock_Right",
+            "Translation": [-250.0, 30.0, 230.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.2000000476837158, 1.2000000476837158, 1.5],
+            "Collider": {
+                "Shape": 0,
+                "HalfExtents": [50.0, 50.0, 50.0],
+                "Radius": 50.0,
+                "HalfHeight": 50.0,
+                "Axis": 1,
+                "Center": [0.0, 0.0, 0.0]
+            },
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1000.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "PhysicsActor"
+            },
+            "StaticMesh": {
+                "Primitive": "Cube",
+                "MeshHandle": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "MaterialSlots": [
+                    {
+                        "Guid": "d15c0de0a5713e5d15c0de0a5713e501",
+                        "Path": "assets:Materials/M_DisplaceStones.demat"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 4300000000000000303,
+            "siblingIndex": 9,
+            "Tag": "Rock_Below",
+            "Translation": [500.0, -10.0, -40.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.600000023841858, 1.0, 1.2999999523162842],
+            "Collider": {
+                "Shape": 0,
+                "HalfExtents": [50.0, 50.0, 50.0],
+                "Radius": 50.0,
+                "HalfHeight": 50.0,
+                "Axis": 1,
+                "Center": [0.0, 0.0, 0.0]
+            },
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1000.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "PhysicsActor"
+            },
+            "StaticMesh": {
+                "Primitive": "Cube",
+                "MeshHandle": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "MaterialSlots": [
+                    {
+                        "Guid": "d15c0de0a5713e5d15c0de0a5713e501",
+                        "Path": "assets:Materials/M_DisplaceStones.demat"
+                    }
+                ]
             }
         },
         {
@@ -250,7 +360,6 @@
                     "ManualExposureEV100": 0.5260688662528992,
                     "WhitePoint": 8.0,
                     "AutoExposure": false,
-                    "AutoExposureKey": 0.18000000715255737,
                     "AutoExposureLowPercent": 0.0,
                     "AutoExposureHighPercent": 95.0,
                     "AutoExposureSpeedUp": 1.5,
@@ -344,114 +453,6 @@
                 "Near": 10.0,
                 "Far": 5000000.0
             }
-        },
-        {
-            "id": 4300000000000000301,
-            "siblingIndex": 7,
-            "Tag": "Rock_Left",
-            "Translation": [-300.0, 30.0, -240.0],
-            "Rotation": [0.0, 0.0, 0.0],
-            "Scale": [1.4, 1.2, 1.2],
-            "Collider": {
-                "Shape": 0,
-                "HalfExtents": [50.0, 50.0, 50.0],
-                "Radius": 50.0,
-                "HalfHeight": 50.0,
-                "Axis": 1,
-                "Center": [0.0, 0.0, 0.0]
-            },
-            "RigidBody": {
-                "Type": 0,
-                "Mass": 1000.0,
-                "Friction": 0.5,
-                "Restitution": 0.10000000149011612,
-                "CollisionProfile": "PhysicsActor"
-            },
-            "StaticMesh": {
-                "Primitive": "Cube",
-                "MeshHandle": {
-                    "Guid": "",
-                    "Path": ""
-                },
-                "MaterialSlots": [
-                    {
-                        "Guid": "d15c0de0a5713e5d15c0de0a5713e501",
-                        "Path": "assets:Materials/M_DisplaceStones.demat"
-                    }
-                ]
-            }
-        },
-        {
-            "id": 4300000000000000302,
-            "siblingIndex": 8,
-            "Tag": "Rock_Right",
-            "Translation": [-250.0, 30.0, 230.0],
-            "Rotation": [0.0, 0.0, 0.0],
-            "Scale": [1.2, 1.2, 1.5],
-            "Collider": {
-                "Shape": 0,
-                "HalfExtents": [50.0, 50.0, 50.0],
-                "Radius": 50.0,
-                "HalfHeight": 50.0,
-                "Axis": 1,
-                "Center": [0.0, 0.0, 0.0]
-            },
-            "RigidBody": {
-                "Type": 0,
-                "Mass": 1000.0,
-                "Friction": 0.5,
-                "Restitution": 0.10000000149011612,
-                "CollisionProfile": "PhysicsActor"
-            },
-            "StaticMesh": {
-                "Primitive": "Cube",
-                "MeshHandle": {
-                    "Guid": "",
-                    "Path": ""
-                },
-                "MaterialSlots": [
-                    {
-                        "Guid": "d15c0de0a5713e5d15c0de0a5713e501",
-                        "Path": "assets:Materials/M_DisplaceStones.demat"
-                    }
-                ]
-            }
-        },
-        {
-            "id": 4300000000000000303,
-            "siblingIndex": 9,
-            "Tag": "Rock_Below",
-            "Translation": [500.0, -10.0, -40.0],
-            "Rotation": [0.0, 0.0, 0.0],
-            "Scale": [1.6, 1.0, 1.3],
-            "Collider": {
-                "Shape": 0,
-                "HalfExtents": [50.0, 50.0, 50.0],
-                "Radius": 50.0,
-                "HalfHeight": 50.0,
-                "Axis": 1,
-                "Center": [0.0, 0.0, 0.0]
-            },
-            "RigidBody": {
-                "Type": 0,
-                "Mass": 1000.0,
-                "Friction": 0.5,
-                "Restitution": 0.10000000149011612,
-                "CollisionProfile": "PhysicsActor"
-            },
-            "StaticMesh": {
-                "Primitive": "Cube",
-                "MeshHandle": {
-                    "Guid": "",
-                    "Path": ""
-                },
-                "MaterialSlots": [
-                    {
-                        "Guid": "d15c0de0a5713e5d15c0de0a5713e501",
-                        "Path": "assets:Materials/M_DisplaceStones.demat"
-                    }
-                ]
-            }
         }
     ],
     "Settings": {
@@ -467,11 +468,25 @@
         },
         "RespawnDelay": 3.0,
         "WorldParameters": "",
-        "SplashSprite": {
-            "Guid": "",
-            "Path": ""
-        },
-        "SplashDuration": 0.0,
-        "SplashFade": 0.4000000059604645
+        "LoadingScreen": {
+            "Override": false,
+            "Screen": {
+                "Background": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "Logo": {
+                    "Guid": "",
+                    "Path": ""
+                },
+                "Accent": [0.9300000071525574, 0.7099999785423279, 0.3799999952316284, 1.0],
+                "Progress": 0,
+                "ShowStage": 1,
+                "Tips": [],
+                "TipSeconds": 6.0,
+                "FadeOut": 0.4000000059604645,
+                "MinimumSeconds": 0.0
+            }
+        }
     }
 }
