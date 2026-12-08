@@ -758,18 +758,21 @@ namespace Desert::Graphic
                 bind( SceneViewSlot::DBufferC, kSceneViewDBufferC, inputs.DBufferC, kSceneViewDBufferSampler,
                       RDG::SamplerDesc::PointClamp() );
             }
-            // The landscape RVT's atlases, bilinear inside a page's 4-texel border (LandscapeVirtualDecode).
+            // The landscape RVT's atlases, anisotropic x4 inside a page's 4-texel border (LandscapeVirtualDecode
+            // bounds the major axis).
             if ( inputs.LandscapeVirtualTexture.IsValid() )
             {
                 const LandscapeVirtualTextureRefs& rvt = inputs.LandscapeVirtualTexture;
+                // Four: the major axis LandscapeVirtualDecode lets a footprint reach before it widens the minor one.
+                constexpr RDG::SamplerDesc atlasSampler = RDG::SamplerDesc::LinearClamp().WithAnisotropy( 4 );
                 bind( SceneViewSlot::LandscapeVirtualColor, kLandscapeVirtualColor, rvt.Color,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualNormal, kLandscapeVirtualNormal, rvt.Normal,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualOcclusion, kLandscapeVirtualOcclusion, rvt.Occlusion,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualHeight, kLandscapeVirtualHeight, rvt.Height,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
             }
         }
 

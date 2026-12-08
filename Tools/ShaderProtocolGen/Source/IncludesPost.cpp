@@ -9,7 +9,6 @@
 #include <Engine/Graphic/Systems/Scene/Translucency/TranslucencyLightingVolumeLayout.hpp>
 #include <Engine/Graphic/View/DepthOfFieldLayout.hpp>
 #include <Engine/Graphic/View/MotionBlurLayout.hpp>
-#include <Engine/Graphic/View/TemporalAALayout.hpp>
 #include <Engine/Graphic/View/TemporalSuperResolutionLayout.hpp>
 
 #include <array>
@@ -18,7 +17,7 @@ namespace Desert::ShaderProtocolGen
 {
     namespace
     {
-        constexpr std::array<const ShaderIncludeDecl*, 9> kPostIncludes = {
+        constexpr std::array<const ShaderIncludeDecl*, 8> kPostIncludes = {
              &Graphic::kFilmGradeShaderInclude,
              &Graphic::System::kSSAOUBDataShaderInclude,
              &Graphic::System::kSSGIUniformsShaderInclude,
@@ -26,7 +25,6 @@ namespace Desert::ShaderProtocolGen
              &Graphic::kTranslucencyLightingVolumeShaderInclude,
              &Graphic::kDofParamsShaderInclude,
              &Graphic::kMotionBlurParamsShaderInclude,
-             &Graphic::kTemporalAAParamsShaderInclude,
              &Graphic::kTsrParamsShaderInclude };
     } // namespace
 

@@ -110,6 +110,11 @@ vec4 LandscapeInputTint( LandscapeMaterial m, int k )
 // the includer: the raster reads its bound texture arrays, the hit group the bindless table.
 vec4 LandscapeLayerMapSample( int k, int kind, float slice, vec2 uv, float uvPerCm );
 
+// THE CALLER'S LAYER MAP MEAN: map @p kind of material input @p k (slice @p slice of that kind's array) averaged over
+// its whole tile - the top level of its mip chain. Defined by the includer that lays the grass cover
+// (LandscapeGroundMeanAlbedo): the raster reads its bound texture arrays, the hit group the bindless table.
+vec4 LandscapeLayerMapMean( int k, int kind, float slice );
+
 // ELandscapeLayerBlendType, the material's per-input `LayerKBlend`.
 const int kTerrainWeightBlend = 0;
 const int kTerrainHeightBlend = 1;
@@ -292,16 +297,186 @@ float TerrainChannelHeight( TerrainInstance t, LandscapeMaterial m, int i, float
                : 0.5;
 }
 
-// Adds channel @p i's layer at coefficient @p c to the blend, when @p c reaches a weightmap step.
-void TerrainAddChannel( inout TerrainLayer acc, inout float kept, TerrainInstance t, LandscapeMaterial m, int i, float c,
-                        vec3 worldPosition, float farMix, float detailMix )
+// The share of the macro hue variation layer input @p k takes (the material's LayerKHueVariation, LayerParams.w; UE:
+// the hue variation is a layer's, a stone path takes none): 0 for a layer drawn flat (TerrainLayerOf's debug colour,
+// the white ground), which has no input to carry it.
+float TerrainLayerHueVariation( TerrainInstance t, LandscapeMaterial m, int k )
+{
+    if ( k < 0 || TerrainInputSlicesOf( t, k ).x < 0.0 )
+        return 0.0;
+    return clamp( LandscapeInputParams( m, clamp( k, 0, 7 ) ).w, 0.0, 1.0 );
+}
+
+// Adds channel @p i's layer at coefficient @p c to the blend (and its hue variation to @p hue), when @p c reaches a
+// weightmap step.
+void TerrainAddChannel( inout TerrainLayer acc, inout float kept, inout float hue, TerrainInstance t, LandscapeMaterial m,
+                        int i, float c, vec3 worldPosition, float farMix, float detailMix )
 {
     if ( c <= kTerrainSkipWeight )
         return;
-    TerrainAccumulate( acc, TerrainLayerOf( t, m, TerrainChannelInput( t, i ), t.LayerColors[i].rgb, worldPosition, farMix,
-                                            detailMix ),
-                       c );
+    const int k = TerrainChannelInput( t, i );
+    TerrainAccumulate( acc, TerrainLayerOf( t, m, k, t.LayerColors[i].rgb, worldPosition, farMix, detailMix ), c );
+    hue += c * TerrainLayerHueVariation( t, m, k );
     kept += c;
+}
+
+// THE TILE'S CHANNELS, all tile-uniform: which the blend walks (Drawn - the root names them and they are painted
+// somewhere on this tile, its layer allocation LandscapeTileEmptyPage: UE leaves an unpainted layer out of the
+// component) and how each blends (its input's ELandscapeLayerBlendType; a layer no input names keeps its layer info's
+// painting rule, NoWeightBlend = laid over, as UE's alpha). GroundHeight is 1 when the root's ground is height-blended.
+struct LandscapeChannels
+{
+    vec4  Drawn0;
+    vec4  Drawn1;
+    vec4  Alpha0;
+    vec4  Alpha1;
+    vec4  Height0;
+    vec4  Height1;
+    float GroundHeight;
+};
+
+LandscapeChannels LandscapeChannelsOf( TerrainInstance t, LandscapeMaterial m )
+{
+    const int  groundInput = int( floor( t.GroundInput.x + 0.5 ) );
+    const bool hasGround   = t.GroundColor.a > 0.5;
+    LandscapeChannels ch;
+    ch.Drawn0  = vec4( t.LayerColors[0].a, t.LayerColors[1].a, t.LayerColors[2].a, t.LayerColors[3].a ) *
+                ( vec4( 1.0 ) - LandscapeTileEmptyPage( t, 0 ) );
+    ch.Drawn1  = vec4( t.LayerColors[4].a, t.LayerColors[5].a, t.LayerColors[6].a, t.LayerColors[7].a ) *
+                ( vec4( 1.0 ) - LandscapeTileEmptyPage( t, 1 ) );
+    ch.Alpha0  = vec4( TerrainChannelIs( t, m, 0, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 1, kTerrainAlphaBlend ),
+                       TerrainChannelIs( t, m, 2, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 3, kTerrainAlphaBlend ) );
+    ch.Alpha1  = vec4( TerrainChannelIs( t, m, 4, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 5, kTerrainAlphaBlend ),
+                       TerrainChannelIs( t, m, 6, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 7, kTerrainAlphaBlend ) );
+    ch.Height0 = vec4( TerrainChannelIs( t, m, 0, kTerrainHeightBlend ), TerrainChannelIs( t, m, 1, kTerrainHeightBlend ),
+                       TerrainChannelIs( t, m, 2, kTerrainHeightBlend ), TerrainChannelIs( t, m, 3, kTerrainHeightBlend ) );
+    ch.Height1 = vec4( TerrainChannelIs( t, m, 4, kTerrainHeightBlend ), TerrainChannelIs( t, m, 5, kTerrainHeightBlend ),
+                       TerrainChannelIs( t, m, 6, kTerrainHeightBlend ), TerrainChannelIs( t, m, 7, kTerrainHeightBlend ) );
+    ch.GroundHeight =
+         hasGround && groundInput >= 0 && TerrainInputBlend( m, groundInput ) == kTerrainHeightBlend ? 1.0 : 0.0;
+    return ch;
+}
+
+// The far tiling's fade at @p viewDistance: 0 within half FarTilingDistance, 1 past one and a half of it.
+float LandscapeFarMix( LandscapeMaterial m, float viewDistance )
+{
+    const float start = m.Tiling.x;
+    return clamp( ( viewDistance - 0.5 * start ) / max( start, 1.0 ), 0.0, 1.0 );
+}
+
+// PASS 1 - THE WEIGHTS (UE's LandscapeLayerBlend: the height blend decides the weights before any layer value is
+// read). @p w0 / @p w1 come in as the tile's weightmap pages at @p worldPosition (cm) and leave as THE layer weights
+// there: the one weight per layer every reader of the ground takes - the layer blend (pass 2), the grass's cover
+// (Common/LandscapeGrassCover.glslh) and the virtual texture's page render - so the cover lies exactly where its layer
+// shows. Only the HEIGHT of a height-blended layer painted here is fetched; an unpainted one keeps UE's
+// ConstHeightInput 0.5. A tile with no painted layers keeps its (zero) pages.
+void LandscapeBlendedWeights( TerrainInstance t, LandscapeMaterial m, vec3 worldPosition, float viewDistance,
+                              inout vec4 w0, inout vec4 w1 )
+{
+    if ( !LandscapeTileHasLayers( t ) )
+        return;
+    const LandscapeChannels ch = LandscapeChannelsOf( t, m );
+    if ( dot( ch.Height0, ch.Drawn0 ) + dot( ch.Height1, ch.Drawn1 ) + ch.GroundHeight <= 0.0 )
+        return;
+    const float farMix      = LandscapeFarMix( m, viewDistance );
+    const int   groundInput = int( floor( t.GroundInput.x + 0.5 ) );
+    vec4  h0 = vec4( TerrainChannelHeight( t, m, 0, w0.x * ch.Height0.x, worldPosition, farMix ),
+                     TerrainChannelHeight( t, m, 1, w0.y * ch.Height0.y, worldPosition, farMix ),
+                     TerrainChannelHeight( t, m, 2, w0.z * ch.Height0.z, worldPosition, farMix ),
+                     TerrainChannelHeight( t, m, 3, w0.w * ch.Height0.w, worldPosition, farMix ) );
+    vec4  h1 = vec4( TerrainChannelHeight( t, m, 4, w1.x * ch.Height1.x, worldPosition, farMix ),
+                     TerrainChannelHeight( t, m, 5, w1.y * ch.Height1.y, worldPosition, farMix ),
+                     TerrainChannelHeight( t, m, 6, w1.z * ch.Height1.z, worldPosition, farMix ),
+                     TerrainChannelHeight( t, m, 7, w1.w * ch.Height1.w, worldPosition, farMix ) );
+    float claimed = dot( w0, ch.Drawn0 * ( vec4( 1.0 ) - ch.Alpha0 ) ) + dot( w1, ch.Drawn1 * ( vec4( 1.0 ) - ch.Alpha1 ) );
+    float gh      = ch.GroundHeight > 0.5 && claimed < 1.0 ? TerrainInputHeight( t, m, groundInput, worldPosition, farMix )
+                                                           : 0.5;
+    LandscapeBlendWeights hbw = LandscapeHeightBlend( w0, w1, ch.Drawn0, ch.Drawn1, ch.Alpha0, ch.Alpha1, ch.Height0,
+                                                      ch.Height1, h0, h1, gh, ch.GroundHeight );
+    w0 = hbw.W0;
+    w1 = hbw.W1;
+}
+
+// PASS 2's COEFFICIENTS at the blended weights @p w0 / @p w1 (LandscapeBlendedWeights). LandscapeWeightBlend's
+// statement is linear in the layer values, so it is one coefficient per layer, all known from the weights alone: a
+// weight-blended layer (and the ground, with what they leave unclaimed) is its weight times what the alpha-blended
+// layers leave visible over it, an alpha-blended one its weight times what the ones laid after it leave.
+struct LandscapeLayerCoefficients
+{
+    vec4  C0;
+    vec4  C1;
+    float Ground;
+};
+
+LandscapeLayerCoefficients LandscapeLayerCoefficientsOf( TerrainInstance t, LandscapeMaterial m, vec4 w0, vec4 w1 )
+{
+    const LandscapeChannels ch = LandscapeChannelsOf( t, m );
+    vec4  wb0       = w0 * ch.Drawn0 * ( vec4( 1.0 ) - ch.Alpha0 );
+    vec4  wb1       = w1 * ch.Drawn1 * ( vec4( 1.0 ) - ch.Alpha1 );
+    vec4  laid0     = w0 * ch.Drawn0 * ch.Alpha0;
+    vec4  laid1     = w1 * ch.Drawn1 * ch.Alpha1;
+    float claimed   = dot( wb0, vec4( 1.0 ) ) + dot( wb1, vec4( 1.0 ) );
+    float unclaimed = claimed < 1.0 ? 1.0 - claimed : 0.0;
+    // What the alpha-blended layers after layer i leave visible (suffix products of 1 - laid, in layer order).
+    vec4  left1 = vec4( ( 1.0 - laid1.y ) * ( 1.0 - laid1.z ) * ( 1.0 - laid1.w ), ( 1.0 - laid1.z ) * ( 1.0 - laid1.w ),
+                        1.0 - laid1.w, 1.0 );
+    float over1 = left1.x * ( 1.0 - laid1.x );
+    vec4  left0 = over1 * vec4( ( 1.0 - laid0.y ) * ( 1.0 - laid0.z ) * ( 1.0 - laid0.w ),
+                                ( 1.0 - laid0.z ) * ( 1.0 - laid0.w ), 1.0 - laid0.w, 1.0 );
+    float over0 = left0.x * ( 1.0 - laid0.x );
+    LandscapeLayerCoefficients c;
+    c.C0     = wb0 * over0 + laid0 * left0;
+    c.C1     = wb1 * over0 + laid1 * left1;
+    c.Ground = unclaimed * over0;
+    return c;
+}
+
+// Layer @p k's mean albedo (its map's top level times the input's Tint), or its flat @p colour (TerrainLayerOf's rule).
+vec3 LandscapeLayerMeanAlbedo( TerrainInstance t, LandscapeMaterial m, int k, vec3 colour )
+{
+    if ( k < 0 || TerrainInputSlicesOf( t, k ).x < 0.0 )
+        return colour;
+    const int i = clamp( k, 0, 7 );
+    return LandscapeLayerMapMean( i, 0, TerrainInputSlicesOf( t, i ).x ).rgb * LandscapeInputTint( m, i ).rgb;
+}
+
+// Adds channel @p i's mean albedo at coefficient @p c, with pass 2's skip rule.
+void LandscapeAddChannelMean( inout vec3 sum, inout float kept, TerrainInstance t, LandscapeMaterial m, int i, float c )
+{
+    if ( c <= kTerrainSkipWeight )
+        return;
+    sum += c * LandscapeLayerMeanAlbedo( t, m, TerrainChannelInput( t, i ), t.LayerColors[i].rgb );
+    kept += c;
+}
+
+// THE GROUND'S MEAN ALBEDO at the blended weights @p w0 / @p w1: pass 2's statement on each layer's mean instead of
+// its maps - the colour the ground's albedo varies about, before the macro variation. The grass's cover takes the
+// ground's detail as its albedo over this mean (LandscapeApplyGrassCover), so the understory keeps the ground's
+// texture at every distance and the mips alone take it away.
+vec3 LandscapeGroundMeanAlbedo( TerrainInstance t, LandscapeMaterial m, vec4 w0, vec4 w1 )
+{
+    const int  groundInput = int( floor( t.GroundInput.x + 0.5 ) );
+    const bool hasGround   = t.GroundColor.a > 0.5;
+    if ( !LandscapeTileHasLayers( t ) )
+        return hasGround ? LandscapeLayerMeanAlbedo( t, m, groundInput, t.GroundColor.rgb ) : vec3( 1.0 );
+    const LandscapeLayerCoefficients c = LandscapeLayerCoefficientsOf( t, m, w0, w1 );
+    vec3  sum  = vec3( 0.0 );
+    float kept = 0.0;
+    LandscapeAddChannelMean( sum, kept, t, m, 0, c.C0.x );
+    LandscapeAddChannelMean( sum, kept, t, m, 1, c.C0.y );
+    LandscapeAddChannelMean( sum, kept, t, m, 2, c.C0.z );
+    LandscapeAddChannelMean( sum, kept, t, m, 3, c.C0.w );
+    LandscapeAddChannelMean( sum, kept, t, m, 4, c.C1.x );
+    LandscapeAddChannelMean( sum, kept, t, m, 5, c.C1.y );
+    LandscapeAddChannelMean( sum, kept, t, m, 6, c.C1.z );
+    LandscapeAddChannelMean( sum, kept, t, m, 7, c.C1.w );
+    if ( c.Ground > kTerrainSkipWeight || kept <= 0.0 )
+    {
+        sum += c.Ground * ( hasGround ? LandscapeLayerMeanAlbedo( t, m, groundInput, t.GroundColor.rgb ) : vec3( 1.0 ) );
+        kept += c.Ground;
+    }
+    const float all = dot( c.C0, vec4( 1.0 ) ) + dot( c.C1, vec4( 1.0 ) ) + c.Ground;
+    return kept > 0.0 ? sum * ( all / kept ) : vec3( 0.0 );
 }
 
 struct TerrainSurface
@@ -317,117 +492,59 @@ struct TerrainSurface
 // reads the geometric normal, so it is a function of the ground's xz alone - what the landscape's runtime virtual
 // texture stores per texel (Common/LandscapeVirtualTexture.glslh, LANDSCAPE-RVT: rendered once into pages, sampled by
 // the G-buffer), and what EvaluateLandscapeSurface turns into a surface. @p viewDistance the distance the far tiling
-// fades by, @p w0 / @p w1 the tile's weightmap pages there (ignored when the tile has no painted layers).
-TerrainLayer EvaluateLandscapeLayers( TerrainInstance t, LandscapeMaterial m, vec3 worldPosition, float viewDistance,
-                                      vec4 w0, vec4 w1 )
+// fades by, @p w0 / @p w1 the BLENDED layer weights there (LandscapeBlendedWeights; ignored when the tile has no
+// painted layers). PASS 2 - THE VALUES: each layer's maps are fetched ONCE, and only where its coefficient
+// (LandscapeLayerCoefficientsOf) reaches one step of the 8-bit weightmap (> 1/255; UE draws a layer only on the
+// components it is painted on); the share the skipped layers held is handed to the kept ones, so the coefficients
+// still sum as before.
+TerrainLayer LandscapeLayersOfWeights( TerrainInstance t, LandscapeMaterial m, vec3 worldPosition, float viewDistance,
+                                       vec4 w0, vec4 w1 )
 {
-    float start  = m.Tiling.x;
-    float farMix = clamp( ( viewDistance - 0.5 * start ) / max( start, 1.0 ), 0.0, 1.0 );
-    float detailMix = smoothstep( 0.0, 2.0 * max( start, 1.0 ), viewDistance );
+    const float farMix    = LandscapeFarMix( m, viewDistance );
+    const float detailMix = smoothstep( 0.0, 2.0 * max( m.Tiling.x, 1.0 ), viewDistance );
 
     // The ground: the root's first layer, through the input that names it (white, flat, when the root names none).
     int          groundInput = int( floor( t.GroundInput.x + 0.5 ) );
     bool         hasGround   = t.GroundColor.a > 0.5;
     TerrainLayer blended     = TerrainFlatLayer( vec3( 1.0 ) );
+    float        hueShare    = 0.0; // the blend's share of the macro hue variation (TerrainLayerHueVariation)
 
     if ( LandscapeTileHasLayers( t ) )
     {
-        // The layers the blend walks: the ones the root names, of those only the ones painted somewhere on this
-        // tile (its layer allocation, LandscapeTileEmptyPage) - an unpainted one is no longer a height-blend
-        // candidate (pass 1 skipped where no allocated layer is height-blended), as UE leaves it out of the
-        // component.
-        vec4 drawn0 = vec4( t.LayerColors[0].a, t.LayerColors[1].a, t.LayerColors[2].a, t.LayerColors[3].a ) *
-                      ( vec4( 1.0 ) - LandscapeTileEmptyPage( t, 0 ) );
-        vec4 drawn1 = vec4( t.LayerColors[4].a, t.LayerColors[5].a, t.LayerColors[6].a, t.LayerColors[7].a ) *
-                      ( vec4( 1.0 ) - LandscapeTileEmptyPage( t, 1 ) );
-
-        // Each channel's blend type: its input's (UE's per-layer ELandscapeLayerBlendType); a layer no input names
-        // keeps its layer info's painting rule (NoWeightBlend = laid over, as UE's alpha).
-        vec4 a0  = vec4( TerrainChannelIs( t, m, 0, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 1, kTerrainAlphaBlend ),
-                         TerrainChannelIs( t, m, 2, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 3, kTerrainAlphaBlend ) );
-        vec4 a1  = vec4( TerrainChannelIs( t, m, 4, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 5, kTerrainAlphaBlend ),
-                         TerrainChannelIs( t, m, 6, kTerrainAlphaBlend ), TerrainChannelIs( t, m, 7, kTerrainAlphaBlend ) );
-        vec4 hb0 = vec4( TerrainChannelIs( t, m, 0, kTerrainHeightBlend ), TerrainChannelIs( t, m, 1, kTerrainHeightBlend ),
-                         TerrainChannelIs( t, m, 2, kTerrainHeightBlend ), TerrainChannelIs( t, m, 3, kTerrainHeightBlend ) );
-        vec4 hb1 = vec4( TerrainChannelIs( t, m, 4, kTerrainHeightBlend ), TerrainChannelIs( t, m, 5, kTerrainHeightBlend ),
-                         TerrainChannelIs( t, m, 6, kTerrainHeightBlend ), TerrainChannelIs( t, m, 7, kTerrainHeightBlend ) );
-        float groundHB =
-             hasGround && groundInput >= 0 && TerrainInputBlend( m, groundInput ) == kTerrainHeightBlend ? 1.0 : 0.0;
-
-        // PASS 1 - THE WEIGHTS (UE's LandscapeLayerBlend: the height blend decides the weights before any layer value
-        // is read). Only the HEIGHT of a height-blended layer painted here is fetched; an unpainted one keeps UE's
-        // ConstHeightInput 0.5.
-        if ( dot( hb0, drawn0 ) + dot( hb1, drawn1 ) + groundHB > 0.0 )
-        {
-            vec4  h0 = vec4( TerrainChannelHeight( t, m, 0, w0.x * hb0.x, worldPosition, farMix ),
-                             TerrainChannelHeight( t, m, 1, w0.y * hb0.y, worldPosition, farMix ),
-                             TerrainChannelHeight( t, m, 2, w0.z * hb0.z, worldPosition, farMix ),
-                             TerrainChannelHeight( t, m, 3, w0.w * hb0.w, worldPosition, farMix ) );
-            vec4  h1 = vec4( TerrainChannelHeight( t, m, 4, w1.x * hb1.x, worldPosition, farMix ),
-                             TerrainChannelHeight( t, m, 5, w1.y * hb1.y, worldPosition, farMix ),
-                             TerrainChannelHeight( t, m, 6, w1.z * hb1.z, worldPosition, farMix ),
-                             TerrainChannelHeight( t, m, 7, w1.w * hb1.w, worldPosition, farMix ) );
-            float claimed = dot( w0, drawn0 * ( vec4( 1.0 ) - a0 ) ) + dot( w1, drawn1 * ( vec4( 1.0 ) - a1 ) );
-            float gh      = groundHB > 0.5 && claimed < 1.0 ? TerrainInputHeight( t, m, groundInput, worldPosition, farMix )
-                                                            : 0.5;
-            LandscapeBlendWeights hbw = LandscapeHeightBlend( w0, w1, drawn0, drawn1, a0, a1, hb0, hb1, h0, h1, gh, groundHB );
-            w0 = hbw.W0;
-            w1 = hbw.W1;
-        }
-
-        // PASS 2 - THE VALUES. LandscapeWeightBlend's statement is linear in the layer values, so it is one
-        // coefficient per layer, all known from the weights alone: a weight-blended layer (and the ground, with what
-        // they leave unclaimed) is its weight times what the alpha-blended layers leave visible over it, an
-        // alpha-blended one its weight times what the ones laid after it leave. Each layer's maps are then fetched
-        // ONCE, and only where its coefficient reaches one step of the 8-bit weightmap (> 1/255; UE draws a layer
-        // only on the components it is painted on); the share the skipped layers held is handed to the kept ones,
-        // so the coefficients still sum as before.
-        vec4  wb0      = w0 * drawn0 * ( vec4( 1.0 ) - a0 );
-        vec4  wb1      = w1 * drawn1 * ( vec4( 1.0 ) - a1 );
-        vec4  laid0    = w0 * drawn0 * a0;
-        vec4  laid1    = w1 * drawn1 * a1;
-        float claimed  = dot( wb0, vec4( 1.0 ) ) + dot( wb1, vec4( 1.0 ) );
-        float unclaimed = claimed < 1.0 ? 1.0 - claimed : 0.0;
-        // What the alpha-blended layers after layer i leave visible (suffix products of 1 - laid, in layer order).
-        vec4  left1 = vec4( ( 1.0 - laid1.y ) * ( 1.0 - laid1.z ) * ( 1.0 - laid1.w ), ( 1.0 - laid1.z ) * ( 1.0 - laid1.w ),
-                            1.0 - laid1.w, 1.0 );
-        float over1 = left1.x * ( 1.0 - laid1.x );
-        vec4  left0 = over1 * vec4( ( 1.0 - laid0.y ) * ( 1.0 - laid0.z ) * ( 1.0 - laid0.w ),
-                                    ( 1.0 - laid0.z ) * ( 1.0 - laid0.w ), 1.0 - laid0.w, 1.0 );
-        float over0 = left0.x * ( 1.0 - laid0.x );
-        vec4  c0    = wb0 * over0 + laid0 * left0;
-        vec4  c1    = wb1 * over0 + laid1 * left1;
-        float cg    = unclaimed * over0;
-
+        const LandscapeLayerCoefficients c = LandscapeLayerCoefficientsOf( t, m, w0, w1 );
         TerrainLayer acc  = TerrainLayer( vec3( 0.0 ), vec3( 0.0 ), 0.0, 0.0, 0.0 );
         float        kept = 0.0;
-        TerrainAddChannel( acc, kept, t, m, 0, c0.x, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 1, c0.y, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 2, c0.z, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 3, c0.w, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 4, c1.x, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 5, c1.y, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 6, c1.z, worldPosition, farMix, detailMix );
-        TerrainAddChannel( acc, kept, t, m, 7, c1.w, worldPosition, farMix, detailMix );
-        if ( cg > kTerrainSkipWeight || kept <= 0.0 )
+        TerrainAddChannel( acc, kept, hueShare, t, m, 0, c.C0.x, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 1, c.C0.y, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 2, c.C0.z, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 3, c.C0.w, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 4, c.C1.x, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 5, c.C1.y, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 6, c.C1.z, worldPosition, farMix, detailMix );
+        TerrainAddChannel( acc, kept, hueShare, t, m, 7, c.C1.w, worldPosition, farMix, detailMix );
+        if ( c.Ground > kTerrainSkipWeight || kept <= 0.0 )
         {
             TerrainAccumulate( acc,
                                hasGround ? TerrainLayerOf( t, m, groundInput, t.GroundColor.rgb, worldPosition, farMix,
                                                            detailMix )
                                          : TerrainFlatLayer( vec3( 1.0 ) ),
-                               cg );
-            kept += cg;
+                               c.Ground );
+            hueShare += hasGround ? c.Ground * TerrainLayerHueVariation( t, m, groundInput ) : 0.0;
+            kept += c.Ground;
         }
-        float all         = dot( c0, vec4( 1.0 ) ) + dot( c1, vec4( 1.0 ) ) + cg;
+        float all         = dot( c.C0, vec4( 1.0 ) ) + dot( c.C1, vec4( 1.0 ) ) + c.Ground;
         float renorm      = kept > 0.0 ? all / kept : 0.0;
         blended.Albedo    = acc.Albedo * renorm;
         blended.Normal    = acc.Normal * renorm;
         blended.Roughness = acc.Roughness * renorm;
         blended.AO        = acc.AO * renorm;
+        hueShare *= renorm;
     }
     else if ( hasGround )
-        blended = TerrainLayerOf( t, m, groundInput, t.GroundColor.rgb, worldPosition, farMix, detailMix );
-
+    {
+        blended  = TerrainLayerOf( t, m, groundInput, t.GroundColor.rgb, worldPosition, farMix, detailMix );
+        hueShare = TerrainLayerHueVariation( t, m, groundInput );
+    }
     // Macro variation (the other anti-tiling half): a broad brightness field over the whole landscape, two octaves of
     // value noise at MacroVariationSize, so no two tiles of a map read the same.
     vec2  mv    = worldPosition.xz / max( m.Tiling.z, 1.0 );
@@ -437,12 +554,14 @@ TerrainLayer EvaluateLandscapeLayers( TerrainInstance t, LandscapeMaterial m, ve
     // Macro HUE variation (UE landscape materials' two-scale noise lerp between a warmer and a cooler colour): two
     // value-noise samples at MacroHueSize and at 0.29 of it rotate the albedo's hue about its luminance axis (YIQ)
     // by up to +-MacroHueStrength radians - warmer (toward red-yellow) and cooler (toward green-blue) patches with
-    // the brightness left to the field above.
-    if ( m.Detail.w > 0.0 )
+    // the brightness left to the field above - each layer by its own share (LayerKHueVariation: a stone path takes
+    // none, its scanned colour stays its own), blended as its albedo is.
+    const float hueStrength = m.Detail.w * hueShare;
+    if ( hueStrength > 0.0 )
     {
         vec2  hv  = worldPosition.xz / max( m.Detail.z, 1.0 );
         float hue = 0.6 * TerrainValueNoise( hv + vec2( 23.7, 51.9 ) ) + 0.4 * TerrainValueNoise( hv / 0.29 + vec2( 7.3, 19.1 ) );
-        float a   = m.Detail.w * ( 2.0 * hue - 1.0 );
+        float a   = hueStrength * ( 2.0 * hue - 1.0 );
         const mat3 toYiq = mat3( 0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312 );
         const mat3 toRgb = mat3( 1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703 );
         vec3  yiq = toYiq * blended.Albedo;
@@ -473,11 +592,21 @@ TerrainSurface LandscapeSurfaceOf( TerrainLayer l, vec3 Ng )
     return s;
 }
 
+// THE LANDSCAPE MATERIAL'S BLEND from the tile's weightmap pages: both passes. @p w0 / @p w1 come in as the pages at
+// @p worldPosition and leave as the blended weights (LandscapeBlendedWeights), for the caller's other readers of them.
+TerrainLayer EvaluateLandscapeLayers( TerrainInstance t, LandscapeMaterial m, vec3 worldPosition, float viewDistance,
+                                      inout vec4 w0, inout vec4 w1 )
+{
+    LandscapeBlendedWeights( t, m, worldPosition, viewDistance, w0, w1 );
+    return LandscapeLayersOfWeights( t, m, worldPosition, viewDistance, w0, w1 );
+}
+
 // THE GROUND at @p worldPosition (cm) of tile @p t: @p Ng the interpolated geometric normal, @p viewDistance the
-// distance to the view's camera (the far tiling's fade), @p w0 / @p w1 the tile's weightmap pages there (ignored when
-// the tile has no painted layers). The hole test is the caller's, before (the raster discards, the any hit ignores).
+// distance to the view's camera (the far tiling's fade), @p w0 / @p w1 the tile's weightmap pages there, returned as
+// the blended weights (EvaluateLandscapeLayers; ignored when the tile has no painted layers). The hole test is the
+// caller's, before, on the pages (the raster discards, the any hit ignores).
 TerrainSurface EvaluateLandscapeSurface( TerrainInstance t, LandscapeMaterial m, vec3 worldPosition, vec3 Ng,
-                                         float viewDistance, vec4 w0, vec4 w1 )
+                                         float viewDistance, inout vec4 w0, inout vec4 w1 )
 {
     return LandscapeSurfaceOf( EvaluateLandscapeLayers( t, m, worldPosition, viewDistance, w0, w1 ), Ng );
 }

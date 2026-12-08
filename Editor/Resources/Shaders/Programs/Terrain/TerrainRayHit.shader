@@ -14,8 +14,9 @@ Shader "TerrainRayHit"
     //                bindless table at the ray cone's level; the albedo times the material's Tint, metallic 0 as the
     //                G-buffer writes it, the interpolated vertex normal facing the ray (the raster draws the tile
     //                with Cull None) as the geometric normal; then the world's rain (Programs/Terrain/TerrainRain.glslh,
-    //                the raster's own call: film, puddles, ripples at the cone's mip) before the grass's cover,
-    //                whose leaf area a puddle buries as the raster's cover. No lighting: the ray generation lights the
+    //                the raster's own call: film, puddles, ripples at the cone's mip) before the grass's cover, laid
+    //                by the blended layer weights over the ground's detail, whose leaf area a puddle buries as the
+    //                raster's cover. No lighting: the ray generation lights the
     //                payload. The rain reads the view's WorldParameters and rain occlusion: every ray generation
     //                that traces this table declares them (Common/RayTracingSceneReads.glslh);
     //   any hit      the hole test of the tile's masked segment (the cells that touch a hole): a candidate in a
@@ -49,13 +50,18 @@ Shader "TerrainRayHit"
                     Ng = -Ng;
                 LandscapeRayHitConeLod( Ng );
 
+                // w0 / w1 leave as the blended weights (LandscapeBlendedWeights), the ones the cover reads.
                 const float    viewDistance = distance( position, cameraUB.CameraPos );
                 TerrainSurface s = EvaluateLandscapeSurface( tile, row.MaterialValues, position, Ng, viewDistance, w0, w1 );
                 s.Albedo *= row.Tint.rgb;
                 // The grass layers' understory as the raster lays it (GRASS-DOME), seen along the ray: the same
-                // cover at every distance from every origin, so a reflection or a GI ray meets the ground the raster
-                // shows. The payload's model is DefaultLit, so the cover's transmitted light is the raster's alone.
-                LandscapeGrassCover grass = LandscapeGrassCoverAt( tile, w0, w1 );
+                // cover at every distance from every origin, by the same blended weights over the same ground
+                // detail, so a reflection or a GI ray meets the ground the raster shows. The payload's model is
+                // DefaultLit, so the cover's transmitted light is the raster's alone.
+                LandscapeGrassCover grass      = LandscapeGrassCoverAt( tile, w0, w1 );
+                const vec3          groundMean = grass.Lai > 0.0
+                                                     ? LandscapeGroundMeanAlbedo( tile, row.MaterialValues, w0, w1 ) * row.Tint.rgb
+                                                     : vec3( 1.0 );
                 // The world's rain on the ground (the raster's DesertApplyLandscapeRain, with the row's Porosity):
                 // standing water buries the cover's leaf area as it does the raster's cover.
                 float metallic      = 0.0;
@@ -66,8 +72,8 @@ Shader "TerrainRayHit"
                                           unusedThrough );
                 grass.Lai = cover;
                 vec3 transmission;
-                LandscapeApplyGrassCover( grass, -gl_WorldRayDirectionEXT, Ng, s.Albedo, s.N, s.Roughness, s.AO,
-                                          transmission );
+                LandscapeApplyGrassCover( grass, groundMean, -gl_WorldRayDirectionEXT, Ng, s.Albedo, s.N, s.Roughness,
+                                          s.AO, transmission );
 
                 payload.HitT      = gl_HitTEXT;
                 payload.BaseColor = s.Albedo;
