@@ -13,8 +13,7 @@
 #include <string>
 #include <vector>
 
-#include <rfl.hpp>
-#include <rfl/json.hpp>
+#include <rflcpp/rfl/json.hpp>
 
 // THE WHOLE IMPORT OF A SOURCE SCENE (the control channel's `import-scene`): read, build, and the report beside
 // the scene (<stem>.import.json) - the numbers of the import and the content hash of the source and of every

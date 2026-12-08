@@ -1186,14 +1186,18 @@ namespace Desert::Graphic::System
         if ( reachChanged )
         {
             if ( reach.Clamped )
+            {
                 LOG_WARN( "[Grass] the view draws its grass at a cull distance scale of {:.3f}, asked {:.3f} "
                           "(Foliage.GrassCullDistanceScalePercent): the distance law keeps {} rows at the asked "
                           "reach, past the view's {} rows at this Foliage tier",
                           reach.Scale, asked, askedRows, viewRows );
+            }
             else
+            {
                 LOG_INFO( "[Grass] the view draws its grass at the asked cull distance scale {:.3f}: the law's {} "
                           "rows fit the view's {}",
                           asked, askedRows, viewRows );
+            }
             framePlan.SaidReach = reach;
             framePlan.SaidAsked = asked;
         }
