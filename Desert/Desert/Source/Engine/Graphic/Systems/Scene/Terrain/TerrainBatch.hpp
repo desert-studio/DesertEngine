@@ -81,22 +81,12 @@ namespace Desert::Graphic::System
         // The tile layer that is its visibility mask (LandscapeWeightChannels::Visibility), -1 for none: the
         // surface and the shadow caster discard where it reaches 0.5 (UE's Landscape Visibility Mask).
         int32_t VisibilityLayer = -1;
-        // GRASS-FIELD: per tile layer, its grass field's far cover (TerrainInstance::GrassCover*), zero for a
-        // layer that grows no grass. LandscapeECSSystem::GrassCoverOf derives it from the layer's grass types.
+        // GRASS-FIELD: per tile layer, its grass field's cover (TerrainInstance::GrassCover*), zero for a layer
+        // that grows no grass. LandscapeECSSystem::EmitGrass derives it from the layer's grass types. GRASS-DOME:
+        // the understory at every distance - no term of it follows the camera, the lens or the Foliage quality.
         std::array<glm::vec4, World::Landscape::kLandscapeMaxWeightLayers> GrassCover{};
         std::array<glm::vec4, World::Landscape::kLandscapeMaxWeightLayers> GrassCoverLight{};
-        std::array<glm::vec4, World::Landscape::kLandscapeMaxWeightLayers> GrassCoverRange{};
-        // GRASS-VIS-16: per tile layer, its blades' mean width per MinScreenWidth pixel (cm / px; 0 = no
-        // screen-width floor) - the view-independent half of the floor's distance
-        // (TerrainInstance::GrassCoverFloorWidth).
-        std::array<float, World::Landscape::kLandscapeMaxWeightLayers> GrassCoverFloorWidth{};
-        // GPU-COST-29: per tile layer, the share of its grass leaf area that is blades - survivors that widen -
-        // the rest meshes that shrink out (TerrainInstance::GrassCoverWiden).
-        std::array<float, World::Landscape::kLandscapeMaxWeightLayers> GrassCoverWiden{};
-        // GRASS-SHADOW-1: per tile layer, its mesh varieties' bounding radius at their mean scale (cm; 0 = no
-        // mesh variety) - the view-independent half of the meshes' far LOD distance
-        // (TerrainInstance::GrassCoverFarLodRadius).
-        std::array<float, World::Landscape::kLandscapeMaxWeightLayers> GrassCoverFarLodRadius{};
+        std::array<glm::vec4, World::Landscape::kLandscapeMaxWeightLayers> GrassCoverGrowth{};
     };
 
     // THE GRID'S HEIGHT ERROR (FPS-TERRAIN-LOD-2; CDLOD / Frostbite terrain, UE Nanite's ~1 px error): per section

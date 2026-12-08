@@ -73,13 +73,15 @@ namespace Desert::Graphic::System
        weightmap channels (LandscapeWeightDraw::EmptyLayers, a bit mask as a float; 0 = every channel walked), \
        zw unused. */ \
     X( glm::vec4, GroundInput, "GroundInput", glm::vec4( -1.0f, 0.0f, 0.0f, 0.0f ) ) \
-    /* GRASS-FIELD: per tile layer, the grass field's far cover (LandscapeGrassCover, see \
-       LandscapeWeightDraw): the blades the generator thins out with distance are carried on by the ground's \
-       own shading. GrassCoverRange x / y = the blades' AUTHORED Start / EndCullDistance (cm): the view's \
-       Foliage quality and lens scale them in the shader (CameraUB::GrassLens.x), not here (GRASS-VIS-17). */ \
+    /* GRASS-DOME: per tile layer, the grass canopy the ground under it is shaded as (LandscapeGrassCover, see \
+       LandscapeWeightDraw) - the understory of the layer's grass at EVERY distance and in every view: no term \
+       of it follows the camera, the lens or the Foliage quality, so no line of it can be seen on the ground. \
+       GrassCover rgb = the canopy's mean albedo, a = its leaf area index at full weight; GrassCoverLight rgb = \
+       its subsurface colour, a = its roughness; GrassCoverGrowth x = the lowest layer weight that grows grass, \
+       y = the canopy's opacity (the subsurface density), zw unused. */ \
     X( Vec4ArrayWeightLayers, GrassCover, "GrassCover", {} ) \
     X( Vec4ArrayWeightLayers, GrassCoverLight, "GrassCoverLight", {} ) \
-    X( Vec4ArrayWeightLayers, GrassCoverRange, "GrassCoverRange", {} ) \
+    X( Vec4ArrayWeightLayers, GrassCoverGrowth, "GrassCoverGrowth", {} ) \
     /* LANDSCAPE DISPLACEMENT (UE 5.4+ landscape Nanite displacement: the material's Displacement output, the \
        layers' height x Magnitude around Center, faded out with distance). x = DisplacementMagnitude (cm; 0 = \
        the tile is drawn flat), y = DisplacementCenter, z = DisplacementFadeStart, w = DisplacementFadeEnd \
@@ -119,25 +121,7 @@ namespace Desert::Graphic::System
        to it; a cell outside keeps the fade square's dice 1, displaced, so no crack opens at the clip and an \
        off-screen bump still casts into the view (LandscapeDiceFootprint, LandscapeDisplacement.glslh \
        LandscapeCellDiceOf). The casters draw the camera's rows, so they keep the same clip. */ \
-    X( glm::vec4, DiceClip, "DiceClip", glm::vec4( 0.0f ) ) \
-    /* GRASS-VIS-17: per tile layer, four to a vec4 like the pages, its blades' mean width per MinScreenWidth \
-       pixel (cm / px; 0 = no screen-width floor; LandscapeWeightDraw::GrassCoverFloorWidth) - the primitive's \
-       half of the floor's distance D. The view's half (GrassFieldLens::PixelsPerUnit, and the Foliage \
-       quality's DistanceScale on GrassCoverRange x / y) is the view block's CameraUB::GrassLens: D = width x \
-       PixelsPerUnit in the shader (LandscapeGrassCoverAt). Nothing in this row follows the lens or the render \
-       width, so a zoom or a resolution change neither re-uploads it nor rebuilds the tile's ray tracing row \
-       (LandscapeRayTracing compares the row) - UE's view uniforms apart from the primitive's scene data. */ \
-    X( Vec4Array2, GrassCoverFloorWidth, "GrassCoverFloorWidth", {} ) \
-    /* GPU-COST-29: per tile layer, four to a vec4, the share of its grass leaf area that is blades (their \
-       survivors widen 1 / sqrt(share)); the rest is mesh varieties, whose survivors keep their size and \
-       shrink out. The far cover weighs the two coverages by it (GrassFieldShare.glslh GrassFieldCoverageOf). */ \
-    X( Vec4Array2, GrassCoverWiden, "GrassCoverWiden", {} ) \
-    /* GRASS-SHADOW-1: per tile layer, four to a vec4, its mesh varieties' bounding radius about the root at \
-       their mean scale (cm, weighted by leaf area; 0 = no mesh variety; LandscapeWeightDraw:: \
-       GrassCoverFarLodRadius) - the primitive's half of the meshes' far LOD distance. The view's half is \
-       CameraUB::GrassLens.z (GrassFieldLens::FarLodScale): the cover takes over what the far LOD drops \
-       (GrassFieldShare.glslh GrassMeshFarLod), so the ground past it is as covered as the field it expects. */ \
-    X( Vec4Array2, GrassCoverFarLodRadius, "GrassCoverFarLodRadius", {} )
+    X( glm::vec4, DiceClip, "DiceClip", glm::vec4( 0.0f ) )
     DESERT_SHADER_STRUCT( TerrainInstance, "TerrainInstance", Std430, DESERT_TERRAIN_INSTANCE_FIELDS );
 #undef DESERT_TERRAIN_INSTANCE_FIELDS
 
