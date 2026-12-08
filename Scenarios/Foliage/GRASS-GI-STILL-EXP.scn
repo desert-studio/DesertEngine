@@ -51,3 +51,4 @@
 Тогда-вид smaamgi0_5 SMAA, measure on, GI off; the burst wrote frames 0..5 of the series.
 Когда run Quality "Quality: GlobalIllumination.Method Level"
 Когда measure off
+Порог nonegi0_5 mean > 0.0
