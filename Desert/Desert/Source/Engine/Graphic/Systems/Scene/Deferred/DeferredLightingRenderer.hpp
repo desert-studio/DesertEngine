@@ -20,6 +20,7 @@
 #include <Engine/Graphic/LocalShadows.hpp>
 #include <Engine/Graphic/LightGrid.hpp>
 #include <Engine/Graphic/RenderMethods.hpp>
+#include <Engine/Graphic/View/SunVisibilityResolve.hpp>
 
 #include <Common/Core/Profiler.hpp>
 
@@ -68,7 +69,9 @@ namespace Desert::Graphic::System
         DESERT_SHADER_PARAMETER( Texture, MegaLightsDiffuseTexture );
         DESERT_SHADER_PARAMETER( Texture, MegaLightsSpecularTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, SubsurfaceDiffuseTexture );
-        DESERT_SHADER_PARAMETER( Texture, ScreenShadowMaskTexture );
+        // The sun's reconstructed screen visibility (View/SunVisibilityResolve.hpp): r = its screen mask, g = its
+        // contact shadow; the contract spells the slot.
+        static constexpr RDG::TextureParameter SunVisibilityTexture{ kSunVisibilityTextureName };
         DESERT_SHADER_PARAMETER( Texture, LocalShadowMasksTexture );
         DESERT_SHADER_PARAMETER( Texture, GiBackfaceTexture );
         // "Deferred: Direct Lighting" -> "Deferred: Composite": a scattered texel's direct specular (the direct
@@ -109,8 +112,10 @@ namespace Desert::Graphic::System
         RDG::TextureRef GBufferDepth;       // device depth: world position is reconstructed from it
         RDG::TextureRef GBufferEmissive; // HDR emissive
         RDG::TextureRef SSAO;            // FrameTransients::SSAO, or System.White (AO = 1)
-        RDG::TextureRef
-             SunShadowMask;  // "Shadows: Ray Traced Sun" (DeferredScreenShadowMask); bound by its program only
+        // "Shadows.SunVisibility" (SunVisibilityResolve::AddPasses: r = the sun's screen mask, g = its contact
+        // shadow, both reconstructed); made every frame the direct pass draws and bound by every direct program, under
+        // either sun arm.
+        RDG::TextureRef SunVisibility;
         RDG::TextureRef SSR; // SSR's resolved reflection (rgb, a = coverage), or System.Black (the environment's)
         // The traced GI's final gather, per pixel: diffuse irradiance and specular radiance (FrameTransients::
         // GIDiffuse / GISpecular, SceneRenderer::AddFrameTracedGI), or System.Black (unread in the other GI
@@ -706,10 +711,9 @@ namespace Desert::Graphic::System
                 block.Storage( ShaderProtocols::PointLight::Parameter, lights.Point, RDG::Access::StorageRead )
                      .Storage( ShaderProtocols::SpotLight::Parameter, lights.Spot, RDG::Access::StorageRead )
                      .BindlessRead( lights.LightFunctionAtlas, kRead );
-            if ( m_Active == kScreenMaskSunProgram || m_Active == kMegaLightsProgram ||
-                 m_Active == kRayTracedLocalProgram || m_Active == kVirtualLocalProgram )
-                block.Texture( DeferredLightingCompositeShaderParameters::ScreenShadowMaskTexture,
-                               inputs.SunShadowMask, kRead, kWhole );
+            // The sun's visibility, under either sun arm: r in place of the raw mask, g in place of the march.
+            block.Texture( DeferredLightingCompositeShaderParameters::SunVisibilityTexture, inputs.SunVisibility,
+                           kRead, kWhole );
             if ( m_Active == kRayTracedLocalProgram || m_Active == kVirtualLocalProgram )
                 block.Texture( DeferredLightingCompositeShaderParameters::LocalShadowMasksTexture,
                                inputs.LocalShadowMasks, kRead, kWhole );
