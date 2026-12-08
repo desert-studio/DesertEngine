@@ -36,10 +36,12 @@ namespace Desert::Physics
 
 namespace Desert::Input
 {
-    /// The input step of @p entity's character this step: @p worldMove (the move intent resolved to world axes)
-    /// and its facing; bit i of Actions when @p actions' Names[i] is held in the local player's Enhanced Input
-    /// (only for the possessed pawn - another character reads no device) or pressed by its script (the one-shot
-    /// Jump request is consumed here; Crouch Requested is held); the script's swim intent on the swim axis.
+    /// The input step of @p entity's character this step: @p worldMove (the move intent resolved to world axes;
+    /// zero = no move direction, the body keeps its facing) and the pawn's control yaw (Gameplay/PawnControl.hpp,
+    /// CharacterMovement::ControlRotationOf - @p entity is the character's root); bit i of Actions when @p actions'
+    /// Names[i] is held in the local player's Enhanced Input (only for the possessed pawn - another character
+    /// reads no device) or pressed by its script (the one-shot Jump request is consumed here; Crouch Requested is
+    /// held); the script's swim intent on the swim axis.
     [[nodiscard]] Net::InputStep LocalPawnInputStep( Core::Scene& scene, entt::entity entity,
                                                      ECS::CharacterControllerComponent& cc,
                                                      const Gameplay::PawnActions&       actions,
