@@ -1,43 +1,174 @@
 #include <Engine/ECS/System/SpringArm.hpp>
 
+#include <Common/Core/Logger.hpp>
+#include <Engine/Core/Camera.hpp>
 #include <Engine/ECS/Entity.hpp>
 #include <Engine/ECS/CameraComponent.hpp>
 #include <Engine/ECS/RelationshipComponent.hpp>
 #include <Engine/ECS/SpringArmComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 namespace Desert::ECS::SpringArm
 {
-    ArmSolve Solve( SpringArmComponent& arm, const glm::vec3& origin, const glm::quat& rotation, float dt,
-                    const Physics::PhysicsWorld* world )
+    namespace
     {
-        const SpringArmData& data = arm.Data;
+        // A release closer than this to the unobstructed length is finished: the next frame takes the length.
+        constexpr float kReleaseSettledCm = 0.5f;
+
+        // UE FMath::FInterpTo: @p current closes clamp(dt * speed, 0, 1) of its distance to @p target; a speed of
+        // 0 or less arrives at once.
+        float InterpTo( float current, float target, float dt, float speed )
+        {
+            if ( speed <= 0.0f )
+                return target;
+            return current + ( target - current ) * std::clamp( dt * speed, 0.0f, 1.0f );
+        }
+
+        // The arm's probe channel in @p world's register; a name the register lacks is logged once per name.
+        std::optional<Physics::CollisionChannelId> ProbeChannelOf( SpringArmComponent&          arm,
+                                                                   const Physics::PhysicsWorld& world )
+        {
+            auto channel = world.GetCollisionProfiles().ResolveChannel( arm.Data.ProbeChannel );
+            if ( channel.IsSuccess() )
+            {
+                arm.RefusedProbeChannel.clear();
+                return channel.GetValue();
+            }
+            if ( arm.RefusedProbeChannel != arm.Data.ProbeChannel )
+            {
+                arm.RefusedProbeChannel = arm.Data.ProbeChannel;
+                LOG_ERROR( "[SpringArm] Probe Channel '{}' refused, the arm does not sweep: {}",
+                           arm.Data.ProbeChannel, channel.GetError() );
+            }
+            return std::nullopt;
+        }
+
+        // The control rotation of the nearest ancestor of @p entity that has one (the pawn root), or null.
+        const Gameplay::ControlRotationComponent* FindControlRotation( const entt::registry& registry,
+                                                                       entt::entity          entity )
+        {
+            for ( entt::entity at = entity; at != entt::null; )
+            {
+                const auto* relation = registry.try_get<RelationshipComponent>( at );
+                at                   = relation != nullptr ? relation->Parent : entt::entity( entt::null );
+                if ( at != entt::null )
+                    if ( const auto* control = registry.try_get<Gameplay::ControlRotationComponent>( at ) )
+                        return control;
+            }
+            return nullptr;
+        }
+    } // namespace
+
+    glm::quat WorldRotationOf( const glm::mat4& world )
+    {
+        const glm::mat3 basis( glm::normalize( glm::vec3( world[0] ) ), glm::normalize( glm::vec3( world[1] ) ),
+                               glm::normalize( glm::vec3( world[2] ) ) );
+        return glm::quat_cast( basis );
+    }
+
+    float ZoomGoal( const SpringArmComponent& arm )
+    {
+        return arm.ZoomTarget.value_or( arm.Data.TargetArmLength );
+    }
+
+    float NearPlaneCornerDistance( const CameraComponent& camera )
+    {
+        if ( !camera.Camera )
+            return 0.0f;
+        const std::optional<float> aspect = camera.Camera->GetViewportAspect();
+        if ( !aspect )
+            return 0.0f;
+        const float halfHeight = camera.Data.Near * std::tan( glm::radians( camera.Data.FOV ) * 0.5f );
+        const float halfWidth  = halfHeight * *aspect;
+        return std::sqrt( camera.Data.Near * camera.Data.Near + halfHeight * halfHeight + halfWidth * halfWidth );
+    }
+
+    glm::quat ControlRotationQuat( const Gameplay::ControlRotationComponent& control )
+    {
+        return glm::angleAxis( control.Yaw, glm::vec3( 0.0f, 1.0f, 0.0f ) ) *
+               glm::angleAxis( control.Pitch, glm::vec3( 1.0f, 0.0f, 0.0f ) );
+    }
+
+    entt::entity FindArm( const entt::registry& registry, entt::entity root )
+    {
+        if ( !registry.valid( root ) )
+            return entt::null;
+        std::vector<entt::entity> open{ root };
+        while ( !open.empty() )
+        {
+            const entt::entity at = open.back();
+            open.pop_back();
+            if ( registry.has<SpringArmComponent>( at ) )
+                return at;
+            if ( const auto* relation = registry.try_get<RelationshipComponent>( at ) )
+                open.insert( open.end(), relation->Children.rbegin(), relation->Children.rend() );
+        }
+        return entt::null;
+    }
+
+    entt::entity FindArmCamera( const entt::registry& registry, entt::entity arm )
+    {
+        const auto* relation = registry.try_get<RelationshipComponent>( arm );
+        if ( relation == nullptr )
+            return entt::null;
+        for ( const entt::entity child : relation->Children )
+            if ( registry.has<CameraComponent>( child ) && registry.has<TransformComponent>( child ) )
+                return child;
+        return entt::null;
+    }
+
+    ArmSolve Solve( SpringArmComponent& arm, const glm::vec3& origin, const glm::quat& rotation, float dt,
+                    const Physics::PhysicsWorld* world, float nearCornerCm )
+    {
+        const SpringArmData& data      = arm.Data;
+        const bool           hadSolved = arm.HasSolved;
+
+        // The wheel zoom: the unobstructed length eases to its goal (the first frame starts there).
+        arm.ZoomLength =
+             hadSolved ? InterpTo( arm.ZoomLength, ZoomGoal( arm ), dt, data.ZoomInterpSpeed ) : ZoomGoal( arm );
 
         // UE bEnableCameraLag: VInterpTo of the arm's origin toward where it should be.
         glm::vec3 armOrigin = origin;
-        if ( data.EnableCameraLag && arm.HasLaggedOrigin && data.CameraLagSpeed > 0.0f )
+        if ( data.EnableCameraLag && hadSolved && data.CameraLagSpeed > 0.0f )
             armOrigin = arm.LaggedOrigin +
                         ( origin - arm.LaggedOrigin ) * glm::clamp( dt * data.CameraLagSpeed, 0.0f, 1.0f );
-        arm.LaggedOrigin    = armOrigin;
-        arm.HasLaggedOrigin = true;
+        arm.LaggedOrigin = armOrigin;
+        arm.HasSolved    = true;
+
+        const glm::vec3 desired =
+             armOrigin + rotation * glm::vec3( 0.0f, 0.0f, arm.ZoomLength ) + rotation * data.SocketOffset;
+        const glm::vec3 path    = desired - origin;
+        const float     pathLen = glm::length( path );
 
         ArmSolve out;
-        out.CameraPosition =
-             armOrigin + rotation * glm::vec3( 0.0f, 0.0f, data.TargetArmLength ) + rotation * data.SocketOffset;
-
-        if ( data.DoCollisionTest && world != nullptr && data.ProbeSize > 0.0f )
+        float    reach = pathLen; // how far the camera may go this frame along the path
+        if ( data.DoCollisionTest && world != nullptr && pathLen > 1e-3f )
         {
-            const glm::vec3 path = out.CameraPosition - origin;
-            const float     len  = glm::length( path );
-            if ( len > 1e-3f )
-                if ( const auto hit = world->CastSphere( origin, path, data.ProbeSize, len ) )
-                {
-                    out.CameraPosition = origin + path / len * hit->Distance;
-                    out.Blocked        = true;
-                }
+            const float radius =
+                 std::max( data.ProbeSize, nearCornerCm > 0.0f ? nearCornerCm + kNearCornerSkinCm : 0.0f );
+            if ( radius > 0.0f )
+                if ( const auto channel = ProbeChannelOf( arm, *world ) )
+                    if ( const auto hit = world->CastSphere( origin, path, radius, pathLen, *channel ) )
+                    {
+                        reach       = hit->Distance;
+                        out.Blocked = true;
+                    }
         }
+
+        // Pull in at once (never a frame inside the wall); a camera that was held short eases back out.
+        float length = reach;
+        if ( hadSolved && arm.PulledIn && reach > arm.CurrentArmLength )
+            length = InterpTo( arm.CurrentArmLength, reach, dt, data.ReleaseInterpSpeed );
+
+        out.CameraPosition   = pathLen > 1e-3f ? origin + path / pathLen * length : desired;
         out.ArmLength        = glm::length( out.CameraPosition - origin );
+        arm.DesiredArmLength = pathLen;
         arm.CurrentArmLength = out.ArmLength;
+        arm.PulledIn         = out.ArmLength < pathLen - kReleaseSettledCm;
         return out;
     }
 
@@ -46,13 +177,24 @@ namespace Desert::ECS::SpringArm
         auto arms = registry.view<SpringArmComponent>();
         for ( const entt::entity entity : arms )
         {
-            const glm::mat4 armWorld = Entity( entity, registry ).GetWorldTransform();
-            const glm::vec3 origin( armWorld[3] );
-            const glm::mat3 basis( glm::normalize( glm::vec3( armWorld[0] ) ),
-                                   glm::normalize( glm::vec3( armWorld[1] ) ),
-                                   glm::normalize( glm::vec3( armWorld[2] ) ) );
-            const ArmSolve  solve =
-                 Solve( arms.get<SpringArmComponent>( entity ), origin, glm::quat_cast( basis ), dt, world );
+            SpringArmComponent& arm = arms.get<SpringArmComponent>( entity );
+
+            // UE bUsePawnControlRotation: the arm's world rotation is the pawn's control rotation, written as the
+            // arm entity's local rotation under its parent so the camera child turns with it.
+            if ( arm.Data.UsePawnControlRotation && registry.has<TransformComponent>( entity ) )
+                if ( const auto* control = FindControlRotation( registry, entity ) )
+                {
+                    const glm::quat parent = WorldRotationOf( ParentWorldTransform( registry, entity ) );
+                    const glm::quat local  = glm::inverse( parent ) * ControlRotationQuat( *control );
+                    ECS::SetLocalRotation( registry, entity, glm::eulerAngles( local ) );
+                }
+
+            const glm::mat4    armWorld = Entity( entity, registry ).GetWorldTransform();
+            const entt::entity camera   = FindArmCamera( registry, entity );
+            const float        nearCorner =
+                 camera != entt::null ? NearPlaneCornerDistance( registry.get<CameraComponent>( camera ) ) : 0.0f;
+            const ArmSolve solve =
+                 Solve( arm, glm::vec3( armWorld[3] ), WorldRotationOf( armWorld ), dt, world, nearCorner );
 
             if ( !registry.has<RelationshipComponent>( entity ) )
                 continue;
@@ -63,3 +205,23 @@ namespace Desert::ECS::SpringArm
         }
     }
 } // namespace Desert::ECS::SpringArm
+
+namespace Desert::Gameplay
+{
+    void AddArmZoom( entt::registry& registry, entt::entity pawn, float deltaCm )
+    {
+        const entt::entity armEntity = ECS::SpringArm::FindArm( registry, pawn );
+        if ( armEntity == entt::null )
+        {
+            LOG_WARN( "[SpringArm] AddArmZoom: entity {} has no SpringArm at or under it; zoom of {:.0f} cm not "
+                      "applied",
+                      static_cast<uint32_t>( pawn ), deltaCm );
+            return;
+        }
+        ECS::SpringArmComponent& arm  = registry.get<ECS::SpringArmComponent>( armEntity );
+        const float              low  = arm.Data.MinArmLength;
+        const float              high = std::max( low, arm.Data.MaxArmLength );
+        const float              from = std::clamp( ECS::SpringArm::ZoomGoal( arm ), low, high );
+        arm.ZoomTarget                = std::clamp( from + deltaCm, low, high );
+    }
+} // namespace Desert::Gameplay
