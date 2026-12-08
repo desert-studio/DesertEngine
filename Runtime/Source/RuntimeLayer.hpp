@@ -1,5 +1,6 @@
 #pragma once
 
+#include "QualityMenu.hpp"
 #include "MovieRender.hpp"
 
 #include <Engine/UI/Ecs/RegistryUICanvasResources.hpp>
@@ -159,6 +160,7 @@ namespace Desert::Player
         bool                                         m_PrevMouseDown = false; // for the click (down->up) edge
         float                                        m_ScrollAccum   = 0.0f;  // wheel delta since last present
         std::string                                  m_TypedText;             // chars typed since last present
+        QualityMenu                 m_QualityMenu; // Esc: anti-aliasing and quality, applied live
         std::vector<UI::UIKeyEvent> m_UIKeys; // key presses since last present, in order (UIInput::Keys)
         entt::entity                                 m_FocusedUI     = entt::null; // the focused control (or null)
 
