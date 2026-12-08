@@ -17,9 +17,13 @@
 // inside every long main-thread wait as well as between slices: it shows a newer picture at once and repaints the
 // motion every kBootCoverPeriodMs. Every completed paint is one sample of the paint gap.
 //
-// THE GAP HAS ONE OWNER PER PHASE. The cover owns it while held, plus exactly one hand-off sample: the first
-// present after Release, measured from the cover's last paint. Every later present is the presenting layer's gap
-// (it excludes its own measuring tool, the frame shot), so NotePresent returns at once after the hand-off.
+// THE GAP HAS ONE OWNER PER PHASE. The cover owns it while held, plus exactly one hand-off sample: the loading
+// presenter's present that the Application saw before it released the cover (Core/LoadingPresenter.hpp,
+// LOADING-GAP-3 D6), measured from the cover's last paint. From then on the presenter owns the gap
+// (LoadingPresenter::LongestPresentGapMs), and after its release the presenting layer.
+//
+// THE HAND-OFF (Application, right after the swapchain): the presenter is given what the cover shows (Picture,
+// Progress, Stage), held, and the cover released once the presenter presents - the screen never goes unpainted.
 //
 // A PICTURE GIVEN FROM OUTSIDE (BootCover::SetPicture, a layer's own compose) WINS for good: from the first one
 // on, the host composes nothing of its own (no stage or size recompose); it still paints the motion from the
@@ -76,9 +80,15 @@ namespace Desert::Core
         /// Main thread: the stage line (Development builds, or LoadingStageVisibility::Always). A change
         /// recomposes on a worker, one compose in flight at a time.
         void SetStage( std::string_view stage );
-        /// Main thread: one present was handed over. The first one after Release is the cover's hand-off sample
-        /// (logged as `[BootCover] hand-off gap`); every other call does nothing.
-        void NotePresent();
+        /// Main thread, once, right after Release: the loading presenter that took the screen over has presented.
+        /// The cover's hand-off sample, logged as `[BootCover] hand-off gap`; a second call does nothing.
+        void NoteHandOffPresent();
+        /// Main thread: what the cover shows, for the presenter that takes the screen over (null: no picture was
+        /// composed). Adopts a finished compose first, so the newest picture is handed over.
+        [[nodiscard]] std::shared_ptr<const UI::LoadingScreenPicture> Picture();
+        /// The bar fraction last given (any thread) and the stage line asked for (main thread).
+        [[nodiscard]] float              Progress() const;
+        [[nodiscard]] const std::string& Stage() const;
         /// The smallest bar change a painter can show (one pixel of the bar), for StartupProgress::Sample.
         [[nodiscard]] double MinVisibleStep() const;
 
@@ -138,8 +148,4 @@ namespace Desert::Core
         std::string                      m_LastPaintAt;            ///< the main-thread step of m_LastPaint
         bool                             m_HandOffSampled = false; ///< main thread only
     };
-
-    /// Main thread: a present was handed over outside Application::Run (PresentInterimFrame) - NotePresent of
-    /// this thread's cover host, if there is one.
-    void NoteApplicationPresent();
 } // namespace Desert::Core

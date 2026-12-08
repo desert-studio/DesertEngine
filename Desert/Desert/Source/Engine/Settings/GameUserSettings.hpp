@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Common/Core/ResultStr.hpp>
+#include <Common/Settings/DisplaySettings.hpp>
 #include <Engine/Core/DisplaySettings.hpp>
 
 #include <cstdint>
@@ -147,6 +148,14 @@ namespace Desert::Settings
     // reason, and leaves `settings` untouched on any refusal.
     [[nodiscard]] Common::BoolResultStr AdoptMachineQuality( GameUserSettings&            settings,
                                                              const std::filesystem::path& userDirectory );
+
+    // THE PRESENT PACING THE SWAPCHAIN RUNS WITH — the one place it is resolved (LOADING-GAP-3 D4). The machine's
+    // pacing (machine.json's MachineSettings::Display: output, paper white, peak) with the player's VSync (UE
+    // bUseVSync lives in UGameUserSettings, the output device in the machine's config). Two callers and one
+    // answer: the Application before the swapchain is created (ApplicationInfo::Display is the player's), and
+    // ApplyGameUserSettings on every apply - so the apply at start compares equal and rebuilds nothing.
+    [[nodiscard]] Common::Scalability::DisplaySettings
+    ResolvePresentPacing( const Common::Scalability::DisplaySettings& machine, const DisplaySettings& player );
 
     // Hands every value to its consumer (UE: UGameUserSettings::ApplySettings) — the game calls it ONCE at start
     // and again after every change its options menu makes:

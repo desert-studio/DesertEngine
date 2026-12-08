@@ -2,6 +2,7 @@
 
 #include <Common/Core/Logger.hpp>
 #include <Common/Json/Json.hpp>
+#include <Common/Settings/MachineSettings.hpp>
 #include <Common/Settings/Scalability.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 #include <Audio/AudioMix.hpp>
@@ -9,7 +10,6 @@
 #include <Common/Content/AssetGuid.hpp>
 #include <Engine/Core/FramePacer.hpp>
 #include <Engine/Core/Window.hpp>
-#include <Engine/Graphic/SwapChain.hpp>
 #include <Engine/Localization/LocaleFormat.hpp>
 #include <Engine/Localization/LocalizationService.hpp>
 
@@ -366,6 +366,14 @@ namespace Desert::Settings
         return Common::MakeSuccess( true );
     }
 
+    Common::Scalability::DisplaySettings ResolvePresentPacing( const Common::Scalability::DisplaySettings& machine,
+                                                               const DisplaySettings&                      player )
+    {
+        Common::Scalability::DisplaySettings pacing = machine;
+        pacing.VSync                                = player.VSync;
+        return pacing;
+    }
+
     Common::BoolResultStr ApplyGameUserSettings( const GameUserSettings& settings, Window& window,
                                                  Engine::FramePacer& pacer )
     {
@@ -403,13 +411,9 @@ namespace Desert::Settings
             if ( const auto moved = window.SetWindowMode( display.Mode, display.ResolutionX, display.ResolutionY );
                  !moved )
                 return NotApplied( moved.GetError() );
-        // VSync goes through the swapchain's present pacing (Window::SetDisplay rebuilds it only on a change);
-        // the rest of that pacing is kept as it is.
-        const std::shared_ptr<Graphic::SwapChain> swapChain = window.GetWindowSwapChain();
-        Common::Scalability::DisplaySettings      pacing =
-             swapChain ? swapChain->Display() : Common::Scalability::DisplaySettings{};
-        pacing.VSync = display.VSync;
-        window.SetDisplay( pacing );
+        // The present pacing, resolved where the Application resolved it at creation (Window::SetDisplay rebuilds
+        // the swapchain only on a change, so the apply at start rebuilds nothing).
+        window.SetDisplay( ResolvePresentPacing( ::Common::Settings::MachineSettings::Get().Display, display ) );
         pacer.SetLimit( display.FrameRateLimit );
 
         Audio::AudioMix& mix = Audio::AudioMix::Get();
