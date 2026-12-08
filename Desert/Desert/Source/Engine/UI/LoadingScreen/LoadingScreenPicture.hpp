@@ -10,6 +10,11 @@
 //   - the editor preview (the picture uploaded as an ImGui texture).
 // So the hand-off from the platform cover to the Vulkan screen shows the same pixels, not a re-layout.
 //
+// A RETAINED LAYER AND A TEXT OVERLAY (UE Slate's invalidation: the cached layer is blitted, only the changed
+// widget repaints). The backdrop - base fill, art, logo, shade, bar track, spinner dots - depends on the
+// settings and the size only, so it is built once per screen and size (ComposeLoadingBackdrop), in parallel row
+// bands at JobPriority::High. A tip or stage change only copies it and draws the text (ComposeLoadingOverlay).
+//
 // Worker-safe: no GPU, no registry, no main-thread state. Art comes in already decoded (DecodeLoadingArt).
 
 #include <Projects/LoadingScreenSettings.hpp>
@@ -74,17 +79,37 @@ namespace Desert::UI
         uint64_t             Revision = 0; ///< increases with every recompose; painters upload on change
     };
 
+    /// The state-free layer of one screen at one size: everything but the tip and the stage text.
+    struct LoadingScreenBackdrop
+    {
+        uint32_t             Width = 0, Height = 0;
+        std::vector<uint8_t> Rgba;   ///< as LoadingScreenPicture::Rgba
+        LoadingScreenLayout  Layout; ///< of the default state: Stage is the overlay's to place
+    };
+
     [[nodiscard]] LoadingScreenLayout ComputeLoadingScreenLayout( const Project::LoadingScreenSettings& settings,
                                                                   uint32_t width, uint32_t height,
                                                                   const LoadingScreenState& state );
 
     /// Resolves `assets:<key>.detex` against @p assetsRoot (the project Content in a tree, "Assets" packaged) and
-    /// reads mip 0 through Assets::ReadCookedTexture + Core::Formats::BlockDecompressImage. Worker-safe. The
-    /// error names the path and the reason.
+    /// reads mip 0 through Assets::ReadCookedTexture + Core::Formats::BlockDecompressImage, in bands of block rows
+    /// at JobPriority::High. Worker-safe. The error names the path and the reason.
     [[nodiscard]] Common::ResultStr<std::shared_ptr<const LoadingArt>>
     DecodeLoadingArt( const Project::LoadingArtRef& ref, const std::filesystem::path& assetsRoot );
 
-    /// Background + logo + tip + stage text (stb_truetype) into one picture. Pure, worker-safe.
+    /// The base fill, background, logo, bottom shade, bar track and spinner dots, in row bands at
+    /// JobPriority::High (each band owns its rows). Pure, worker-safe.
+    [[nodiscard]] LoadingScreenBackdrop ComposeLoadingBackdrop( const Project::LoadingScreenSettings& settings,
+                                                                const LoadingScreenArt& art, uint32_t width,
+                                                                uint32_t height );
+
+    /// A copy of @p backdrop plus the tip and the stage text (stb_truetype) of @p state. Pure, worker-safe.
+    [[nodiscard]] LoadingScreenPicture ComposeLoadingOverlay( const Project::LoadingScreenSettings& settings,
+                                                              const LoadingScreenArt&               art,
+                                                              const LoadingScreenBackdrop&          backdrop,
+                                                              const LoadingScreenState& state, uint64_t revision );
+
+    /// The whole picture in one call: the overlay of a fresh backdrop (a caller with no backdrop to keep).
     [[nodiscard]] LoadingScreenPicture ComposeLoadingScreen( const Project::LoadingScreenSettings& settings,
                                                              const LoadingScreenArt& art, uint32_t width,
                                                              uint32_t height, const LoadingScreenState& state,

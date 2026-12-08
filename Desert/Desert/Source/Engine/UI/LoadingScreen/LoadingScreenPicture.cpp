@@ -6,11 +6,15 @@
 
 #include <Render2DCore/Text/Utf8.hpp>
 
+#include <Common/Core/JobSystem.hpp>
+
 #include <stb_truetype/stb_truetype.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <format>
 #include <numbers>
 
 // ONE PICTURE, MANY PAINTERS. Everything here is pure and runs on a worker: the platform cover (GDI / Cocoa),
@@ -41,6 +45,9 @@ namespace Desert::UI
         constexpr uint8_t  kTipRgb[3]        = { 238, 232, 222 };
         constexpr uint8_t  kStageRgb[3]      = { 196, 190, 180 };
         constexpr uint32_t kChannels         = 4;
+        constexpr size_t   kBandRows         = 64;  // picture rows per backdrop band (16 bands at 1009 rows)
+        constexpr size_t   kBandBlockRows    = 16;  // block rows per art decode band (64 texel rows)
+        constexpr uint32_t kUnit             = 256; // fixed-point one of a bilinear weight
 
         [[nodiscard]] int32_t Round( float v )
         {
@@ -77,16 +84,17 @@ namespace Desert::UI
                  std::lround( under + ( over - under ) * std::clamp( alpha, 0.0f, 1.0f ) ) );
         }
 
-        // The canvas: the picture's RGBA8 rows and the clipped blends every layer uses.
+        // The canvas: the picture's RGBA8 rows and the clipped blends every layer uses. A row band of the backdrop
+        // is a canvas over rows [RowBegin, RowEnd) only, so the bands share no write.
         struct Canvas
         {
             uint32_t              Width = 0, Height = 0;
             std::vector<uint8_t>& Rgba;
+            int32_t               RowBegin = 0, RowEnd = 0; ///< the rows it may write; RowEnd <= Height
 
             void Blend( int32_t x, int32_t y, const uint8_t rgb[3], float alpha )
             {
-                if ( x < 0 || y < 0 || x >= static_cast<int32_t>( Width ) || y >= static_cast<int32_t>( Height ) ||
-                     alpha <= 0.0f )
+                if ( x < 0 || y < RowBegin || x >= static_cast<int32_t>( Width ) || y >= RowEnd || alpha <= 0.0f )
                     return;
                 uint8_t* p = &Rgba[( static_cast<size_t>( y ) * Width + static_cast<size_t>( x ) ) * kChannels];
                 for ( uint32_t c = 0; c < 3; ++c )
@@ -95,74 +103,118 @@ namespace Desert::UI
 
             void FillRect( const LoadingRect& r, const uint8_t rgb[3], float alpha )
             {
-                for ( int32_t y = r.Y; y < r.Y + r.Height; ++y )
+                const int32_t y0 = std::max( r.Y, RowBegin ), y1 = std::min( r.Y + r.Height, RowEnd );
+                for ( int32_t y = y0; y < y1; ++y )
                     for ( int32_t x = r.X; x < r.X + r.Width; ++x )
                         Blend( x, y, rgb, alpha );
             }
         };
 
-        // Bilinear sample of straight-alpha RGBA8 art at continuous texel coordinates.
-        [[nodiscard]] std::array<float, 4> Sample( const LoadingArt& art, float u, float v )
+        // The bilinear cover of one image over its destination rect, set up once per backdrop: the two source
+        // columns and the fixed-point weight of every destination column, so a band only looks its rows up and
+        // blends in integers.
+        struct ArtPlan
         {
-            const float   fx = std::clamp( u - 0.5f, 0.0f, static_cast<float>( art.Width - 1 ) );
-            const float   fy = std::clamp( v - 0.5f, 0.0f, static_cast<float>( art.Height - 1 ) );
-            const int32_t x0 = static_cast<int32_t>( fx ), y0 = static_cast<int32_t>( fy );
-            const int32_t x1 = std::min( x0 + 1, static_cast<int32_t>( art.Width ) - 1 );
-            const int32_t y1 = std::min( y0 + 1, static_cast<int32_t>( art.Height ) - 1 );
-            const float   tx = fx - x0, ty = fy - y0;
-            auto          at = [&]( int32_t x, int32_t y, uint32_t c )
+            const LoadingArt*     Art = nullptr;
+            LoadingRect           Dest;
+            int32_t               X0 = 0, X1 = 0; ///< destination columns, clipped to the canvas; empty = no draw
+            float                 ScaleY = 0.0f;  ///< source rows per destination row
+            std::vector<uint32_t> Left, Right;    ///< byte offsets of the two source texels within a source row
+            std::vector<uint32_t> Weight;         ///< the right texel's weight, 0..kUnit
+        };
+
+        [[nodiscard]] ArtPlan PlanArt( const LoadingArt& art, const LoadingRect& dest, uint32_t canvasWidth )
+        {
+            ArtPlan plan;
+            plan.Art  = &art;
+            plan.Dest = dest;
+            if ( art.Width == 0 || art.Height == 0 || dest.Width <= 0 || dest.Height <= 0 )
+                return plan;
+            const float sx = static_cast<float>( art.Width ) / static_cast<float>( dest.Width );
+            plan.ScaleY    = static_cast<float>( art.Height ) / static_cast<float>( dest.Height );
+            plan.X0        = std::max( dest.X, 0 );
+            plan.X1 = std::max( plan.X0, std::min( dest.X + dest.Width, static_cast<int32_t>( canvasWidth ) ) );
+            const size_t columns = static_cast<size_t>( plan.X1 - plan.X0 );
+            plan.Left.reserve( columns );
+            plan.Right.reserve( columns );
+            plan.Weight.reserve( columns );
+            for ( int32_t x = plan.X0; x < plan.X1; ++x )
             {
-                return static_cast<float>(
-                     art.Rgba[( static_cast<size_t>( y ) * art.Width + static_cast<size_t>( x ) ) * kChannels +
-                              c] );
-            };
-            std::array<float, 4> out{};
-            for ( uint32_t c = 0; c < kChannels; ++c )
-            {
-                const float top    = at( x0, y0, c ) + ( at( x1, y0, c ) - at( x0, y0, c ) ) * tx;
-                const float bottom = at( x0, y1, c ) + ( at( x1, y1, c ) - at( x0, y1, c ) ) * tx;
-                out[c]             = top + ( bottom - top ) * ty;
+                const float    fx = std::clamp( ( static_cast<float>( x - dest.X ) + 0.5f ) * sx - 0.5f, 0.0f,
+                                                static_cast<float>( art.Width - 1 ) );
+                const uint32_t x0 = static_cast<uint32_t>( fx );
+                const uint32_t x1 = std::min( x0 + 1, art.Width - 1 );
+                plan.Left.push_back( x0 * kChannels );
+                plan.Right.push_back( x1 * kChannels );
+                plan.Weight.push_back(
+                     static_cast<uint32_t>( std::lround( ( fx - static_cast<float>( x0 ) ) * kUnit ) ) );
             }
-            return out;
+            return plan;
         }
 
-        // Draws @p art scaled into @p dest (clipped to the canvas), blended by its own alpha.
-        void DrawArt( Canvas& canvas, const LoadingArt& art, const LoadingRect& dest )
+        // Draws the planned image into the canvas rows (clipped), blended by its own straight alpha.
+        void DrawArt( Canvas& canvas, const ArtPlan& plan )
         {
-            if ( art.Width == 0 || art.Height == 0 || dest.Width <= 0 || dest.Height <= 0 )
+            if ( plan.X0 >= plan.X1 )
                 return;
-            const float   sx = static_cast<float>( art.Width ) / static_cast<float>( dest.Width );
-            const float   sy = static_cast<float>( art.Height ) / static_cast<float>( dest.Height );
-            const int32_t y0 = std::max( dest.Y, 0 ),
-                          y1 = std::min( dest.Y + dest.Height, int32_t( canvas.Height ) );
-            const int32_t x0 = std::max( dest.X, 0 ),
-                          x1 = std::min( dest.X + dest.Width, int32_t( canvas.Width ) );
+            const LoadingArt& art    = *plan.Art;
+            const size_t      artRow = static_cast<size_t>( art.Width ) * kChannels;
+            const int32_t     y0     = std::max( plan.Dest.Y, canvas.RowBegin );
+            const int32_t     y1     = std::min( plan.Dest.Y + plan.Dest.Height, canvas.RowEnd );
+            const size_t      count  = plan.Weight.size();
             for ( int32_t y = y0; y < y1; ++y )
             {
-                const float v = ( static_cast<float>( y - dest.Y ) + 0.5f ) * sy;
-                for ( int32_t x = x0; x < x1; ++x )
+                const float fy = std::clamp( ( static_cast<float>( y - plan.Dest.Y ) + 0.5f ) * plan.ScaleY - 0.5f,
+                                             0.0f, static_cast<float>( art.Height - 1 ) );
+                const uint32_t sy0 = static_cast<uint32_t>( fy );
+                const uint32_t sy1 = std::min( sy0 + 1, art.Height - 1 );
+                const uint32_t wy =
+                     static_cast<uint32_t>( std::lround( ( fy - static_cast<float>( sy0 ) ) * kUnit ) );
+                const uint8_t* top    = art.Rgba.data() + sy0 * artRow;
+                const uint8_t* bottom = art.Rgba.data() + sy1 * artRow;
+                uint8_t*       out =
+                     canvas.Rgba.data() +
+                     ( static_cast<size_t>( y ) * canvas.Width + static_cast<size_t>( plan.X0 ) ) * kChannels;
+                for ( size_t i = 0; i < count; ++i, out += kChannels )
                 {
-                    const auto    texel  = Sample( art, ( static_cast<float>( x - dest.X ) + 0.5f ) * sx, v );
-                    const uint8_t rgb[3] = { static_cast<uint8_t>( std::lround( texel[0] ) ),
-                                             static_cast<uint8_t>( std::lround( texel[1] ) ),
-                                             static_cast<uint8_t>( std::lround( texel[2] ) ) };
-                    canvas.Blend( x, y, rgb, texel[3] / 255.0f );
+                    const uint32_t wx = plan.Weight[i], l = plan.Left[i], r = plan.Right[i];
+                    uint32_t       texel[kChannels];
+                    for ( uint32_t c = 0; c < kChannels; ++c )
+                    {
+                        const uint32_t upper = top[l + c] * ( kUnit - wx ) + top[r + c] * wx;
+                        const uint32_t lower = bottom[l + c] * ( kUnit - wx ) + bottom[r + c] * wx;
+                        texel[c] = ( upper * ( kUnit - wy ) + lower * wy + kUnit * kUnit / 2 ) / ( kUnit * kUnit );
+                    }
+                    const uint32_t alpha = texel[3];
+                    if ( alpha == 0 )
+                        continue;
+                    for ( uint32_t c = 0; c < 3; ++c )
+                        out[c] = alpha == 255 ? static_cast<uint8_t>( texel[c] )
+                                              : static_cast<uint8_t>(
+                                                     ( out[c] * ( 255 - alpha ) + texel[c] * alpha + 127 ) / 255 );
                 }
             }
         }
 
         // Darkens the rows from @p fromY to the bottom edge, growing to kShadeStrength, so text over bright
-        // art stays legible.
+        // art stays legible. One blend per row, so a row is a 256-entry table lookup per channel.
         void ShadeBottom( Canvas& canvas, int32_t fromY )
         {
-            constexpr uint8_t black[3] = { 0, 0, 0 };
-            const int32_t     start    = std::clamp( fromY, 0, static_cast<int32_t>( canvas.Height ) );
-            const float       span     = std::max( 1.0f, static_cast<float>( canvas.Height ) - start );
-            for ( int32_t y = start; y < static_cast<int32_t>( canvas.Height ); ++y )
+            const int32_t            start = std::clamp( fromY, 0, static_cast<int32_t>( canvas.Height ) );
+            const float              span  = std::max( 1.0f, static_cast<float>( canvas.Height ) - start );
+            std::array<uint8_t, 256> darken{};
+            for ( int32_t y = std::max( start, canvas.RowBegin ); y < canvas.RowEnd; ++y )
             {
-                const float t = ( static_cast<float>( y - start ) + 0.5f ) / span;
-                for ( int32_t x = 0; x < static_cast<int32_t>( canvas.Width ); ++x )
-                    canvas.Blend( x, y, black, kShadeStrength * t );
+                const float alpha = kShadeStrength * ( static_cast<float>( y - start ) + 0.5f ) / span;
+                for ( uint32_t v = 0; v < darken.size(); ++v )
+                    darken[v] = Mix( static_cast<uint8_t>( v ), 0, alpha );
+                uint8_t* p = canvas.Rgba.data() + static_cast<size_t>( y ) * canvas.Width * kChannels;
+                for ( uint32_t x = 0; x < canvas.Width; ++x, p += kChannels )
+                {
+                    p[0] = darken[p[0]];
+                    p[1] = darken[p[1]];
+                    p[2] = darken[p[2]];
+                }
             }
         }
 
@@ -405,12 +457,44 @@ namespace Desert::UI
         const size_t pixels = static_cast<size_t>( texture.Width ) * texture.Height;
         if ( Core::Formats::IsBlockCompressed( texture.Format ) )
         {
-            auto decoded = Core::Formats::BlockDecompressImage( texture.Width, texture.Height, texture.Format,
-                                                                Core::Formats::ImageFormat::RGBA8F, level, size );
-            if ( !decoded )
-                return Common::MakeFormattedError<Result>( "loading screen art '{}': {}", file.string(),
-                                                           decoded.GetError() );
-            art->Rgba = decoded.ExtractValue();
+            // Bands of whole block rows: a band is one contiguous byte range of mip 0 and one contiguous run of
+            // picture rows, so the bands share no write. High: a visible screen waits on this art.
+            const uint32_t blockHeight   = Core::Formats::GetTexelBlock( texture.Format ).Height;
+            const uint32_t blockRows     = Core::Formats::BlocksDown( texture.Height, texture.Format );
+            const size_t   blockRowBytes = Core::Formats::CalculateRowPitch( texture.Width, texture.Format );
+            if ( static_cast<size_t>( blockRows ) * blockRowBytes != size )
+                return Common::MakeFormattedError<Result>( "loading screen art '{}': mip 0 is {} bytes, {} needed",
+                                                           file.string(), size,
+                                                           static_cast<size_t>( blockRows ) * blockRowBytes );
+            art->Rgba.resize( pixels * kChannels );
+            std::vector<std::string> errors( ( blockRows + kBandBlockRows - 1 ) / kBandBlockRows );
+            Common::JobSystem::Get().ParallelRanges(
+                 blockRows, kBandBlockRows,
+                 [&]( size_t begin, size_t end )
+                 {
+                     const uint32_t rowBegin = static_cast<uint32_t>( begin ) * blockHeight;
+                     const uint32_t rowEnd =
+                          std::min( static_cast<uint32_t>( end ) * blockHeight, texture.Height );
+                     auto decoded = Core::Formats::BlockDecompressImage(
+                          texture.Width, rowEnd - rowBegin, texture.Format, Core::Formats::ImageFormat::RGBA8F,
+                          level + begin * blockRowBytes, ( end - begin ) * blockRowBytes );
+                     const size_t offset = static_cast<size_t>( rowBegin ) * texture.Width * kChannels;
+                     const size_t bytes  = static_cast<size_t>( rowEnd - rowBegin ) * texture.Width * kChannels;
+                     if ( !decoded )
+                         errors[begin / kBandBlockRows] =
+                              std::format( "rows {}-{}: {}", rowBegin, rowEnd - 1, decoded.GetError() );
+                     else if ( decoded.GetValue().size() != bytes )
+                         errors[begin / kBandBlockRows] =
+                              std::format( "rows {}-{} decoded to {} bytes, {} expected", rowBegin, rowEnd - 1,
+                                           decoded.GetValue().size(), bytes );
+                     else
+                         std::memcpy( art->Rgba.data() + offset, decoded.GetValue().data(), bytes );
+                 },
+                 Common::JobPriority::High );
+            for ( const std::string& error : errors )
+                if ( !error.empty() )
+                    return Common::MakeFormattedError<Result>( "loading screen art '{}': {}", file.string(),
+                                                               error );
         }
         else if ( texture.Format == Core::Formats::ImageFormat::RGBA8F ||
                   texture.Format == Core::Formats::ImageFormat::BGRA8F )
@@ -434,30 +518,21 @@ namespace Desert::UI
         return Common::MakeSuccess( Result( std::move( art ) ) );
     }
 
-    LoadingScreenPicture ComposeLoadingScreen( const Project::LoadingScreenSettings& settings,
-                                               const LoadingScreenArt& art, uint32_t width, uint32_t height,
-                                               const LoadingScreenState& state, uint64_t revision )
+    LoadingScreenBackdrop ComposeLoadingBackdrop( const Project::LoadingScreenSettings& settings,
+                                                  const LoadingScreenArt& art, uint32_t width, uint32_t height )
     {
-        LoadingScreenPicture picture;
-        picture.Width    = width;
-        picture.Height   = height;
-        picture.Revision = revision;
-        picture.Layout   = ComputeLoadingScreenLayout( settings, width, height, state );
-        picture.Rgba.resize( static_cast<size_t>( width ) * height * kChannels );
-        for ( size_t i = 0; i < picture.Rgba.size(); i += kChannels )
-        {
-            picture.Rgba[i + 0] = kBaseRgb[0];
-            picture.Rgba[i + 1] = kBaseRgb[1];
-            picture.Rgba[i + 2] = kBaseRgb[2];
-            picture.Rgba[i + 3] = 255;
-        }
+        LoadingScreenBackdrop backdrop;
+        backdrop.Width  = width;
+        backdrop.Height = height;
+        // The state-free layer: the stage rect is the only one a state moves, and the overlay places it.
+        backdrop.Layout = ComputeLoadingScreenLayout( settings, width, height, LoadingScreenState{} );
         if ( width == 0 || height == 0 )
-            return picture;
-
-        Canvas               canvas{ width, height, picture.Rgba };
-        LoadingScreenLayout& layout = picture.Layout;
+            return backdrop;
+        backdrop.Rgba.resize( static_cast<size_t>( width ) * height * kChannels );
+        LoadingScreenLayout& layout = backdrop.Layout;
 
         // Cover fit: the art fills the window, centred, the overflow clipped.
+        ArtPlan background;
         if ( art.Background && art.Background->Width > 0 && art.Background->Height > 0 )
         {
             const float scale =
@@ -467,10 +542,11 @@ namespace Desert::UI
             const int32_t dh  = Round( static_cast<float>( art.Background->Height ) * scale );
             layout.Background = { ( static_cast<int32_t>( width ) - dw ) / 2,
                                   ( static_cast<int32_t>( height ) - dh ) / 2, dw, dh };
-            DrawArt( canvas, *art.Background, layout.Background );
+            background        = PlanArt( *art.Background, layout.Background, width );
         }
 
         // The logo keeps its aspect inside the reserved box, anchored top-left.
+        ArtPlan logo;
         if ( art.Logo && art.Logo->Width > 0 && art.Logo->Height > 0 )
         {
             const float   aspect = static_cast<float>( art.Logo->Width ) / static_cast<float>( art.Logo->Height );
@@ -483,20 +559,19 @@ namespace Desert::UI
                 logoH = Round( static_cast<float>( maxW ) / aspect );
             }
             layout.Logo = { layout.Logo.X, layout.Logo.Y, logoW, logoH };
-            DrawArt( canvas, *art.Logo, layout.Logo );
+            logo        = PlanArt( *art.Logo, layout.Logo, width );
         }
         else
             layout.Logo = {};
 
         const int32_t shadeFrom =
              layout.Tip.Height > 0 ? layout.Tip.Y - layout.Tip.Height : static_cast<int32_t>( height ) * 3 / 4;
-        ShadeBottom( canvas, shadeFrom );
 
         // The unlit motion parts are baked: the bar track and the spinner's dots. The painters draw only the lit
         // part over them.
         const uint8_t accent[3] = { EncodeSrgb( settings.Accent.r ), EncodeSrgb( settings.Accent.g ),
                                     EncodeSrgb( settings.Accent.b ) };
-        canvas.FillRect( layout.Bar, accent, kTrackStrength );
+        std::vector<LoadingRect> dots;
         if ( layout.Spinner.Width > 0 )
         {
             // All eight dots, unlit: the motion at every phase covers them.
@@ -505,9 +580,54 @@ namespace Desert::UI
                 const double ms  = ( static_cast<double>( i ) / kSpinnerDots ) / kSpinnerRevPerSec * 1000.0 + 0.5;
                 const auto   lit = LoadingScreenMotion( layout, settings, 0.0f, ms );
                 if ( !lit.empty() )
-                    canvas.FillRect( lit.front(), accent, kTrackStrength );
+                    dots.push_back( lit.front() );
             }
         }
+
+        // Row bands: a band owns rows [begin, end) and draws every layer there in the single-threaded order, so
+        // no write is shared and the bytes do not depend on the banding.
+        Common::JobSystem::Get().ParallelRanges(
+             height, kBandRows,
+             [&]( size_t begin, size_t end )
+             {
+                 Canvas   canvas{ width, height, backdrop.Rgba, static_cast<int32_t>( begin ),
+                                static_cast<int32_t>( end ) };
+                 uint8_t* base = backdrop.Rgba.data() + begin * width * kChannels;
+                 for ( size_t i = 0; i < ( end - begin ) * width; ++i, base += kChannels )
+                 {
+                     base[0] = kBaseRgb[0];
+                     base[1] = kBaseRgb[1];
+                     base[2] = kBaseRgb[2];
+                     base[3] = 255;
+                 }
+                 DrawArt( canvas, background );
+                 DrawArt( canvas, logo );
+                 ShadeBottom( canvas, shadeFrom );
+                 canvas.FillRect( layout.Bar, accent, kTrackStrength );
+                 for ( const LoadingRect& dot : dots )
+                     canvas.FillRect( dot, accent, kTrackStrength );
+             },
+             Common::JobPriority::High );
+        return backdrop;
+    }
+
+    LoadingScreenPicture ComposeLoadingOverlay( const Project::LoadingScreenSettings& settings,
+                                                const LoadingScreenArt& art, const LoadingScreenBackdrop& backdrop,
+                                                const LoadingScreenState& state, uint64_t revision )
+    {
+        LoadingScreenPicture picture;
+        picture.Width    = backdrop.Width;
+        picture.Height   = backdrop.Height;
+        picture.Revision = revision;
+        picture.Layout   = backdrop.Layout;
+        picture.Layout.Stage =
+             ComputeLoadingScreenLayout( settings, backdrop.Width, backdrop.Height, state ).Stage;
+        picture.Rgba = backdrop.Rgba;
+        if ( picture.Width == 0 || picture.Height == 0 )
+            return picture;
+
+        Canvas canvas{ picture.Width, picture.Height, picture.Rgba, 0, static_cast<int32_t>( picture.Height ) };
+        const LoadingScreenLayout& layout = picture.Layout;
 
         const TextWriter tipWriter( art.FontTtf, static_cast<float>( layout.TextPixels ) );
         if ( tipWriter.Ready() && layout.Tip.Height > 0 )
@@ -540,6 +660,14 @@ namespace Desert::UI
             }
         }
         return picture;
+    }
+
+    LoadingScreenPicture ComposeLoadingScreen( const Project::LoadingScreenSettings& settings,
+                                               const LoadingScreenArt& art, uint32_t width, uint32_t height,
+                                               const LoadingScreenState& state, uint64_t revision )
+    {
+        return ComposeLoadingOverlay( settings, art, ComposeLoadingBackdrop( settings, art, width, height ), state,
+                                      revision );
     }
 
     std::vector<LoadingRect> LoadingScreenMotion( const LoadingScreenLayout&            layout,
