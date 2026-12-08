@@ -52,12 +52,14 @@ namespace Desert::Graphic
                                    1 };
     }
 
-    // GRASS-ROOT: the targets of "Grass: Visibility Resolve" ALONE (the blades' resolve,
-    // SceneRenderer::AddFrameGrassVisibilityResolve): the G-buffer's slots and, after the last of them, the blade
-    // edge ("Grass.BladeEdge") - output location 6 of the (GrassBlade x VisibilityResolve) cells
-    // (Shaders Mesh/Surface/GBufferOutputs.glslh oBladeEdge). Built FROM GBufferLayout, as the frame appends the
-    // target to the G-buffer's own: a slot added to the G-buffer moves both. The mesh grass and virtual geometry
-    // resolves and every G-buffer fill stay on GBufferLayout - their cells declare no such output.
+    // GRASS-FLICKER-FINAL: the targets of BOTH grass visibility resolves ("Grass: Visibility Resolve", the
+    // blades', and "Grass: Mesh Visibility Resolve", the mesh grass cards'; SceneRenderer::
+    // AddFrameGrassVisibilityResolve): the G-buffer's slots and, after the last of them, the grass edge
+    // ("Grass.BladeEdge") - output location 6 of the (GrassBlade x VisibilityResolve) and (Instanced x
+    // VisibilityResolve) cells (Shaders Mesh/Surface/GBufferOutputs.glslh oBladeEdge: a blade's hull, a masked
+    // card's clip line). Built FROM GBufferLayout, as the frame appends the target to the G-buffer's own: a slot
+    // added to the G-buffer moves both. The virtual geometry resolve and every G-buffer fill stay on
+    // GBufferLayout - their cells declare no such output.
     inline RenderTargetLayout GrassBladeResolveLayout()
     {
         RenderTargetLayout layout = GBufferLayout();
