@@ -229,8 +229,10 @@ namespace Desert::Libraries
 
     float CharacterLibrary::ControlYaw( ECS::Entity entity )
     {
-        const auto* control = ControlOf( entity );
-        return control != nullptr ? control->Yaw : 0.0f;
+        if ( const auto* control = ControlOf( entity ) )
+            return control->Yaw;
+        LOG_ERROR( "[Script] Character.controlYaw: entity is not a character (no CharacterController), 0 returned" );
+        return 0.0f;
     }
 
     void CharacterLibrary::AddArmZoom( ECS::Entity entity, float deltaCm )

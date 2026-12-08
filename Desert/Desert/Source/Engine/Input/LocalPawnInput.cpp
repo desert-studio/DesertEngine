@@ -18,13 +18,9 @@ namespace Desert::Input
     {
         Net::InputStep input;
         // The move direction rides Move alone (none: zero, and the step keeps the body's facing); Yaw is the
-        // pawn's control yaw, the aim the body turns to when it does not orient to movement. A character with no
-        // control rotation (one the character step has not reached yet) aims where its body faces.
+        // pawn's control yaw, the aim the body turns to when it does not orient to movement.
         input.Move = { worldMove.x, worldMove.y, worldMove.z };
-        const auto* control = entity != entt::null
-                                   ? scene.GetRegistry().try_get<Gameplay::ControlRotationComponent>( entity )
-                                   : nullptr;
-        input.Yaw = control != nullptr ? control->Yaw : cc.Yaw;
+        input.Yaw  = ECS::CharacterMovement::ControlRotationOf( scene.GetRegistry(), entity ).Yaw;
         // The possessed pawn reads the local player's devices (UE: only the controlled pawn's input component).
         if ( entity != entt::null && entity == scene.GetPlayerPawn() )
             if ( auto* scripts = scene.FindSystem<Core::ScriptHostSystem>() )
