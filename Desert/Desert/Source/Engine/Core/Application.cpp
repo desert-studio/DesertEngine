@@ -999,24 +999,45 @@ namespace Desert::Engine
 
     void Application::HandCoverToPresenter()
     {
-        if ( std::shared_ptr<const UI::LoadingScreenPicture> picture = m_BootCover->Picture() )
-            m_LoadingPresenter->SetPicture( std::move( picture ) );
-        m_LoadingPresenter->SetProgress( m_BootCover->Progress(), m_BootCover->Stage() );
-        m_LoadingPresenter->ResetGap();
-        m_LoadingPresenter->Hold( Core::LoadingHoldMode::SkipFrames );
-
-        // PRESENTING = A GAP WAS MEASURED: LongestPresentGapMs is the longest interval between two completed
-        // presents, above zero once the presenter's presents reach the screen. Until then the cover paints.
         Core::SetMainThreadStep( "loading presenter" );
         const auto start   = std::chrono::steady_clock::now();
         const auto elapsed = [start]
         { return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count(); };
-        while ( m_LoadingPresenter->LongestPresentGapMs() <= 0.0 && elapsed() < kHandOffBoundMs )
+        // The cover keeps the screen while the hand-off waits: it paints what is due and answers the OS.
+        const auto coverPaints = [this]
         {
             Core::KeepMainThreadAlive();
             m_BootCover->PaintDue();
             std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        };
+
+        // 1. THE PICTURE FIRST. The boot compose (StartBootPicture) may still run on its worker - a fast warm start
+        // reaches the swapchain before the art is decoded - and Release drops a compose in flight, so the presenter
+        // is held only once the cover has the authored picture to give it (PaintDue adopts a finished compose and
+        // a layer's SetPicture). Without one within the bound the refusal is said and the presenter is held bare.
+        std::shared_ptr<const UI::LoadingScreenPicture> picture = m_BootCover->Picture();
+        while ( !picture && elapsed() < kHandOffBoundMs )
+        {
+            coverPaints();
+            picture = m_BootCover->Picture();
         }
+        if ( picture )
+            m_LoadingPresenter->SetPicture( std::move( picture ) );
+        else
+            LOG_ERROR( "[BootCover] the boot picture was not composed within {:.0f} ms of the swapchain; the loading "
+                       "presenter is held without the authored screen until a layer gives it one",
+                       kHandOffBoundMs );
+        m_LoadingPresenter->SetProgress( m_BootCover->Progress(), m_BootCover->Stage() );
+        m_LoadingPresenter->ResetGap();
+        m_LoadingPresenter->Hold( Core::LoadingHoldMode::SkipFrames );
+
+        // 2. PRESENTING = A GAP WAS MEASURED: LongestPresentGapMs is the longest interval between two completed
+        // presents, above zero once the presenter's presents reach the screen. Until then the cover paints.
+        const auto heldAt = std::chrono::steady_clock::now();
+        const auto sinceHold = [heldAt]
+        { return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - heldAt ).count(); };
+        while ( m_LoadingPresenter->LongestPresentGapMs() <= 0.0 && sinceHold() < kHandOffBoundMs )
+            coverPaints();
         if ( m_LoadingPresenter->LongestPresentGapMs() <= 0.0 )
             LOG_ERROR( "[BootCover] the loading presenter has not presented within {:.0f} ms of its hold; the cover "
                        "is released anyway and the screen shows what the swapchain presents",
