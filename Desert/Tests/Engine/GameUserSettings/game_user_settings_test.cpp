@@ -40,7 +40,19 @@ namespace
         bool       VSync      = false;
 
         void KeepAlive() override {}
-        void PaintBootFrame( std::string_view ) override {}
+        bool ShowCover( const CoverPicture& ) override
+        {
+            return false;
+        }
+        bool PaintCoverMotion( std::span<const CoverRect>, const glm::vec4& ) override
+        {
+            return false;
+        }
+        void EndCover() override {}
+        glm::uvec2 GetFramebufferSize() const override
+        {
+            return { 0, 0 };
+        }
 
         Common::ResultStr<bool> Init() override
         {
