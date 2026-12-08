@@ -216,10 +216,12 @@ namespace Desert::Editor
         [[nodiscard]] Control::Response CompleteNnCheck();
         // ServiceChannel's half that reads and runs this frame's request.
         void ServiceRequest();
-        // A placed pose or a frame burst is a camera cut of every view @p camera feeds (see the definition).
+        // A placed pose of the editor camera is a camera cut of every view @p camera feeds (see the definition).
         void CutViewsOf( const ::Desert::Core::EditorCamera& camera );
-        // A frame burst's warm-up ends: every view @p camera feeds settles its exposure (see the definition).
-        void SettleExposureOf( const ::Desert::Core::EditorCamera& camera );
+        // A frame burst starts: every view of the active scene is cut, in the editor and in Play alike.
+        void CutBurstViews();
+        // A frame burst's warm-up ends: every view of the active scene settles its exposure.
+        void SettleBurstExposure();
         // THE FRAME BURST'S HALVES. The burst frame (counted from 0 after the cut) the frame with @p serial is;
         // empty outside the running burst.
         [[nodiscard]] std::optional<uint32_t> BurstFrameOf( uint64_t serial ) const;
@@ -247,7 +249,9 @@ namespace Desert::Editor
         // TransformComponent, or a refusal saying what is selected instead.
         [[nodiscard]] Common::ResultStr<std::pair<Common::UUID, Core::SelectionTransform>>
         SelectedTransform() const;
-        // The refusal that goes with a null SceneWorkspace::ActiveEditorCamera().
+        // The refusal of a command that addresses the active view's camera (the viewport's pose, lens, glide,
+        // spin, tilt) when that camera is not one it can drive; a frame burst addresses the scene's views and
+        // never refuses with it.
         [[nodiscard]] std::string NoEditorCameraReason() const;
         // Everything ControlState needs, read off the editor's modules in one pass.
         [[nodiscard]] Control::EditorSnapshot TakeEditorSnapshot() const;
