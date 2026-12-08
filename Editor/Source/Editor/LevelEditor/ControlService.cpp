@@ -584,6 +584,14 @@ namespace Desert::Editor
             return reply;
         if ( !burst.Error.empty() )
             return Control::Response::Failure( reply.Id(), burst.Error );
+        // A series is the views of the one scene CutBurstViews cut: Play entered or left on the way swaps the
+        // active scene, and images of two scenes, the second never cut, are no series.
+        const auto& activeScene = m_Workspace.ActiveScene();
+        if ( burst.CutScene.expired() || burst.CutScene.lock() != activeScene )
+            return Control::Response::Failure(
+                 reply.Id(), std::format( "the series '{}' changed scene before its last pose (Play entered or "
+                                          "left); its images are not one view's consecutive poses.",
+                                          burst.Burst.Series ) );
         if ( burst.Written != burst.Burst.Poses )
             return Control::Response::Failure(
                  reply.Id(),
@@ -1819,15 +1827,23 @@ namespace Desert::Editor
                     // editor camera: in Play the pose is the world's fixed step and the view the game's.
                     if ( !m_Workspace.ActiveScene() )
                         return Control::Response::Failure( request.Id, std::string( NoSceneReason ) );
+                    // In Play a pose is one fixed step of the world's clock (DrivenFrameSeconds); a Play without
+                    // one would run the series on the wall clock and hand over images that are no steps at all.
+                    const std::optional<double> playClock = PlaySimulatedSeconds();
+                    if ( m_Play.InPlayMode() && !playClock )
+                        return Control::Response::Failure(
+                             request.Id,
+                             "a series in Play steps the world's clock once per pose, and this Play has "
+                             "none to step (the scene has no running physics world)." );
                     // From the cut on, the texture streamer settles every move before a frame is drawn
                     // (StreamingBlock), so a replay samples the mips its own frames asked for (GRASS-FLICKER-CYCLE
                     // D7: the quiescence wait holds only uncounted frames, and every burst frame is counted).
                     CutBurstViews();
                     m_Burst.reset(); // the old owner lets the streamer go before the new one holds it
                     Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
-                    m_Burst.emplace( RunningBurst{
-                         *request.Burst, m_FrameIndex, PlaySimulatedSeconds(),
-                         StreamingBlock{ textures, m_StreamingHolders } } );
+                    m_Burst.emplace( RunningBurst{ *request.Burst, m_FrameIndex, playClock,
+                                                   m_Workspace.ActiveScene(),
+                                                   StreamingBlock{ textures, m_StreamingHolders } } );
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
                 // MEM-BUDGET2 D1: the memory window of these counted frames, both forms - the renderer's frame

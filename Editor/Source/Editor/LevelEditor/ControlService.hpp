@@ -42,6 +42,7 @@
 namespace Desert::Core
 {
     class EditorCamera;
+    class Scene;
 }
 
 namespace Desert::Runtime
@@ -387,16 +388,18 @@ namespace Desert::Editor
 
         // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first
         // frame (the frame its request ran on, after the cut), Play's simulated seconds at that frame (empty
-        // outside a Play: the preview clock steps then), the texture streamer held blocking for the burst's
-        // length, the images written and the first write that failed.
+        // outside a Play: the preview clock steps then), the scene whose views were cut (a series is the views of
+        // one scene: entering or leaving Play mid-series refuses it), the texture streamer held blocking for the
+        // burst's length, the images written and the first write that failed.
         struct RunningBurst
         {
-            Common::FrameBurst    Burst;
-            uint64_t              FirstSerial = 0;
-            std::optional<double> PlayClockAtStart;
-            StreamingBlock        Streaming;
-            uint32_t              Written = 0;
-            std::string           Error;
+            Common::FrameBurst                   Burst;
+            uint64_t                             FirstSerial = 0;
+            std::optional<double>                PlayClockAtStart;
+            std::weak_ptr<::Desert::Core::Scene> CutScene;
+            StreamingBlock                       Streaming;
+            uint32_t                             Written = 0;
+            std::string                          Error;
         };
         std::optional<RunningBurst> m_Burst;
         // `measure on` to `measure off`: the streamer settles every move before a frame is drawn, so the textures
