@@ -387,7 +387,7 @@ namespace Desert::Editor::Control
 
         /// An asset's key under the open project's assets root from either way a client names it: the key itself
         /// ("Scenes/X.desce") or the Content Browser's path ("Content/Scenes/X.desce"), whose first folder IS that
-        /// root (Spawn reads `path` the same way).
+        /// root. The one spelling of that rule: import-scene's keys and Spawn's relative `path` both read through it.
         [[nodiscard]] inline std::string AssetKeyOf( std::string named )
         {
             for ( const std::string_view root : { std::string_view( "Content/" ), std::string_view( "Content\\" ) } )

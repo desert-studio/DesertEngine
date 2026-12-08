@@ -1889,12 +1889,7 @@ namespace Desert::Editor
                 // or relative to it), or an absolute path.
                 std::filesystem::path asset( request.Path );
                 if ( asset.is_relative() )
-                {
-                    const auto first = asset.begin();
-                    asset            = ( first != asset.end() && *first == "Content" )
-                                            ? Common::Constants::Path::ASSETS_PATH / asset.lexically_relative( "Content" )
-                                            : Common::Constants::Path::ASSETS_PATH / asset;
-                }
+                    asset = Common::Constants::Path::ASSETS_PATH / Control::ProtocolDetail::AssetKeyOf( request.Path );
                 if ( std::error_code ec; !std::filesystem::is_regular_file( asset, ec ) )
                     return Control::Response::Failure( request.Id,
                                                        std::format( "spawn: no asset file '{}'", asset.generic_string() ) );
