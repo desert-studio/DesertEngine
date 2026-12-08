@@ -8,6 +8,7 @@ set(DESERT_SOURCES
     "EngineRegistration.hpp"
     "GameSettings.cpp"
     "GameSettings.hpp"
+    "LoadingScreenSettings.hpp"
     "NetSettings.cpp"
     "NetSettings.hpp"
     "ProjectContext.cpp"

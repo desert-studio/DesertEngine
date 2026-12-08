@@ -10,15 +10,17 @@ Shader "FoliageSurface"
     Domain Surface
 
     // THE IMPORT CONTRACT (see StandardSurface). This template takes a source material only when the source
-    // states it is BOTH two-sided and alpha-masked — a cut-out card seen from either side, which is what a leaf,
-    // a frond or a flower is in a real-time scene — and then over StandardSurface, because it requires more.
-    // FBX states the first by assimp's AI_MATKEY_TWOSIDED or the ORCA ".DoubleSided" name suffix and the second
-    // by the albedo's cut-out alpha (Assimp/SourceMaterialAdapter.cpp). glTF's statement of foliage is
-    // KHR_materials_diffuse_transmission, which the adapter does not read yet.
+    // states it is foliage and two-sided — a card seen from either side that the light shines through, which is
+    // what a leaf, a frond or a flower is in a real-time scene — and then over StandardSurfaceMasked and
+    // StandardSurface, because it requires more (2 > 1 > 0). The two keys are FORMAT-NEUTRAL (SourceMaterialKey,
+    // Editor/Import/SourceScene.hpp): the Assimp adapter states both for an FBX that carries `fbx.doubleSided` and
+    // `fbx.alphaMask` (Assimp/SourceMaterialAdapter.cpp), the Blender reader for a material whose surface holds a
+    // Translucent BSDF. glTF's statement of foliage is KHR_materials_diffuse_transmission, which the adapter does
+    // not read yet.
     Import
     {
-        Requires "fbx.doubleSided"
-        Requires "fbx.alphaMask"
+        Requires "source.foliage"
+        Requires "source.twoSided"
         "gltf.baseColorFactor"          -> AlbedoColor
         "gltf.baseColorTexture"         -> AlbedoTexture
         "gltf.metallicFactor"           -> MetallicFactor
@@ -57,6 +59,23 @@ Shader "FoliageSurface"
         "fbx.alphaCutoff"               -> OpacityMaskClipValue
         "fbx.alphaMask"                 -> OpacityTexture
         "fbx.alphaMask"                 -> OpacityChannel
+        "blender.BaseColor"             -> AlbedoColor
+        "blender.BaseColor"             -> AlbedoTexture
+        "blender.Metallic"              -> MetallicFactor
+        "blender.Metallic"              -> OrmTexture.b
+        "blender.Roughness"             -> RoughnessFactor
+        "blender.Roughness"             -> OrmTexture.g
+        "blender.Normal"                -> NormalTexture
+        "blender.NormalStrength"        -> NormalScale
+        "blender.Emission"              -> EmissiveColor
+        "blender.Emission"              -> EmissiveTexture
+        "blender.EmissionStrength"      -> EmissiveIntensity
+        "blender.uvScale"               -> UVTiling
+        "blender.uvOffset"              -> UVOffset
+        "blender.alphaCutoff"           -> OpacityMaskClipValue
+        "blender.alphaMask"             -> OpacityTexture
+        "blender.alphaMask"             -> OpacityChannel
+        "blender.SubsurfaceColor"       -> SubsurfaceColor
     }
 
     // ONE parameter layout for every cell (forward, instanced, GBuffer, skinned): StandardSurface's, plus the

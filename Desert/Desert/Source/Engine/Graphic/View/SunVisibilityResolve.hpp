@@ -1,7 +1,10 @@
 #pragma once
 
 #include <Common/Core/ResultStr.hpp>
+#include <Engine/Graphic/Materials/SceneResources.hpp>
 #include <Engine/Graphic/RDG/RDGResources.hpp>
+
+#include <glm/glm.hpp>
 
 #include <array>
 #include <cstdint>
@@ -36,8 +39,9 @@ namespace Desert::Graphic
     // THE PASSES (three compute passes in the Shadows GPU stat, in this order, before the deferred lighting):
     //   "Shadows: Sun Contact Trace"      program kSunContactTraceShaderName
     //        reads   GBufferDepthTexture, GBufferShadingWordTexture, GBufferBTexture (the lighting's names and
-    //                decode: Programs/Deferred/DeferredLighting.shader), ShadowUB (ContactShadowView,
-    //                SunContactShadow), the view block the contact march projects with, SunMaskTexture
+    //                decode: Programs/Deferred/DeferredLighting.shader), ShadowUB (binding 7: ContactShadowView,
+    //                SunContactShadow, packed from Inputs.Contact), SunContactTraceViewUB (binding 5, std140: the
+    //                SunContactTraceView the contact march projects with), SunMaskTexture
     //        writes  SunVisibilityRaw (rg): r = SunMaskTexture's r as is (1 when m_PushConstants.SunDirection.w is
     //                0), g = the contact factor of the pixel, marched exactly as the lighting marched it: the same
     //                include, the same dither, the same step count; a pixel that does not receive the sun, or whose
@@ -68,6 +72,16 @@ namespace Desert::Graphic
     /// The deferred lighting's binding of the node's result (replaces its ScreenShadowMaskTexture binding).
     inline constexpr std::string_view kSunVisibilityTextureName = "SunVisibilityTexture";
 
+    /// The trace's view block (SunContactTrace.shader SunContactTraceViewUB, binding 5, std140: two mat4): the two
+    /// matrices the deferred lighting's DeferredUB carries under the same names (MaterialDeferredLighting.hpp), so
+    /// the march projects exactly as the lighting's did. A zero matrix is no projection: the node refuses it.
+    struct SunContactTraceView
+    {
+        glm::mat4 InverseJitteredViewProjection{ 0.0f }; ///< ViewFrame::InvJitteredViewProjection
+        glm::mat4 JitteredWorldToClip{ 0.0f };           ///< ViewFrame::JitteredViewProjection
+    };
+    static_assert( sizeof( SunContactTraceView ) == 2 * 64, "SunContactTraceViewUB is two std140 mat4" );
+
     /// What one frame gives the node. Every texture is at the render extent.
     struct SunVisibilityInputs
     {
@@ -78,8 +92,12 @@ namespace Desert::Graphic
         RDG::TextureRef SunMask;
         /// The direction the sun's light travels, world space, unit length (the lighting's LightDirection).
         std::array<float, 3> SunDirection{ 0.0f, -1.0f, 0.0f };
-        uint32_t             Width  = 0; ///< the render extent
-        uint32_t             Height = 0;
+        /// The view's contact march, the deferred lighting's own (DeferredShadowInput::Contact): the node packs it
+        /// into the trace's ShadowUB (SceneResources::PackContactShadow), the only members the march reads.
+        SceneResources::ContactShadowSettings Contact{};
+        SunContactTraceView                   View{}; ///< the view block the march projects with
+        uint32_t                              Width  = 0; ///< the render extent
+        uint32_t                              Height = 0;
     };
 
     /// The owner of the sun's screen visibility between its estimators and the lighting. Stateless across frames:

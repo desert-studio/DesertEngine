@@ -1,4 +1,5 @@
 # RUNTIME-BOOT: Runtime.exe boots the default scene cold and warm behind the project's authored loading screen, then travels to FIELD_Barn behind its override
+# The loading frames (cold_loading, warm_loading, warm_travel_loading) are the loading presenter's presents, captured by LoadingPresenter::CaptureNextPresent; the game frames are the runtime's, written off the game thread.
 Когда runtime-boot cold Projects/Desert/Desert.deproj
 Тогда cold_loading the authored screen: dune key art full bleed, DESERT logo top-left, one tip bottom-left, amber bar, stage line (Development)
 Тогда cold the first game frame of the default scene, no loading screen

@@ -23,9 +23,11 @@ namespace Desert::Input
         }
 
         // The keys with a word for a name, in the order the editor's key picker lists them.
-        const std::array<std::pair<std::string_view, InputKey>, 21>& NamedKeys()
+        const std::array<std::pair<std::string_view, InputKey>, 40>& NamedKeys()
         {
-            static const std::array<std::pair<std::string_view, InputKey>, 21> kNamed = { {
+            using B                                                                   = GamepadButton;
+            using A                                                                   = GamepadAxis;
+            static const std::array<std::pair<std::string_view, InputKey>, 40> kNamed = { {
                  { "Space", Keyboard( K::Space ) },
                  { "Enter", Keyboard( K::Enter ) },
                  { "Escape", Keyboard( K::Escape ) },
@@ -47,6 +49,25 @@ namespace Desert::Input
                  { "MouseX", InputKey{ InputKey::Device::MouseX, 0 } },
                  { "MouseY", InputKey{ InputKey::Device::MouseY, 0 } },
                  { "Mouse2D", InputKey{ InputKey::Device::Mouse2D, 0 } },
+                 { "MouseWheel", InputKey{ InputKey::Device::MouseWheel, 0 } },
+                 { "GamepadLeft2D", InputKey::Of( A::LeftStick ) },
+                 { "GamepadRight2D", InputKey::Of( A::RightStick ) },
+                 { "GamepadLeftTrigger", InputKey::Of( A::LeftTrigger ) },
+                 { "GamepadRightTrigger", InputKey::Of( A::RightTrigger ) },
+                 { "GamepadFaceBottom", InputKey::Of( B::FaceBottom ) },
+                 { "GamepadFaceRight", InputKey::Of( B::FaceRight ) },
+                 { "GamepadFaceLeft", InputKey::Of( B::FaceLeft ) },
+                 { "GamepadFaceTop", InputKey::Of( B::FaceTop ) },
+                 { "GamepadLeftShoulder", InputKey::Of( B::LeftShoulder ) },
+                 { "GamepadRightShoulder", InputKey::Of( B::RightShoulder ) },
+                 { "GamepadBack", InputKey::Of( B::Back ) },
+                 { "GamepadStart", InputKey::Of( B::Start ) },
+                 { "GamepadLeftStickPress", InputKey::Of( B::LeftStickPress ) },
+                 { "GamepadRightStickPress", InputKey::Of( B::RightStickPress ) },
+                 { "GamepadDPadUp", InputKey::Of( B::DPadUp ) },
+                 { "GamepadDPadRight", InputKey::Of( B::DPadRight ) },
+                 { "GamepadDPadDown", InputKey::Of( B::DPadDown ) },
+                 { "GamepadDPadLeft", InputKey::Of( B::DPadLeft ) },
             } };
             return kNamed;
         }
@@ -121,6 +142,27 @@ namespace Desert::Input
                 return { frame.MouseDelta.y, 0.0f, 0.0f };
             case InputKey::Device::Mouse2D:
                 return { frame.MouseDelta.x, frame.MouseDelta.y, 0.0f };
+            case InputKey::Device::MouseWheel:
+                return { frame.WheelDelta, 0.0f, 0.0f };
+            case InputKey::Device::GamepadButton:
+            {
+                const std::size_t button = key.Code;
+                const bool        down   = button < kGamepadButtonCount && frame.Gamepad.Buttons[button];
+                return { down ? 1.0f : 0.0f, 0.0f, 0.0f };
+            }
+            case InputKey::Device::GamepadAxis:
+                switch ( static_cast<GamepadAxis>( key.Code ) )
+                {
+                    case GamepadAxis::LeftStick:
+                        return { frame.Gamepad.LeftStick.x, frame.Gamepad.LeftStick.y, 0.0f };
+                    case GamepadAxis::RightStick:
+                        return { frame.Gamepad.RightStick.x, frame.Gamepad.RightStick.y, 0.0f };
+                    case GamepadAxis::LeftTrigger:
+                        return { frame.Gamepad.LeftTrigger, 0.0f, 0.0f };
+                    case GamepadAxis::RightTrigger:
+                        return { frame.Gamepad.RightTrigger, 0.0f, 0.0f };
+                }
+                break;
         }
         return glm::vec3( 0.0f );
     }

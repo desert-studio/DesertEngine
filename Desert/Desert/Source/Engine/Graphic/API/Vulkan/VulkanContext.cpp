@@ -216,9 +216,19 @@ namespace Desert::Graphic::API::Vulkan
             }
             else
                 LOG_ERROR( "Validation layer VK_LAYER_KHRONOS_validation not present, validation is disabled" );
-            builder.enable_extension( VK_EXT_DEBUG_UTILS_EXTENSION_NAME )
-                 .enable_extension( VK_EXT_DEBUG_REPORT_EXTENSION_NAME );
+            builder.enable_extension( VK_EXT_DEBUG_REPORT_EXTENSION_NAME );
         }
+
+        // DEBUG LABELS ALWAYS, AS IN UE (debug markers on in every non-shipping build): without
+        // VK_EXT_debug_utils the render graph's pass labels and object names reach no tool, and an Nsight or
+        // RenderDoc capture of the game is 17 000 unnamed events (grass3 capture, 12-08). A label is a
+        // command-buffer write the driver ignores when no tool listens; the loader or an attached tool lists
+        // the extension, so it is enabled whenever it is offered, validation or not.
+        if ( const auto system = vkb::SystemInfo::get_system_info( vkGetInstanceProcAddr );
+             system && system.value().debug_utils_available )
+            builder.enable_extension( VK_EXT_DEBUG_UTILS_EXTENSION_NAME );
+        else
+            LOG_INFO( "[Vulkan] {} absent: GPU captures carry no pass labels", VK_EXT_DEBUG_UTILS_EXTENSION_NAME );
 
         // HDR-OUTPUT: the surface lists its HDR format + colour-space pairs (scRGB / HDR10 — CapabilityCatalog::
         // DisplayOutputs) only when VK_EXT_swapchain_colorspace is on the instance; MoltenVK maps them to the
@@ -313,6 +323,9 @@ namespace Desert::Graphic::API::Vulkan
         // request raised after that check by the frame still in flight (an OUT_OF_DATE acquire or present) stays
         // pending for the next boundary, whose check joins first; the frame between is not presented, the answer
         // an OUT_OF_DATE acquire always had.
+        // NOR WHILE THE LOADING PRESENTER HOLDS THE SWAPCHAIN (LOADING-GAP-3): ApplyFrameBoundaryRebuild returns
+        // at once then, the presenter thread applies the request between its presents, and a request still pending
+        // at its Release is applied by the first boundary after it (here).
         if ( !::Desert::Engine::RenderTask::Get().InFlight() )
             SP_CAST( VulkanSwapChain, window->GetWindowSwapChain() )->GetOutput()->ApplyFrameBoundaryRebuild();
 

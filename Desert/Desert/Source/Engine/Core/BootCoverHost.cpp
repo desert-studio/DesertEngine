@@ -181,12 +181,6 @@ namespace Desert::Core
         return t_Host;
     }
 
-    void NoteApplicationPresent()
-    {
-        if ( BootCoverHost* const host = t_Host )
-            host->NotePresent();
-    }
-
     // ===== BootCover
     // ===================================================================================================
 
@@ -278,9 +272,9 @@ namespace Desert::Core
         m_Stage.assign( stage );
     }
 
-    void BootCoverHost::NotePresent()
+    void BootCoverHost::NoteHandOffPresent()
     {
-        // The cover owns the gap while held plus this one hand-off sample; later presents are the layer's gap.
+        // The cover owns the gap while held plus this one hand-off sample; later presents are the presenter's gap.
         if ( m_Held.load( std::memory_order_acquire ) || m_HandOffSampled )
             return;
         m_HandOffSampled = true;
@@ -300,8 +294,25 @@ namespace Desert::Core
         }
         else
         {
-            LOG_INFO( "[BootCover] hand-off: no cover paint before the first present" );
+            LOG_INFO( "[BootCover] hand-off: no cover paint before the presenter's first present" );
         }
+    }
+
+    std::shared_ptr<const UI::LoadingScreenPicture> BootCoverHost::Picture()
+    {
+        if ( m_Held.load( std::memory_order_acquire ) )
+            AdoptComposed();
+        return m_Shown;
+    }
+
+    float BootCoverHost::Progress() const
+    {
+        return m_Progress.load( std::memory_order_relaxed );
+    }
+
+    const std::string& BootCoverHost::Stage() const
+    {
+        return m_Stage;
     }
 
     double BootCoverHost::MinVisibleStep() const

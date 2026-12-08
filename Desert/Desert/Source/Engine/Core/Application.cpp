@@ -10,8 +10,11 @@
 #include <Engine/Reflection/ReflectionRegistry.hpp>
 
 #include <Engine/Core/BootCoverHost.hpp>
+#include <Engine/Core/LoadingPresenter.hpp>
 #include <Engine/Core/MainThreadKeepAlive.hpp>
 #include <Engine/Graphic/PipelineBuilds.hpp>
+#include <Engine/Graphic/SwapChainSurface.hpp>
+#include <Engine/Settings/GameUserSettings.hpp>
 
 #include <array>
 #include <atomic>
@@ -68,6 +71,17 @@ namespace Desert::Engine
         // The logging threshold of the slow-frame split (Application::Run, '[Frame]'): a frame longer than this
         // writes where its time went.
         constexpr double kSlowFrameMs = 100.0;
+
+        // THE BOUND OF THE COVER -> PRESENTER HAND-OFF (LOADING-GAP-3 D6): the presenter presents every
+        // kLoadingPresentPeriodMs and its first present carries one picture upload; a presenter that has not
+        // presented within this many periods is said as an error and the cover is released anyway - the cover
+        // would otherwise stay over a window the swapchain presents into.
+        constexpr double kHandOffBoundMs = 125.0 * Core::kLoadingPresentPeriodMs;
+
+        // The Application's loading presenter on its thread (Core::ApplicationLoadingPresenter), installed by the
+        // Application that owns it and restored at its destruction; a nested Application restores the outer one,
+        // as BootCoverHost and KeepAliveScope do.
+        thread_local Core::LoadingPresenter* t_LoadingPresenter = nullptr;
 
         // What the cover's stage line says while a phase runs: the phase's label in ApplicationStartupPhases.
         std::string PhaseLabel( const std::string_view key )
@@ -132,7 +146,6 @@ namespace Desert::Engine
         }
         WindowSpecification windowSpec;
         windowSpec.Title     = appInfo.Title;
-        windowSpec.VSync     = appInfo.Display.VSync;
         windowSpec.Decorated = appInfo.Decorated;
         windowSpec.Mode      = appInfo.Display.Mode;
         // The two monitor-sized modes take their size from the monitor in the platform window's Init.
@@ -154,6 +167,11 @@ namespace Desert::Engine
             const Core::ScopedWorkItem windowItem( startupSink, "window" );
             if ( !appInfo.MachineSettingsFile.empty() )
                 ::Common::Settings::MachineSettings::Load( appInfo.MachineSettingsFile );
+            // THE PRESENT PACING, RESOLVED ONCE (LOADING-GAP-3 D4): machine.json's pacing with the host's VSync. The
+            // swapchain is created with it, so the apply at start (ApplyGameUserSettings) compares equal and the
+            // first frame rebuilds nothing.
+            windowSpec.Display =
+                 Settings::ResolvePresentPacing( ::Common::Settings::MachineSettings::Get().Display, appInfo.Display );
             {
                 Graphic::RhiSelectionInputs rhiInputs = appInfo.Rhi;
                 rhiInputs.MachineRhi     = ::Common::Settings::MachineSettings::Get().Rhi;
@@ -240,6 +258,9 @@ namespace Desert::Engine
             if ( appInfo.Startup != nullptr )
                 m_BootCover->SetProgress( static_cast<float>(
                      appInfo.Startup->Sample( Core::StartupClock::now(), m_BootCover->MinVisibleStep() ).Fraction ) );
+            // The screen's owner shows it: the cover while it is held, the loading presenter once it took over.
+            if ( m_LoadingPresenter && m_LoadingPresenter->IsHeld() )
+                m_LoadingPresenter->SetProgress( m_BootCover->Progress(), m_BootCover->Stage() );
             m_BootCover->PaintDue();
         };
         enterPhase( 0 );
@@ -295,19 +316,44 @@ namespace Desert::Engine
             return;
         }
 
-        // 6. Setup SwapChain - on the main thread: the surface is the window's (on macOS glfwCreateWindowSurface
-        // gives the content view its layer, which AppKit allows on the main thread only).
+        // 6. THE SWAPCHAIN, IN TWO STEPS (Graphic/SwapChainSurface.hpp, LOADING-GAP-3 D3). Only the surface holds the
+        // main thread (on macOS glfwCreateWindowSurface gives the content view its layer, which AppKit allows on
+        // the main thread only), with a beat on each side; the swapchain itself - formats, present mode, images,
+        // the ~270 ms the cover used to stand still for - is built as a job while this thread keeps the cover
+        // painting.
         reachedPhase.store( 2, std::memory_order_relaxed );
         followPhases();
-        // The one start step left holding the main thread: a beat on each side lets the cover paint what is due, and
-        // its own step name charges the paint gap it makes to it (BootCover::LongestPaintGapAt).
         Core::NoteMainThreadBeat();
         Core::SetMainThreadStep( "swap chain" );
         {
-            const Core::ScopedWorkItem swapChainItem( startupSink, "swap chain" );
-            auto                       swapChainResult = m_Window->SetupSwapChain( m_Device );
-            DESERT_VERIFY( swapChainResult.IsSuccess(), "Failed to setup SwapChain" );
+            const Core::ScopedWorkItem                swapChainItem( startupSink, "swap chain" );
+            const std::shared_ptr<Graphic::SwapChain> swapChain = m_Window->GetWindowSwapChain();
+            DESERT_VERIFY( swapChain != nullptr, "The window made no swapchain at Init" );
+            const auto surface = Graphic::CreateSwapChainSurface( *swapChain, *m_Device );
+            DESERT_VERIFY( surface.IsSuccess(), "Failed to create the swapchain's surface: {}", surface.GetError() );
+            Core::NoteMainThreadBeat();
+            std::optional<std::string> swapChainRefusal;
+            auto                       buildSwapChain = [&]() noexcept
+            {
+                if ( const auto built = m_Window->SetupSwapChain( m_Device ); !built.IsSuccess() )
+                    swapChainRefusal = built.GetError();
+            };
+            RunWhileMainThreadAnswers( buildSwapChain, followPhases );
+            DESERT_VERIFY( !swapChainRefusal, "Failed to setup SwapChain: {}", swapChainRefusal.value_or( "" ) );
+
+            // 6b. THE LOADING PRESENTER (Core/LoadingPresenter.hpp) exists whenever the swapchain does: from here on
+            // a loading screen is presented by its thread, never by a world frame.
+            auto presenter = Core::CreateLoadingPresenter( m_Device, swapChain );
+            DESERT_VERIFY( presenter.IsSuccess(), "Failed to create the loading presenter: {}", presenter.GetError() );
+            m_LoadingPresenter      = presenter.ExtractValue();
+            m_OuterLoadingPresenter = std::exchange( t_LoadingPresenter, m_LoadingPresenter.get() );
         }
+        // 6c. THE COVER HANDS THE SCREEN TO THE PRESENTER (LOADING-GAP-3 D6; UE: the MoviePlayer takes over from the
+        // splash). The presenter is given what the cover shows and held; the cover keeps painting until the
+        // presenter presents, then is released: the screen is never unpainted, and the frame loop skips frames
+        // (LoadingHoldMode::SkipFrames, Run's step 1a) until a layer holds it for world frames or releases it.
+        if ( m_BootCover && m_BootCover->IsHeld() )
+            HandCoverToPresenter();
         Core::NoteMainThreadBeat();
         Core::SetMainThreadStep( bootPhases[followedPhase].Label );
         const Core::ScopedWorkItem rendererItem( startupSink, "renderer" );
@@ -363,6 +409,15 @@ namespace Desert::Engine
         // A refused start built no device and no renderer, so there is nothing below to wait on or release.
         if ( !m_StartupRefusal.empty() )
             return;
+
+        // The loading presenter stops presenting and dies before anything it records with or presents to: the
+        // renderer, the device's queues, the window's swapchain (LoadingPresenter.hpp).
+        if ( m_LoadingPresenter )
+        {
+            m_LoadingPresenter->Release();
+            t_LoadingPresenter = m_OuterLoadingPresenter;
+            m_LoadingPresenter.reset();
+        }
 
         // Nothing below may be recorded into, or referenced by, a command buffer the GPU has not finished
         // with. Run() has already presented its last frame, but presentation only queues the work.
@@ -532,7 +587,7 @@ namespace Desert::Engine
             // THE SLOW-FRAME SPLIT: a stamp at the top of the iteration, one at the start of steps 3, 4, 4b, 5, 6, 7
             // and 8, and one at the end of step 8; the parts sum to the frame. A frame over kSlowFrameMs says where its
             // time went in one '[Frame]' line after step 8 (a log only, nothing is gated by it). 'prepare' is the
-            // iteration's head through step 2 (on the frame the boot cover is released, its last tick); 'frame-wait' is
+            // iteration's head through step 2 (on the frame the presenter stops skipping frames, its last tick); 'frame-wait' is
             // step 3, the GPU fence and the render task's earlier frames; 'sync' is step 4b, frame N-1's render work.
             const auto stepPrepare = std::chrono::steady_clock::now();
 
@@ -559,13 +614,19 @@ namespace Desert::Engine
                 m_Window->ProcessEvents();
             }
 
-            // 1a. THE BOOT COVER IS HELD: NOTHING IS PRESENTED (Core/BootCover.hpp). The platform paints the loading
-            // screen; the layers advance their start in OnCoverTick instead of a frame, and the one that can present
-            // the same screen through the swapchain releases the cover there - this iteration then runs a whole
-            // frame, and its present is the first. Still held: the cover paints what is due and the loop waits out
-            // the rest of the cover's period, BEFORE ANY FRAME IS BEGUN (the drawable-area skip below says why that
-            // makes `continue` safe). A tick whose slices took longer than the period does not wait at all.
-            if ( m_BootCover && m_BootCover->IsHeld() )
+            // 1a. THE LOADING PRESENTER HOLDS THE SCREEN AND NO FRAME RUNS (LoadingHoldMode::SkipFrames: the boot from
+            // the cover's hand-off on; Core/LoadingPresenter.hpp). The presenter presents the loading screen on its
+            // own thread; the layers advance their start in OnCoverTick instead of a frame, and the one that can run
+            // world frames holds the presenter for them (WorldFrames) or releases it there - this iteration then runs
+            // a whole frame. Still skipping: the loop waits out the rest of the presenter's period, BEFORE ANY FRAME
+            // IS BEGUN (the drawable-area skip below says why that makes `continue` safe). A tick whose slices took
+            // longer than the period does not wait at all.
+            const auto presenterSkipsFrames = [this]
+            {
+                return m_LoadingPresenter && m_LoadingPresenter->IsHeld() &&
+                       m_LoadingPresenter->Mode() == Core::LoadingHoldMode::SkipFrames;
+            };
+            if ( presenterSkipsFrames() )
             {
                 const auto tickStart = std::chrono::steady_clock::now();
                 for ( const auto& layer : m_LayerStack )
@@ -573,12 +634,11 @@ namespace Desert::Engine
                     DESERT_PROFILE_SCOPE( "Layers: OnCoverTick" );
                     layer->OnCoverTick();
                 }
-                if ( m_BootCover->IsHeld() )
+                if ( presenterSkipsFrames() )
                 {
-                    m_BootCover->PaintDue();
                     std::this_thread::sleep_until(
                          tickStart + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                          std::chrono::duration<double, std::milli>( Core::kBootCoverPeriodMs ) ) );
+                                          std::chrono::duration<double, std::milli>( Core::kLoadingPresentPeriodMs ) ) );
                     continue;
                 }
             }
@@ -851,10 +911,6 @@ namespace Desert::Engine
                                                    return sent;
                                                } );
                 }
-                // The frame is handed to the presenter: the first present after Release is the cover's hand-off
-                // sample; later gaps are the layer's.
-                if ( m_BootCover )
-                    m_BootCover->NotePresent();
                 if ( handedOver )
                     FrameManager::GetInstance().NextFrame();
                 // Inline the result is here already; handed over, at the next check (step 4b).
@@ -941,14 +997,60 @@ namespace Desert::Engine
     {
     }
 
+    void Application::HandCoverToPresenter()
+    {
+        Core::SetMainThreadStep( "loading presenter" );
+        const auto start   = std::chrono::steady_clock::now();
+        const auto elapsed = [start]
+        { return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count(); };
+        // The cover keeps the screen while the hand-off waits: it paints what is due and answers the OS.
+        const auto coverPaints = [this]
+        {
+            Core::KeepMainThreadAlive();
+            m_BootCover->PaintDue();
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        };
+
+        // 1. THE PICTURE FIRST. The boot compose (StartBootPicture) may still run on its worker - a fast warm start
+        // reaches the swapchain before the art is decoded - and Release drops a compose in flight, so the presenter
+        // is held only once the cover has the authored picture to give it (PaintDue adopts a finished compose and
+        // a layer's SetPicture). Without one within the bound the refusal is said and the presenter is held bare.
+        std::shared_ptr<const UI::LoadingScreenPicture> picture = m_BootCover->Picture();
+        while ( !picture && elapsed() < kHandOffBoundMs )
+        {
+            coverPaints();
+            picture = m_BootCover->Picture();
+        }
+        if ( picture )
+            m_LoadingPresenter->SetPicture( std::move( picture ) );
+        else
+            LOG_ERROR( "[BootCover] the boot picture was not composed within {:.0f} ms of the swapchain; the loading "
+                       "presenter is held without the authored screen until a layer gives it one",
+                       kHandOffBoundMs );
+        m_LoadingPresenter->SetProgress( m_BootCover->Progress(), m_BootCover->Stage() );
+        m_LoadingPresenter->ResetGap();
+        m_LoadingPresenter->Hold( Core::LoadingHoldMode::SkipFrames );
+
+        // 2. PRESENTING = A GAP WAS MEASURED: LongestPresentGapMs is the longest interval between two completed
+        // presents, above zero once the presenter's presents reach the screen. Until then the cover paints.
+        const auto heldAt = std::chrono::steady_clock::now();
+        const auto sinceHold = [heldAt]
+        { return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - heldAt ).count(); };
+        while ( m_LoadingPresenter->LongestPresentGapMs() <= 0.0 && sinceHold() < kHandOffBoundMs )
+            coverPaints();
+        if ( m_LoadingPresenter->LongestPresentGapMs() <= 0.0 )
+            LOG_ERROR( "[BootCover] the loading presenter has not presented within {:.0f} ms of its hold; the cover "
+                       "is released anyway and the screen shows what the swapchain presents",
+                       kHandOffBoundMs );
+        m_BootCover->Release();
+        m_BootCover->NoteHandOffPresent();
+    }
+
     Common::BoolResultStr PresentInterimFrame( const Window& window )
     {
         DESERT_PROFILE_SCOPE( "PresentInterimFrame" );
         if ( const auto presented = window.PresentFinalImage(); !presented.IsSuccess() )
             return Common::MakeError( std::format( "presenting the interim frame: {}", presented.GetError() ) );
-        // A blocking load's interim frame is a present: the cover's hand-off sample when it is the first after
-        // Release.
-        Core::NoteApplicationPresent();
         if ( const auto prepared = window.PrepareNextFrame( *EngineContext::GetInstance().GetRendererContext() );
              !prepared.IsSuccess() )
             return Common::MakeError(
@@ -959,3 +1061,11 @@ namespace Desert::Engine
     }
 
 } // namespace Desert::Engine
+
+namespace Desert::Core
+{
+    LoadingPresenter* ApplicationLoadingPresenter()
+    {
+        return Engine::t_LoadingPresenter;
+    }
+} // namespace Desert::Core

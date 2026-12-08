@@ -7,6 +7,8 @@
 #include <Engine/Generated/ShaderPushConstants.gen.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRenderer.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRendererDetail.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassDistanceLaw.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassRowBudget.hpp>
 
 #include <Common/Core/JobSystem.hpp>
 #include <Common/Core/Profiler.hpp>
@@ -157,6 +159,12 @@ namespace Desert::Graphic::System
         std::unordered_set<uint64_t> Keys;
         // CommitFrame's: per m_Queue field whether its buffer is in this frame's graph.
         std::vector<uint8_t> FieldReady;
+        // LOOK-1208 D3: the Foliage quality this frame's varieties grow under (PrepareVariety's placement) - the
+        // view's (m_Quality) with its CullDistanceScale at the reach the view's rows pay for (AssignRowBudgets).
+        GrassQuality Quality{};
+        // The shortened reach last said (AssignRowBudgets: one warning a change), and the scale asked then.
+        GrassReach SaidReach{};
+        float      SaidAsked = 0.0f;
     };
 
     GrassRenderer::GrassRenderer( SceneRenderer* sceneRenderer, const std::shared_ptr<Framebuffer>& targetFramebuffer )
@@ -171,7 +179,8 @@ namespace Desert::Graphic::System
                                                               const MeshRenderer& meshes,
                                                               const uint64_t fieldRevision, VarietyPlan& plan )
     {
-        const GrassPlacement  p    = ScaledPlacement( variety.Placement, m_Quality );
+        // The frame's quality: its CullDistanceScale is the reach the view's rows pay for (AssignRowBudgets).
+        const GrassPlacement  p    = ScaledPlacement( variety.Placement, m_Plan->Quality );
         const float           cell = CellSizeCm( p );
         // Every distance of the field is authored for a 90-degree lens and read through this view's (UE scales the
         // grass HISM's cull distances by CalculateFieldOfViewDistanceScale the same way): a zoomed scope draws the
@@ -926,8 +935,7 @@ namespace Desert::Graphic::System
         // (GRASS-CULL-UNIFY-1).
         m_FrameCull.push_back( gpu );
         DESERT_PROFILE_PHASE( varietyPhases, "Grass variety: Texture demand" );
-        NoteVarietyTextureDemand( variety, *mesh, *field.Field, frame,
-                                  ScaledPlacement( variety.Placement, m_Quality ).EndCullDistance,
+        NoteVarietyTextureDemand( variety, *mesh, *field.Field, frame, plan.Placement.EndCullDistance,
                                   m_Quality.TextureMipBias );
 
         // CPU-GRASS-POOL-8: the sections name the list pools' buffers and refs, so they are built
@@ -1023,7 +1031,8 @@ namespace Desert::Graphic::System
             if ( m_FrameDropped.Records != 0u || m_FrameDropped.Tiles != 0u )
                 LOG_INFO( "[Grass] the view dropped {} records past its row budget ({} rows at this Foliage tier) "
                           "and {} tiles with no free slot: the field's far edge is not drawn",
-                          m_FrameDropped.Records, ViewRowBudget( m_Quality ), m_FrameDropped.Tiles );
+                          m_FrameDropped.Records, ViewRowBudget( RowBudgetQuality( m_Quality ) ),
+                          m_FrameDropped.Tiles );
             m_LoggedDropped = m_FrameDropped;
         }
         // GRASS-GPU-BASES, THE CUT STAT: the last frame's mesh instances GrassCull's FIRSTS found past the view's
@@ -1099,24 +1108,21 @@ namespace Desert::Graphic::System
         // from the tier and the set of varieties alone. The rows are ONE range of the instances pool,
         // ViewRowBudget rows, handed out once per (view, tier): a share is a sub-range of it (RowBase, the prefix
         // of the shares before it), so a variety that joins or leaves the plan moves the shares inside it and
-        // never grows the pool, and a variety out of the plan holds nothing.
-        const uint32_t viewRows = ViewRowBudget( m_Quality );
+        // never grows the pool, and a variety out of the plan holds nothing. LOOK-1208 D3: the budget is paid at
+        // most at the authored reach (RowBudgetQuality) - at most kGrassRowsAtAuthoredQuality rows (320 MB), the
+        // instances pool's one range, which a storage buffer's 4 GB holds whatever reach the setting asks; the
+        // reach is what the rows pay for (below), never the rows what the reach asks.
+        const uint32_t viewRows = ViewRowBudget( RowBudgetQuality( m_Quality ) );
         if ( m_ViewRows.Bytes == 0u || m_ViewRowsHeld != viewRows )
         {
-            m_ViewRowsHeld       = 0u;
             const uint64_t bytes = uint64_t{ viewRows } * sizeof( glm::mat4 );
-            m_ViewRowsHanded     = true; // a refusal below may still have moved the pool's end
-            if ( !m_InstancesPool.Allocate( m_ViewRows, bytes ) )
-            {
-                LOG_ERROR( "[Grass] the view's {} rows ({} bytes, the Foliage tier's row budget) were not handed "
-                           "out (the instances pool is at a storage buffer's 4 GB): no grass is drawn; asked anew "
-                           "next frame",
+            m_ViewRowsHanded     = true;
+            const bool handed    = m_InstancesPool.Allocate( m_ViewRows, bytes );
+            m_ViewRowsHeld       = handed ? viewRows : 0u;
+            if ( !handed )
+                LOG_ERROR( "[Grass] the view's {} rows ({} bytes) did not fit the instances pool, whose one range "
+                           "they are: the paid row budget (RowBudgetQuality) passed a storage buffer's 4 GB",
                            viewRows, bytes );
-            }
-            else
-            {
-                m_ViewRowsHeld = viewRows;
-            }
         }
         // MEM-BUDGET4 D2 (UE Nanite MaxCandidateClusters): the camera list's candidates are the view's too, one
         // record a row, handed out here the first frame the view tests the HZB and kept until its tier changes
@@ -1129,33 +1135,71 @@ namespace Desert::Graphic::System
         {
             const uint64_t candidateBytes =
                  candidateRows == 0u ? uint64_t{ 16u } : uint64_t{ candidateRows } * kCandidateBytes;
-            m_ViewCandidateRows    = 0u;
-            m_ViewCandidatesHanded = true; // a refusal below may still have moved the pool's end
-            if ( !m_CandidatesPool.Allocate( m_ViewCandidates, candidateBytes ) )
-            {
-                LOG_ERROR( "[Grass] the view's {} camera candidates ({} bytes, one a row of the Foliage tier's row "
-                           "budget, or the stand-in of a view without an HZB) were not handed out (the candidates "
-                           "pool is at a storage buffer's 4 GB): no grass is drawn; asked anew next frame",
+            m_ViewCandidatesHanded = true;
+            const bool handed      = m_CandidatesPool.Allocate( m_ViewCandidates, candidateBytes );
+            m_ViewCandidateRows    = handed ? candidateRows : 0u;
+            if ( !handed )
+                LOG_ERROR( "[Grass] the view's {} camera candidates ({} bytes, one a row of the paid row budget, or "
+                           "the stand-in of a view without an HZB) did not fit the candidates pool, whose one range "
+                           "they are: the paid row budget (RowBudgetQuality) passed a storage buffer's 4 GB",
                            candidateRows, candidateBytes );
-            }
-            else
-            {
-                m_ViewCandidateRows = candidateRows;
-            }
         }
         uint64_t weights = 0u;
         for ( VarietyPlan& plan : plans )
         {
-            plan.RowBudget = VarietyRowWeight( *plan.Variety, m_Quality );
+            plan.RowBudget = VarietyRowWeight( *plan.Variety, RowBudgetQuality( m_Quality ) );
             weights += plan.RowBudget;
         }
-        uint32_t base = 0u; // the shares sum to at most viewRows (each rounds down)
+        // LOOK-1208 D3, THE REACH THE ROWS PAY FOR (GrassDistanceLaw.hpp; Ghost of Tsushima's grass: a fixed
+        // instance budget, the reach what it pays for): each variety's share holds the law's kept instances out
+        // to GrassReachForRowBudget's scale of its authored distances - one instance per 1e6 / Density cm2
+        // (CellSizeCm) - and the least of them is the frame's CullDistanceScale (GrassFramePlan::Quality, which
+        // PrepareVariety places the field by), so no variety's law keeps more than its share. The pool never
+        // refuses the view: a reach the rows do not pay for is shortened and said once a change.
+        GrassFramePlan& framePlan = *m_Plan;
+        const float     asked     = m_Quality.CullDistanceScale;
+        GrassReach      reach{ asked, false };
+        uint64_t        askedRows = 0u; // the law's rows at the asked reach, for the warning
+        uint32_t        base      = 0u; // the shares sum to at most viewRows (each rounds down)
         for ( VarietyPlan& plan : plans )
         {
-            plan.RowBudget =
-                 weights == 0u ? 0u : static_cast<uint32_t>( uint64_t{ viewRows } * plan.RowBudget / weights );
-            plan.RowBase = base;
+            const uint64_t weight = plan.RowBudget;
+            plan.RowBudget = weights == 0u ? 0u : static_cast<uint32_t>( uint64_t{ viewRows } * weight / weights );
+            plan.RowBase   = base;
             base += plan.RowBudget;
+            if ( weight == 0u )
+                continue; // the variety places nothing
+            const GrassPlacement&  authored = plan.Variety->Placement;
+            const GrassDistanceLaw law{ .StartCm = authored.StartCullDistance, .EndCm = authored.EndCullDistance };
+            const double perCm2 = static_cast<double>( ScaledPlacement( authored, m_Quality ).Density ) * 1.0e-6;
+            askedRows += GrassRowsNeeded( law, asked, perCm2 );
+            const GrassReach fits = GrassReachForRowBudget( law, asked, perCm2, plan.RowBudget );
+            if ( fits.Scale < reach.Scale )
+                reach = fits;
+        }
+        framePlan.Quality                   = m_Quality;
+        framePlan.Quality.CullDistanceScale = reach.Scale;
+        const bool reachChanged             = reach.Clamped ? !framePlan.SaidReach.Clamped ||
+                                                       framePlan.SaidReach.Scale != reach.Scale ||
+                                                       framePlan.SaidAsked != asked
+                                                            : framePlan.SaidReach.Clamped;
+        if ( reachChanged )
+        {
+            if ( reach.Clamped )
+            {
+                LOG_WARN( "[Grass] the view draws its grass at a cull distance scale of {:.3f}, asked {:.3f} "
+                          "(Foliage.GrassCullDistanceScalePercent): the distance law keeps {} rows at the asked "
+                          "reach, past the view's {} rows at this Foliage tier",
+                          reach.Scale, asked, askedRows, viewRows );
+            }
+            else
+            {
+                LOG_INFO( "[Grass] the view draws its grass at the asked cull distance scale {:.3f}: the law's {} "
+                          "rows fit the view's {}",
+                          asked, askedRows, viewRows );
+            }
+            framePlan.SaidReach = reach;
+            framePlan.SaidAsked = asked;
         }
         // GRASS-MEM, THE VIEW'S TRACED ROWS (UE r.RayTracing.Culling.Radius: the TLAS takes what its own cull
         // keeps): kGrassTraceRowBudget rows shared by the plan's varieties, decided here with the row budgets.
@@ -1168,7 +1212,8 @@ namespace Desert::Graphic::System
         uint64_t restRows = 0u;
         for ( VarietyPlan& plan : plans )
         {
-            plan.TraceRows = std::min( plan.RowBudget, VarietyTraceNearRows( *plan.Variety, m_Quality ) );
+            plan.TraceRows =
+                 std::min( plan.RowBudget, VarietyTraceNearRows( *plan.Variety, framePlan.Quality ) );
             nearRows += plan.TraceRows;
             restRows += plan.RowBudget - plan.TraceRows;
         }

@@ -29,14 +29,17 @@ namespace Desert::Player
      *
      * WHY THIS EXISTS AT ALL, GIVEN THE EDITOR ALREADY HAS ONE. The editor's `--shot` reads
      * `Scene::GetFinalImage()` — the offscreen image the scene renders into — and that image is by
-     * construction the part of the picture this host does NOT present while it is loading. A loading
-     * screen is drawn by `Render2D` into the present's UI composite and encoded into the swapchain, exactly
-     * like the editor's panels, and no capture of the final image has ever held a pixel of either.
+     * construction the part of the picture this host does NOT present while it is loading, and no capture
+     * of the final image has ever held a pixel of the screen the player saw.
      *
-     * So this one reads the SWAPCHAIN, through `VulkanSwapChain::RecordFrameCapture` /
+     * So this one reads what was PRESENTED. A LOADING SCREEN is the loading presenter's present (the
+     * presenter holds the swapchain while it covers): `--boot-shot` and the travel's loading shot are
+     * `Core::LoadingPresenter::CaptureNextPresent`, read back and written by the presenter off the game
+     * thread. A GAME FRAME is read from the SWAPCHAIN through `SwapChain::RecordFrameCapture` /
      * `TakeCapturedFrameRGBA8`: the copy is recorded into the same command buffer as the frame's draws
-     * and collected in `OnFramePresented`, which is the only instant at which "the picture the player is
-     * looking at" exists as bytes. That also removes the editor capture's oldest trap — below the number
+     * and read back in `OnFramePresented`, which is the only instant at which "the picture the player is
+     * looking at" exists as bytes; its PNG is encoded and written on a JobSystem worker, and the run ends
+     * once every write is on disk. That also removes the editor capture's oldest trap — below the number
      * of frames in flight it writes a blank PNG, because its readback beats the first present — since
      * the copy here travels WITH the frame rather than racing it.
      *
@@ -54,7 +57,7 @@ namespace Desert::Player
         /// `--boot-report <file>`: the boot's key=value timings (Core::WriteBootReport), written after the
         /// first game frame. Empty means none.
         std::string BootReport;
-        /// `--boot-shot <png>`: the first presented loading screen whose phase label drew. Empty means none.
+        /// `--boot-shot <png>`: the loading presenter's present of the boot's authored screen. Empty means none.
         std::string BootShot;
 
         // ===== THE MEASURED SERIES (GRASS-AA-PAR D3): the owner's play, photographed as a burst =====

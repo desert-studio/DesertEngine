@@ -88,6 +88,8 @@
 #include <Engine/Core/MainThreadKeepAlive.hpp>
 #include <Engine/Core/BootSequence.hpp>
 #include <Engine/Core/BootCover.hpp>
+#include <Engine/Core/LoadingPresenter.hpp>
+#include <Engine/Core/RenderTask.hpp>
 #include <Engine/Core/StartupProgress.hpp>
 #include <Engine/Reflection/ReflectionRegistry.hpp>
 #include <Engine/Reflection/ReflectionSerializer.hpp>
@@ -97,6 +99,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -417,8 +420,13 @@ namespace Desert::Player
         // loading screen is presented between the slices.
         BuildBootSequence();
 
-        // THE SCREEN. The application's boot cover is kept (asked once: it is null to ask for after its release);
-        // the first picture is the first level's own screen, read on a worker with its scene file.
+        // THE SCREEN. The application's loading presenter shows it (it exists whenever the swap chain does, and
+        // holds the screen from the swap chain's creation); the boot cover it took the screen from is kept for the
+        // report. The first picture is the first level's own screen, read on a worker with its scene file.
+        m_Presenter = Core::ApplicationLoadingPresenter();
+        if ( m_Presenter == nullptr )
+            return Common::MakeError( "[Runtime] the application has no loading presenter: nothing can show the "
+                                      "loading screen (it is created with the swap chain)" );
         m_Cover           = Core::ApplicationBootCover();
         m_LoadingSince    = m_Startup.ProcessStart;
         m_TipStart        = LaunchTipStart( m_Startup.ProcessStart );
@@ -824,6 +832,15 @@ namespace Desert::Player
             m_BootScreenRead.wait(); // reads only its own copies, and is waited before the process goes on
         m_LoadingComposer.reset();  // waits for its compose jobs
         m_LoadingPainter.Release(); // a GPU image: released while the device is alive
+        // A close while the screen covers: the presenter's last present completes before the device goes.
+        if ( m_Presenter != nullptr )
+            m_Presenter->Release();
+#if DESERT_DEV_INSTRUMENTS
+        for ( std::future<Common::BoolResultStr>& write : m_ShotWrites )
+            write.wait(); // a posted PNG write owns its pixels and its path; it finishes before the process goes
+                          // on
+        m_ShotWrites.clear();
+#endif
         m_StartupMovies.reset();    // before the sound: the player holds its pointer
         m_StartupSound.reset();
         m_StartupPicture.reset(); // a GPU image: released while the device is alive
@@ -938,8 +955,9 @@ namespace Desert::Player
                  m_SwitchScene = std::make_unique<Core::LoadableScene>( loadable.ExtractValue() );
                  return BOOLSUCCESS;
              } } );
-        // THE TARGET LEVEL'S SCREEN, then one presented frame of it: from that present on the running level is not
-        // seen again, and only then is it torn down (OnFramePresented sets m_SwitchShown).
+        // THE TARGET LEVEL'S SCREEN, handed to the presenter, then one world frame out under its hold: from then
+        // on the running level is not seen again, and only then is it torn down (OnFramePresented sets
+        // m_SwitchShown).
         seq.Add( SwitchStep(
              "Showing the level's loading screen",
              [this, begun = false]( std::chrono::steady_clock::time_point ) mutable -> Common::ResultStr<Core::StepState>
@@ -954,11 +972,11 @@ namespace Desert::Player
                      m_LoadingComposer = MakeLoadingComposer();
                      m_LoadingComposer->SetSettings(
                           SceneLoadingScreen( m_SwitchScene->Scene.Settings, Project::CurrentGameSettings().LoadingScreen ) );
-                     // Without a present nothing of the running level reaches the screen either.
-                     m_SwitchCovered = !m_PresentReady;
+                     // Covered from its first picture handed to the presenter (TickLoadingScreen), which holds the
+                     // screen from then on: the world frames present nothing.
+                     m_SwitchCovered = false;
                  }
-                 return Common::MakeSuccess( m_SwitchShown || !m_PresentReady ? Core::StepState::Done
-                                                                              : Core::StepState::More );
+                 return Common::MakeSuccess( m_SwitchShown ? Core::StepState::Done : Core::StepState::More );
              } ) );
         seq.Add( SwitchStep( "Unloading the running level",
                              OnceBody(
@@ -1021,7 +1039,7 @@ namespace Desert::Player
                                   [this, path]() -> Common::BoolResultStr
                                   {
                                       m_Content.BeginWorld( Assets::ContentWorkNow().Started );
-                                      m_LoadingFramesPresented = 0;
+                                      m_CoveredFrames          = 0;
                                       m_SwitchOpened           = true;
 #if DESERT_DEV_INSTRUMENTS
                                       m_TravelArrived = m_TravelStart.has_value();
@@ -1127,27 +1145,14 @@ namespace Desert::Player
 
     void RuntimeLayer::OnCoverTick()
     {
-        const auto release = [this]
-        {
-            if ( m_Cover != nullptr && m_Cover->IsHeld() )
-                m_Cover->Release();
-        };
+        // THE LAYER'S FIRST TICK UNDER THE PRESENTER (LoadingHoldMode::SkipFrames, held by the application since
+        // the swap chain): a boot slice, the screen composed and handed over, then the hold turns to world frames.
+        // The layer's frames run from the next iteration and present nothing while the screen covers, so whatever
+        // they cost, the presenter keeps presenting. A refused boot is logged and closing: its frames end the run.
         Assets::AsyncAssetLoader::Get().Pump();
-        if ( !AdvanceBoot() )
-        {
-            release(); // logged and closing: the loop's frames end the run
-            return;
-        }
-        if ( const auto present = EnsurePresent(); !present )
-        {
-            LOG_ERROR( "[Runtime] present init failed: {}", present.GetError() );
-            release(); // the cover would be held forever; the frames retry the present and say so
-            return;
-        }
-        TickLoadingScreen();
-        // THE HAND-OFF: this host can draw the very picture the cover shows, so the same loop iteration presents it.
-        if ( m_PresentReady && m_PictureTaken )
-            release();
+        if ( AdvanceBoot() )
+            TickLoadingScreen();
+        m_Presenter->Hold( Core::LoadingHoldMode::WorldFrames );
     }
 
     std::unique_ptr<UI::LoadingScreenComposer> RuntimeLayer::MakeLoadingComposer() const
@@ -1160,6 +1165,12 @@ namespace Desert::Player
     void RuntimeLayer::TickLoadingScreen()
     {
         const auto now = Core::StartupClock::now();
+#if DESERT_DEV_INSTRUMENTS
+        // The hand-off from the cover happened before this layer's first tick: the application released the cover
+        // once the presenter had presented, so this tick is the hand-off's upper bound.
+        if ( m_CoverHandoffMs == 0.0 )
+            m_CoverHandoffMs = MsSince( m_Startup.ProcessStart );
+#endif
         // THE FIRST LEVEL'S SCREEN, once the worker has read it out of the scene file.
         if ( m_BootScreenRead.valid() &&
              m_BootScreenRead.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready )
@@ -1177,7 +1188,7 @@ namespace Desert::Player
 #endif
 
         // THE PICTURE, composed on workers at the frame's size with this tick's stage, tip and progress; handed to
-        // the cover while it is held, and to this host's painter once the present exists.
+        // the presenter, and to this host's painter (for the fade) once the present exists.
         if ( m_LoadingComposer && !m_BootScreenRead.valid() )
         {
             const Project::LoadingScreenSettings& settings = m_LoadingComposer->Settings();
@@ -1220,38 +1231,45 @@ namespace Desert::Player
             state.TipIndex          = m_TipStart + static_cast<uint32_t>(
                                                   std::chrono::duration<double>( now - m_LoadingSince ).count() / tipSeconds );
             m_LoadingComposer->Request( width, height, state );
+            m_Presenter->SetProgress( m_LoadingFraction, state.Stage );
             if ( auto picture = m_LoadingComposer->Poll() )
             {
-                m_Picture = picture;
-                if ( m_Cover != nullptr && m_Cover->IsHeld() )
-                    m_Cover->SetPicture( std::move( picture ) );
-            }
-            if ( m_Cover != nullptr && m_Cover->IsHeld() )
-                m_Cover->SetProgress( m_LoadingFraction );
-            if ( m_Picture && m_PresentReady )
-            {
-                if ( const auto uploaded = m_LoadingPainter.Upload( *m_Picture ); !uploaded )
-                    LOG_ERROR( "[Runtime] the loading screen's picture did not reach the GPU (black is shown): {}",
-                               uploaded.GetError() );
-                m_Picture.reset();
-                // A switch's screen is up from its first picture: the running level gives way to it from this tick.
-                if ( !m_PictureTaken && m_SceneSwitch && !m_SwitchCovered )
+                m_Presenter->SetPicture( picture );
+                m_Picture = std::move( picture );
+                if ( !m_PictureTaken )
                 {
-                    m_SwitchCovered = true;
-                    m_LoadingSince  = now;
+                    m_PictureTaken = true;
+#if DESERT_DEV_INSTRUMENTS
+                    m_PictureHandedAt = now;
+#endif
+                    // A switch's screen is up from its first picture: the presenter holds it from this tick
+                    // (SyncPresenterHold), and the running level gives way to it.
+                    if ( m_SceneSwitch && !m_SwitchCovered )
+                    {
+                        m_SwitchCovered = true;
+                        m_LoadingSince  = now;
+                    }
                 }
-                m_PictureTaken = true;
             }
         }
 
         // COVERING: until the world is open and complete, while a switch's screen is up, and for the authored
         // minimum once a picture shows (not under a movie, which owns the frame).
         bool covers = !m_WorldBegun || m_Content.Loading() || ( m_SceneSwitch && m_SwitchCovered );
-        if ( !covers && !movieFrame && m_LoadingComposer && m_LoadingPainter.HasPicture() && !m_FadeStart.has_value() &&
+        if ( !covers && !movieFrame && m_LoadingComposer && m_PictureTaken && !m_FadeStart.has_value() &&
              std::chrono::duration<double>( now - m_LoadingSince ).count() <
                   static_cast<double>( m_LoadingComposer->Settings().MinimumSeconds ) )
             covers = true;
         m_ScreenCovers = covers;
+        // THE FADE'S PICTURE: the presenter's last one, uploaded once, the tick the screen stops covering. While it
+        // covers, the presenter draws it and this host's painter draws nothing, so nothing is uploaded here.
+        if ( !covers && m_Picture && m_PresentReady && !m_LoadingPainter.HasPicture() )
+        {
+            if ( const auto uploaded = m_LoadingPainter.Upload( *m_Picture ); !uploaded )
+                LOG_ERROR( "[Runtime] the loading screen's picture did not reach the GPU (its fade is not drawn): {}",
+                           uploaded.GetError() );
+            m_Picture.reset();
+        }
         if ( covers )
         {
             m_FadeStart.reset();
@@ -1281,29 +1299,41 @@ namespace Desert::Player
     }
 
 #if DESERT_DEV_INSTRUMENTS
+    namespace
+    {
+        // A shot's folder exists before anything writes into it.
+        [[nodiscard]] Common::BoolResultStr MakeShotFolder( const std::filesystem::path& file )
+        {
+            if ( !file.has_parent_path() || file.parent_path().empty() )
+                return BOOLSUCCESS;
+            std::error_code ec;
+            std::filesystem::create_directories( file.parent_path(), ec );
+            if ( ec && !std::filesystem::exists( file.parent_path() ) )
+                return Common::MakeFormattedError<bool>( "could not create '{}': {}", file.parent_path().string(),
+                                                         ec.message() );
+            return BOOLSUCCESS;
+        }
+
+        // How long a run's end waits for the presenter's capture in flight: one present, its read-back and the PNG
+        // write of a 4K frame fit in it many times; past it the capture is lost and the run fails, saying so.
+        constexpr std::chrono::milliseconds kLoadingCaptureWait{ 10000 };
+    } // namespace
+
     void RuntimeLayer::RecordShotIfDue()
     {
         const auto& shot = RuntimeShot::Get();
-        // THE LOADING SCREEN'S SHOT (--boot-shot): the first frame presented with the authored picture.
-        const bool bootDue = !shot.BootShot.empty() && m_BootShot == BootShotState::Waiting && m_FrameIsLoading;
         // THE GAME'S SHOT (--shot): counted in GAME frames from 1 (m_GameFrames already counts this one), so a
         // slower boot photographs the same moment of play rather than a loading screen.
         // A SERIES (--shot-count) records its next frame on each following game frame.
         const bool gameDue = shot.Active() && !m_ShotPending && m_ShotNext < shot.Count && m_FrameShowsGame &&
                              m_GameFrames == shot.Frames + m_ShotNext;
-        // THE MEASURED TRAVEL'S TWO (--travel): its first loading screen, the travelled level's first game frame.
-        const bool travelLoadingDue = m_TravelStart.has_value() && m_SceneSwitch &&
-                                      m_TravelLoadingShot == BootShotState::Waiting && m_FrameIsLoading;
+        // THE MEASURED TRAVEL'S GAME FRAME (--travel): the travelled level's first.
         const bool travelDue = m_TravelArrived && m_TravelShot == BootShotState::Waiting && m_FrameShowsGame;
-        if ( !bootDue && !gameDue && !travelLoadingDue && !travelDue )
+        if ( !gameDue && !travelDue )
             return;
         // Decided either way: OnFramePresented collects it, and a capture that was refused fails the collect.
-        if ( bootDue )
-            m_BootShot = BootShotState::Recorded;
-        else if ( gameDue )
+        if ( gameDue )
             m_ShotPending = true;
-        else if ( travelLoadingDue )
-            m_TravelLoadingShot = BootShotState::Recorded;
         else
             m_TravelShot = BootShotState::Recorded;
 
@@ -1374,10 +1404,103 @@ namespace Desert::Player
                   pressed ? "pressed" : "released", m_GameFrames + ( pressed ? 1u : 0u ) );
     }
 
+    void RuntimeLayer::RequestLoadingShotIfDue()
+    {
+        // THE LOADING SCREEN IS THE PRESENTER'S: its shot is the presenter's next present, read back and written
+        // on a worker. Asked two present periods after the screen's first picture was handed over, so the present
+        // it reads carries that picture and not the one before it; one capture at a time.
+        if ( !m_PictureTaken || m_Presenter->CapturePending() ||
+             MsSince( m_PictureHandedAt ) < 2.0 * Core::kLoadingPresentPeriodMs )
+            return;
+        const auto& shot = RuntimeShot::Get();
+        // --boot-shot: the boot's authored screen. --travel: the travel's first loading screen.
+        const bool bootDue   = !shot.BootShot.empty() && m_BootShot == BootShotState::Waiting;
+        const bool travelDue = !bootDue && m_TravelStart.has_value() && m_SceneSwitch &&
+                               m_TravelLoadingShot == BootShotState::Waiting;
+        if ( !bootDue && !travelDue )
+            return;
+        BootShotState&                                state = bootDue ? m_BootShot : m_TravelLoadingShot;
+        std::shared_ptr<const Common::BoolResultStr>& write = bootDue ? m_BootShotWrite : m_TravelLoadingShotWrite;
+        const std::filesystem::path                   file( bootDue ? shot.BootShot : m_Travel.LoadingShot() );
+        state = BootShotState::Recorded;
+        if ( const auto folder = MakeShotFolder( file ); !folder )
+        {
+            LOG_ERROR( "[Shot] the loading screen: {}", folder.GetError() );
+            state          = BootShotState::Collected;
+            m_ShotExitCode = 1;
+            return;
+        }
+        write = m_Presenter->CaptureNextPresent( file );
+        if ( !write )
+        {
+            LOG_ERROR( "[Shot] the loading presenter refused the capture of '{}'", file.string() );
+            state          = BootShotState::Collected;
+            m_ShotExitCode = 1;
+        }
+    }
+
+    void RuntimeLayer::CollectLoadingShots()
+    {
+        if ( m_Presenter->CapturePending() )
+            return; // the one capture in flight is not written yet
+        const auto collect = [this]( BootShotState& state, std::shared_ptr<const Common::BoolResultStr>& write,
+                                     const std::string_view what )
+        {
+            if ( state != BootShotState::Recorded )
+                return;
+            state = BootShotState::Collected;
+            if ( !write || !*write )
+            {
+                LOG_ERROR( "[Shot] {}: {}", what,
+                           write ? write->GetError() : std::string( "no capture was taken" ) );
+                m_ShotExitCode = 1;
+            }
+            else
+                LOG_INFO( "[Shot] {} written by the loading presenter", what );
+            write.reset();
+        };
+        collect( m_BootShot, m_BootShotWrite, "the loading screen" );
+        collect( m_TravelLoadingShot, m_TravelLoadingShotWrite, "the travel's loading screen" );
+    }
+
+    bool RuntimeLayer::WaitLoadingCapture()
+    {
+        const auto until = std::chrono::steady_clock::now() + kLoadingCaptureWait;
+        while ( m_Presenter->CapturePending() )
+        {
+            if ( std::chrono::steady_clock::now() >= until )
+                return false;
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        }
+        return true;
+    }
+
+    void RuntimeLayer::FinishShotsAndClose()
+    {
+        // THE RUN ENDS ONCE EVERY SHOT IS ON DISK: the posted PNG writes, then the presenter's capture in flight.
+        for ( std::future<Common::BoolResultStr>& write : m_ShotWrites )
+            if ( const auto written = write.get(); !written )
+            {
+                LOG_ERROR( "[Shot] {}", written.GetError() );
+                m_ShotExitCode = 1;
+            }
+        m_ShotWrites.clear();
+        if ( !WaitLoadingCapture() )
+        {
+            LOG_ERROR( "[Shot] the loading presenter's capture was not written within {} ms",
+                       kLoadingCaptureWait.count() );
+            m_ShotExitCode = 1;
+        }
+        else
+            CollectLoadingShots();
+        m_Application->Close( m_ShotExitCode );
+    }
+
     Common::BoolResultStr RuntimeLayer::WriteCapturedFrame( const std::string& file )
     {
-        // The capture's own write (the device idle, the PNG) is the measuring tool's time, not the game's: the gap
-        // between presents restarts when it ends, on every return.
+        // The read-back (the device idle, the copy out of the staging buffer) is the measuring tool's time on this
+        // thread: the gap between presents restarts when it ends, on every return. The PNG's encode and write go
+        // to a worker; FinishShotsAndClose waits for them before the run closes.
         struct RestartGap
         {
             Core::StartupClock::time_point& At;
@@ -1386,27 +1509,26 @@ namespace Desert::Player
         const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
         if ( !swapChain )
             return Common::MakeError( "the swapchain went away before the captured frame could be collected" );
-        const std::filesystem::path path( file );
-        if ( path.has_parent_path() && !path.parent_path().empty() )
-        {
-            std::error_code ec;
-            std::filesystem::create_directories( path.parent_path(), ec );
-            if ( ec && !std::filesystem::exists( path.parent_path() ) )
-                return Common::MakeFormattedError<bool>( "could not create '{}': {}", path.parent_path().string(),
-                                                         ec.message() );
-        }
+        if ( const auto folder = MakeShotFolder( std::filesystem::path( file ) ); !folder )
+            return Common::MakeError( folder.GetError() );
         // The copy was submitted with this frame; waiting is what makes the staging buffer readable.
         Graphic::Renderer::GetInstance().WaitDeviceIdle();
-        uint32_t   width  = 0;
-        uint32_t   height = 0;
-        const auto pixels = swapChain->TakeCapturedFrameRGBA8( width, height );
+        uint32_t width  = 0;
+        uint32_t height = 0;
+        auto     pixels = swapChain->TakeCapturedFrameRGBA8( width, height );
         if ( !pixels )
             return Common::MakeError( pixels.GetError() );
-        stbi_flip_vertically_on_write( 0 );
-        if ( stbi_write_png( file.c_str(), static_cast<int>( width ), static_cast<int>( height ), 4,
-                             pixels.GetValue().data(), static_cast<int>( width ) * 4 ) == 0 )
-            return Common::MakeFormattedError<bool>( "stb_image_write refused to write '{}'", file );
-        LOG_INFO( "[Shot] wrote presented frame {} -> {} ({}x{})", m_PresentedFrames, file, width, height );
+        stbi_flip_vertically_on_write( 0 ); // stb's one global, set on this thread and never by a worker
+        m_ShotWrites.push_back( Common::JobSystem::Get().Async(
+             [file, width, height, frame = m_PresentedFrames,
+              rgba = pixels.ExtractValue()]() noexcept -> Common::BoolResultStr
+             {
+                 if ( stbi_write_png( file.c_str(), static_cast<int>( width ), static_cast<int>( height ), 4,
+                                      rgba.data(), static_cast<int>( width ) * 4 ) == 0 )
+                     return Common::MakeFormattedError<bool>( "stb_image_write refused to write '{}'", file );
+                 LOG_INFO( "[Shot] wrote presented frame {} -> {} ({}x{})", frame, file, width, height );
+                 return BOOLSUCCESS;
+             } ) );
         return BOOLSUCCESS;
     }
 
@@ -1417,7 +1539,7 @@ namespace Desert::Player
             return;
         Core::BootReport report;
         // FIRST PAINT: the application's boot cover's first picture (it paints before any layer runs), else this
-        // host's first present. FIRST LOADING: the authored picture's first time on screen, whichever showed it.
+        // host's first tick. FIRST LOADING: the authored picture's first time on screen, whichever showed it.
         const double coverPicture = m_Cover != nullptr ? m_Cover->FirstPictureMs() : 0.0;
         report.FirstPaintMs       = coverPicture > 0.0 ? coverPicture : m_CoverHandoffMs;
         report.FirstLoadingMs     = coverPicture > 0.0 && ( m_FirstLoadingMs == 0.0 || coverPicture < m_FirstLoadingMs )
@@ -1426,18 +1548,23 @@ namespace Desert::Player
         report.LoadingLagMs       = std::max( 0.0, report.FirstLoadingMs - report.FirstPaintMs );
         report.CoverHandoffMs     = m_CoverHandoffMs;
         report.FirstGameFrameMs   = m_FirstGameFrameMs;
-        // THE LONGEST GAP, one owner per phase: the cover's paints while it was held plus its one hand-off sample
-        // (the first present after Release), then this host's presents (the frame shot taken out, RestartGap). The
-        // larger, named by its owner ('cover:' or 'host:' before the step label) - the BOOT's, frozen at the first
-        // write (the first game frame): a travel's rewrite reports its own gap apart.
+        // THE LONGEST GAP, one owner per phase: the cover's paints while it was held, the presenter's presents
+        // while it held the screen, then this host's presents from the hand-back on (the frame shot's read-back
+        // taken out, RestartGap). The largest, named by its owner ('cover:', 'presenter:' or 'host:' before the
+        // step label) - the BOOT's, frozen at the first write (the first game frame): a travel's rewrite reports
+        // its own gap apart.
         if ( !m_BootGap )
         {
+            m_BootGap.emplace( m_HostGapMs,
+                               "host:" + ( m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt ) );
+            if ( m_BootPresenterGap && m_BootPresenterGap->first > m_BootGap->first )
+                m_BootGap.emplace( m_BootPresenterGap->first,
+                                   "presenter:" + ( m_BootPresenterGap->second.empty()
+                                                         ? std::string( "none" )
+                                                         : m_BootPresenterGap->second ) );
             const double coverGap = m_Cover != nullptr ? m_Cover->LongestPaintGapMs() : 0.0;
-            if ( m_Cover != nullptr && coverGap >= m_HostGapMs )
+            if ( m_Cover != nullptr && coverGap >= m_BootGap->first )
                 m_BootGap.emplace( coverGap, "cover:" + m_Cover->LongestPaintGapAt() );
-            else
-                m_BootGap.emplace( m_HostGapMs,
-                                   "host:" + ( m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt ) );
         }
         report.LongestGapMs = m_BootGap->first;
         report.LongestGapAt = m_BootGap->second;
@@ -1469,13 +1596,16 @@ namespace Desert::Player
         if ( const auto opened = m_Scene->Travel().Open( m_Travel.Scene ); !opened )
         {
             LOG_ERROR( "[Travel] '{}': {}", m_Travel.Scene, opened.GetError() );
-            m_Application->Close( 1 );
+            m_ShotExitCode = 1;
+            FinishShotsAndClose(); // the game shot's PNG is on disk before the run fails
             return;
         }
         m_TravelStart = Core::StartupClock::now();
         LOG_INFO( "[Travel] to '{}', timed from this frame", m_Travel.Scene );
     }
 
+    // A game present of the measured travel: before the switch's screen is held, and from the hand-back on (the
+    // presenter's gaps over the hold are taken at the hand-back, ReleasePresenter).
     void RuntimeLayer::MeasureTravelPresent( const double gapMs )
     {
         if ( !m_TravelStart.has_value() || m_TravelFrameMs > 0.0 )
@@ -1491,8 +1621,6 @@ namespace Desert::Player
                       builds.Finished( PipelineRole::Engine ) + builds.Finished( PipelineRole::Material ),
                       builds.Pending( PipelineRole::Engine ) + builds.Pending( PipelineRole::Material ) );
         }
-        if ( m_FrameIsLoading && m_SceneSwitch && m_TravelLoadingMs == 0.0 )
-            m_TravelLoadingMs = since;
         if ( m_TravelArrived && m_FrameShowsGame )
             m_TravelFrameMs = since;
     }
@@ -1504,7 +1632,8 @@ namespace Desert::Player
         ++m_PresentedFrames;
         if ( m_StartupMovies && m_StartupPictureCurrent )
             m_StartupMovies->NotifyFramePresented(); // the first shown frame of a movie starts its clock
-        // A switch's screen is on screen: the running level is not seen again, and its teardown may begin.
+        // A world frame built under the switch's screen is out: the running level is not seen again (the presenter
+        // holds the screen), and its teardown may begin.
         if ( m_SceneSwitch && m_SwitchCovered && m_FrameCovered )
             m_SwitchShown = true;
 #if DESERT_DEV_INSTRUMENTS
@@ -1521,45 +1650,31 @@ namespace Desert::Player
         // above as the only statement, rather than leaving a function whose body is all preprocessor.
         return;
 #else
-        const auto& shot      = RuntimeShot::Get();
-        const auto  presentAt = Core::StartupClock::now();
-        const double gapMs    = m_LastPresentAt == Core::StartupClock::time_point{}
-                                     ? 0.0
-                                     : std::chrono::duration<double, std::milli>( presentAt - m_LastPresentAt ).count();
-        m_LastPresentAt       = presentAt;
+        const auto&  shot       = RuntimeShot::Get();
         const double sinceStart = MsSince( m_Startup.ProcessStart );
-        if ( m_CoverHandoffMs == 0.0 )
-            m_CoverHandoffMs = sinceStart;
-        if ( m_FrameIsLoading && m_FirstLoadingMs == 0.0 )
-            m_FirstLoadingMs = sinceStart;
-        if ( m_FirstGameFrameMs == 0.0 && gapMs > m_HostGapMs )
+        CollectLoadingShots();
+        // A FRAME UNDER THE PRESENTER PRESENTED NOTHING: the screen's gaps then are the presenter's (taken at the
+        // hand-back), and this host's count from the hand-back on.
+        if ( !m_FrameCovered )
         {
-            m_HostGapMs = gapMs;
-            m_HostGapAt = m_BootSequence && !m_BootSequence->Finished() ? std::string( m_BootSequence->CurrentLabel() )
-                                                                        : std::string( "the content gate" );
+            const auto   presentAt = Core::StartupClock::now();
+            const double gapMs =
+                 m_LastPresentAt == Core::StartupClock::time_point{}
+                      ? 0.0
+                      : std::chrono::duration<double, std::milli>( presentAt - m_LastPresentAt ).count();
+            m_LastPresentAt = presentAt;
+            if ( m_FirstGameFrameMs == 0.0 && gapMs > m_HostGapMs )
+            {
+                m_HostGapMs = gapMs;
+                m_HostGapAt = m_BootSequence && !m_BootSequence->Finished()
+                                   ? std::string( m_BootSequence->CurrentLabel() )
+                                   : std::string( "the content gate" );
+            }
+            MeasureTravelPresent( gapMs );
         }
         if ( m_FrameDrawsGame && m_FirstGameFrameMs == 0.0 )
             m_FirstGameFrameMs = sinceStart;
-        MeasureTravelPresent( gapMs );
 
-        if ( m_BootShot == BootShotState::Recorded )
-        {
-            m_BootShot = BootShotState::Collected;
-            if ( const auto written = WriteCapturedFrame( shot.BootShot ); !written )
-            {
-                LOG_ERROR( "[Shot] the loading screen: {}", written.GetError() );
-                m_ShotExitCode = 1;
-            }
-        }
-        if ( m_TravelLoadingShot == BootShotState::Recorded )
-        {
-            m_TravelLoadingShot = BootShotState::Collected;
-            if ( const auto written = WriteCapturedFrame( m_Travel.LoadingShot() ); !written )
-            {
-                LOG_ERROR( "[Shot] the travel's loading screen: {}", written.GetError() );
-                m_ShotExitCode = 1;
-            }
-        }
         // THE TRAVELLED LEVEL'S FIRST GAME FRAME ENDS A MEASURED RUN, after the report is rewritten with its timers.
         if ( m_TravelShot == BootShotState::Recorded )
         {
@@ -1569,14 +1684,14 @@ namespace Desert::Player
                 LOG_ERROR( "[Shot] the travelled level: {}", written.GetError() );
                 m_ShotExitCode = 1;
             }
-            if ( m_TravelLoadingShot != BootShotState::Collected )
+            if ( m_TravelLoadingShot == BootShotState::Waiting )
             {
                 LOG_ERROR( "[Shot] the travel to '{}' presented no loading screen before its first game frame",
                            m_Travel.Scene );
                 m_ShotExitCode = 1;
             }
             WriteBootReportIfAsked();
-            m_Application->Close( m_ShotExitCode );
+            FinishShotsAndClose();
             return;
         }
         if ( m_FrameShowsGame && !m_BootReportWritten )
@@ -1608,20 +1723,21 @@ namespace Desert::Player
             SendHeldKey( false ); // released after the series' last frame, as a player lets the key go
         if ( m_ShotExitCode == 0 && m_Travel.Active() )
         {
-            BeginMeasuredTravel(); // the run now ends on the travelled level's frame
+            BeginMeasuredTravel(); // the run now ends on the travelled level's frame; the shot's PNG writes
+                                   // meanwhile
             return;
         }
-        m_Application->Close( m_ShotExitCode );
+        FinishShotsAndClose();
 #endif // DESERT_DEV_INSTRUMENTS
     }
 
     void RuntimeLayer::OnContentReady()
     {
-        LOG_INFO( "[Runtime] the world is complete after {} settling frame(s) / {} presented loading "
-                  "frame(s), {:.1f} ms; {} read(s) have gone to a worker this session. Until this tick the "
-                  "swapchain carried the loading screen, not the scene -- which is the difference between "
+        LOG_INFO( "[Runtime] the world is complete after {} settling frame(s) / {} frame(s) under the loading "
+                  "presenter, {:.1f} ms; {} read(s) have gone to a worker this session. Until this tick the "
+                  "presenter carried the loading screen, not the scene -- which is the difference between "
                   "a lazy loader and a game that shows a sky it has not read yet.",
-                  m_Content.FramesWaited(), m_LoadingFramesPresented, m_Content.ElapsedMs(),
+                  m_Content.FramesWaited(), m_CoveredFrames, m_Content.ElapsedMs(),
                   Assets::AsyncAssetLoader::Get().StartedCount() );
 
         // A STARTUP MOVIE STILL UP is told the game is ready (it ends now unless the project waits for the movies).
@@ -1629,19 +1745,72 @@ namespace Desert::Player
             m_StartupMovies->NotifyContentReady();
     }
 
-    bool RuntimeLayer::DrawLoadingScreen( Graphic::Render2D::DrawList2D& dl, float w, float h )
+    void RuntimeLayer::DrawLoadingFade( Graphic::Render2D::DrawList2D& dl, float w, float h )
     {
-        // FULLY OPAQUE AND FULL-SCREEN, FIRST, while it covers. The scene's blit is skipped then, so the swapchain
-        // image underneath is whatever the previous frame left; an alpha < 1 here would show the last frame of the
-        // level being left, which is the frame a level switch exists to replace.
-        if ( m_ScreenCovers )
-            dl.AddRectFilled( { 0.0f, 0.0f }, { w, h }, glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f ) );
+        // THE FADE-OUT OVER THE FIRST GAME FRAMES: the presenter's last picture, the same pixels, going
+        // transparent over the scene. While the screen covers, the presenter shows it and this frame draws
+        // nothing.
         if ( !m_LoadingComposer || !m_LoadingPainter.HasPicture() )
-            return false;
-        // THE AUTHORED PICTURE the cover showed, the same pixels, with its motion (bar, spinner) on top.
+            return;
         m_LoadingPainter.Draw( dl, w, h, m_LoadingComposer->Settings(), m_LoadingFraction, MsSince( m_LoadingSince ),
                                m_ScreenAlpha );
-        return true;
+    }
+
+    bool RuntimeLayer::SyncPresenterHold()
+    {
+        // THE LOADING SCREEN IS THE PRESENTER'S WHILE IT COVERS: held for world frames (the world ticks and loads,
+        // its frames present nothing), handed back the tick the content gate opens. A startup movie draws in the
+        // world frame, so the presenter lets go while one plays and takes the screen again if it still covers.
+        const bool covers = m_ScreenCovers && !StartupMoviesPlaying();
+        if ( covers && !m_Presenter->IsHeld() )
+        {
+            // Each hold's gap is its own: read and kept (the largest) at its hand-back, ReleasePresenter.
+            m_Presenter->ResetGap();
+            m_Presenter->Hold( Core::LoadingHoldMode::WorldFrames );
+        }
+        else if ( !covers && m_Presenter->IsHeld() )
+            ReleasePresenter();
+#if DESERT_DEV_INSTRUMENTS
+        if ( m_Presenter->IsHeld() && m_PictureTaken )
+        {
+            // The authored picture is handed to a held presenter: it is on screen within one present period.
+            if ( m_FirstLoadingMs == 0.0 )
+                m_FirstLoadingMs = MsSince( m_Startup.ProcessStart );
+            if ( m_TravelStart.has_value() && m_SceneSwitch && m_TravelLoadingMs == 0.0 )
+                m_TravelLoadingMs = MsSince( *m_TravelStart );
+        }
+#endif
+        return m_Presenter->IsHeld();
+    }
+
+    void RuntimeLayer::ReleasePresenter()
+    {
+        // THE HAND-BACK: the views still rendering a held frame finish first, then the presenter stops; the next
+        // RuntimePresent imports the back buffer and draws the scene under the fade.
+        Engine::RenderTask::Get().JoinViews();
+#if DESERT_DEV_INSTRUMENTS
+        // A loading shot asked of the presenter is written before it lets go, or the run fails on it at its end.
+        if ( ( m_BootShot == BootShotState::Recorded || m_TravelLoadingShot == BootShotState::Recorded ) &&
+             !WaitLoadingCapture() )
+            LOG_ERROR( "[Shot] the loading presenter's capture was still pending at the hand-back" );
+#endif
+        m_Presenter->Release();
+        const auto now = Core::StartupClock::now();
+#if DESERT_DEV_INSTRUMENTS
+        CollectLoadingShots();
+        // THE PRESENTER'S LONGEST GAP OVER THE HOLD: the travel's, while one is measured, else the boot's.
+        const double gapMs = m_Presenter->LongestPresentGapMs();
+        if ( m_TravelStart.has_value() && m_TravelFrameMs == 0.0 )
+        {
+            m_TravelGapMs = std::max( m_TravelGapMs, gapMs );
+            LOG_INFO( "[Travel] presenter gap {:.1f} ms at '{}'", gapMs, m_Presenter->LongestPresentGapAt() );
+        }
+        else if ( !m_BootGap && ( !m_BootPresenterGap || gapMs > m_BootPresenterGap->first ) )
+            m_BootPresenterGap.emplace( gapMs, m_Presenter->LongestPresentGapAt() );
+        m_LastPresentAt = now; // this host's gaps count from the hand-back
+#endif
+        if ( m_FadeStart )
+            m_FadeStart = now;
     }
 
     Common::BoolResultStr RuntimeLayer::OnUpdate( const Common::Timestep& ts )
@@ -1885,8 +2054,9 @@ namespace Desert::Player
 
     // The runtime's frame present: ONE graph node whose colour target is this frame's back buffer (imported
     // through Renderer::ImportBackBuffer). It clears it, blits the scene's final image fullscreen (bound through
-    // RDG::PassBindings), then draws the UI canvas + loading screen with the engine's Render2D batcher. No interface
-    // toolkit is in this process at all — Desert/Tests/Engine/ImGuiBoundary is the census that keeps it that way.
+    // RDG::PassBindings), then draws the UI canvas + the loading screen's fade-out with the engine's Render2D
+    // batcher. No interface toolkit is in this process at all — Desert/Tests/Engine/ImGuiBoundary is the census
+    // that keeps it that way.
     Common::BoolResultStr RuntimeLayer::OnUIRender()
     {
         auto& renderer = Graphic::Renderer::GetInstance();
@@ -1905,7 +2075,9 @@ namespace Desert::Player
         m_FrameShowsGame         = false;
         m_FrameDrawsGame         = false;
         m_FrameCovered           = false;
-        m_FrameIsLoading         = false;
+        // THE LOADING SCREEN IS THE PRESENTER'S: while it holds the screen this frame ticks the world (which is
+        // what loads it) and presents nothing; the tick the gate opens it is handed back and this frame presents.
+        const bool presenterHolds = SyncPresenterHold();
         if ( const auto swapFb = composeTarget )
         {
             if ( const auto r = EnsurePresent(); !r )
@@ -1928,32 +2100,27 @@ namespace Desert::Player
             const float w = static_cast<float>( width );
             const float h = static_cast<float>( height );
 
-            if ( m_PresentReady )
+            // THE ONE LINE THAT KEEPS A HALF-READ WORLD OFF THE SCREEN: under the presenter's hold the scene IS
+            // rendered (rendering is what asks the services for the cloud kinds, and a frame that is not drawn
+            // orders nothing) but no present is built, so the undercooked image never reaches the swapchain.
+            if ( m_PresentReady && !presenterHolds )
             {
-                // THE ONE LINE THAT KEEPS A HALF-READ WORLD OFF THE SCREEN.
-                //
-                // The scene IS rendered while the gate is shut -- rendering is what asks the services for
-                // the cloud kinds, and a frame that is not drawn orders nothing -- but the result does not
-                // reach the swapchain. Skipping the blit rather than drawing an opaque rectangle over it
-                // is deliberate: a cover is only as opaque as whoever edits it next leaves it, and this way
-                // the undercooked image is not in the swapchain to begin with.
-                const bool loading = m_ScreenCovers; // the gate, a switch's screen, the authored minimum
 #if DESERT_DEV_INSTRUMENTS
-                // Frame 0 of a movie is the first frame of a complete world; loading frames are not written.
-                m_MovieFrameDrawn = m_Movie.has_value() && !loading;
+                // Frame 0 of a movie is the first frame of a complete world; covered frames are not written.
+                m_MovieFrameDrawn = m_Movie.has_value() && !m_ScreenCovers;
 #endif
                 // A startup movie covers the frame like the loading screen does, and the world keeps being
                 // rendered (and so keeps loading) underneath it.
                 const bool startupMovie = StartupMoviesPlaying();
 
-                // 1) Present the scene: blit its final (tonemapped) image over the whole target. Not while the
-                // content gate is shut, and not under a startup movie, which owns the frame.
-                if ( !loading && !startupMovie )
+                // 1) Present the scene: blit its final (tonemapped) image over the whole target. Not under a
+                // startup movie, which owns the frame.
+                if ( !startupMovie )
                 {
                     presented = m_Scene->GetFinalImage();
                 }
 
-                // UI + the loading screen via Render2D, composed on top of it.
+                // UI + the loading screen's fade via Render2D, composed on top of it.
                 m_Render2D->BeginFrame( { 0.0f, 0.0f, w, h } );
                 auto& dl = m_Render2D->GetDrawList();
 
@@ -1961,18 +2128,6 @@ namespace Desert::Player
                 {
                     DrawStartupMovie( dl, w, h );
                     DiscardHeldInput(); // the press that skips a movie is not the game's either
-                }
-                else if ( loading )
-                {
-                    ++m_LoadingFramesPresented;
-                    m_FrameCovered   = true;
-                    m_FrameIsLoading = DrawLoadingScreen( dl, w, h );
-
-                    // KEYS AND CLICKS MADE AT A LOADING SCREEN ARE NOT INPUT TO THE GAME. Without this the
-                    // accumulators keep filling while the cover is up and empty themselves into the first
-                    // frame the player can see -- a character that starts the level already walking, from
-                    // a key held down during the wait.
-                    DiscardHeldInput();
                 }
                 else
                 {
@@ -2046,20 +2201,35 @@ namespace Desert::Player
 
                     // THE SCREEN FADES INTO THE LEVEL (LoadingScreenSettings::FadeOut): over its UI, under the menu.
                     if ( m_ScreenAlpha > 0.0f )
-                        DrawLoadingScreen( dl, w, h ); // the bool says whether the picture drew; the fade needs no answer
+                        DrawLoadingFade( dl, w, h );
                     // The Esc quality menu (or its corner label) over everything the level drew.
                     m_QualityMenu.Draw( dl, w, h );
                 }
 
                 // WORLD STREAMING WAITS FOR THE CELL UNDER THE CAMERA (WP12, decision O2): over the game's UI, so
                 // the player reads "loading" rather than a frozen HUD. Only while the level itself is shown.
-                if ( !loading && !startupMovie )
+                if ( !startupMovie )
                     if ( const auto* wait = m_Scene->GetRegistry().try_ctx<Core::WorldStreamingWait>();
                          wait != nullptr && wait->Assessment.Blocks() )
                         UI::DrawStreamingWaitOverlay( dl, w, h, wait->FramesWaiting );
 
                 drawUI = true;
             }
+        }
+
+        if ( presenterHolds )
+        {
+            ++m_CoveredFrames;
+            m_FrameCovered = true;
+            // KEYS AND CLICKS MADE AT A LOADING SCREEN ARE NOT INPUT TO THE GAME. Without this the accumulators
+            // keep filling while the screen is up and empty themselves into the first frame the player can see --
+            // a character that starts the level already walking, from a key held down during the wait.
+            DiscardHeldInput();
+#if DESERT_DEV_INSTRUMENTS
+            m_MovieFrameDrawn = false;
+            RequestLoadingShotIfDue();
+#endif
+            return BOOLSUCCESS; // no RuntimePresent: the presenter owns the back buffers until the hand-back
         }
 
         // THE PRESENT IS TWO GRAPH NODES (UE: the viewport's back buffer is registered as an external texture each

@@ -1,0 +1,53 @@
+# GRASS-GI-STILL-EXP: knock-outs for D8 (with frozen noise, `measure on`, SMAA still moves 10.7 % of the pixels: which system - smaam, smaamr0 reflections off, smaamgi0 GI off) and D10 (views without jitter read 3 % brighter than DLSS: nonegi0 against taagi0, taam against the matrix's taas). Design: S:/aftmp/DESIGN-GRASS-GI-STILL.md. No thresholds: the numbers are read by S:/aftmp/grass-aa/ko.py over the run folder.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series nonegi0 --warmup 200
+Тогда-вид nonegi0_5 None, GI off; the burst wrote frames 0..5 of the series.
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series taagi0 --warmup 200
+Тогда-вид taagi0_5 TAA, GI off; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда measure on
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series taam --warmup 200
+Тогда-вид taam_5 TAA, measure on: jitter and noise frozen; the burst wrote frames 0..5 of the series.
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series smaam --warmup 200
+Тогда-вид smaam_5 SMAA, measure on; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Reflections.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series smaamr0 --warmup 200
+Тогда-вид smaamr0_5 SMAA, measure on, reflections off; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: Reflections.Method Level"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series smaamgi0 --warmup 200
+Тогда-вид smaamgi0_5 SMAA, measure on, GI off; the burst wrote frames 0..5 of the series.
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда measure off

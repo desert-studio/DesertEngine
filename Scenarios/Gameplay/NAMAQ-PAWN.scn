@@ -1,0 +1,71 @@
+# NAMAQ-PAWN: third-person pawn and camera in FIELD_Barn vs the UE Third Person template (spawn, walk, jump, zoom, look, rock, ground, wall)
+# Probe lines: PawnProbe.report(tag) prints «[PawnProbe] <tag> key=value ...» (frames_metric pawn:<key> reads it for frame <tag>).
+# Turns aim the control rotation (controlYaw, yaw 0 faces -Z, positive towards -X): the pawn turns to its move direction itself.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Когда run Action "Play"
+Когда advance 2
+Когда advance 0.5
+Когда lua "PawnProbe.report('p0_spawn')"
+Тогда-вид p0_spawn pawn stands on the ground at PlayerStart, camera behind and above, no fall
+Когда input keydown - - w
+Когда advance 2
+Когда lua "PawnProbe.report('p1_walk')"
+Тогда-вид p1_walk pawn walks away from the camera at 500 cm/s, camera follows smoothly
+Когда input keyup - - w
+Когда advance 1
+Когда input key - - space
+Когда advance 1.6
+Когда lua "PawnProbe.report('p2_jump')"
+Тогда-вид p2_jump pawn landed after a 230 cm jump
+Когда input scroll - 960,540 3
+Когда advance 1
+Когда lua "PawnProbe.report('p3_zoom')"
+Тогда-вид p3_zoom wheel pulled the camera closer, eased in, no pop
+Когда input move - 960,540
+Когда input move - 1060,540
+Когда input move - 1160,520
+Когда input move - 1260,500
+Когда advance 0.5
+Когда lua "PawnProbe.report('p4_look')"
+Тогда-вид p4_look mouse turned the view right and slightly up; camera orbits, pawn does not spin with the mouse
+Когда lua "local w=gameMode.pawn(); local p=w:getPosition(); local d=math.atan2(-(-1300-p.x), -(2600-p.z))-w:controlYaw(); if d>math.pi then d=d-2*math.pi elseif d<-math.pi then d=d+2*math.pi end; w:addYaw(d)"
+Когда input keydown - - leftshift
+Когда input keydown - - w
+Когда advance 1.5
+Когда advance 1.5
+Когда input keyup - - w
+Когда input keyup - - leftshift
+Когда lua "gameMode.pawn():addYaw(3.14159)"
+Когда advance 1
+Когда lua "PawnProbe.report('p5_rock')"
+Тогда-вид p5_rock pawn stopped against boulder_01, camera turned into the rock is pulled in front of it, never inside
+Когда lua "gameMode.pawn():addCameraPitch(1.6)"
+Когда advance 1
+Когда lua "PawnProbe.report('p6_ground')"
+Тогда-вид p6_ground camera pitched into the ground rests above the grass, pawn whole, never under the terrain
+Когда lua "gameMode.pawn():addCameraPitch(-1.6)"
+Когда lua "local w=gameMode.pawn(); local p=w:getPosition(); local d=math.atan2(-(1800-p.x), -(-3500-p.z))-w:controlYaw(); if d>math.pi then d=d-2*math.pi elseif d<-math.pi then d=d+2*math.pi end; w:addYaw(d)"
+Когда input keydown - - leftshift
+Когда input keydown - - w
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Когда advance 2
+Когда input keyup - - w
+Когда input keyup - - leftshift
+Когда lua "gameMode.pawn():addYaw(3.14159)"
+Когда advance 1
+Когда lua "PawnProbe.report('p7_wall')"
+Тогда-вид p7_wall pawn stopped at the barn wall, camera turned into the wall stays in front of it
+Порог p0_spawn pawn:spawndrop <= 5
+Порог p1_walk pawn:speed >= 475
+Порог p1_walk pawn:speed <= 525
+Порог p2_jump pawn:apex >= 210
+Порог p2_jump pawn:apex <= 250
+Порог p3_zoom pawn:armpop <= 0
+Порог p4_look pawn:lookexcess <= 0
+Порог p5_rock pawn:blocked >= 1
+Порог p5_rock pawn:inside <= 0
+Порог p6_ground pawn:inside <= 0
+Порог p7_wall pawn:blocked >= 1
+Порог p7_wall pawn:inside <= 0

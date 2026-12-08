@@ -67,7 +67,11 @@ namespace Desert
         // and the reason is measured — see the block above the call in MacOSWindow::Init.
         bool       Decorated = true;
         WindowMode Mode      = WindowMode::Windowed;
-        bool       VSync     = true;
+        // THE PRESENT PACING THE SWAPCHAIN IS CREATED WITH (LOADING-GAP-3 D4): Settings::ResolvePresentPacing of
+        // machine.json's Display and the host's, resolved by the Application once machine.json is loaded. The
+        // window hands it to its swapchain at Init, so the first swapchain already presents as the game will, and
+        // the apply at start (ApplyGameUserSettings) compares equal and rebuilds nothing.
+        Common::Scalability::DisplaySettings Display;
         // NO VISIBILITY FIELD: every window is CREATED HIDDEN, and only `Window::Show` (the editor, from behind
         // its splash) or `Window::ShowCover` (a game, with its authored loading screen already painted in it)
         // puts it on screen. A window shown before it has anything to paint is the blank rectangle the cover
@@ -204,8 +208,9 @@ namespace Desert
         // before the first frame a person is meant to see (EditorLayer::RevealWhenReady).
         virtual void Show() = 0;
 
-        // Present pacing from machine.json (MachineSettings::Display, applied by QualityBoot). Rebuilds the
-        // swapchain when it changes; the swapchain is the only holder of the live value.
+        // Present pacing (Settings::ResolvePresentPacing). Once the swapchain is built, rebuilds it when the value
+        // changes; before (WindowSpecification::Display already reached it at Init), stores it without a rebuild.
+        // The swapchain is the only holder of the live value.
         virtual void                      SetDisplay( const Common::Scalability::DisplaySettings& display ) = 0;
         [[nodiscard]] virtual uint32_t    GetWidth() const         = 0;
         [[nodiscard]] virtual uint32_t    GetHeight() const        = 0;
@@ -241,6 +246,10 @@ namespace Desert
             return false;
         }
 
+        // THE SWAPCHAIN'S STEP 2 (Graphic/SwapChainSurface.hpp): formats, present mode, images. ANY THREAD, after
+        // the caller made the surface on the main thread (Graphic::CreateSwapChainSurface); refused without it. It
+        // writes no window state the main thread owns (the cached size is the size callback's): the extent built is
+        // the surface's own, asked with the size the window had at Init.
         virtual Common::ResultStr<bool> SetupSwapChain( const std::shared_ptr<Engine::Device>& device ) = 0;
 
         static std::shared_ptr<Window> Create( const WindowSpecification& specification );

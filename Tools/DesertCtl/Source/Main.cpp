@@ -59,6 +59,7 @@
 #if !defined( _WIN32 )
 #include <cerrno>
 #include <csignal>
+#include <sys/select.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -185,6 +186,13 @@ namespace
              "                                dependency closure into another project; the target is\n"
              "                                absolute, else read against the engine directory, then\n"
              "                                its parent. Refused on any conflict, nothing written\n"
+             "  import-scene <source> <scene.desce> [<pawn.deprefab>]\n"
+             "                                import a whole scene file (.blend) into the open project:\n"
+             "                                unique meshes once, every placement instanced, suns, sky,\n"
+             "                                cameras, a PlayerStart; the scene and the pawn by their key\n"
+             "                                under the assets root (Content/... is the same key). An\n"
+             "                                unchanged source answers its stored report. The reply is\n"
+             "                                waited for at most an hour\n"
              "\n"
              "  --wait <seconds>  wait for the socket to appear before connecting; an editor\n"
              "                    takes a few seconds to boot, and a client that raced it used\n"
@@ -519,9 +527,48 @@ namespace
         return true;
     }
 
+    /// How waiting for a reply line ended.
+    enum class ReplyWait
+    {
+        Line,     ///< a whole line arrived
+        Closed,   ///< the editor closed the connection (or the socket failed) before a whole line
+        TimedOut, ///< the operation's reply limit passed with no whole line
+    };
+
+    /// True once @p fd has something to read (data, or the peer's close, which recv then reports), false when
+    /// @p deadline passes first. select, not poll: it is the readiness call AF_UNIX supports on both platforms.
+    bool ReadableBefore( Socket::Handle fd, const std::chrono::steady_clock::time_point deadline )
+    {
+        for ( ;; )
+        {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   deadline - std::chrono::steady_clock::now() )
+                                   .count();
+            if ( left <= 0 )
+                return false;
+            fd_set readable;
+            FD_ZERO( &readable );
+            FD_SET( Socket::Raw( fd ), &readable );
+            timeval wait{};
+            wait.tv_sec  = static_cast<decltype( wait.tv_sec )>( left / 1000 );
+            wait.tv_usec = static_cast<decltype( wait.tv_usec )>( ( left % 1000 ) * 1000 );
+            // nfds is ignored by Winsock and is the highest descriptor + 1 elsewhere.
+            const int ready =
+                 ::select( static_cast<int>( Socket::Raw( fd ) ) + 1, &readable, nullptr, nullptr, &wait );
+            if ( ready > 0 )
+                return true;
+            // A select that failed for any reason but a signal leaves the socket to recv, which names the
+            // failure as a closed connection rather than waiting on it.
+            if ( ready < 0 && !Socket::LastErrorIsInterrupted() )
+                return true;
+        }
+    }
+
     /// Read until the first newline. BLOCKING, and that is the point: the editor answers a command only
-    /// after a frame that already reflects it, so this wait IS the synchronisation the caller wanted.
-    bool ReadLine( Socket::Handle fd, std::string& out )
+    /// after a frame that already reflects it, so this wait IS the synchronisation the caller wanted. With a
+    /// @p deadline (an operation whose work runs inside the request, ReplyLimitSeconds) the wait ends there.
+    ReplyWait ReadLine( Socket::Handle fd, std::string& out,
+                        const std::optional<std::chrono::steady_clock::time_point> deadline )
     {
         char buffer[4096];
         for ( ;; )
@@ -530,8 +577,10 @@ namespace
             if ( newline != std::string::npos )
             {
                 out.erase( newline );
-                return true;
+                return ReplyWait::Line;
             }
+            if ( deadline && !ReadableBefore( fd, *deadline ) )
+                return ReplyWait::TimedOut;
 
             const auto received = static_cast<std::ptrdiff_t>(
                  ::recv( Socket::Raw( fd ), buffer, static_cast<int>( sizeof( buffer ) ), 0 ) );
@@ -545,8 +594,21 @@ namespace
 
             // Closed with a partial line, or closed with nothing. Either way there is no reply, and
             // saying so beats printing half of one.
-            return false;
+            return ReplyWait::Closed;
         }
+    }
+
+    /// The longest a reply is waited for, by operation; nullopt = until it comes (every other operation is
+    /// answered within frames, its editor side bounded by the frame gate). import-scene does the whole import
+    /// inside the request: a cold source runs Blender over every mesh and texture and the editor cooks each
+    /// asset; an hour is the bound past which it is a hang, not an import.
+    constexpr int kImportSceneReplyLimitSeconds = 3600;
+
+    std::optional<int> ReplyLimitSeconds( const std::string& operation )
+    {
+        if ( operation == "import-scene" )
+            return kImportSceneReplyLimitSeconds;
+        return std::nullopt;
     }
 } // namespace
 
@@ -561,7 +623,7 @@ namespace
         std::string reply;
         const bool  got =
              SendAll( fd, std::string( R"({"id":1,"op":"state","sections":["quiescence"]})" ) + "\n" ) &&
-             ReadLine( fd, reply );
+             ReadLine( fd, reply, std::nullopt ) == ReplyWait::Line;
         Socket::Close( fd );
         if ( !got )
         {
@@ -1167,6 +1229,19 @@ static int RunTool( int argc, char** argv )
         request = R"({"id":1,"op":"migrate","asset":")" + Escape( rest[1] ) + R"(","target":")" +
                   Escape( rest[2] ) + R"("})";
     }
+    else if ( operation == "import-scene" )
+    {
+        if ( rest.size() != 3 && rest.size() != 4 )
+        {
+            std::fprintf( stderr, "desertctl: import-scene needs <source> <scene.desce> [<pawn.deprefab>].\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"import-scene","source":")" + Escape( rest[1] ) + R"(","scene":")" +
+                  Escape( rest[2] ) + R"(")";
+        if ( rest.size() == 4 )
+            request += R"(,"pawn":")" + Escape( rest[3] ) + R"(")";
+        request += "}";
+    }
     else if ( operation == "add-component" )
     {
         if ( rest.size() != 3 )
@@ -1404,11 +1479,22 @@ static int RunTool( int argc, char** argv )
         return kNoEditor;
     }
 
-    std::string reply;
-    const bool  got = ReadLine( fd, reply );
+    const std::optional<int>                             replyLimit = ReplyLimitSeconds( operation );
+    std::optional<std::chrono::steady_clock::time_point> deadline;
+    if ( replyLimit )
+        deadline = std::chrono::steady_clock::now() + std::chrono::seconds( *replyLimit );
+
+    std::string     reply;
+    const ReplyWait got = ReadLine( fd, reply, deadline );
     Socket::Close( fd );
 
-    if ( !got )
+    if ( got == ReplyWait::TimedOut )
+    {
+        std::fprintf( stderr, "desertctl: '%s' got no reply within %d s; the editor is still working on it, or hung.\n",
+                      operation.c_str(), *replyLimit );
+        return kNoEditor;
+    }
+    if ( got == ReplyWait::Closed )
     {
         std::fprintf( stderr,
                       "desertctl: the editor closed the connection without answering. It may have crashed, "
