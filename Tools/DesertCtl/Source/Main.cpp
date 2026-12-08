@@ -149,6 +149,12 @@ namespace
              "                                <frame>_loading.png and <frame>.boot.txt (BootReport.hpp)\n"
              "                                (--travel: then the level travel, <frame>_travel_loading.png\n"
              "                                and <frame>_travel.png, the report with its travel timers)\n"
+             "  runtime-burst <series> <deproj> --frames <N> [--at <F>] [--scene <path>] [--aa <Method>]\n"
+             "                [--hold <key>,<F>] [--step <seconds>]\n"
+             "                                no editor involved: Runtime plays N consecutive game frames from\n"
+             "                                frame F (default 90) into DESERT_SHOT_DIR/<series>_<i>.png, at the\n"
+             "                                anti-aliasing method's catalog name, with the key held from game\n"
+             "                                frame F and a fixed world step; refused unless all N are written\n"
              "                                into DESERT_SHOT_DIR; prints the report. Refused when it\n"
              "                                exits non-zero or has not exited after 600 s\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
@@ -985,6 +991,143 @@ namespace
                   .c_str() );
         return kOk;
     }
+
+    /// The owner's play as a measured series (GRASS-AA-PAR D3): Runtime with --shot-count / --shot-aa /
+    /// --shot-hold / --shot-step, its frames named the way a scenario's series metrics read them.
+    int RuntimeBurst( const std::vector<std::string>& rest )
+    {
+        // The flags after <deproj>, in any order, each once and with its value; the Runtime refuses a bad value.
+        const char* const kFlags[] = { "--frames", "--at", "--scene", "--aa", "--hold", "--step" };
+        constexpr size_t  kFlagCount = sizeof( kFlags ) / sizeof( kFlags[0] );
+        std::string       values[kFlagCount];
+        bool shaped = rest.size() >= 3 && ( rest.size() - 3 ) % 2 == 0 && !rest[1].empty() && !rest[2].empty() &&
+                      rest[1].find_first_of( "/\\" ) == std::string::npos;
+        for ( size_t i = 3; shaped && i + 1 < rest.size(); i += 2 )
+        {
+            size_t slot = 0;
+            while ( slot < kFlagCount && rest[i] != kFlags[slot] )
+                ++slot;
+            if ( slot == kFlagCount || rest[i + 1].empty() || !values[slot].empty() )
+                shaped = false;
+            else
+                values[slot] = rest[i + 1];
+        }
+        // --frames is the series' length, which is what this operation checks at the end: never a default.
+        uint32_t count = 0;
+        for ( const char c : shaped ? values[0] : std::string() )
+            count = ( c >= '0' && c <= '9' && count <= 100000 ) ? count * 10 + static_cast<uint32_t>( c - '0' )
+                                                                : 100001;
+        if ( !shaped || count == 0 || count > 100000 )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst needs <series> <deproj> --frames <1..100000> [--at <F>] "
+                                  "[--scene <path>] [--aa <Method>] [--hold <key>,<F>] [--step <seconds>].\n" );
+            return kNoEditor;
+        }
+        const char* shotDir = std::getenv( "DESERT_SHOT_DIR" );
+        if ( !shotDir || !*shotDir )
+        {
+            std::fprintf( stderr,
+                          "desertctl: runtime-burst writes its frames into DESERT_SHOT_DIR, which is not set.\n" );
+            return kNoEditor;
+        }
+        const std::filesystem::path out( shotDir );
+        const std::filesystem::path toolDir  = Common::Utils::FileSystem::ExecutablePath().parent_path();
+        const std::filesystem::path tree     = toolDir.parent_path().parent_path().parent_path();
+        const auto                  fromTree = [&tree]( const std::string& text )
+        {
+            const std::filesystem::path path( text );
+            return path.is_relative() ? tree / path : path;
+        };
+        const std::filesystem::path runtime = toolDir / ( std::string( "Runtime" ) + kExecutableSuffix );
+        const std::filesystem::path project = fromTree( rest[2] );
+        std::error_code             error;
+        if ( !std::filesystem::is_regular_file( runtime, error ) )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: no Runtime beside this tool: %s\n",
+                          runtime.string().c_str() );
+            return kRefused;
+        }
+        if ( !std::filesystem::is_regular_file( project, error ) )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: no project %s\n", project.string().c_str() );
+            return kRefused;
+        }
+
+        // An earlier run's frames of this series must not pass for this one's: <series>_<digits>.png go first.
+        const std::string& series = rest[1];
+        std::vector<std::filesystem::path> stale;
+        for ( std::filesystem::directory_iterator it( out, error ), end; !error && it != end; it.increment( error ) )
+        {
+            const std::string name = it->path().filename().string();
+            const size_t      head = series.size() + 1;
+            if ( name.size() > head + 4 && name.starts_with( series + "_" ) && name.ends_with( ".png" ) &&
+                 name.substr( head, name.size() - head - 4 ).find_first_not_of( "0123456789" ) == std::string::npos )
+                stale.push_back( it->path() );
+        }
+        for ( const std::filesystem::path& file : stale )
+            std::filesystem::remove( file, error );
+        const std::filesystem::path userDir = out / "runtime-burst-user";
+        if ( std::filesystem::create_directories( userDir, error ); error )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: could not create %s: %s\n", userDir.string().c_str(),
+                          error.message().c_str() );
+            return kRefused;
+        }
+
+        std::vector<std::filesystem::path> args{ "--project", project };
+        if ( !values[2].empty() )
+        {
+            args.emplace_back( "--scene" );
+            args.push_back( fromTree( values[2] ) );
+        }
+        for ( auto&& arg : std::initializer_list<std::filesystem::path>{ "--shot", out / ( series + ".png" ),
+                                                                         "--shot-count", values[0] } )
+            args.push_back( arg );
+        const char* const kRuntimeFlags[] = { "", "--shot-frames", "", "--shot-aa", "--shot-hold", "--shot-step" };
+        for ( size_t slot = 1; slot < kFlagCount; ++slot )
+            if ( *kRuntimeFlags[slot] != '\0' && !values[slot].empty() )
+            {
+                args.emplace_back( kRuntimeFlags[slot] );
+                args.emplace_back( values[slot] );
+            }
+
+        std::printf( "%s\n", std::format( "desertctl: runtime-burst: {} x{} on {} (user directory {})", series,
+                                          count, project.string(), userDir.string() )
+                                  .c_str() );
+        std::fflush( stdout );
+        const ChildRun run = RunChild( runtime, args, toolDir, userDir, kRuntimeBootLimitSeconds );
+        if ( !run.Error.empty() )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: %s\n", run.Error.c_str() );
+            return kRefused;
+        }
+        if ( run.TimedOut )
+        {
+            std::fprintf( stderr, "%s\n",
+                          std::format( "runtime-burst: Runtime did not finish the series in {} s",
+                                       kRuntimeBootLimitSeconds )
+                               .c_str() );
+            return kRefused;
+        }
+        if ( run.ExitCode != 0 )
+        {
+            std::fprintf( stderr, "runtime-burst: Runtime exited with code %d (its log says why)\n", run.ExitCode );
+            return kRefused;
+        }
+        // The series is whole or it is refused: a metric over a gap would compare frames that are not neighbours.
+        for ( uint32_t index = 0; index < count; ++index )
+        {
+            const std::filesystem::path frame = out / std::format( "{}_{}.png", series, index );
+            if ( !std::filesystem::is_regular_file( frame, error ) )
+            {
+                std::fprintf( stderr, "runtime-burst: Runtime exited 0 and did not write %s\n",
+                              frame.string().c_str() );
+                return kRefused;
+            }
+        }
+        std::printf( "%s\n", std::format( "desertctl: runtime-burst: {} x{} written", series, count ).c_str() );
+        return kOk;
+    }
 } // namespace
 
 static int RunTool( int argc, char** argv )
@@ -1031,6 +1174,8 @@ static int RunTool( int argc, char** argv )
     // A client operation with no editor at all: needs no socket.
     if ( !rest.empty() && rest[0] == "runtime-boot" )
         return RuntimeBoot( rest );
+    if ( !rest.empty() && rest[0] == "runtime-burst" )
+        return RuntimeBurst( rest );
 
     if ( socketPath.empty() || rest.empty() )
     {
