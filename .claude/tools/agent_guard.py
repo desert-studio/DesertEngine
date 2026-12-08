@@ -359,9 +359,16 @@ def subagent_stop(data):
     if not data.get("stop_hook_active"):
         lines = [l for l in text.splitlines() if l.strip()]
         if len(lines) > limits.REPORT_MAX_LINES:
+            # The hook keeps the long text itself (AUDIT-2 5.1: 48 % of agents paid a Write turn for it), so the
+            # agent's one extra turn is only the short report naming this file.
+            keep = os.path.join(os.path.expanduser("~/.claude/studio/reports"), f"{aid or 'agent'}.md")
+            os.makedirs(os.path.dirname(keep), exist_ok=True)
+            with open(keep, "w", encoding="utf-8") as fh:
+                fh.write(text)
             log(data, aid or "?", "block", f"report {len(lines)} lines")
             return ("block", f"[agent_guard] Отчёт {len(lines)} непустых строк, предел limits.REPORT_MAX_LINES = "
-                    f"{limits.REPORT_MAX_LINES}. Подробности запиши в файл и перепиши отчёт: итог, цифры, путь, остаток.")
+                    f"{limits.REPORT_MAX_LINES}. Полный текст уже сохранён в {keep} - ничего не записывай, "
+                    f"просто ответь коротким отчётом (итог, цифры, остаток) со ссылкой на этот файл.")
         design = DESIGN_PATH.search(text) if kind == "architect" else None
         if design and os.path.isfile(design.group(0)):
             errs = P.design_errors(design.group(0))
