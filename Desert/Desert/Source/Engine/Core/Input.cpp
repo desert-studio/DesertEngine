@@ -2,6 +2,7 @@
 #include <Engine/Core/EngineContext.hpp>
 
 #include <Engine/Core/Glfw.hpp>
+#include <Engine/Input/InputKey.hpp>
 
 #include <array>
 #include <cstddef>

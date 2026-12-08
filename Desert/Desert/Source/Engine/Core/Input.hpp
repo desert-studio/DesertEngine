@@ -4,7 +4,6 @@
 
 #include <Common/Core/KeyCodes.hpp>
 #include <Common/Core/MouseButton.hpp>
-#include <Engine/Input/InputKey.hpp>
 
 #include <glm/vec2.hpp>
 
@@ -12,6 +11,8 @@ struct GLFWwindow;
 
 namespace Desert::Input
 {
+    struct GamepadState; // Engine/Input/InputKey.hpp
+
     enum class MouseState
     {
         Visible,
