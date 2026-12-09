@@ -258,7 +258,12 @@ float SPHistoryFrames( SPHistoryTaps taps )
 // THE REST CYCLE (ViewFrame.hpp RestCycle; screenProbeParams.temporal.z = its length, w = its phase): in a view
 // without a temporal method nothing after the gather integrates its noise, and a running mean of a periodic noise
 // never stands. A pixel AT REST closes one whole cycle of the noise into the exact mean (Common/TemporalAntiFlicker.glslh
-// THE CYCLE ACCUMULATOR) and holds it - its own history texel, unresampled, unblended - until the next cycle closes.
+// THE CYCLE ACCUMULATOR), reaches it over the next cycle (THE RAMP) and holds it - its own history texel,
+// unresampled, unblended - until the next mean is reached. Means of two cycles differ wherever the gather's input is
+// not periodic with the cycle (a still meadow: a close stepped about 40 % of the foliage pixels by a level, as many
+// up as down), so no output ever switches to a mean on one frame. A phase frozen mid-ramp
+// (FrameDeterminism::FrozenNoiseIndex) keeps covering 1 / (Length - phase) per frame: at Length - 1 the rest of the
+// ramp lands in that one frame, once - the measure that froze it renders one sample sequence, not a hold.
 // Length 0 (a view with a temporal method: its chain owns the hold): the cycle textures are 1x1 and never touched,
 // and the resolve is the running filter alone, bit for bit.
 //   AT REST: the cycle on; the pixel's own history texel kept; it travels under kAntiFlickerRestTravelPixels over a
@@ -270,22 +275,31 @@ float SPHistoryFrames( SPHistoryTaps taps )
 //   where it had none); phase 0 closes it into the closed one and opens the next at the scalar.
 //   THE ACCUMULATOR: phase 0 opens it at a pixel at rest; a frame at rest adds to it only when it holds exactly the
 //   phases before this one; anything else breaks it until the next phase 0. Phase Length - 1 closes a whole cycle:
-//   its mean is written into the history itself (diffuse, rough specular, backface) and marked held.
+//   its means (diffuse, rough specular, backface) replace the sums in the cycle set, marked SP_CYCLE_RAMP; that
+//   frame's output is what it would have been without the close (the hold, or the running filter).
+//   THE RAMP: the cycle after a close, at rest, the output is the pixel's own history texels moved 1 / (Length -
+//   phase) of the way to the closed means: a straight line from what the close showed to the means, reached exactly
+//   at phase Length - 1, then marked held. No cycle accumulates during a ramp, so a pixel at rest alternates one
+//   cycle accumulating and one ramping; the history is always what the output showed.
 //   THE HOLD: a pixel at rest on a held history writes its own history texels back as they are, its frames
-//   unchanged. Out of rest the running filter runs as without the cycle, from whatever the history holds.
+//   unchanged. Out of rest (a ramp included) the running filter runs as without the cycle, from the history.
 //
 // The cycle set (SceneViewState ScreenProbeGatherHistory, three RGBA16F and one RG16F):
 //   CycleDiffuse  rgb the diffuse summed over the open cycle, a its share of the cycle (k / Length after k
 //                 frames; kAntiFlickerCycleBroken.a = -1 broken) + SP_CYCLE_HELD where the history holds a closed
 //                 mean. Each frame weighs 1 / Length, so the sum never exceeds what the history itself stores.
-//   CycleSpecular rgb the rough specular summed, a the closed range's lower end
-//   CycleBackface rgb the backface summed, a the closed range's upper end (lower > upper: no closed range)
+//                 In a ramp: rgb the closed diffuse mean, a SP_CYCLE_RAMP.
+//   CycleSpecular rgb the rough specular summed (in a ramp its closed mean), a the closed range's lower end
+//   CycleBackface rgb the backface summed (in a ramp its closed mean), a the closed range's upper end (lower > upper:
+//                 no closed range)
 //   CycleOpen     rg the open range
-// a == 0 in CycleDiffuse is never written (a share is >= 1 / Length, a broken cycle -1): the black the gather binds
-// where the view has no previous cycle set reads as no cycle history.
+// a == 0 in CycleDiffuse is never written (a share is >= 1 / Length, a broken cycle -1, a ramp -2): the black the
+// gather binds where the view has no previous cycle set reads as no cycle history.
 #include <Common/TemporalAntiFlicker.glslh>
 
 #define SP_CYCLE_HELD 4.0
+// CycleDiffuse.a of a ramp: below a broken cycle (-1), so neither a share, nor held, nor the black of no history.
+#define SP_CYCLE_RAMP -2.0
 // No range (lower > upper): a reset, a pixel without a surface, a frame without the previous set.
 const vec2 kSPCycleNoRange = vec2( 0.0, -1.0 );
 
@@ -302,6 +316,12 @@ bool SPCycleHeld( float a )
 float SPCycleShare( float a )
 {
     return SPCycleHeld( a ) ? a - SP_CYCLE_HELD : a;
+}
+
+// The cycle set carries the last closed means (rgb) for the ramp of the cycle after their close.
+bool SPCycleRamping( float a )
+{
+    return a == SP_CYCLE_RAMP;
 }
 
 // The scalar the rest test and the ranges follow: the luminance of the frame's diffuse and rough specular, unblended.
@@ -349,8 +369,9 @@ SPTemporalResult SPTemporalResolve( ivec2 pixel, vec3 diffuse, vec3 specular, ve
     r.fastUpdate               = SPFastUpdateModeAmount( lightIsMoving, screenProbeParams.temporal.y );
     const float fastUpdate     = max( r.fastUpdate, min( historySpecular.a, screenProbeParams.temporal.y ) );
 
-    bool hold   = false;
-    bool closes = false;
+    bool  hold     = false;
+    bool  ramp     = false;
+    float rampLeft = 1.0; // frames left in the ramp's cycle, this one included
     vec3 meanDiffuse  = vec3( 0.0 );
     vec3 meanSpecular = vec3( 0.0 );
     vec3 meanBackface = vec3( 0.0 );
@@ -389,29 +410,54 @@ SPTemporalResult SPTemporalResolve( ivec2 pixel, vec3 diffuse, vec3 specular, ve
         const float shareIn   = atRest && inOrder ? prevShare : kAntiFlickerCycleBroken.a;
         const float weight    = 1.0 / cycleLength;
         const float capacity  = 1.0 + 0.5 / cycleLength;
-        vec4 sumDiffuse  = AntiFlickerCycleAccumulate( atRest, vec4( prevDiffuse.rgb, shareIn ), diffuse, weight,
-                                                       cyclePhase, 1.0, capacity, 1.0 );
-        vec4 sumSpecular = AntiFlickerCycleAccumulate( atRest, vec4( prevSpecular.rgb, shareIn ), specular, weight,
-                                                       cyclePhase, 1.0, capacity, 1.0 );
-        vec4 sumBackface = AntiFlickerCycleAccumulate( atRest, vec4( prevBackface.rgb, shareIn ), backface, weight,
-                                                       cyclePhase, 1.0, capacity, 1.0 );
-        // The three sums carry one share, so they close together.
-        closes = AntiFlickerCycleClose( sumDiffuse, cyclePhase, cycleLength, meanDiffuse );
-        AntiFlickerCycleClose( sumSpecular, cyclePhase, cycleLength, meanSpecular );
-        AntiFlickerCycleClose( sumBackface, cyclePhase, cycleLength, meanBackface );
-        hold = atRest && SPCycleHeld( prevDiffuse.a ) && !closes;
+        r.cycleOpen = open;
+        if ( atRest && SPCycleRamping( prevDiffuse.a ) )
+        {
+            // THE RAMP: the last closed means stand in the cycle set; the output covers 1 / (frames left in the
+            // cycle) of what remains to them, so the last phase reaches them exactly and the pixel holds from there.
+            ramp          = true;
+            rampLeft      = cycleLength - cyclePhase;
+            meanDiffuse   = prevDiffuse.rgb;
+            meanSpecular  = prevSpecular.rgb;
+            meanBackface  = prevBackface.rgb;
+            const bool reached = rampLeft < 1.5;
+            r.cycleDiffuse  = reached ? vec4( 0.0, 0.0, 0.0, kAntiFlickerCycleBroken.a + SP_CYCLE_HELD )
+                                      : vec4( meanDiffuse, SP_CYCLE_RAMP );
+            r.cycleSpecular = vec4( reached ? vec3( 0.0 ) : meanSpecular, closed.x );
+            r.cycleBackface = vec4( reached ? vec3( 0.0 ) : meanBackface, closed.y );
+        }
+        else
+        {
+            vec4 sumDiffuse  = AntiFlickerCycleAccumulate( atRest, vec4( prevDiffuse.rgb, shareIn ), diffuse, weight,
+                                                           cyclePhase, 1.0, capacity, 1.0 );
+            vec4 sumSpecular = AntiFlickerCycleAccumulate( atRest, vec4( prevSpecular.rgb, shareIn ), specular,
+                                                           weight, cyclePhase, 1.0, capacity, 1.0 );
+            vec4 sumBackface = AntiFlickerCycleAccumulate( atRest, vec4( prevBackface.rgb, shareIn ), backface,
+                                                           weight, cyclePhase, 1.0, capacity, 1.0 );
+            // The three sums carry one share, so they close together. The close changes no output: its means
+            // stand in the cycle set for the ramp of the next cycle, the output stays what this frame shows.
+            const bool closes = AntiFlickerCycleClose( sumDiffuse, cyclePhase, cycleLength, meanDiffuse );
+            AntiFlickerCycleClose( sumSpecular, cyclePhase, cycleLength, meanSpecular );
+            AntiFlickerCycleClose( sumBackface, cyclePhase, cycleLength, meanBackface );
+            hold = atRest && SPCycleHeld( prevDiffuse.a );
 
-        r.cycleDiffuse  = vec4( sumDiffuse.rgb, sumDiffuse.a + ( hold || closes ? SP_CYCLE_HELD : 0.0 ) );
-        r.cycleSpecular = vec4( sumSpecular.rgb, closed.x );
-        r.cycleBackface = vec4( sumBackface.rgb, closed.y );
-        r.cycleOpen     = open;
+            r.cycleDiffuse  = closes ? vec4( meanDiffuse, SP_CYCLE_RAMP )
+                                     : vec4( sumDiffuse.rgb, sumDiffuse.a + ( hold ? SP_CYCLE_HELD : 0.0 ) );
+            r.cycleSpecular = vec4( closes ? meanSpecular : sumSpecular.rgb, closed.x );
+            r.cycleBackface = vec4( closes ? meanBackface : sumBackface.rgb, closed.y );
+        }
     }
-    if ( hold )
+    if ( hold || ramp )
     {
-        // The closed cycle's mean stands: the pixel's own texels as they are, unresampled, its frames unchanged.
-        r.diffuse  = texelFetch( sampler2D( DiffuseIndirectHistory, PointClampSampler ), pixel, 0 ).rgb;
-        r.specular = texelFetch( sampler2D( RoughSpecularIndirectHistory, PointClampSampler ), pixel, 0 ).rgb;
-        r.backface = texelFetch( sampler2D( BackfaceDiffuseIndirectHistory, PointClampSampler ), pixel, 0 ).rgb;
+        // The pixel's own texels as they are, unresampled, its frames unchanged: a hold stands on them (the last
+        // closed means, reached), a ramp moves them 1 / rampLeft of the way to the closed means it carries.
+        const float toward = ramp ? 1.0 / rampLeft : 0.0;
+        r.diffuse  = mix( texelFetch( sampler2D( DiffuseIndirectHistory, PointClampSampler ), pixel, 0 ).rgb,
+                          meanDiffuse, toward );
+        r.specular = mix( texelFetch( sampler2D( RoughSpecularIndirectHistory, PointClampSampler ), pixel, 0 ).rgb,
+                          meanSpecular, toward );
+        r.backface = mix( texelFetch( sampler2D( BackfaceDiffuseIndirectHistory, PointClampSampler ), pixel, 0 ).rgb,
+                          meanBackface, toward );
         r.frames   = SPGuideFrames( texelFetch( sampler2D( HistoryGuide, PointClampSampler ), pixel, 0 ).w );
     }
     else if ( SPHistoryAnyValid( taps ) )
@@ -422,14 +468,6 @@ SPTemporalResult SPTemporalResolve( ivec2 pixel, vec3 diffuse, vec3 specular, ve
         r.diffuse  = mix( SPHistoryAverage( DiffuseIndirectHistory, taps ).rgb, diffuse, alpha );
         r.specular = mix( historySpecular.rgb, specular, alpha );
         r.backface = mix( SPHistoryAverage( BackfaceDiffuseIndirectHistory, taps ).rgb, backface, alpha );
-    }
-    if ( closes )
-    {
-        // The whole cycle closed: its mean is the history and the output from now (the frames as the running
-        // filter counted them).
-        r.diffuse  = meanDiffuse;
-        r.specular = meanSpecular;
-        r.backface = meanBackface;
     }
 #endif
     return r;

@@ -141,7 +141,8 @@ namespace Desert::Graphic
     // with weight 1, and nothing downstream integrates what a stochastic system leaves over: such a system (the
     // screen probe gather's temporal filter, the screen space denoiser's temporal accumulation) is then the LAST
     // integrator of its signal and owes the view a value that stands. It closes one whole temporal cycle of its
-    // signal into the exact mean at a pixel at rest and holds that mean until the next cycle closes
+    // signal into the exact mean at a pixel at rest and holds that mean until the next one replaces it (the screen
+    // probe gather reaches each new mean over the cycle after its close, never on one frame)
     // (Common/TemporalAntiFlicker.glslh THE CYCLE ACCUMULATOR - the same rule the temporal chain keeps for jittered
     // views). A view WITH a temporal method has Length 0 here: its chain owns the rest hold, and a per-pixel hold
     // under jitter would hold another surface every phase.
