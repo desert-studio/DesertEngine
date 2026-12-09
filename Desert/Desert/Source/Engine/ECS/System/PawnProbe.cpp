@@ -17,7 +17,8 @@
 //               with the mouse), above kLookNoiseDeg.
 //   blocked     frames with move input held and a horizontal speed below kBlockedSpeedCmS.
 //   inside      frames whose camera, as a sphere of its near-plane corner radius, overlaps a body that blocks
-//               the Camera channel.
+//               the Camera channel, or whose camera point is inside the pawn's own capsule while a mesh of the
+//               pawn is still drawn (the view is the mesh's inside; SpringArm::UpdateAll hides it there).
 //   groundangle the steepest floor under the grounded pawn in the window.
 //   blockername what the capsule's side above its step height, swept along the move direction, met on the last frame the pawn was held back
 //               (move input held, speed under kHeldBackFraction of the speed the move asked), or none.
@@ -230,7 +231,11 @@ namespace Desert::PawnProbe
                 return;
             }
             ++s.Window.InsideSamples;
-            if ( world.OverlapsSphere( glm::vec3( cameraWorld[3] ), radius.GetValue(), channel.GetValue() ) )
+            const glm::vec3 cameraAt( cameraWorld[3] );
+            const bool      inWorld = world.OverlapsSphere( cameraAt, radius.GetValue(), channel.GetValue() );
+            const bool      inOwnDrawnPawn = ECS::SpringArm::InsideOwnerCapsule( registry, pawn, world, cameraAt ) &&
+                                        ECS::SpringArm::OwnerMeshDrawn( registry, pawn );
+            if ( inWorld || inOwnDrawnPawn )
                 ++s.Window.Inside;
         }
     } // namespace

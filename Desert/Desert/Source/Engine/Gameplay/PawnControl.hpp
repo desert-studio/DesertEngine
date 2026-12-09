@@ -64,10 +64,11 @@ namespace Desert::Gameplay
 namespace Desert::PawnProbe
 {
     /// Once per frame after SpringArm::UpdateAll (PhysicsECSSystem): accumulates, for the local pawn, since the
-    /// last Report - camera inside geometry (a Camera-channel sphere overlap of the near-plane corner radius at the
-    /// camera), the largest per-frame control yaw/pitch step beyond the step input asked for, arm length pops,
-    /// peak height above the last take-off, horizontal speed, blocked frames (move input held, speed < 50 cm/s),
-    /// and the landing drop below the spawn point. Implemented in ECS/System/PawnProbe.cpp.
+    /// last Report - camera inside geometry (a Camera-channel sphere overlap of the near-plane corner radius at
+    /// the camera, or the camera inside the pawn's own capsule while its mesh is drawn), the largest per-frame
+    /// control yaw/pitch step beyond the step input asked for, arm length pops, peak height above the last
+    /// take-off, horizontal speed, blocked frames (move input held, speed < 50 cm/s), and the landing drop below
+    /// the spawn point. Implemented in ECS/System/PawnProbe.cpp.
     void Sample( entt::registry& registry, const Physics::PhysicsWorld& world, float dt );
 
     /// Prints «[PawnProbe] <tag> spawndrop=.. speed=.. apex=.. armpop=.. lookexcess=.. blocked=.. inside=..» to

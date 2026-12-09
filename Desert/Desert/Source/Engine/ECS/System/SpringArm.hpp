@@ -62,9 +62,25 @@ namespace Desert::ECS::SpringArm
     /// The first child of @p arm with a CameraComponent and a TransformComponent (the arm's camera), or null.
     [[nodiscard]] entt::entity FindArmCamera( const entt::registry& registry, entt::entity arm );
 
+    /// The pawn @p arm hangs from: the nearest ancestor of @p arm with a CharacterControllerComponent, or null.
+    [[nodiscard]] entt::entity FindArmOwner( const entt::registry& registry, entt::entity arm );
+
+    /// Whether @p point lies inside the upright capsule @p world holds for @p owner's character (its radius and
+    /// cylinder half-height now, crouched or standing), centred where @p owner is drawn. False for an owner
+    /// without a CharacterControllerComponent or without a character in @p world: there is no capsule to be in.
+    [[nodiscard]] bool InsideOwnerCapsule( const entt::registry& registry, entt::entity owner,
+                                           const Physics::PhysicsWorld& world, const glm::vec3& point );
+
+    /// Whether any StaticMesh or SkinnedMesh entity at or under @p owner is drawn (ECS::IsHidden false).
+    [[nodiscard]] bool OwnerMeshDrawn( const entt::registry& registry, entt::entity owner );
+
     /// Every SpringArmComponent of @p registry: with Use Pawn Control Rotation and a ControlRotationComponent on
     /// an ancestor, the arm entity's world rotation becomes the control rotation (UE: the arm's absolute
     /// rotation); solved from its world transform, and each child with a CameraComponent placed at the solved
-    /// position (its local translation in the arm's space).
-    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt );
+    /// position (its local translation in the arm's space). @p viewCamera is the camera entity Play draws through
+    /// (Core::Scene::GetViewTarget; entt::null for none): while it is an arm's camera inside that arm's pawn's
+    /// capsule (InsideOwnerCapsule) every mesh entity under the pawn carries ECS::HiddenFromOwnCameraComponent
+    /// (UE Lyra OnCameraPenetratingTarget hides the character); every other carrier loses it the same update.
+    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt,
+                    entt::entity viewCamera );
 } // namespace Desert::ECS::SpringArm
