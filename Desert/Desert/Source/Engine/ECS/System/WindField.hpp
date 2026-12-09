@@ -14,11 +14,27 @@
 
 namespace Desert::ECS
 {
+    // THE VIEWER'S WIND SWITCH (the Runtime Esc menu's Wind row): a context value of the scene registry, never
+    // saved and never written into a WindSource. Still = every query below answers still air, so foliage, gusts,
+    // local winds, clouds, cloth and groom all stop at once; clearing it gives back the authored wind unchanged.
+    struct WindSwitch
+    {
+        bool Still = false;
+    };
+
+    [[nodiscard]] inline bool WindStill( const entt::registry& registry )
+    {
+        const WindSwitch* windSwitch = registry.try_ctx<WindSwitch>();
+        return windSwitch != nullptr && windSwitch->Still;
+    }
+
     // Sums each source as it is visited (the same per-source term as WindAtFromSources): no list is built, and
     // each source's position is a load of its cached world transform (no parent walk).
     [[nodiscard]] inline WindAtPoint WindAt( entt::registry& registry, const glm::vec3& position )
     {
         WindAtPoint wind;
+        if ( WindStill( registry ) )
+            return wind;
         for ( const entt::entity entity : registry.view<WindSourceComponent>() )
         {
             const glm::mat4        pose   = Entity( entity, registry ).GetWorldTransform();
@@ -35,6 +51,8 @@ namespace Desert::ECS
     [[nodiscard]] inline WindGustAir WindGust( entt::registry& registry )
     {
         WindGustSums sums;
+        if ( WindStill( registry ) )
+            return sums.Air();
         for ( const entt::entity entity : registry.view<WindSourceComponent>() )
             sums.Add( registry.get<WindSourceComponent>( entity ).Data );
         return sums.Air();
@@ -44,6 +62,8 @@ namespace Desert::ECS
     // sources the camera block carries (Graphic::SelectLocalWind, Common/LocalWind.glslh).
     [[nodiscard]] inline bool AnyLocalWind( entt::registry& registry )
     {
+        if ( WindStill( registry ) )
+            return false;
         for ( const entt::entity entity : registry.view<WindSourceComponent>() )
         {
             const WindSourceData& data = registry.get<WindSourceComponent>( entity ).Data;

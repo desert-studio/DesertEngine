@@ -1,5 +1,6 @@
 #include "QualityMenu.hpp"
 
+#include <Engine/ECS/System/WindField.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/Font/FontService.hpp>
 #include <Render2DCore/Text/Utf8.hpp>
@@ -81,7 +82,7 @@ namespace Desert::Player
         }
     } // namespace
 
-    bool QualityMenu::OnKeyPressed( Common::KeyCode key )
+    bool QualityMenu::OnKeyPressed( Common::KeyCode key, entt::registry* scene )
     {
         if ( key == Common::KeyCode::Escape )
         {
@@ -100,11 +101,11 @@ namespace Desert::Player
                 m_Row = ( m_Row + 1 ) % rows;
                 break;
             case Common::KeyCode::Left:
-                Step( -1 );
+                Step( -1, scene );
                 break;
             case Common::KeyCode::Right:
             case Common::KeyCode::Enter:
-                Step( +1 );
+                Step( +1, scene );
                 break;
             default:
                 break;
@@ -112,7 +113,7 @@ namespace Desert::Player
         return true;
     }
 
-    void QualityMenu::Step( int direction )
+    void QualityMenu::Step( int direction, entt::registry* scene )
     {
         const SC::ResolvedQuality& now = SC::QualityState::Resolved();
         switch ( static_cast<Row>( m_Row ) )
@@ -144,6 +145,10 @@ namespace Desert::Player
                      StepIn( kRenderScalePercents, now.As<SC::ParameterValue>( SC::Parameter::RenderScalePercent ),
                              direction ) ) );
                 break;
+            case Row::Wind:
+                if ( scene != nullptr )
+                    scene->set<ECS::WindSwitch>( ECS::WindSwitch{ !ECS::WindStill( *scene ) } );
+                break;
             case Row::Overall:
             {
                 // Every group to one level, the overrides of the rows above kept (SetAllGroups would drop them).
@@ -174,7 +179,7 @@ namespace Desert::Player
             m_Status.clear();
     }
 
-    std::string QualityMenu::RowText( Row row ) const
+    std::string QualityMenu::RowText( Row row, const entt::registry* scene ) const
     {
         const SC::ResolvedQuality& now = SC::QualityState::Resolved();
         switch ( row )
@@ -188,6 +193,10 @@ namespace Desert::Player
             case Row::RenderScale:
                 return std::format( "Render scale       < {} % >",
                                     now.As<SC::ParameterValue>( SC::Parameter::RenderScalePercent ) );
+            case Row::Wind:
+                if ( scene == nullptr )
+                    return "Wind               < no level >";
+                return std::format( "Wind               < {} >", ECS::WindStill( *scene ) ? "Off" : "On" );
             case Row::Overall:
             {
                 const auto level = static_cast<std::size_t>( SC::QualityState::Selection().Levels[0] );
@@ -202,17 +211,19 @@ namespace Desert::Player
         return {};
     }
 
-    void QualityMenu::Draw( Graphic::Render2D::DrawList2D& dl, float width, float height ) const
+    void QualityMenu::Draw( Graphic::Render2D::DrawList2D& dl, float width, float height,
+                            const entt::registry* scene ) const
     {
         const SC::ResolvedQuality& now = SC::QualityState::Resolved();
         const glm::vec4            white( 1.0f, 1.0f, 1.0f, 0.95f );
         if ( !m_Open )
         {
             const std::string label =
-                 std::format( "{}  history {} %  scale {} %   [Esc]",
+                 std::format( "{}  history {} %  scale {} %{}   [Esc]",
                               MethodName( now.As<SC::ParameterValue>( SC::Parameter::AntiAliasingMethod ) ),
                               now.As<SC::ParameterValue>( SC::Parameter::TsrHistoryScreenPercentage ),
-                              now.As<SC::ParameterValue>( SC::Parameter::RenderScalePercent ) );
+                              now.As<SC::ParameterValue>( SC::Parameter::RenderScalePercent ),
+                              scene != nullptr && ECS::WindStill( *scene ) ? "  wind off" : "" );
             const float w = DrawLine( dl, label, 0.0f, 0.0f, white, true );
             const float x = width - w - kMarginPx;
             dl.AddRectFilled( { x - 8.0f, kMarginPx - 4.0f }, { width - kMarginPx + 8.0f, kMarginPx + kLinePx },
@@ -236,7 +247,7 @@ namespace Desert::Player
             if ( r == m_Row )
                 dl.AddRectFilled( { left - 10.0f, y - 3.0f }, { kMarginPx + panelW - 10.0f, y + kLinePx - 3.0f },
                                   glm::vec4( 1.0f, 1.0f, 1.0f, 0.16f ) );
-            DrawLine( dl, RowText( static_cast<Row>( r ) ), left, y, white );
+            DrawLine( dl, RowText( static_cast<Row>( r ), scene ), left, y, white );
         }
         if ( !m_Status.empty() )
             DrawLine( dl, m_Status, left, y + kLinePx * 0.3f, glm::vec4( 1.0f, 0.5f, 0.4f, 1.0f ) );
