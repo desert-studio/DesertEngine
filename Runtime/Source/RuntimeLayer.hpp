@@ -370,6 +370,21 @@ namespace Desert::Player
         // lands record nothing). A pending frame is recorded and not yet written.
         uint32_t      m_ShotNext          = 0;
         bool          m_ShotPending       = false;
+        // THE SHOT CLOCK: --shot-frames, --shot-hold and the series count game frames from the first one on which
+        // no pipeline (engine or material) is compiling and the frame before started none. Material pipelines do
+        // not hold the reveal (PipelineBuilds.hpp), so a game frame counted from the reveal can still draw grass
+        // and ground with the default surface; a measurement must photograph the world it asked for.
+        std::optional<uint32_t> m_ShotSettledAt;      ///< m_GameFrames before the first settled game frame
+        uint64_t           m_ShotCompilesStarted = 0; ///< pipeline compiles started, seen at the last game frame
+        [[nodiscard]] bool ShotClockRuns() const
+        {
+            return m_ShotSettledAt.has_value();
+        }
+        [[nodiscard]] uint32_t ShotFrames() const
+        {
+            return m_ShotSettledAt ? m_GameFrames - *m_ShotSettledAt : 0;
+        }
+        void          AdvanceShotClock();
         bool          m_HoldPressed       = false; ///< --shot-hold's key is down (pressed through the window)
         double        m_SwayY             = 0.0;   ///< --shot-sway's cursor height sent so far
         uint32_t      m_SwayFrames        = 0;     ///< --shot-sway's game frames swayed so far

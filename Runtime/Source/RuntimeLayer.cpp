@@ -1319,6 +1319,25 @@ namespace Desert::Player
         constexpr std::chrono::milliseconds kLoadingCaptureWait{ 10000 };
     } // namespace
 
+    void RuntimeLayer::AdvanceShotClock()
+    {
+        if ( m_ShotSettledAt )
+            return;
+        using Graphic::PipelineRole;
+        const auto&    builds  = Graphic::PipelineBuilds::Get();
+        const uint64_t started = builds.Started( PipelineRole::Engine ) + builds.Started( PipelineRole::Material );
+        const size_t   pending = builds.Pending( PipelineRole::Engine ) + builds.Pending( PipelineRole::Material );
+        const bool     settled = pending == 0 && started == m_ShotCompilesStarted && m_GameFrames > 1;
+        m_ShotCompilesStarted  = started;
+        if ( !settled )
+            return;
+        // This game frame is shot frame 1.
+        m_ShotSettledAt = m_GameFrames - 1;
+        LOG_INFO(
+             "[Shot] the world settled at game frame {} ({} pipeline compiles done): shot frames count from it",
+             m_GameFrames, started );
+    }
+
     void RuntimeLayer::RecordShotIfDue()
     {
         const auto& shot = RuntimeShot::Get();
@@ -1326,7 +1345,7 @@ namespace Desert::Player
         // slower boot photographs the same moment of play rather than a loading screen.
         // A SERIES (--shot-count) records its next frame on each following game frame.
         const bool gameDue = shot.Active() && !m_ShotPending && m_ShotNext < shot.Count && m_FrameShowsGame &&
-                             m_GameFrames == shot.Frames + m_ShotNext;
+                             ShotClockRuns() && ShotFrames() == shot.Frames + m_ShotNext;
         // THE MEASURED TRAVEL'S GAME FRAME (--travel): the travelled level's first.
         const bool travelDue = m_TravelArrived && m_TravelShot == BootShotState::Waiting && m_FrameShowsGame;
         if ( !gameDue && !travelDue )
@@ -1946,12 +1965,13 @@ namespace Desert::Player
         {
             const auto& shot = RuntimeShot::Get();
             Graphic::SetSdrCaptureRendition( shot.Active() && m_ShotNext < shot.Count && !m_ScreenCovers &&
-                                             m_ScreenAlpha <= 0.0f && m_GameFrames + 1 == shot.Frames + m_ShotNext );
+                                             m_ScreenAlpha <= 0.0f && ShotClockRuns() &&
+                                             ShotFrames() + 1 == shot.Frames + m_ShotNext );
             // --shot-hold: the key goes down before the world steps on its game frame, and stays down.
-            if ( shot.HoldKey != 0 && !m_HoldPressed && m_ShotNext < shot.Count &&
-                 m_GameFrames + 1 >= shot.HoldFromFrame )
+            if ( shot.HoldKey != 0 && !m_HoldPressed && m_ShotNext < shot.Count && ShotClockRuns() &&
+                 ShotFrames() + 1 >= shot.HoldFromFrame )
                 SendHeldKey( true );
-            if ( shot.SwayPixels > 0.0f && m_ShotNext < shot.Count )
+            if ( shot.SwayPixels > 0.0f && m_ShotNext < shot.Count && ShotClockRuns() )
                 SendSway();
         }
 #endif
@@ -2163,6 +2183,9 @@ namespace Desert::Player
                     {
                         ++m_GameFrames;
                         m_FrameShowsGame = true;
+#if DESERT_DEV_INSTRUMENTS
+                        AdvanceShotClock();
+#endif
                     }
                     glm::mat4        vp( 1.0f );
                     const glm::mat4* vpPtr = nullptr;
