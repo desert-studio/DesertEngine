@@ -1295,6 +1295,17 @@ namespace Desert::Graphic
                                    m_RenderPath == Core::RenderPath::Deferred && m_GBuffer, m_ProgramRefusals );
         m_GIPipeline    = GlobalIllumination::PipelineFor( m_RenderMethods.GlobalIllumination.Effective, quality,
                                                            Common::Scalability::QualityState::Catalog() );
+        // The tier's final gather on that pipeline: ReSTIR only where its tracer is (ReSTIRGatherRuns: the
+        // hardware one) and while its programs are not refused (m_ProgramRefusals.FinalGather); otherwise the
+        // screen probes gather, and the methods row says why.
+        {
+            const auto finalGather = static_cast<Common::Scalability::ScreenProbeGatherMethod>(
+                 quality.As<int>( Parameter::ScreenProbeGatherMethod ) );
+            ResolveFinalGather( m_RenderMethods, finalGather, m_GIPipeline.Traced && m_GIPipeline.ScreenProbes,
+                                GlobalIllumination::ReSTIRGatherRuns( finalGather, m_GIPipeline ),
+                                m_ProgramRefusals );
+            m_ReSTIRGather = ReSTIRGathers( m_RenderMethods );
+        }
         ReportRenderMethods( m_RenderMethods );
         ReleaseUnread();
         // A PATH-TRACED VIEW renders its own anti-aliasing: each path starts at a random point of its pixel and
@@ -1356,12 +1367,6 @@ namespace Desert::Graphic
         m_ScreenProbeTemporalMaxFastUpdate =
              static_cast<float>( quality.As<int>( Parameter::ScreenProbeTemporalFastUpdatePercent ) ) / 100.0f;
         m_ScreenProbeSpatialFilter = quality.As<int>( Parameter::ScreenProbeSpatialFilter ) != 0;
-        // The tier's final gather, run only where its tracer is (ReSTIRGatherRuns: the hardware one); every other
-        // traced view gathers with the screen probes.
-        m_ReSTIRGather =
-             GlobalIllumination::ReSTIRGatherRuns( static_cast<Common::Scalability::ScreenProbeGatherMethod>(
-                                                        quality.As<int>( Parameter::ScreenProbeGatherMethod ) ),
-                                                   m_GIPipeline );
         m_SurfaceCacheAsyncRadiosity = quality.As<int>( Parameter::SurfaceCacheAsyncRadiosity ) != 0;
         m_ScreenProbeDownsample      = quality.As<uint32_t>( Parameter::ScreenProbeDownsample );
         m_ScreenProbeTracedTexels    = quality.As<uint32_t>( Parameter::ScreenProbeTracedTexels );
@@ -4654,6 +4659,18 @@ namespace Desert::Graphic
                        Common::Scalability::kShadowMethodNames, program, error );
     }
 
+    bool SceneRendererImpl::EnsureReSTIRGatherPrograms()
+    {
+        const auto built = m_ScreenProbeGather->EnsureReSTIRPrograms( m_GIPipeline );
+        if ( built )
+            return true;
+        static constexpr std::array kReSTIR{ Common::Scalability::ScreenProbeGatherMethod::ReSTIR };
+        RefuseMethods( m_ProgramRefusals.FinalGather, m_RetriedProgramRefusals.FinalGather,
+                       std::span<const Common::Scalability::ScreenProbeGatherMethod>( kReSTIR ), "Final gather",
+                       Common::Scalability::kScreenProbeGatherMethodNames, "ReSTIRGather", built.GetError() );
+        return false;
+    }
+
     void SceneRendererImpl::RefuseShadowPrograms( const ProgramRefusals& deferred )
     {
         for ( const MethodRefusal<Common::Scalability::ShadowMethod>& refusal : deferred.Shadows )
@@ -4688,6 +4705,7 @@ namespace Desert::Graphic
         m_RetriedProgramRefusals.GlobalIllumination = std::exchange( m_ProgramRefusals.GlobalIllumination, {} );
         m_RetriedProgramRefusals.Reflections        = std::exchange( m_ProgramRefusals.Reflections, {} );
         m_RetriedProgramRefusals.Shadows            = std::exchange( m_ProgramRefusals.Shadows, {} );
+        m_RetriedProgramRefusals.FinalGather        = std::exchange( m_ProgramRefusals.FinalGather, {} );
         // The deferred composite's refused permutations are acquired and built again now (they are not made
         // lazily on use): the ones still refused are refused again, said only when the reason changed.
         const auto& deferredSystem = m_Systems.DeferredLighting;

@@ -576,6 +576,8 @@ namespace Desert::Graphic
                                       TraceProgramName( m_GIPipeline, true ), traced.GetError() );
                 return std::nullopt;
             }
+        if ( m_ReSTIRGather && !EnsureReSTIRGatherPrograms() ) // refused by name: no half gather this frame
+            return std::nullopt;
         const RDG::TextureRef depth = textures.Depth( m_GBuffer, "GBuffer" );
         const auto            desc  = graph.GetTextureDesc( depth );
         if ( !desc )
