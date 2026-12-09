@@ -1,29 +1,21 @@
 // DesertAsset {"Kind":"Shader","Guid":"acdd63c29428411a9d1af0a4e5f6b986","Versions":{"SHDR":1},"Dependencies":[]}
-// GRASS-ROOT - "Grass: Edge Composite" (View/BladeEdgeComposite.hpp WHERE IT RUNS).
+// GRASS-ROOT, GRASS-MOTION - "Grass: Edge Composite" (View/BladeEdgeComposite.hpp WHERE IT RUNS).
 Shader "GrassEdgeComposite"
 {
     Compute
     {
         // THE BLADE'S AREA OF A PIXEL (E. Persson, "Geometry Buffer Anti-Aliasing" and "Phone-wire AA", GPU Pro 3,
         // 2012). The raster gave every pixel to one surface whole; the two grass visibility resolves wrote, for
-        // each pixel a grass surface owns - a blade (its strip outline or mask cut) or a masked mesh card (its mask
-        // cut, GRASS-FLICKER-FINAL) - where its nearest edge runs and how opaque it is ("Grass.BladeEdge",
-        // Common/BladeEdgeCoverage.glslh - the format, every share and the order below are that file's, none is
-        // restated here; "blade" below is any such owner). Nothing here tells a blade from a card: the pass reads
-        // the edge texels and the scene depth only. This pass turns the lit scene colour into the colour of the
-        // areas:
-        //   a pixel a blade OWNS keeps BladeEdgeOwnShare of itself, the rest is what lies behind the blade;
-        //   EVERY pixel then takes BladeEdgeNeighbourShare from each of its four neighbours whose blade's nearest
-        //   edge faces it and stands in front of it (the raster missed this pixel's centre, the blade still
-        //   covers part of it) - the ground behind a blade and a farther blade's own pixel alike.
-        // The scene depth gives the order (BladeEdgeInFront): a blade behind a fence, a character or a nearer
-        // blade hands that surface nothing and is not thinned against it.
-        // The interior of a blade at full opacity has a share of 1 and is written back untouched unless a nearer
-        // blade's edge crosses it. No frame index, no jitter, no history: the same pose gives the same colour,
-        // which is what every anti-aliasing method after this pass (TAA, TSR, the spatial upscale, none) starts
-        // from. Depth is only read and velocity is not this pass's: the pixel still belongs to the surface the
-        // raster gave it to. Linear pre-exposed HDR in, the same out: a share of an area is a share of the
-        // radiance.
+        // each pixel a grass surface owns - a blade or a masked mesh card - how much of its own pixel and of its two
+        // axis neighbours that surface covers ("Grass.BladeEdge"). The format, every share, the order and what
+        // this pass does with them are stated once in Common/BladeEdgeCoverage.glslh (THE LAW, THE ORDER, WHAT THE
+        // READER DOES WITH A TEXEL); this pass is that reading and restates none of it. Nothing here tells a blade
+        // from a card: the pass reads the edge texels and the scene depth only, and turns the lit scene colour into
+        // the colour of the areas.
+        // No frame index, no jitter, no history: the same pose gives the same colour, which is what every
+        // anti-aliasing method after this pass (TAA, TSR, the spatial upscale, none) starts from. Depth is only
+        // read and velocity is not this pass's: the pixel still belongs to the surface the raster gave it to.
+        // Linear pre-exposed HDR in, the same out: a share of an area is a share of the radiance.
 
         LocalSize(8, 8, 1);
 
@@ -40,7 +32,7 @@ Shader "GrassEdgeComposite"
         // ViewTargetFormats::kSceneColor: the qualifier and that constant change together.
         layout(binding = 2, rgba16f) restrict writeonly uniform image2D DestinationColorTexture;
 
-        // The four pixels a blade can share an edge with (BladeEdgeNeighbour steps one axis).
+        // The four pixels a blade can hand a share to: one axis step each way (BladeAxisStep).
         const ivec2 kEdgeSteps[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
 
         bool InFrame(const ivec2 p, const ivec2 size)
@@ -48,39 +40,28 @@ Shader "GrassEdgeComposite"
             return p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y;
         }
 
-        // WHAT LIES BEHIND THE BLADE of @p pixel (scene depth @p bladeDepth, nearest edge toward the neighbour
-        // @p toward): the colour the blade's uncovered part of its pixel shows. The neighbour across the edge when
-        // the blade stands in front of it. When that neighbour is the nearer surface the blade's edge is hidden
-        // by it and its colour is not behind the blade; the pixel opposite is then the other candidate (the far
-        // side of a thin blade, the same blade's interior of a wide one) and the farther of the two is taken - a
-        // blade thinner than its strip never covers its whole pixel, whatever stands around it. At the frame's
-        // border one of the two is missing and the other counts only when the blade stands in front of it.
-        // False when no pixel qualifies: the blade's pixel keeps its colour.
-        bool BehindBlade(const ivec2 pixel, const ivec2 toward, const ivec2 size, const float bladeDepth,
-                         out vec3 behind)
+        // The owner's remainder: of its two axis neighbours @p lower and @p upper, those the blade (scene depth
+        // @p bladeDepth) stands in front of; the farther of them gives the colour behind the blade. False when
+        // neither qualifies (both nearer, at the blade's depth or off the frame): the pixel keeps its colour.
+        bool BehindAlongAxis(const ivec2 lower, const ivec2 upper, const ivec2 size, const float bladeDepth,
+                             out vec3 behind)
         {
-            const ivec2 across   = pixel + toward;
-            const ivec2 opposite = pixel - toward;
-            ivec2       from     = across;
-            bool        found    = false;
-            if (InFrame(across, size))
+            const bool  lowerIn     = InFrame(lower, size);
+            const bool  upperIn     = InFrame(upper, size);
+            const float lowerDepth  = lowerIn ? texelFetch(SceneDepthTexture, lower, 0).r : 0.0;
+            const float upperDepth  = upperIn ? texelFetch(SceneDepthTexture, upper, 0).r : 0.0;
+            const bool  lowerBehind = lowerIn && BladeEdgeInFront(bladeDepth, lowerDepth);
+            const bool  upperBehind = upperIn && BladeEdgeInFront(bladeDepth, upperDepth);
+            if (!lowerBehind && !upperBehind)
             {
-                const float acrossDepth = texelFetch(SceneDepthTexture, across, 0).r;
-                found                   = BladeEdgeInFront(bladeDepth, acrossDepth);
-                if (!found && InFrame(opposite, size))
-                {
-                    found = true;
-                    if (BladeEdgeInFront(acrossDepth, texelFetch(SceneDepthTexture, opposite, 0).r))
-                        from = opposite;
-                }
+                behind = vec3(0.0);
+                return false;
             }
-            else if (InFrame(opposite, size))
-            {
-                from  = opposite;
-                found = BladeEdgeInFront(bladeDepth, texelFetch(SceneDepthTexture, opposite, 0).r);
-            }
-            behind = found ? texelFetch(SceneColorTexture, from, 0).rgb : vec3(0.0);
-            return found;
+            // Reversed-Z: the farther surface has the smaller depth. With both behind the blade the upper one is
+            // taken only when it is strictly farther, so the choice is the same every frame.
+            const bool fromUpper = upperBehind && (!lowerBehind || BladeEdgeInFront(lowerDepth, upperDepth));
+            behind = texelFetch(SceneColorTexture, fromUpper ? upper : lower, 0).rgb;
+            return true;
         }
 
         void main()
@@ -94,18 +75,16 @@ Shader "GrassEdgeComposite"
             const float     depth = texelFetch(SceneDepthTexture, pixel, 0).r;
             const BladeEdge edge  = BladeEdgeDecode(texelFetch(BladeEdgeTexture, pixel, 0));
             vec3            color = own.rgb;
-            if (edge.Owned)
+            if (edge.Owned && edge.Own < 1.0)
             {
-                // The owner: the blade's share of its own pixel; the rest shows what lies behind the blade.
-                const float share = BladeEdgeOwnShare(edge);
+                const ivec2 axisStep = BladeAxisStep(edge.AxisY);
                 vec3        behind;
-                if (share < 1.0 && BehindBlade(pixel, BladeEdgeNeighbour(edge.Offset), size, depth, behind))
-                    color = own.rgb * share + behind * (1.0 - share);
+                if (BehindAlongAxis(pixel - axisStep, pixel + axisStep, size, depth, behind))
+                    color = own.rgb * edge.Own + behind * (1.0 - edge.Own);
             }
 
-            // The neighbour, a blade's own pixel or not: what each blade beside it hands over. Only a blade whose
-            // nearest edge faces THIS pixel and which stands in front of this pixel's surface does; two blades
-            // can reach in from two sides, and together they cover at most the pixel.
+            // Every pixel, a blade's own or not: what the blade of each of its four neighbours hands it along that
+            // blade's axis, when that blade stands in front of this pixel's surface; together at most the pixel.
             vec3  handed = vec3(0.0);
             float total  = 0.0;
             for (int i = 0; i < 4; ++i)
@@ -113,10 +92,8 @@ Shader "GrassEdgeComposite"
                 const ivec2 from = pixel + kEdgeSteps[i];
                 if (!InFrame(from, size))
                     continue;
-                const BladeEdge theirs = BladeEdgeDecode(texelFetch(BladeEdgeTexture, from, 0));
-                if (!theirs.Owned || BladeEdgeNeighbour(theirs.Offset) != -kEdgeSteps[i])
-                    continue;
-                const float share = BladeEdgeNeighbourShare(theirs);
+                const float share =
+                    BladeEdgeHandedAlong(BladeEdgeDecode(texelFetch(BladeEdgeTexture, from, 0)), -kEdgeSteps[i]);
                 if (share <= 0.0 || !BladeEdgeInFront(texelFetch(SceneDepthTexture, from, 0).r, depth))
                     continue;
                 handed += texelFetch(SceneColorTexture, from, 0).rgb * share;
