@@ -9,7 +9,6 @@
 //
 // Owned by RuntimeLayer (one per game window); drawn into the window's 2D list after the level's UI.
 
-#include <Common/Core/Entt.hpp>
 #include <Common/Core/KeyCodes.hpp>
 #include <Common/Settings/Scalability.hpp>
 #include <Render2DCore/DrawList2D.hpp>
@@ -22,9 +21,8 @@ namespace Desert::Player
     {
     public:
         // A key press of the game window. Returns true when the menu took it (Esc always; every key while open):
-        // the caller then keeps it from the player. @p scene: the level's registry (the Wind row switches its
-        // ECS::WindSwitch), null while no level is loaded.
-        bool OnKeyPressed( Common::KeyCode key, entt::registry* scene );
+        // the caller then keeps it from the player.
+        bool OnKeyPressed( Common::KeyCode key );
 
         [[nodiscard]] bool IsOpen() const noexcept
         {
@@ -32,7 +30,7 @@ namespace Desert::Player
         }
 
         // The panel while open, the corner label while closed. @p width, @p height: the window in pixels.
-        void Draw( Graphic::Render2D::DrawList2D& dl, float width, float height, const entt::registry* scene ) const;
+        void Draw( Graphic::Render2D::DrawList2D& dl, float width, float height ) const;
 
     private:
         enum class Row : int
@@ -40,15 +38,14 @@ namespace Desert::Player
             AntiAliasing = 0,
             TsrHistory,
             RenderScale,
-            Wind,
             Overall,
             Recommended,
             Count
         };
 
-        void                      Step( int direction, entt::registry* scene );
+        void                      Step( int direction );
         void                      Report( const Common::Scalability::QualityState::ApplyReport& report );
-        [[nodiscard]] std::string RowText( Row row, const entt::registry* scene ) const;
+        [[nodiscard]] std::string RowText( Row row ) const;
 
         bool        m_Open = false;
         int         m_Row  = 0;

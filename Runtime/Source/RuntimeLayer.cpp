@@ -2252,7 +2252,7 @@ namespace Desert::Player
                     if ( m_ScreenAlpha > 0.0f )
                         DrawLoadingFade( dl, w, h );
                     // The Esc quality menu (or its corner label) over everything the level drew.
-                    m_QualityMenu.Draw( dl, w, h, m_Scene ? &m_Scene->GetRegistry() : nullptr );
+                    m_QualityMenu.Draw( dl, w, h );
                 }
 
                 // WORLD STREAMING WAITS FOR THE CELL UNDER THE CAMERA (WP12, decision O2): over the game's UI, so
@@ -2587,7 +2587,7 @@ namespace Desert::Player
             return true;
         }
         // Esc and, while the quality menu is open, every key belong to the menu: never to the UI or the player.
-        if ( m_QualityMenu.OnKeyPressed( key.GetKeyCode(), m_Scene ? &m_Scene->GetRegistry() : nullptr ) )
+        if ( m_QualityMenu.OnKeyPressed( key.GetKeyCode() ) )
             return true;
         // Every key goes to the UI as it happened — key, modifiers, repeat — in arrival order; what a key
         // means to a menu is the UI's decision (UIInput::Keys), not this host's.

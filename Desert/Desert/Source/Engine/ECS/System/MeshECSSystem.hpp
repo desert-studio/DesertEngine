@@ -106,8 +106,7 @@ namespace Desert::ECS
                 for ( const entt::entity source : registry.view<WindSourceComponent>() )
                 {
                     const ECS::WindSourceData& data = registry.get<WindSourceComponent>( source ).Data;
-                    if ( ECS::WindStill( registry ) || !data.PointWind || !( data.Speed > 0.0f ) ||
-                         !( data.Radius > 0.0f ) )
+                    if ( !data.PointWind || !( data.Speed > 0.0f ) || !( data.Radius > 0.0f ) )
                         continue;
                     m_LocalWind = true;
                     renderCommandBuffer.Emplace<Graphic::Render::LocalWindSourceCommand>(
