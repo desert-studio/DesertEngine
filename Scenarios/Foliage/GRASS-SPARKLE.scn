@@ -97,15 +97,15 @@
 Когда frames 32 --series vref --warmup 60 --hold 32
 Когда --subject viewport set Camera.Glide 0
 Тогда-вид vrefend TAA, viewport glide 8: the pose after the burst
-Порог vdlss_31 posepop:vdlss,vref < 20
-Порог vtaa_31 sparkleexcess:vtaa,vdlss < 5
-Порог vtsr_31 sparkleexcess:vtsr,vdlss < 5
-Порог vref_31 sparkle:vref < 100000
-Порог vnone_31 posepop:vnone,vref < 100000
-Порог vsmaa_31 posepop:vsmaa,vref < 100000
-Порог vfxaa_31 posepop:vfxaa,vref < 100000
-Порог vtsr_31 posepop:vtsr,vref < 100000
-Порог vtaa_31 posepop:vtaa,vref < 100000
+Порог vdlssend posepop:vdlss,vref < 20
+Порог vtaaend sparkleexcess:vtaa,vdlss < 5
+Порог vtsrend sparkleexcess:vtsr,vdlss < 5
+Порог vrefend sparkle:vref < 100000
+Порог vnoneend posepop:vnone,vref < 100000
+Порог vsmaaend posepop:vsmaa,vref < 100000
+Порог vfxaaend posepop:vfxaa,vref < 100000
+Порог vtsrend posepop:vtsr,vref < 100000
+Порог vtaaend posepop:vtaa,vref < 100000
 Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
 Когда run Action "Play"
 Когда advance 2.0
@@ -169,11 +169,11 @@
 Тогда-вид prefend TAA, Play, the pawn walking: the pose after the burst
 Когда input keyup - - w
 Когда run Action "Stop"
-Порог ptaa_31 sparkleexcess:ptaa,pdlss < 5
-Порог ptsr_31 sparkleexcess:ptsr,pdlss < 5
-Порог pdlss_31 posepop:pdlss,pref < 100000
-Порог pnone_31 posepop:pnone,pref < 100000
-Порог psmaa_31 posepop:psmaa,pref < 100000
-Порог pfxaa_31 posepop:pfxaa,pref < 100000
-Порог ptsr_31 posepop:ptsr,pref < 100000
-Порог ptaa_31 posepop:ptaa,pref < 100000
+Порог ptaaend sparkleexcess:ptaa,pdlss < 5
+Порог ptsrend sparkleexcess:ptsr,pdlss < 5
+Порог pdlssend posepop:pdlss,pref < 100000
+Порог pnoneend posepop:pnone,pref < 100000
+Порог psmaaend posepop:psmaa,pref < 100000
+Порог pfxaaend posepop:pfxaa,pref < 100000
+Порог ptsrend posepop:ptsr,pref < 100000
+Порог ptaaend posepop:ptaa,pref < 100000
