@@ -266,7 +266,7 @@ def lead_launch_refusal(tin, s, disk_gb=None):
                 "(причина застоя и новый подход).")
     if kind in GATED_AGENTS:
         why = (gate_refusal(s, prompt, text) or root_gate(s, tin, kind, prompt, text) or
-               (instrument_refusal(kind, prompt, text) if kind == "fixer" else None))
+               (instrument_refusal(kind, prompt, text) if kind == "fixer" or KIND_LINE.search(text) else None))
         if why:
             return why
     why = feature_brief_refusal(found.group(0), text, code, s) if kind == "engineer" else fix_brief_refusal(found.group(0), text)
@@ -338,6 +338,9 @@ def instrument_refusal(kind, prompt, text=""):
                     "в кавычках из прибора. "
                     "Причины нет — это охота: прибор, потом бриф.")
         return None
+    if kind in ("architect", "engineer") and not found and KIND_LINE.search(both):
+        return ("«Дефект:» без «Прибор: <путь>» — у дефекта сначала прибор его вида (limits.DEFECT_KINDS); «Фича:» "
+                "дефект не освобождает.")
     if kind == "architect" and not found:
         named = FEATURE_LINE.search(both)
         try:

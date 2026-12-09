@@ -152,3 +152,5 @@ CLEAR_AT = LEAD_FLOOR + 150_000  # owner 12-01 audit: the lead clears after a la
 
 # SPEND 11-27: one acceptance agent plays one scenario run; a repeat or a second scenario is a fresh agent.
 ACCEPTANCE_RUNS = 2  # 12-01 audit: two unchanged runs measure the noise; was 1
+NSIGHT_HOST = "C:/Program Files/NVIDIA Corporation/Nsight Graphics 2026.4.1/host/windows-desktop-nomad-x64"  # ngfx-capture, ngfx-mcp
+CAPTURE_COUNTDOWN_MS = 150000  # AUDIT-3 #8: Runtime settles (shaders, streaming, GI history) before `Захват` grabs frames

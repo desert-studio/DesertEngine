@@ -23,10 +23,44 @@ CAPPED = re.compile(r"--(?:short)?stat|--name-only|--name-status|--numstat|--raw
                     r">\s*[\w/$\"']|\s-s\b")
 
 
+GPU_INSTRUMENT_RUN = re.compile(r"ngfx-capture(\.exe)?[\"']?$|ngfx\.py$")
+GPU_PROGRAMS = ("Runtime.exe", "Editor.exe", "ngfx-capture.exe")
+
+
+def gpu_programs_running():
+    """The GPU programs alive now (Windows tasklist); overridden by the self-check."""
+    if os.name != "nt":
+        return []
+    import subprocess
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace").stdout
+    return [n for n in GPU_PROGRAMS if f'"{n}"' in out]
+
+
+def gpu_instrument_refusal(cmd):
+    """AUDIT-3 #12 (skill desert-engine-debuggers): an instrument runs alone - a capture or a capture replay is not
+    started beside a live editor, Runtime or another capture. Only a segment that EXECUTES the tool counts."""
+    cmd = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n\1\b", "", cmd, flags=re.S)  # a heredoc body is text, not a command
+    for segment in re.split(r"[;&|\n]+|\$\(|`", cmd):
+        words = segment.strip().split()
+        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("exec", "time", "nohup", "env")):
+            words = words[1:]
+        if words and words[0] in ("python", "python3", "py") and len(words) > 1:
+            words = words[1:]
+        if words and GPU_INSTRUMENT_RUN.search(words[0].strip("\"'")):
+            live = gpu_programs_running()
+            if live:
+                return (f"прибор GPU запускается один, а сейчас живы: {', '.join(live)} (навык desert-engine-debuggers): "
+                        "дождись их конца или закрой их по PID.")
+    return None
+
+
 def lead_waste_refusal(cmd):
     """Owner 11-25: a merge cut by `timeout` left a half-written tree, and whole diffs were read into the lead."""
     if GIT_TREE_WRITE.search(cmd):
         return "`timeout` вокруг git, который пишет дерево, обрывает его на середине. Запусти без timeout, с run_in_background."
+    why = gpu_instrument_refusal(cmd)
+    if why:
+        return why
     big = [int(n) for n in re.findall(r"\bhead\s+-c\s*(\d+)", cmd) if int(n) > limits.LEAD_OUTPUT_CAP]
     if big:
         return (f"вывод {big[0]} знаков в контекст лида (> limits.LEAD_OUTPUT_CAP = {limits.LEAD_OUTPUT_CAP}) перечитывается "

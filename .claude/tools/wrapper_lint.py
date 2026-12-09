@@ -97,6 +97,18 @@ def exists(path, repo):
     return os.path.exists(ROOT + "/" + path) or bool(repo and os.path.exists(repo + "/" + path))
 
 
+def instruments_line():
+    """AUDIT-3 #11: which instruments are alive on this machine; every «нет» names the defect kind left without one."""
+    import shutil
+    ng = limits.NSIGHT_HOST
+    checks = [("ngfx-capture", os.path.isfile(os.path.join(ng, "ngfx-capture.exe")), "пиксель/время"),
+              ("ngfx-mcp", os.path.isfile(os.path.join(ng, "ngfx-mcp.exe")), "время (passdiff)"),
+              ("spirv-val", bool(shutil.which("spirv-val")), "валидация шейдеров"),
+              ("PresentMon", bool(shutil.which("PresentMon")), "цена (темп кадров)"),
+              ("hang_stacks", os.path.isfile(os.path.join(limits.REPO, ".claude", "tools", "hang_stacks.py")), "зависание")]
+    return "[instruments] " + "; ".join(f"{n} есть" if ok else f"{n} НЕТ - без прибора: {k}" for n, ok, k in checks)
+
+
 def main():
     repo = repo_arg()
     bad = []
@@ -202,6 +214,7 @@ def main():
         if mem.count("READ FIRST") > 1:
             bad.append(f"{limits.MEMORY_INDEX}: {mem.count('READ FIRST')} READ FIRST lines — keep the newest; work state is studio.py digest")
 
+    print(instruments_line())
     if bad:
         print(f"[wrapper_lint] {len(bad)} defect(s) in the wrapper's own documents — fix before the next launch:")
         print("\n".join("  " + b for b in bad[:40]))

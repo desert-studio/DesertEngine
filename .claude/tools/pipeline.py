@@ -470,7 +470,7 @@ def topic_refusal(state, scn, text):
     """G2: one counter per scenario path, whatever the attempt is called. Try 1 answers to the «НЕ ДОКАЗАНО» rule;
     every later try needs a probe (`Замер:`), a noise floor below the bar (`Шум: a < порог b`) and a cause (`Причина:`) no earlier try named; at limits.TOPIC_TRIES
     the subject goes to the gauntlet (its BAR.md named in the text) or is dropped."""
-    t = (state.get("topics") or {}).get(scn)
+    t = family_topic(state, scn, text)
     if not t or not t.get("tries"):
         return None
     bar = _BAR.search(text)
@@ -490,14 +490,47 @@ def topic_refusal(state, scn, text):
     cause = cause_of(text)
     if not cause:
         return f"тема {scn}: попытка {t['tries'] + 1} — нужна строка «Причина: …», доказанная замером."
+    why = fresh_instrument_refusal(t, scn, text)
+    if why:
+        return why
     if _same(cause) in {_same(c) for c in t.get("causes", [])}:
         return (f"тема {scn}: «Причина: {cause[:80]}» уже называлась в неудачной попытке — та же причина второй раз "
                 "не чинится; докажи другую или сними тему.")
     return None
 
 
-def subject_family(scn):
-    """Scenarios/Foliage/GRASS-FLICKER-SRC.scn -> Scenarios/Foliage/GRASS-FLICKER: the subject behind its residues."""
+_KIND = re.compile(r"^\s*Дефект:\s*(\S+)", re.M)
+_INSTR = re.compile(r"^\s*Прибор:\s*`?([^`\s]+)`?", re.M)
+GPU_KINDS = ("пиксель", "время", "цена")
+
+
+def fresh_instrument_refusal(t, scn, text):
+    """AUDIT-3 #3: a later try on a pixel, temporal or cost defect brings an instrument of its own kind taken AFTER
+    the last failed try - a scenario metric says WHAT is wrong, only a fresh instrument says WHERE."""
+    kind = _KIND.search(text)
+    if not kind or kind.group(1).lower() not in GPU_KINDS:
+        return None
+    last = max((e.get("t", 0) for e in t.get("log", []) if e.get("outcome") == "failed"), default=0)
+    found = _INSTR.search(text)
+    path = found.group(1).strip("\"'") if found else ""
+    if not path or not os.path.exists(path):
+        return (f"тема {scn}: попытка {t['tries'] + 1} на дефект вида «{kind.group(1)}» — нужен «Прибор:» этого вида "
+                "(limits.DEFECT_KINDS), не только метрика сценария.")
+    if os.path.getmtime(path) <= last:
+        return (f"тема {scn}: «Прибор: {path}» старше прошлой красной попытки — сними прибор заново на текущем коде "
+                "(навык desert-engine-debuggers).")
+    return None
+
+
+TOPIC_LINE = re.compile(r"^\s*Тема:\s*(\S[^\n]*?)\s*$", re.M)
+
+
+def subject_family(scn, text=""):
+    """AUDIT-3 #9: the subject is the `Тема:` line of the design or brief when it has one (a renamed scenario does not
+    reset the count); otherwise Scenarios/Foliage/GRASS-FLICKER-SRC.scn -> Scenarios/Foliage/GRASS-FLICKER."""
+    named = TOPIC_LINE.search(text or "")
+    if named:
+        return "topic:" + named.group(1).strip().lower()
     head, name = os.path.split(scn.replace("\\", "/"))
     return head + "/" + "-".join(os.path.splitext(name)[0].split("-")[:2])
 
@@ -525,12 +558,28 @@ def root_refusal(state, scn, kind, model, effort, text):
             f"остатки больше не чинятся по одному (лид 12-04). Нужно: {'; '.join(lacks)}.")
 
 
-def topic_record(state, scn, code, cause, outcome):
+def family_topic(state, scn, text=""):
+    """AUDIT-3 #9: the tries of every scenario path of one subject (its `Тема:` line, or the first two words of the
+    scenario name) counted together, so a renamed scenario does not reset the count."""
+    fam = subject_family(scn, text)
+    rows = [t for k, t in (state.get("topics") or {}).items()
+            if k == scn or subject_family(k) == fam or t.get("theme") == fam]
+    if not rows:
+        return None
+    return {"tries": sum(t.get("tries", 0) for t in rows),
+            "causes": [c for t in rows for c in t.get("causes", [])],
+            "open": [c for t in rows for c in t.get("open", [])],
+            "log": sorted((e for t in rows for e in t.get("log", [])), key=lambda e: e.get("t", 0))}
+
+
+def topic_record(state, scn, code, cause, outcome, text=""):
     """open: @p code starts a try on the subject; failed: its acceptance was red (a try is counted, the cause kept);
     dropped: counted unless its failure already was; landed: closed. Written by studio.py only."""
     if outcome not in TOPIC_OUTCOMES:
         raise ValueError(f"topic_record: outcome {outcome!r} is none of {TOPIC_OUTCOMES}")
     t = topic(state, scn)
+    if TOPIC_LINE.search(text or ""):
+        t["theme"] = subject_family(scn, text)
     last = next((e["outcome"] for e in reversed(t["log"]) if e["code"] == code), "")
     if outcome == "open":
         if code not in t["open"]:

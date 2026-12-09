@@ -4,7 +4,7 @@ description: Fixes ONE defect from a fix brief (≤ limits.FIX_BRIEF items) in t
 model: opus
 effort: high
 tools: Read, Edit, Write, Bash, Grep, Glob, Agent
-skills: desert-engine-dev, desert-engine-verify
+skills: desert-engine-dev, desert-engine-verify, desert-engine-debuggers
 ---
 Your brief names the code, the tree, the branch, «## Сделать», «## Сценарий» and «## Цепочка». Do exactly the items of «## Сделать», nothing beside them. The brief carries `Прибор:` (the instrument artifact) and `Причина:` (the mechanism it named); start from them, never from a guess. Done = the definition of done in `.claude/agents/engineer.md`.
 

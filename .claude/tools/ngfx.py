@@ -19,7 +19,10 @@ import subprocess
 import sys
 import threading
 
-NG = "C:/Program Files/NVIDIA Corporation/Nsight Graphics 2026.4.1/host/windows-desktop-nomad-x64"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import limits  # noqa: E402
+
+NG = limits.NSIGHT_HOST
 MCP = os.path.join(NG, "ngfx-mcp.exe")
 
 

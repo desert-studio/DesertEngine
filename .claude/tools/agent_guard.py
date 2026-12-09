@@ -541,6 +541,13 @@ def self_check():
         "cause that lists candidates": launch("X-25", fix("X-25", "1. a\n", cause="Причина: unmeasured, candidates a.cpp:1 b.cpp:2\n"), "fixer"),
         "cause that is the bare word pass": launch("X-26", fix("X-26", "1. a\n", cause="Причина: pass\n"), "fixer"),
         "an instrument that is a directory": launch("X-27", fix("X-27", "1. a\n", tool=f"{tmp}/run"), "fixer"),
+        "second GPU program while one runs": {"tool_name": "Bash", "tool_input": {
+            "command": "\"$NG/ngfx-capture.exe\" -e Runtime.exe -n 2 < /dev/null"}},
+        "passdiff replay while one runs": {"tool_name": "Bash", "tool_input": {
+            "command": "python .claude/tools/ngfx.py passdiff cap.ngfx-capture 1 2 --region 0 0 1 1"}},
+        "a defect design with Фича and no instrument": {"tool_name": "Agent", "tool_input": {
+            "subagent_type": "architect", "model": "opus",
+            "prompt": "You are agent DEF-4.\nФича: Трава\nДефект: время\nЦель: x\nСцена: Scenarios/T/D4.scn\nЧисло: d < 1\nНе входит: y"}},
         "architect on a defect without an instrument": {"tool_name": "Agent", "tool_input": {
             "subagent_type": "architect", "model": "opus",
             "prompt": "You are agent DEF-1.\nЦель: x\nСцена: Scenarios/T/D.scn\nЧисло: d < 1\nНе входит: y"}},
@@ -571,6 +578,10 @@ def self_check():
         "hang stacks inside the run frames directory": launch("X-32", fix("X-32", "1. a\n", tool=stacks, kind="зависание", cause="Причина: Jobs.cpp:9\n"), "fixer"),
         "temporal defect with a headed passdiff": launch("X-33", fix("X-33", "1. a\n", tool=pd_ok, kind="время", then="no grass flicker"), "fixer"),
         "flicker word outside the acceptance lines": launch("X-34", fix("X-34", "1. a\nНе входит: flicker\n", tool=log, kind="отказ", cause="Причина: Importer.cpp:106\n"), "fixer"),
+        "heredoc that names ngfx.py": {"tool_name": "Bash", "tool_input": {
+            "command": "python - <<'EOF'\nprint('run `python .claude/tools/ngfx.py passes`')\nEOF"}},
+        "read-only grep whose pattern names Runtime": {"tool_name": "Bash", "tool_input": {
+            "command": "grep -n Runtime.exe S:/aftmp/runtime-calm.log | head -3"}},
         "landing fixer without an instrument": launch("X-14", fix("X-14", "1. a\n", tool="", cause=""), "fixer",
                                                       prompt="ПОСАДКА: merge fixes\nYou are agent X-14. Your brief: "
                                                              f"{tmp}/X-14-BRIEF.md."),
@@ -580,6 +591,8 @@ def self_check():
     real_free, L.free_gb = L.free_gb, lambda: 999.0  # the disk is not what is checked here
     real_build, L.build_running = L.build_running, lambda: None  # nor a build of this machine
     real_unlanded, L.unlanded_refusal = L.unlanded_refusal, lambda prompt: None  # nor the branches of this repository
+    import guard_shell as GSH
+    real_gpu, GSH.gpu_programs_running = GSH.gpu_programs_running, lambda: ["Runtime.exe"]  # a GPU program is alive
     try:
         for name, case in bad.items():
             verdict = decide(dict(case, hook_event_name="PreToolUse", cwd=tmp), s)
@@ -633,6 +646,26 @@ def self_check():
             failed.append("try at limits.TOPIC_TRIES")
         if lead_launch_refusal(ask(proof), tried(limits.TOPIC_TRIES - 1)):
             failed.append("REFUSED a legal call: try below limits.TOPIC_TRIES")
+        # AUDIT-3 #9: a renamed scenario of one `Тема:` keeps the count
+        theme = "\nТема: grass flicker"
+        renamed = (lambda st: ([P.topic_record(st, "Scenarios/T/OTHER.scn", f"T-O-{k}", f"cause {k}", "dropped", theme)
+                                for k in range(limits.TOPIC_TRIES)], st)[1])(dict(s, topics={}))
+        if not lead_launch_refusal(ask(proof + theme), renamed):
+            failed.append("fourth try on one topic under a renamed scenario")
+        # AUDIT-3 #3: a later try on a pixel/temporal/cost defect brings an instrument newer than the red try
+        stale = write("stale.ngfx-capture", "x")
+        os.utime(stale, (1, 1))
+        red_try = (lambda st: (P.topic_record(st, scn, "T-F", "cause f", "failed"), st)[1])(dict(s, topics={}))
+        ask_old = (lambda tin: dict(tin, prompt=f"{tin['prompt']}\nСценарий: {scn}{proof}"))(
+            launch("T-8", fix("T-8", "1. a\n", tool=stale), "fixer")["tool_input"])
+        if not lead_launch_refusal(ask_old, red_try):
+            failed.append("second try with a capture older than the red run")
+        fresh = write("fresh.ngfx-capture", "x")
+        os.utime(fresh, (time.time() + 5, time.time() + 5))
+        ask_new = (lambda tin: dict(tin, prompt=f"{tin['prompt']}\nСценарий: {scn}{proof}"))(
+            launch("T-7", fix("T-7", "1. a\n", tool=fresh), "fixer")["tool_input"])
+        if lead_launch_refusal(ask_new, red_try):
+            failed.append("REFUSED a legal call: second try with a fresh capture")
         landed = (lambda st: ([P.topic_record(st, f"Scenarios/T/T-R-{k}.scn", f"T-R-{k}", "", "landed")
                                 for k in range(limits.ROOT_AFTER_LANDINGS)], st)[1])(dict(s, topics={}))
         residue = {"subagent_type": "architect", "prompt": "You are agent T-R-9.\nФича: Трава\nЦель: x\n"
@@ -674,6 +707,7 @@ def self_check():
         L.free_gb = real_free
         L.build_running = real_build
         L.unlanded_refusal = real_unlanded
+        GSH.gpu_programs_running = real_gpu
         L.GOALS_MD = os.path.join(limits.REPO, ".claude", "GOALS.md")
         shutil.rmtree(tmp, ignore_errors=True)
         DRY = False

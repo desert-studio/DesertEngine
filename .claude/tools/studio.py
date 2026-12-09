@@ -112,13 +112,11 @@ def launch_line(code, letter, pk):
 
 
 def instrument_refusal(design):
-    """Audit 12-08 section 4: a design rests on an instrument artifact (a defect) or on a GOALS.md feature (new work)."""
-    text = open(design, encoding="utf-8").read()
-    tool = re.search(r"^\s*Прибор:\s*`?([^`\s]+)", text, re.M)
-    if re.search(r"^\s*Фича:\s*\S", text, re.M) or (tool and os.path.exists(tool.group(1))):
-        return None
-    return (f"дизайн {design}: нет строки «Прибор: <путь к артефакту>» (дефект: захват, дамп проходов, стеки, трасса) "
-            "или «Фича: <заголовок .claude/GOALS.md>» (новая работа). Прибор — навык desert-engine-debuggers.")
+    """AUDIT-3 #4: `plan` checks a design with the same function the launch guard uses (guard_launch.instrument_refusal):
+    a defect design (`Дефект:`) rests on an instrument of its kind, new work on a GOALS.md feature (`Фича:`)."""
+    import guard_launch
+    why = guard_launch.instrument_refusal("architect", "", open(design, encoding="utf-8").read())
+    return f"дизайн {design}: {why}" if why else None
 
 
 # Audit 12-08 Н6: what may not ship is checked on the branch at accept, whatever the commit subjects say (the wip hole).
@@ -237,7 +235,7 @@ def cmd_plan(args):
                                "contract": d["contract"], "packages": packages, "note": ""}
         scn = P.scenario_of(d["text"])
         if scn:
-            P.topic_record(s, scn, code, P.cause_of(d["text"]), "open")
+            P.topic_record(s, scn, code, P.cause_of(d["text"]), "open", d["text"])
         P.queue_board(s, code, "В работе", f"дизайн {design}; пакетов {len(packages)}; ветка {branch}")
     event("plan", code, "", f"packages={len(packages)}")
     print(f"[studio] {code}: контракт {base[:9]} ({len(d['contract'])} файл(ов)), пакетов {len(packages)}. Запусти ВСЕ одним "
@@ -664,7 +662,9 @@ def cmd_failed(args):
         event("failed", code, "", scn)
     print(f"[studio] {code}: неудачная попытка по теме {scn} — {tries} из limits.TOPIC_TRIES ({limits.TOPIC_TRIES}). " +
           ("Дальше только gauntlet (BAR.md в тексте) или studio.py drop." if tries >= limits.TOPIC_TRIES else
-           "Следующей нужны «Замер: Scenarios/….scn — …», «Шум: a < порог b» и новая «Причина: …»."))
+           "Следующей нужны «Замер: Scenarios/….scn — …», «Шум: a < порог b», новая «Причина: …» и для вида "
+           "пиксель/время/цена свежий «Прибор:» (время: `ngfx-capture -n 2` + `ngfx.py passdiff ... --out`; "
+           "цена: GPU trace; limits.DEFECT_KINDS)."))
 
 
 def cmd_topic(args):

@@ -38,6 +38,7 @@ Windows) in the run folder, named in result.txt; the hung editor is then stopped
 """
 import hashlib
 import operator
+import re
 import os
 import shlex
 import subprocess
@@ -86,6 +87,44 @@ def tree_metric(tree):  # the played tree measures with its own frames_metric: m
 FILESTEP = {"когда-файл", "when-file"}
 MEASURE = {"мерило", "measure"}
 PROJECT = {"проект", "project"}
+CAPTURE = {"захват", "capture"}        # AUDIT-3 #8: `Захват N <scene.desce> X0 Y0 X1 Y1` - GPU capture + passdiff
+VALIDATION = {"валидация", "validation"}  # AUDIT-3 #10: the run under Vulkan validation, `vuid <n>` in result.txt
+
+
+def capture_run(tree, config, out, words):
+    """`Захват N <scene> X0 Y0 X1 Y1`: after the editor closed, Runtime of the same tree plays <scene> under
+    ngfx-capture for N consecutive frames, then ngfx.py passdiff of the first two writes passdiff-capture.txt (headed,
+    the guard's instrument for a temporal defect) into the run folder. Returns the result.txt lines."""
+    n, scene, region = int(words[0]), words[1], words[2:6]
+    exe = os.path.join(tree, "build", "Bin", config, "Runtime" + (".exe" if WIN else ""))
+    ng = os.path.join(limits.NSIGHT_HOST, "ngfx-capture" + (".exe" if WIN else ""))
+    if not os.path.isfile(exe) or not os.path.isfile(ng):
+        return [f"capture refused: {exe if not os.path.isfile(exe) else ng} does not exist"]
+    proj = os.path.join(tree, "Projects", "Desert", "Desert.deproj")
+    r = subprocess.run([ng, "--no-block-on-interfering-application", "-e", exe, "--wd", tree,
+                        "--capture-countdown-timer", str(limits.CAPTURE_COUNTDOWN_MS), "--terminate-after-capture",
+                        "--no-hud", "--output-dir", out, "-o", "capture", "-n", str(n),
+                        "--args", f"--project {proj} --scene {scene}"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    cap = os.path.join(out, "capture.ngfx-capture")
+    if r.returncode != 0 or not os.path.isfile(cap):
+        return [f"capture refused: ngfx-capture rc {r.returncode}: {(r.stdout + r.stderr).strip()[-200:]}"]
+    ngfx = os.path.join(HERE, "ngfx.py")
+    ps = subprocess.run([sys.executable, ngfx, "passes", cap], capture_output=True, text=True, errors="replace").stdout
+    frames = sorted({int(m) for m in re.findall(r"^f(\d+) ", ps, re.M)})
+    if len(frames) < 2:
+        return [f"capture {cap}: fewer than 2 frames in the capture ({frames})"]
+    pd = os.path.join(out, "passdiff-capture.txt")
+    d = subprocess.run([sys.executable, ngfx, "passdiff", cap, str(frames[0]), str(frames[1]), "--region", *region,
+                        "--out", pd], capture_output=True, text=True, errors="replace")
+    return [f"capture {cap}", (d.stdout.strip().splitlines() or [f"passdiff rc {d.returncode}"])[-1]]
+
+
+def newest_crash(tree, since):
+    """AUDIT-3 #10: the crash report the editor wrote during this run, if any."""
+    found = [os.path.join(dp, "crash.txt") for dp, _, fs in os.walk(os.path.join(tree, "Crashes")) if "crash.txt" in fs]
+    found = [f for f in found if os.path.getmtime(f) >= since]
+    return max(found, key=os.path.getmtime) if found else None
 
 
 def project_line(tree, lines):
@@ -170,6 +209,11 @@ def main():
     log = open(os.path.join(out, "editor.log"), "w", encoding="utf-8", errors="replace")
     pid_file = os.path.join(out, "editor.pid")
     env = dict(os.environ, DESERT_ROOT=tree, DESERT_SCENARIO="1", DESERT_PID_FILE=pid_file)
+    validating = any(l.strip().split(" ")[0].lower() in VALIDATION for l in lines)
+    capture_words = next((l.strip().split()[1:] for l in lines if l.strip().split(" ")[0].lower() in CAPTURE), None)
+    if validating:
+        env["DESERT_VULKAN_VALIDATION"] = "1"
+    started = time.time()
     if hold:
         env["DESERT_TIME_CAP_S"] = "0"  # run_capped.sh's 30-min wall-clock cap (11-25) is for unattended runs
     proc = subprocess.Popen([sys.executable, os.path.join(HERE, "run_capped.py"), editor, "--project", proj,
@@ -246,6 +290,12 @@ def main():
         if key in THEN:
             thens += 1
         if fail:
+            continue
+        if key in VALIDATION:
+            continue
+        if key in CAPTURE:
+            if len(rest.split()) != 6 or not rest.split()[0].isdigit() or int(rest.split()[0]) < 2:
+                fail = f"line {n}: «{kw}» takes `<frames ≥ 2> <scene.desce> X0 Y0 X1 Y1`"
             continue
         if key in PROJECT:
             if steps or frames:
@@ -358,6 +408,13 @@ def main():
         broken.append(f"FAIL порог {name} {metric} got {got} need {op} {need}")
     if hang_notes and not fail:
         fail = hang_notes[0]
+    if proc.returncode not in (0, None):
+        crash = newest_crash(tree, started)
+        hang_notes.append(f"crash: {crash}" if crash else f"editor rc {proc.returncode}: no Crashes/*/crash.txt written")
+    if validating:
+        hang_notes.append(f"vuid {sum(1 for l in lines if 'VUID-' in l)}")
+    if capture_words and not fail:
+        hang_notes += capture_run(tree, config, out, capture_words)
     if fail:
         res = f"FAIL {fail}"
     elif broken:
