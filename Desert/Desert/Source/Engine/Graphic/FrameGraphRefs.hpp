@@ -506,9 +506,9 @@ namespace Desert::Graphic
     // (MeshRenderer::GpuInstancedDrawOf) - as "GRASS_COVERAGE_SAMPLES=<n>".
     inline constexpr std::string_view kGrassCoverageSamplesDefine = "GRASS_COVERAGE_SAMPLES";
     // GRASS-COVERAGE: "Grass.CoverageRecord" (GrassCoverageTargets::Record, RG32_UINT) as the two grass resolve
-    // cells read it - a read-only storage image of that name (Mesh/Surface/Pass_VisibilityResolve.glslh), bound by
-    // MeshRenderer::DeclareGrassVisibilityResolveDraws.
-    inline constexpr RDG::StorageTextureParameter kGrassCoverageRecord{ "GrassCoverageRecord" };
+    // cells read it - a sampled image of that name read by texel (Mesh/Surface/Pass_VisibilityResolve.glslh), bound
+    // by MeshRenderer::DeclareGrassVisibilityResolveDraws.
+    inline constexpr RDG::TextureParameter kGrassCoverageRecordTexture{ "GrassCoverageRecordTexture" };
     // GPU-COST-22: the Instanced / GrassBlade cell of a GPU-instanced section drawn through a list of ids
     // (GpuInstanceRefs::Ids; Mesh/Surface/Vertex_Instanced.glslh, Vertex_GrassBlade.glslh,
     // Pass_VisibilityResolve.glslh): the instance index names a slot of GpuInstanceIds, the slot the row of

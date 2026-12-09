@@ -300,6 +300,9 @@ namespace Desert::Graphic
                 // height fog reads back as a texture, so its precision is the precision of every distance it
                 // reconstructs.
                 gbufferSpec.Attachments.Attachments.emplace_back( ViewTargetFormats::kGBufferDepth );
+                // The colours are storage images too: "Grass: Coverage Merge" blends the grass into them in place.
+                for ( FramebufferAttachment& colour : gbufferSpec.Attachments.Attachments )
+                    colour.Storage = colour.Format != ViewTargetFormats::kGBufferDepth;
                 m_GBuffer = Graphic::Framebuffer::Create( gbufferSpec );
                 m_GBuffer->Resize( width, height );
 

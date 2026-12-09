@@ -1910,7 +1910,7 @@ namespace Desert::Graphic::System
         // SETUP of "Grass: Visibility Resolve" (@p path GrassBlade) and "Grass: Mesh Visibility Resolve" (@p path
         // Instanced, GRASS-VIS-MESH-2) - on GrassSurfaceLayout, material depth EQUAL: one full-screen triangle per
         // section of @p path through its (path x VisibilityResolve) cell, drawn by record 0 of @p resolveArgs, reading
-        // @p visibility (the dominant blade's word) and @p coverageRecord (kGrassCoverageRecord: the second blade and
+        // @p visibility (the dominant blade's word) and @p coverageRecord (kGrassCoverageRecordTexture: the second blade and
         // both sample masks). ONCE a frame, after phase 2's raster (GRASS-VIS-23).
         void DeclareGrassVisibilityResolveDraws( RDG::PassBuilder& pass, const SceneViewInputs& view,
                                                  RDG::BufferRef visibility, RDG::BufferRef resolveArgs,

@@ -34,6 +34,9 @@ namespace Desert::Graphic
         AttachmentLoad             LoadOp  = AttachmentLoad::Clear;
         AttachmentStore            StoreOp = AttachmentStore::Store;
         bool                       Unused  = false;
+        // Also a storage image (single-sample only): a compute node writes the attachment in place (the G-buffer's
+        // colours, GrassCoverage::AddMerge).
+        bool Storage = false;
 
         [[nodiscard]] static FramebufferAttachment UnusedColourSlot()
         {

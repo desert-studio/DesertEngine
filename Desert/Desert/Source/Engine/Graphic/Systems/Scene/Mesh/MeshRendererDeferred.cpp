@@ -849,7 +849,8 @@ namespace Desert::Graphic::System
                           if ( slotted.Slots.Has( SceneViewSlot::VisibilityBuffer ) )
                               block.Storage( SceneResources::kVisibilityBuffer, visibility,
                                              RDG::Access::StorageRead );
-                          block.Storage( kGrassCoverageRecord, coverageRecord, RDG::Access::StorageRead );
+                          block.Texture( kGrassCoverageRecordTexture, coverageRecord, RDG::Access::SampledGraphics,
+                                         RDG::SubresourceRange::All() );
                       } );
     }
 
