@@ -475,10 +475,17 @@ def self_check():
                                                  f"Тогда [f]: x\n## Сделать\n1. a\n{extra}")
     cap = write("cap.ngfx-capture", "x")  # an instrument artifact (section 4 of the audit 12-08)
     write("frame.png", "x"), write("GOALS.md", "# g\n## 2. Трава\n")
+    log = write("editor.log", "[PawnProbe] p1 inside=1\n")
+    os.makedirs(f"{tmp}/run/frames/scn-1", exist_ok=True)
+    stacks = write("run/frames/scn-1/hang-stacks.txt", "thread 1\n")
+    pd_bare = write("passdiff-bare.txt", "GBuffer#0 a: rel 0.1 hot 0.2\n")
+    pd_one = write("passdiff-one.txt", f"# passdiff capture={cap} frames=5,5 region=0 0 1 1 skipped=0\n")
+    pd_ok = write("passdiff-ok.txt", f"# passdiff capture={cap} frames=5,6 region=0 0 1 1 skipped=0\nfirst: X\n")
     L.GOALS_MD = f"{tmp}/GOALS.md"
-    fix = lambda name, do, scen=None, tool=None, cause="Причина: проход GrassAA пишет ресурс HistoryColor\n": write(
+    fix = lambda name, do, scen=None, tool=None, cause="Причина: проход «GrassAA» пишет ресурс HistoryColor\n", kind="пиксель", then="x": write(
         name + "-BRIEF.md", (f"Прибор: {cap if tool is None else tool}\n" if tool != "" else "") + cause +
-        "## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: x\n"
+        (f"Дефект: {kind}\n" if kind else "") +
+        f"## Архитектура\nЭталон: a\nВарианты: b\nВыбор: c\n## Сценарий\nТогда [f]: {then}\n"
         f"{red if scen is None else scen}## Сделать\n{do}")
     launch = lambda code, path, kind="engineer", **kw: {"tool_name": "Agent", "tool_input": dict(
         {"subagent_type": kind, "prompt": f"You are agent {code}. Your brief: {path}."}, **kw)}
@@ -526,6 +533,14 @@ def self_check():
         "fixer without a named cause": launch("X-11", fix("X-11", "1. a\n", cause=""), "fixer"),
         "an instrument that is a frame": launch("X-12", fix("X-12", "1. a\n", tool=f"{tmp}/frame.png"), "fixer"),
         "an instrument that does not exist": launch("X-13", fix("X-13", "1. a\n", tool=f"{tmp}/none.ngfx-capture"), "fixer"),
+        "fixer on a flicker defect with a log": launch("X-20", fix("X-20", "1. a\n", tool=log, kind="логика", then="no grass flicker"), "fixer"),
+        "defect brief without a kind": launch("X-21", fix("X-21", "1. a\n", kind=""), "fixer"),
+        "passdiff without a header": launch("X-22", fix("X-22", "1. a\n", tool=pd_bare, kind="время"), "fixer"),
+        "passdiff over one frame": launch("X-23", fix("X-23", "1. a\n", tool=pd_one, kind="время"), "fixer"),
+        "a capture for a temporal defect without passdiff": launch("X-24", fix("X-24", "1. a\n", kind="время"), "fixer"),
+        "cause that lists candidates": launch("X-25", fix("X-25", "1. a\n", cause="Причина: unmeasured, candidates a.cpp:1 b.cpp:2\n"), "fixer"),
+        "cause that is the bare word pass": launch("X-26", fix("X-26", "1. a\n", cause="Причина: pass\n"), "fixer"),
+        "an instrument that is a directory": launch("X-27", fix("X-27", "1. a\n", tool=f"{tmp}/run"), "fixer"),
         "architect on a defect without an instrument": {"tool_name": "Agent", "tool_input": {
             "subagent_type": "architect", "model": "opus",
             "prompt": "You are agent DEF-1.\nЦель: x\nСцена: Scenarios/T/D.scn\nЧисло: d < 1\nНе входит: y"}},
@@ -550,7 +565,12 @@ def self_check():
             "prompt": "You are agent NEW-1.\nФича: Трава\nЦель: x\nСцена: Scenarios/T/N.scn\nЧисло: d < 1\nНе входит: y"}},
         "architect on a defect with an instrument": {"tool_name": "Agent", "tool_input": {
             "subagent_type": "architect", "model": "opus",
-            "prompt": f"You are agent DEF-3.\nПрибор: {cap}\nЦель: x\nСцена: Scenarios/T/D3.scn\nЧисло: d < 1\nНе входит: y"}},
+            "prompt": f"You are agent DEF-3.\nПрибор: {cap}\nДефект: пиксель\nЦель: x\nСцена: Scenarios/T/D3.scn\nЧисло: d < 1\nНе входит: y"}},
+        "import refusal with a log line": launch("X-30", fix("X-30", "1. a\n", tool=log, kind="отказ", cause="Причина: Importer.cpp:106\n"), "fixer"),
+        "camera logic with probe lines": launch("X-31", fix("X-31", "1. a\n", tool=log, kind="логика", cause="Причина: SpringArm.cpp:40\n"), "fixer"),
+        "hang stacks inside the run frames directory": launch("X-32", fix("X-32", "1. a\n", tool=stacks, kind="зависание", cause="Причина: Jobs.cpp:9\n"), "fixer"),
+        "temporal defect with a headed passdiff": launch("X-33", fix("X-33", "1. a\n", tool=pd_ok, kind="время", then="no grass flicker"), "fixer"),
+        "flicker word outside the acceptance lines": launch("X-34", fix("X-34", "1. a\nНе входит: flicker\n", tool=log, kind="отказ", cause="Причина: Importer.cpp:106\n"), "fixer"),
         "landing fixer without an instrument": launch("X-14", fix("X-14", "1. a\n", tool="", cause=""), "fixer",
                                                       prompt="ПОСАДКА: merge fixes\nYou are agent X-14. Your brief: "
                                                              f"{tmp}/X-14-BRIEF.md."),

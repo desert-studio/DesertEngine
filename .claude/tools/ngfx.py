@@ -5,10 +5,9 @@
   python .claude/tools/ngfx.py passes CAPTURE [--depth N] [--grep TEXT]
       The render graph's pass labels per captured frame: frame, depth, first..last event, name. Caches the event
       tree beside the capture (CAPTURE.events.json).
-  python .claude/tools/ngfx.py passdiff CAPTURE FA FB [--region X0 Y0 X1 Y1] [--grep TEXT]
+  python .claude/tools/ngfx.py passdiff CAPTURE FA FB --region X0 Y0 X1 Y1 [--grep TEXT] [--out FILE]
       Live replay: every output image of every top-level pass (draw attachments, compute storage images) read at the
-      pass's end in frames FA and FB, and their difference in a region given as fractions of the image (default
-      0.70 0.55 0.95 0.85). Per output: mean |A-B| / mean |A| and the share of pixels whose change is above 25 % of
+      pass's end in frames FA and FB, and their difference in a region given as fractions of the image (required). Per output: mean |A-B| / mean |A| and the share of pixels whose change is above 25 % of
       their value. The first pass where the change jumps is where a frame-to-frame flicker is born.
 
 The server keeps one capture session per process, so multi-step work (open, go online, read images) runs
@@ -193,8 +192,20 @@ def read_region(c, e, image, fmt, frac):
     return decode(raw, fmt, x1 - x0, y1 - y0)
 
 
-def passdiff(capture, fa, fb, frac, grep):
+def passdiff(capture, fa, fb, frac, grep, out_path=None):
+    """Writes a checkable artifact: a header naming the capture, frames and region, one line per output image,
+    `SKIP` for every format it cannot read, and a `first:` line - the first pass whose changed-pixel share passes
+    limits.PASSDIFF_FIRST_HOT (where a frame-to-frame flicker is born). The guard reads the header (AUDIT-3 #2)."""
     import numpy as np
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import limits
+    sink = open(out_path, "w", encoding="utf-8") if out_path else None
+    def emit(line):
+        if sink:
+            sink.write(line + "\n")
+            sink.flush()
+        else:
+            print(line, flush=True)
     c = open_capture(capture)
     tree = event_tree(c, capture)
     ev = {e["event_index"]: e for e in flat_events(tree)}
@@ -209,7 +220,7 @@ def passdiff(capture, fa, fb, frac, grep):
         return out
     pa, pb = by_frame(fa), dict(by_frame(fb))
     go_online(c)
-    print(f"region {frac}; rel = mean|A-B|/mean|A|, hot = share of pixels changed > 25 %")
+    lines, skipped, first = [], 0, None
     for k, ra in pa:
         if grep and grep not in k[0].lower() or k not in pb:
             continue
@@ -219,24 +230,40 @@ def passdiff(capture, fa, fb, frac, grep):
             eb, ob = pass_outputs(c, ev, rb[2], rb[3])
             for (n, ia, fmt), (_, ib, _) in zip(oa, ob):
                 if fmt not in FORMATS:
+                    skipped += 1
+                    lines.append(f"SKIP {k[0]}#{k[1]} {n} {fmt}")
                     continue
                 A = read_region(c, ea, ia, fmt, frac)
                 B = read_region(c, eb, ib, fmt, frac)
                 d = np.abs(A - B).sum(-1)
                 m = np.abs(A).sum(-1)
                 rel = d.mean() / max(m.mean(), 1e-9)
-                hot = float(((d > 0.25 * m) & (m > 1e-4)).mean())
-                print(f"{k[0]}#{k[1]} {n} {fmt}: rel {rel:.3f} hot {hot:.3f}", flush=True)
+                hot = float(((d > limits.PASSDIFF_HOT_REL * m) & (m > 1e-4)).mean())
+                lines.append(f"{k[0]}#{k[1]} {n} {fmt}: rel {rel:.3f} hot {hot:.3f}")
+                if first is None and hot > limits.PASSDIFF_FIRST_HOT:
+                    first = f"{k[0]}#{k[1]} {n} hot {hot:.3f}"
         except Exception as x:
-            print(f"{k[0]}#{k[1]}: ERROR {str(x)[:200]}", flush=True)
+            lines.append(f"{k[0]}#{k[1]}: ERROR {str(x)[:200]}")
     c.close()
+    emit(f"# passdiff capture={capture} frames={fa},{fb} region={' '.join(f'{v:g}' for v in frac)} skipped={skipped}")
+    emit(f"# rel = mean|A-B|/mean|A|, hot = share of pixels changed > {limits.PASSDIFF_HOT_REL:g} of their value")
+    for l in lines:
+        emit(l)
+    emit(f"first: {first or 'none above ' + format(limits.PASSDIFF_FIRST_HOT, 'g')}")
+    if sink:
+        sink.close()
+        print(f"passdiff -> {out_path}: {len(lines)} lines, skipped {skipped}, first: {first or 'none'}")
 
 
 def main():
     if len(sys.argv) >= 5 and sys.argv[1] == "passdiff":
-        frac = [float(v) for v in sys.argv[sys.argv.index("--region") + 1:][:4]] if "--region" in sys.argv             else [0.70, 0.55, 0.95, 0.85]
+        if "--region" not in sys.argv:
+            print("passdiff needs --region X0 Y0 X1 Y1 (fractions): name the part of the frame where the defect is seen")
+            return 2
+        frac = [float(v) for v in sys.argv[sys.argv.index("--region") + 1:][:4]]
         grep = sys.argv[sys.argv.index("--grep") + 1].lower() if "--grep" in sys.argv else None
-        passdiff(os.path.abspath(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), frac, grep)
+        out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
+        passdiff(os.path.abspath(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), frac, grep, out)
         return 0
     if len(sys.argv) >= 3 and sys.argv[1] == "passes":
         capture = os.path.abspath(sys.argv[2])

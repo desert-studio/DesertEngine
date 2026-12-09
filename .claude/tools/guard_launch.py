@@ -22,10 +22,15 @@ BRIEF_PATH = re.compile(r"(?:[A-Za-z]:)?/[^\s'\";|&]*BRIEF[A-Za-z0-9_-]*\.md")
 INSTRUMENT = re.compile(r"^\s*Прибор:\s*`?([^`\s]+)`?", re.M)
 FEATURE_LINE = re.compile(r"^\s*Фича:\s*(\S[^\n]*?)\s*$", re.M)
 CAUSE_LINE = re.compile(r"^\s*Причина:[^\n]*?([\w/.-]+\.(?:cpp|hpp|h|mm|glslh|shader|py|lua|scn):\d+|"
-                        r"\b(?:проход|pass|ресурс|resource|поток|thread|блокировк|lock)\w*)", re.M | re.I)
-FLICKER = re.compile(r"flicker|sparkle|shimmer|мерцан|искр|дрож", re.I)
-GPU_INSTRUMENT = re.compile(r"\.(ngfx-capture|ngfx-gputrace|rdc)$|passdiff[\w.-]*\.txt$", re.I)
-NOT_INSTRUMENT = re.compile(r"(\.(png|jpe?g|bmp|exr|mp4|webm|gif|scn)$|BRIEF[\w-]*\.md$|DESIGN[\w.-]*\.md$|(^|/)frames(/|$))", re.I)
+                        r"\b(?:проход|pass|ресурс|resource|поток|thread|блокировк|lock)\w*\s+[«\"'`][^»\"'`\n]+[»\"'`])",
+                        re.M | re.I)
+CAUSE_HEDGE = re.compile(r"^\s*Причина:[^\n]*\b(unknown|unmeasured|likely|candidates?|not yet|возможно|вероятно|кандидат\w*)",
+                         re.M | re.I)
+KIND_LINE = re.compile(r"^\s*Дефект:\s*(\S+)", re.M)
+FLICKER = re.compile(r"^\s*(?:Тогда|Замер|Цель|Порог)[^\n]*(flicker|sparkle|shimmer|ghost|popping|мерцан|мига|искр|рябь|"
+                     r"дрож(?!ь камеры))", re.M | re.I)
+PASSDIFF_HEAD = re.compile(r"^# passdiff capture=(\S.*?) frames=(\d+),(\d+) region=")
+NOT_INSTRUMENT = re.compile(r"\.(png|jpe?g|bmp|exr|mp4|webm|gif|scn|py|md)$", re.I)
 GOALS_MD = os.path.join(limits.REPO, ".claude", "GOALS.md")  # the self-check points it at its own file
 
 
@@ -268,6 +273,37 @@ def lead_launch_refusal(tin, s, disk_gb=None):
     return why or unbuilt_refusal(s, code) or stale_branch_refusal(code, prompt)
 
 
+def kind_refusal(path, both):
+    """AUDIT-3 #1: the brief names its defect kind and the instrument is an artifact of that kind (limits.DEFECT_KINDS).
+    A temporal defect (flicker, sparkle, ghosting, popping) is answered only by a headed passdiff of two frames."""
+    m = KIND_LINE.search(both)
+    kinds = "|".join(limits.DEFECT_KINDS)
+    if not m or m.group(1).lower() not in limits.DEFECT_KINDS:
+        return (f"бриф дефекта без строки «Дефект: <{kinds}>» — по виду выбирается прибор (limits.DEFECT_KINDS, "
+                "навык desert-engine-debuggers).")
+    kind = m.group(1).lower()
+    p = path.replace("\\", "/")
+    flick = FLICKER.search(both)
+    if flick and kind not in ("время", "пиксель"):
+        return (f"«{flick.group(1)}» в цели/приёмке, а вид «{kind}»: мерцание, искры, ghosting и popping — вид «время», "
+                "прибор — `ngfx-capture -n 2`, затем `.claude/tools/ngfx.py passdiff ... --region ... --out passdiff-*.txt`.")
+    if not re.search(limits.DEFECT_KINDS[kind], p, re.I):
+        return (f"«Прибор: {path}» не прибор вида «{kind}»: нужен файл по шаблону {limits.DEFECT_KINDS[kind]} "
+                "(limits.DEFECT_KINDS).")
+    if kind == "время" or p.lower().endswith(".txt") and "passdiff" in p.lower():
+        try:
+            head = open(path, encoding="utf-8", errors="replace").readline()
+        except OSError:
+            head = ""
+        h = PASSDIFF_HEAD.match(head)
+        if not h:
+            return (f"«Прибор: {path}» — passdiff без шапки «# passdiff capture=...»: сними его заново с `--out` "
+                    "(.claude/tools/ngfx.py).")
+        if h.group(2) == h.group(3) or not os.path.exists(h.group(1)):
+            return f"«Прибор: {path}» — шапка passdiff называет один кадр или несуществующий захват {h.group(1)}."
+    return None
+
+
 def instrument_refusal(kind, prompt, text=""):
     """Audit 12-08 (section 4.1): the instrument comes BEFORE the first fixer or defect architect, not after failures.
     A fixer brief names an instrument artifact (`Прибор: <path>`: capture, pass dump, hang stacks, minidump, GPU trace,
@@ -282,19 +318,24 @@ def instrument_refusal(kind, prompt, text=""):
         path = found.group(1).strip("\"'")
         if not os.path.exists(path):
             return f"«Прибор: {path}» — такого файла нет. Сначала сними прибор (навык desert-engine-debuggers), путь — в бриф."
-        if FLICKER.search(both) and not GPU_INSTRUMENT.search(path.replace("\\", "/")):
-            return (f"«Прибор: {path}» — мерцание/искры/дрожь ловятся только захватом GPU соседних кадров "
-                    "(owner 12-09: лог и кадры его уже подвели): `ngfx-capture -n 2`, затем "
-                    "`.claude/tools/ngfx.py passdiff` — путь к .ngfx-capture или к выводу passdiff в «Прибор:».")
-        if NOT_INSTRUMENT.search(path.replace("\\", "/")):
-            return (f"«Прибор: {path}» — это кадр, сценарий или записка, не прибор: по кадру причина угадывается (аудит Н1). "
-                    "Захват, дамп проходов, стеки, минидамп, трасса GPU или лог валидации — навык desert-engine-debuggers.")
+        if os.path.isdir(path):
+            return f"«Прибор: {path}» — это каталог; прибор — один файл-артефакт (навык desert-engine-debuggers)."
+        if NOT_INSTRUMENT.search(path):
+            return (f"«Прибор: {path}» — это кадр, сценарий, скрипт или записка, не прибор: по кадру причина угадывается "
+                    "(аудит Н1). Таблица «вид дефекта → прибор» — limits.DEFECT_KINDS и навык desert-engine-debuggers.")
+        why = kind_refusal(path, both)
+        if why:
+            return why
     if kind == "fixer":
         if not found:
             return ("бриф починки без «Прибор: <путь к артефакту>» — прибор до первой попытки, не после неудач (аудит 12-08, "
                     "раздел 4): таблица в навыке desert-engine-debuggers. Новая фича — architect со строкой «Фича:».")
+        if CAUSE_HEDGE.search(both):
+            return ("«Причина:» — список подозреваемых или «не измерено», а не причина. Fixer берёт одну названную причину; "
+                    "неизвестная — охота (architect с «Корень:», навык desert-engine-lead).")
         if not CAUSE_LINE.search(both):
-            return ("fixer принимает только названную причину: «Причина: <файл:строка>» или проход/ресурс/поток из прибора. "
+            return ("fixer принимает только названную причину: «Причина: <файл:строка>» или проход/ресурс/поток с именем "
+                    "в кавычках из прибора. "
                     "Причины нет — это охота: прибор, потом бриф.")
         return None
     if kind == "architect" and not found:

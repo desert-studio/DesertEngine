@@ -41,6 +41,21 @@ STALL_PASSES = 2          # owner 10-22: hand-ins without a new commit before «
 ROOT_AFTER_LANDINGS = 2   # lead 12-04 (owner: "stop fixing consequences"): landings on one subject family within ROOT_WINDOW_DAYS before the next architect or fix must hunt the root (Fable, effort xhigh, «Корень:»)
 ROOT_WINDOW_DAYS = 7
 TOPIC_TRIES = 3           # owner 12-01 (G2): failed tries on one scenario path (plans and fix briefs together) before the gauntlet or a drop
+PASSDIFF_HOT_REL = 0.25    # AUDIT-3: a pixel counts as changed between two frames when |A-B| exceeds this share of |A|
+PASSDIFF_FIRST_HOT = 0.05  # AUDIT-3: the first pass whose changed-pixel share exceeds this is where a temporal defect is born
+# AUDIT-3 (owner 12-09 "everything used, and used when it is the right one"): a defect brief names its kind
+# (`Дефект: <kind>`) and its `Прибор:` must be an artifact of that kind. Kind -> regex on the artifact path.
+DEFECT_KINDS = {
+    "отказ": r"\.(log|txt)$",                       # a deterministic refusal line in a log is enough
+    "логика": r"\.(log|txt)$",                      # gameplay/camera logic: probe lines ([PawnProbe] ...) in editor.log
+    "валидация": r"\.(log|txt)$",                   # Vulkan validation log
+    "сборка": r"\.(log|txt)$",                      # build log
+    "пиксель": r"\.(ngfx-capture|rdc)$|passdiff[\w.-]*\.txt$",  # wrong pixels in one frame: capture, pixel history
+    "время": r"passdiff[\w.-]*\.txt$",             # flicker/sparkle/ghosting/popping: passdiff of consecutive frames
+    "цена": r"\.ngfx-gputrace$|result\.txt$|profile[\w.-]*\.(txt|json|csv)$|presentmon[\w.-]*\.csv$",
+    "зависание": r"hang-stacks[\w.-]*\.txt$",
+    "падение": r"crash[\w.-]*\.txt$|\.dmp$|\.nv-gpudmp$",
+}
 RUNS_BEFORE_BUILD = 1     # 12-01 audit: build after the first hand-in; was 2 (owner 11-25): hand-ins of one code before a build must have seen it
 STALE_BRANCH_H = 24       # owner 10-29: no new step on a branch whose oldest commit not in dev is older
 OBSERVE_EVERY_H = 1       # owner 12-01: hours between two runs of the process observer (a fable agent) while the pipeline moved; 3 -> 1 owner 12-01 evening
