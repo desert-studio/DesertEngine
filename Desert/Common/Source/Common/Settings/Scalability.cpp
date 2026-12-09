@@ -536,7 +536,7 @@ namespace Common::Scalability
              { P::FoliageGrassBladeCardHull, G::Foliage, "Foliage.GrassBladeCardHull", 0, 1, CL::None,
                "SceneRenderer::BeginScene -> GrassRenderer::SetQuality -> GrassRenderer::PrepareVariety (a "
                "blade's "
-               "raster strip spans its card's cooked hull, Vertex_GrassBlade BladeHullSide)",
+               "raster strip spans its card's cooked hull, GrassBladeHull BladeRowHullOf)",
                0, Vis::Advanced },
              { P::EarlyZPass, G::ViewDistance, "RenderPipeline.EarlyZPass", 0, 2, CL::None,
                "SceneRenderer::OnUpdate -> MeshRenderer::SetEarlyZPass (the deferred early-Z pass: no mesh, the "

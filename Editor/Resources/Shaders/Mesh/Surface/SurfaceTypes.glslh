@@ -567,8 +567,8 @@ float DesertTemporalStratum( const vec2 svPosition, const float temporalPhase, c
 // The dither is the pixel's temporal stratum (DesertTemporalStratum), in place of UE's 5-value pattern stepped by
 // StateFrameIndexMod8: uniform in [0, 1) as UE's, and exact over the view's cycle.
 // DESERT_SURFACE_CLIP_THRESHOLD_AT( stratum ) is the threshold at one draw of the dither; a cell clips at its pixel's
-// draw of the frame, and the blade's edge (Pass_VisibilityResolve.glslh BladeMaskEdgeOffset) stands at the mean
-// draw, 0.5.
+// draw of the frame; the blade's edge (Pass_VisibilityResolve.glslh BladeSegmentSpan) is cut at the mean draw,
+// 0.5.
 #define DESERT_SURFACE_CLIP_THRESHOLD_AT( stratum ) \
     ( DESERT_SURFACE_OPACITY_DITHER > 0.5 ? Material.OpacityMaskClipValue + 0.5 - 0.83 * ( stratum ) \
                                           : Material.OpacityMaskClipValue )
@@ -580,8 +580,8 @@ float DesertTemporalStratum( const vec2 svPosition, const float temporalPhase, c
         DesertTemporalStratum( gl_FragCoord.xy, cameraUB.TemporalPhase, cameraUB.TemporalCycle.y ) )
 // The cut every masked cell makes: the other level's pixels of a dithered LOD transition, then the mask below the
 // threshold above, discard the fragment. The visibility raster (Pass_Visibility.glslh) makes the same two cuts, the
-// mask through DesertSurfaceOpacityMaskGrad. Neither cuts a grass blade for the width its thin floor drew
-// (GrassBladeHull.glslh BladeFloorWidth; GRASS-ROOT): the strip is rastered whole, the same in every frame, and
+// mask through DesertSurfaceOpacityMaskGrad. Neither cuts a grass blade row standing on its thickness floor
+// (GrassBladeHull.glslh BladeRowFloored; GRASS-MOTION): the strip is rastered whole, the same in every frame, and
 // what the width costs is the opacity the blade's resolve writes (Common/BladeEdgeCoverage.glslh).
 #define DESERT_SURFACE_CLIP( i ) \
     if ( DESERT_SURFACE_LOD_CLIPPED() || DesertSurfaceOpacityMask( i ) < DESERT_SURFACE_CLIP_THRESHOLD() ) \
