@@ -5,7 +5,7 @@
   python .claude/tools/ngfx.py passes CAPTURE [--depth N] [--grep TEXT]
       The render graph's pass labels per captured frame: frame, depth, first..last event, name. Caches the event
       tree beside the capture (CAPTURE.events.json).
-  python .claude/tools/ngfx.py passdiff CAPTURE FA FB --region X0 Y0 X1 Y1 [--grep TEXT] [--out FILE]
+  python .claude/tools/ngfx.py passdiff CAPTURE FA FB --region X0 Y0 X1 Y1 [--grep TEXT] [--out FILE] [--dump DIR]
       Live replay: every output image of every top-level pass (draw attachments, compute storage images) read at the
       pass's end in frames FA and FB, and their difference in a region given as fractions of the image (required). Per output: mean |A-B| / mean |A| and the share of pixels whose change is above 25 % of
       their value. The first pass where the change jumps is where a frame-to-frame flicker is born.
@@ -195,7 +195,20 @@ def read_region(c, e, image, fmt, frac):
     return decode(raw, fmt, x1 - x0, y1 - y0)
 
 
-def passdiff(capture, fa, fb, frac, grep, out_path=None):
+def save_png(folder, name, frame, img):
+    """--dump: the region of one output as an 8-bit PNG (values above 1 rolled off x/(1+x)) to LOOK at."""
+    import re
+    import numpy as np
+    from PIL import Image
+    os.makedirs(folder, exist_ok=True)
+    v = np.where(img > 1.0, img / (1.0 + img), img).clip(0, 1)
+    if v.shape[-1] < 3:
+        v = np.repeat(v[..., :1], 3, -1)
+    safe = re.sub(r"[^\w.#-]+", "_", name)[:120]
+    Image.fromarray((v * 255).astype(np.uint8)).save(os.path.join(folder, f"{safe}-f{frame}.png"))
+
+
+def passdiff(capture, fa, fb, frac, grep, out_path=None, dump=None):
     """Writes a checkable artifact: a header naming the capture, frames and region, one line per output image,
     `SKIP` for every format it cannot read, and a `first:` line - the first pass whose changed-pixel share passes
     limits.PASSDIFF_FIRST_HOT (where a frame-to-frame flicker is born). The guard reads the header (AUDIT-3 #2)."""
@@ -243,6 +256,9 @@ def passdiff(capture, fa, fb, frac, grep, out_path=None):
                 rel = d.mean() / max(m.mean(), 1e-9)
                 hot = float(((d > limits.PASSDIFF_HOT_REL * m) & (m > 1e-4)).mean())
                 lines.append(f"{k[0]}#{k[1]} {n} {fmt}: rel {rel:.3f} hot {hot:.3f}")
+                if dump:
+                    save_png(dump, f"{k[0]}#{k[1]}-{n}", fa, A)
+                    save_png(dump, f"{k[0]}#{k[1]}-{n}", fb, B)
                 if first is None and hot > limits.PASSDIFF_FIRST_HOT:
                     first = f"{k[0]}#{k[1]} {n} hot {hot:.3f}"
         except Exception as x:
@@ -266,7 +282,8 @@ def main():
         frac = [float(v) for v in sys.argv[sys.argv.index("--region") + 1:][:4]]
         grep = sys.argv[sys.argv.index("--grep") + 1].lower() if "--grep" in sys.argv else None
         out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
-        passdiff(os.path.abspath(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), frac, grep, out)
+        dump = sys.argv[sys.argv.index("--dump") + 1] if "--dump" in sys.argv else None
+        passdiff(os.path.abspath(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), frac, grep, out, dump)
         return 0
     if len(sys.argv) >= 3 and sys.argv[1] == "passes":
         capture = os.path.abspath(sys.argv[2])
