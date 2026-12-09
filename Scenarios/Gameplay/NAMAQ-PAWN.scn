@@ -72,3 +72,4 @@
 Порог p6_ground pawn:inside <= 0
 Порог p7_wall pawn:blocked >= 1
 Порог p7_wall pawn:inside <= 0
+Порог p7_wall mean <= 120
