@@ -451,6 +451,13 @@ namespace Common::Scalability
         // of the card on the atlas, UE SubUV cutout) instead of the whole card. Read by SceneRenderer::BeginScene
         // -> GrassRenderer::SetQuality -> GrassRenderer::PrepareVariety (GrassBladeShapeGpu::HullTexels.z).
         FoliageGrassBladeCardHull,
+        // Visibility samples a pixel of the grass coverage raster (GRASS-COVERAGE; C. Burns, W. Hunt, "The
+        // Visibility Buffer", JCGT 2013): the grass is rasterised at this many samples a pixel and a pixel's colour
+        // mixes its blades by the samples they own, so a blade narrower than a pixel does not jump between pixels
+        // with no temporal method. Read by SceneRenderer::BeginScene -> GrassQuality::CoverageSamples ->
+        // ClampGrassCoverageSamples (View/GrassCoverage.hpp: the largest of 8, 4, 2 not above it the device
+        // rasterises). Memory: 8 bytes a render pixel per sample. 2..8.
+        FoliageGrassCoverageSamples,
         // Which meshes the deferred path's early-Z pass draws before the G-buffer (UE r.EarlyZPass):
         // EarlyZPassMode (CapabilityCatalog.hpp) - Off, Masked, All. Read by SceneRenderer::OnUpdate ->
         // MeshRenderer::SetEarlyZPass

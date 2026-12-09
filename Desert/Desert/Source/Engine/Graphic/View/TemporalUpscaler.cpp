@@ -302,7 +302,18 @@ namespace Desert::Graphic
                            const Common::Scalability::PathAntiAliasing& antiAliasing,
                            const std::function<const ITemporalUpscaler*( TemporalMethod )>& upscalerFor )
     {
-        const int requested = viewportOverridePercent.value_or( settingPercent );
+        // A METHOD WITH NO HISTORY RENDERS 100 % OF THE LEVEL (GRASS-COVERAGE D8; UE: the screen percentage of a
+        // level is consumed by the temporal upscaler, TSR; AMD FSR 1 Integration Guide: a spatial upscale takes an
+        // already antialiased frame and cannot add the samples a lower render scale dropped). Below 100 % such a
+        // method's frame is stretched by the spatial upscale (UpscalerForScale: Spatial), and a geometry narrower
+        // than a render pixel - a grass blade - aliases at the lower scale and the stretch doubles it (None at 87 %:
+        // flicker 6.72, at 100 %: 3.37). So the level's percent below 100 becomes 100 for it; above 100 it stays
+        // (the SSAA downsample). An explicit percent (@p viewportOverridePercent: the viewport's, or the
+        // Resolution.Percent override, SceneRenderer::OnUpdate) is what the user asked for and is kept.
+        const bool noHistory = Common::Scalability::UpscalerForScale( antiAliasing.Method, settingPercent ) ==
+                               Common::Scalability::Upscaler::Spatial;
+        const int  levelPercent = noHistory ? 100 : settingPercent;
+        const int  requested    = viewportOverridePercent.value_or( levelPercent );
         // The reconstruction pass of THIS view's percent, by Resolve's own rule (Scalability UpscalerForScale): a
         // viewport override may sit on the other side of 100 % (below 100 % without temporal AA it is Spatial).
         const auto upscalerAt = [&]( const int percent )
