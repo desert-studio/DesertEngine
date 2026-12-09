@@ -150,11 +150,13 @@ namespace
              "                                (--travel: then the level travel, <frame>_travel_loading.png\n"
              "                                and <frame>_travel.png, the report with its travel timers)\n"
              "  runtime-burst <series> <deproj> --frames <N> [--at <F>] [--scene <path>] [--aa <Method>]\n"
-             "                [--hold <key>,<F>] [--step <seconds>]\n"
+             "                [--hold <key>,<F>] [--sway <pixels>,<frames>] [--step <seconds>]\n"
              "                                no editor involved: Runtime plays N consecutive game frames from\n"
              "                                frame F (default 90) into DESERT_SHOT_DIR/<series>_<i>.png, at the\n"
              "                                anti-aliasing method's catalog name, with the key held from game\n"
-             "                                frame F and a fixed world step; refused unless all N are written\n"
+             "                                frame F, the view swayed up <pixels> a frame for <frames> frames\n"
+             "                                (Runtime --shot-sway) and a fixed world step; refused unless all\n"
+             "                                N are written\n"
              "                                into DESERT_SHOT_DIR; prints the report. Refused when it\n"
              "                                exits non-zero or has not exited after 600 s\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
@@ -993,11 +995,11 @@ namespace
     }
 
     /// The owner's play as a measured series (GRASS-AA-PAR D3): Runtime with --shot-count / --shot-aa /
-    /// --shot-hold / --shot-step, its frames named the way a scenario's series metrics read them.
+    /// --shot-hold / --shot-sway / --shot-step, its frames named the way a scenario's series metrics read them.
     int RuntimeBurst( const std::vector<std::string>& rest )
     {
         // The flags after <deproj>, in any order, each once and with its value; the Runtime refuses a bad value.
-        const char* const kFlags[] = { "--frames", "--at", "--scene", "--aa", "--hold", "--step" };
+        const char* const kFlags[]   = { "--frames", "--at", "--scene", "--aa", "--hold", "--sway", "--step" };
         constexpr size_t  kFlagCount = sizeof( kFlags ) / sizeof( kFlags[0] );
         std::string       values[kFlagCount];
         bool shaped = rest.size() >= 3 && ( rest.size() - 3 ) % 2 == 0 && !rest[1].empty() && !rest[2].empty() &&
@@ -1019,8 +1021,10 @@ namespace
                                                                 : 100001;
         if ( !shaped || count == 0 || count > 100000 )
         {
-            std::fprintf( stderr, "desertctl: runtime-burst needs <series> <deproj> --frames <1..100000> [--at <F>] "
-                                  "[--scene <path>] [--aa <Method>] [--hold <key>,<F>] [--step <seconds>].\n" );
+            std::fprintf( stderr,
+                          "desertctl: runtime-burst needs <series> <deproj> --frames <1..100000> [--at <F>] "
+                          "[--scene <path>] [--aa <Method>] [--hold <key>,<F>] [--sway <pixels>,<frames>] "
+                          "[--step <seconds>].\n" );
             return kNoEditor;
         }
         const char* shotDir = std::getenv( "DESERT_SHOT_DIR" );
@@ -1083,7 +1087,9 @@ namespace
         for ( auto&& arg : std::initializer_list<std::filesystem::path>{ "--shot", out / ( series + ".png" ),
                                                                          "--shot-count", values[0] } )
             args.push_back( arg );
-        const char* const kRuntimeFlags[] = { "", "--shot-frames", "", "--shot-aa", "--shot-hold", "--shot-step" };
+        const char* const kRuntimeFlags[] = {
+             "", "--shot-frames", "", "--shot-aa", "--shot-hold", "--shot-sway", "--shot-step" };
+        static_assert( sizeof( kRuntimeFlags ) / sizeof( kRuntimeFlags[0] ) == kFlagCount );
         for ( size_t slot = 1; slot < kFlagCount; ++slot )
             if ( *kRuntimeFlags[slot] != '\0' && !values[slot].empty() )
             {
