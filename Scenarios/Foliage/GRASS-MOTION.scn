@@ -85,9 +85,9 @@
 Когда profile-dump
 Когда frames 16 --series cost --warmup 200
 Тогда-вид cost_15 TAA, the meadow at rest from the camera 0,250,2500 looking 0.15,-0.15,-1: the same grass, nothing missing
-Когда runtime-burst rtnone Projects/Desert/Desert.deproj --frames 16 --at 90 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa None --sway 1,30 --step 0.0333
+Когда runtime-burst rtnone Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa None --sway 1,30 --step 0.0333
 Тогда-вид rtnone_15 Runtime, None, the camera swayed 1 px a frame, no wind: blades and seed heads keep their shape and brightness from frame to frame
-Когда runtime-burst rtfxaa Projects/Desert/Desert.deproj --frames 16 --at 90 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa FXAA --sway 1,30 --step 0.0333
+Когда runtime-burst rtfxaa Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa FXAA --sway 1,30 --step 0.0333
 Тогда-вид rtfxaa_15 Runtime, FXAA, the same sway: the same, no blade flashing
 Порог tnone_15 flickermovedmatched:tnone_0,tref < 1.0
 Порог tnone_15 posepop:tnone,tref < 5
