@@ -32,6 +32,17 @@ the printed number itself. METRIC is one of:
   flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
+  shiftcv:<first>             the motion of a layer across the block <first> to FRAME (<name>_<i> to <name>_<j>): the
+                              screen shift, pixels, between each two consecutive shots by phase correlation (the
+                              block's per-pixel mean removed first, so what stands still - horizon, ground detail -
+                              does not vote; low-passed, sub-pixel by an upsampled DFT), then the coefficient of
+                              variation of the shift lengths, std / mean. A layer carried at a constant velocity
+                              reads near 0; one that waits and then jumps reads toward 1 and over (WIND-NEXT)
+  shiftratio:<first>          the largest shift of the same block over the median one: 1 = every step alike
+  shiftmean:<first>           the mean shift, pixels per shot: what the two above are measured on. shiftcv and
+                              shiftratio refuse a block whose mean shift is under 0.5 px (nothing moves, or the
+                              shots are too close: lengthen the step); the ratio's median is floored at the
+                              estimator's 1/50 px grid; all three take the region suffix `#x0,y0,x1,y1`
   flickermoved:<first>        the change of a block that its travel does not explain, 0-255: per consecutive pair
                               (<first> to FRAME, as flickerblock), each 16 px block of the centre half of the earlier
                               frame's luminance is moved onto the later one by the shift with the least mean |delta|
@@ -625,6 +636,77 @@ def block_flicker(frames, kind):
 def block_metric(run, frame, first, kind):
     stem, start, last = block_indexes(frame, first, kind)
     return block_flicker(load_series(run, stem, start, last), kind)
+
+
+SHIFT_MIN_MEAN_PX = 0.5     # under this a block's motion is not measurable: the CV would be the estimator's noise
+SHIFT_LOWPASS_PX = 6.0      # wavelengths under ~this many pixels (TAA grain, blades) do not vote on the shift
+SHIFT_UPSAMPLE = 50         # sub-pixel grid of the peak refinement: 1/50 px
+
+
+def shift_series(run, frame, first, kind, region=None):
+    """[(dx, dy)] pixels between consecutive shots of the block <first>..FRAME, in shot order (phase correlation)."""
+    import numpy as np
+    stem, start, last = block_indexes(frame, first, kind)
+    if last - start < 3:
+        raise Refused(f"a shift block needs <first> at least 3 shots before {frame} in the same block, got «{first}»")
+    lums = []
+    for img in load_series(run, stem, start, last):
+        img = np.asarray(img, dtype=np.float64)
+        lum = img.mean(axis=2) if img.ndim == 3 else img
+        if region:
+            h, w = lum.shape
+            x0, y0, x1, y1 = region
+            lum = lum[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+        lums.append(lum)
+    h, w = lums[0].shape
+    if h < 32 or w < 32:
+        raise Refused(f"the region is {w}x{h} px: too small to correlate")
+    still = sum(lums) / len(lums)
+    window = np.outer(np.hanning(h), np.hanning(w))
+    fy = np.fft.fftfreq(h)[:, None]
+    fx = np.fft.fftfreq(w)[None, :]
+    lowpass = np.exp(-(fx * fx + fy * fy) * (2.0 * np.pi * SHIFT_LOWPASS_PX / 2.355) ** 2 / 2.0)
+    spectra = [np.fft.fft2((lum - still) * window) for lum in lums]
+    shifts = []
+    for a, b in zip(spectra, spectra[1:]):
+        cross = b * np.conj(a)
+        cross = cross / np.maximum(np.abs(cross), 1e-12) * lowpass
+        corr = np.fft.ifft2(cross).real
+        py, px = np.unravel_index(int(np.argmax(corr)), corr.shape)
+        # the peak refined on a 1/SHIFT_UPSAMPLE px grid, +-1.5 px around it: the inverse DFT evaluated there directly
+        offs = np.arange(-1.5, 1.5 + 1e-9, 1.0 / SHIFT_UPSAMPLE)
+        ky = np.exp(2j * np.pi * np.outer(py + offs, np.fft.fftfreq(h)))
+        kx = np.exp(2j * np.pi * np.outer(np.fft.fftfreq(w), px + offs))
+        fine = (ky @ cross @ kx).real
+        iy, ix = np.unravel_index(int(np.argmax(fine)), fine.shape)
+        dy, dx = py + offs[iy], px + offs[ix]
+        shifts.append((dx - w if dx > w / 2 else dx, dy - h if dy > h / 2 else dy))
+    return shifts
+
+
+def shift_metric(run, frame, kind, arg):
+    """shiftcv / shiftratio / shiftmean:<first>[#x0,y0,x1,y1] of the block <first>..FRAME (shift_series)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import np, parse_region
+    first, _, box = arg.partition("#")
+    if not first:
+        raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
+    region = None
+    if box:
+        try:
+            region = parse_region(box)
+        except ValueError as e:
+            raise Refused(str(e))
+    lengths = np.array([float(np.hypot(dx, dy)) for dx, dy in shift_series(run, frame, first, kind, region)])
+    if kind == "shiftmean":
+        return float(lengths.mean())
+    if lengths.mean() < SHIFT_MIN_MEAN_PX:
+        raise Refused(f"the block moves {lengths.mean():.3f} px a shot on average, under {SHIFT_MIN_MEAN_PX}: nothing "
+                      "moves there, or the shots are too close to measure")
+    if kind == "shiftcv":
+        return float(lengths.std() / lengths.mean())
+    # a layer that waits between jumps has a median of ~0: the ratio is then counted against the estimator's grid
+    return float(lengths.max() / max(float(np.median(lengths)), 1.0 / SHIFT_UPSAMPLE))
 
 
 def changed_metric(run, frame, arg):
@@ -1395,6 +1477,8 @@ def measure(run, frame, metric, k, root):
         return changed_metric(run, frame, arg)
     if kind == "flickerexcess":
         return excess_metric(run, frame, arg, kind, lambda f, s: block_metric(run, f, s, "flickerblock"))
+    if kind in ("shiftcv", "shiftratio", "shiftmean"):
+        return shift_metric(run, frame, kind, arg)
     if kind == "flickermoved":
         if not arg:
             raise Refused("metric «flickermoved» needs an argument: flickermoved:<first>")
@@ -1436,7 +1520,7 @@ def measure(run, frame, metric, k, root):
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, changed:, "
-                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
+                  "flickerexcess:, shiftcv:, shiftratio:, shiftmean:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, posepop:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, boot:, pawn:, fly:, lwc:, settle:after-cut)")
