@@ -39,12 +39,18 @@ namespace Desert::Editor
             SourceSceneReport          Report;
         };
 
+        // The one spelling of a content hash in the report (StoredSceneImport, StoredTexture).
+        std::string HashText( const uint64_t hash )
+        {
+            return std::to_string( hash );
+        }
+
         Common::ResultStr<std::string> ContentHash( const fs::path& file )
         {
             auto hash = Assets::HashMeshSourceFile( file );
             if ( !hash )
                 return Common::MakeError<std::string>( hash.GetError() );
-            return Common::MakeSuccess( std::to_string( hash.GetValue() ) );
+            return Common::MakeSuccess( HashText( hash.GetValue() ) );
         }
 
         // The stored report of @p reportPath when it states @p sourceHash and every texture it lists still
@@ -101,7 +107,7 @@ namespace Desert::Editor
             return Common::MakeFormattedError<Result>( "source '{}': {}", file.generic_string(),
                                                        sourceHash.GetError() );
         const SourceSceneOrigin origin{ file, sourceHash.GetValue() };
-        const std::string       sourceHashText = std::to_string( origin.Hash );
+        const std::string       sourceHashText = HashText( origin.Hash );
 
         std::error_code ec;
         if ( fs::is_regular_file( scenePath, ec ) )

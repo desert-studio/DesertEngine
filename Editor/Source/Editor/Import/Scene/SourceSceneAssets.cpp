@@ -185,7 +185,7 @@ namespace Desert::Editor
             asset.Import.SourceFile = Common::AssetHandle::StableKeyForPath( origin.File );
             asset.Import.SourceHash = origin.Hash;
             asset.Import.Settings   = GateVirtualGeometry( asked, mesh, named, anchor, path.generic_string() );
-            asset.Source          = std::move( converted.ExtractValue().Source );
+            asset.Source            = std::move( converted.ExtractValue().Source );
             if ( auto written = Assets::WriteMeshSourceAssetFile( path, asset ); !written )
                 return Common::MakeFormattedError<Result>( "mesh '{}' could not be written to '{}': {}",
                                                            sourceMesh.Name, path.generic_string(),
