@@ -89,16 +89,17 @@ namespace Desert::ECS::SpringArm
         return arm.ZoomTarget.value_or( arm.Data.TargetArmLength );
     }
 
-    float NearPlaneCornerDistance( const CameraComponent& camera )
+    Common::ResultStr<float> NearPlaneCornerDistance( const CameraComponent& camera )
     {
         if ( !camera.Camera )
-            return 0.0f;
+            return Common::MakeError<float>( "the camera is not the view Play draws through" );
         const std::optional<float> aspect = camera.Camera->GetViewportAspect();
         if ( !aspect )
-            return 0.0f;
+            return Common::MakeError<float>( "the viewport it is drawn into has no size yet" );
         const float halfHeight = camera.Data.Near * std::tan( glm::radians( camera.Data.FOV ) * 0.5f );
         const float halfWidth  = halfHeight * *aspect;
-        return std::sqrt( camera.Data.Near * camera.Data.Near + halfHeight * halfHeight + halfWidth * halfWidth );
+        return Common::MakeSuccess(
+             std::sqrt( camera.Data.Near * camera.Data.Near + halfHeight * halfHeight + halfWidth * halfWidth ) );
     }
 
     glm::quat ControlRotationQuat( const Gameplay::ControlRotationComponent& control )
@@ -201,8 +202,13 @@ namespace Desert::ECS::SpringArm
 
             const glm::mat4    armWorld = Entity( entity, registry ).GetWorldTransform();
             const entt::entity camera   = FindArmCamera( registry, entity );
-            const float        nearCorner =
-                 camera != entt::null ? NearPlaneCornerDistance( registry.get<CameraComponent>( camera ) ) : 0.0f;
+            // A camera without a near plane on screen (not the view, or before the viewport's first size) sweeps
+            // Probe Size alone: there is nothing of it to clip yet.
+            float nearCorner = 0.0f;
+            if ( camera != entt::null )
+                if ( const auto corner = NearPlaneCornerDistance( registry.get<CameraComponent>( camera ) );
+                     corner.IsSuccess() )
+                    nearCorner = corner.GetValue();
             const ArmSolve solve =
                  Solve( arm, glm::vec3( armWorld[3] ), WorldRotationOf( armWorld ), dt, world, nearCorner );
 

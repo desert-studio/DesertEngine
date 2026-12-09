@@ -782,7 +782,7 @@ namespace Desert::Core
                    m_Registry.has<ECS::CameraComponent, ECS::TransformComponent>( m_ViewTarget ) )
                       ? m_ViewTarget
                       : entt::entity( entt::null );
-            const ECS::CameraComponent* mainCam =
+            ECS::CameraComponent* mainCam =
                  mainEntity != entt::null ? &m_Registry.get<ECS::CameraComponent>( mainEntity ) : nullptr;
 
             if ( mainCam && mainEntity != entt::null )
@@ -797,6 +797,10 @@ namespace Desert::Core
                      ->SetView(
                           CameraEntityViewOf( world, mainCam->Data.FOV, mainCam->Data.Near, mainCam->Data.Far ),
                           m_ViewportWidth, m_ViewportHeight, static_cast<uint32_t>( mainEntity ) );
+                // The component's Camera is the camera it is drawn through: its readers that have only the
+                // registry (SpringArm's near-plane corner, the streaming sector's width) take the aspect of the
+                // viewport Play renders it into from there. The component stores no aspect of its own.
+                mainCam->Camera = m_GameplayCamera;
                 if ( GetActiveCamera() != m_GameplayCamera )
                     SetActiveCamera( m_GameplayCamera );
             }

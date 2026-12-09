@@ -47,6 +47,9 @@
 Когда lua "local w=gameMode.pawn(); local p=w:getPosition(); local d=math.atan2(-(1800-p.x), -(-3500-p.z))-w:controlYaw(); if d>math.pi then d=d-2*math.pi elseif d<-math.pi then d=d+2*math.pi end; w:addYaw(d)"
 Когда input keydown - - leftshift
 Когда input keydown - - w
+# The barn's +Z wall is ~5800 cm from the rock; 8 s (scn-1209-084143) stopped 1000 cm short after the fences: 12 s ends against it.
+Когда advance 2
+Когда advance 2
 Когда advance 2
 Когда advance 2
 Когда advance 2

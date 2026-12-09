@@ -78,7 +78,7 @@ namespace Desert::PawnProbe
         {
             entt::entity Pawn = entt::null;
             std::string  Refusal;        // why no pawn is probed; logged once per text
-            std::string  ChannelRefusal; // why inside is not measured; logged once per text
+            std::string  InsideRefusal;  // why inside is not measured; logged once per text
 
             bool      HasPrevious     = false;
             glm::vec3 PreviousCentre  = { 0.0f, 0.0f, 0.0f };
@@ -209,22 +209,28 @@ namespace Desert::PawnProbe
             s.HasViewOffset      = true;
             s.PreviousViewOffset = offset;
 
-            const float radius =
+            const auto radius =
                  ECS::SpringArm::NearPlaneCornerDistance( registry.get<ECS::CameraComponent>( camera ) );
-            if ( !( radius > 0.0f ) )
+            if ( !radius.IsSuccess() )
+            {
+                const std::string refusal = "the near-plane corner radius: " + radius.GetError();
+                if ( s.InsideRefusal != refusal )
+                    LOG_ERROR( "[PawnProbe] inside is not measured: {}", refusal );
+                s.InsideRefusal = refusal;
                 return;
+            }
             const auto channel =
                  world.GetCollisionProfiles().ResolveChannel( Physics::EngineTraceChannels::kCamera );
             if ( !channel.IsSuccess() )
             {
                 const std::string refusal = "the Camera channel: " + channel.GetError();
-                if ( s.ChannelRefusal != refusal )
-                    LOG_WARN( "[PawnProbe] inside is not measured: {}", refusal );
-                s.ChannelRefusal = refusal;
+                if ( s.InsideRefusal != refusal )
+                    LOG_ERROR( "[PawnProbe] inside is not measured: {}", refusal );
+                s.InsideRefusal = refusal;
                 return;
             }
             ++s.Window.InsideSamples;
-            if ( world.OverlapsSphere( glm::vec3( cameraWorld[3] ), radius, channel.GetValue() ) )
+            if ( world.OverlapsSphere( glm::vec3( cameraWorld[3] ), radius.GetValue(), channel.GetValue() ) )
                 ++s.Window.Inside;
         }
     } // namespace
