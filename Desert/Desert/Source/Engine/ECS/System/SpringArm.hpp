@@ -77,8 +77,10 @@ namespace Desert::ECS::SpringArm
     /// Every SpringArmComponent of @p registry: with Use Pawn Control Rotation and a ControlRotationComponent on
     /// an ancestor, the arm entity's world rotation becomes the control rotation (UE: the arm's absolute
     /// rotation); solved from its world transform, and each child with a CameraComponent placed at the solved
-    /// position (its local translation in the arm's space). While that camera is inside its pawn's capsule
-    /// (InsideOwnerCapsule) every mesh entity under the pawn carries ECS::HiddenFromOwnCameraComponent (UE Lyra
-    /// OnCameraPenetratingTarget hides the character); it is removed the frame the camera leaves.
-    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt );
+    /// position (its local translation in the arm's space). @p viewCamera is the camera entity Play draws through
+    /// (Core::Scene::GetViewTarget; entt::null for none): while it is an arm's camera inside that arm's pawn's
+    /// capsule (InsideOwnerCapsule) every mesh entity under the pawn carries ECS::HiddenFromOwnCameraComponent
+    /// (UE Lyra OnCameraPenetratingTarget hides the character); every other carrier loses it the same update.
+    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt,
+                    entt::entity viewCamera );
 } // namespace Desert::ECS::SpringArm

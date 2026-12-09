@@ -301,7 +301,7 @@ namespace Desert::ECS
 
             // Spring arms after the characters moved (and after the scripts pitched them, ScriptSystem runs
             // first): the camera is placed against this frame's pawn and this frame's world.
-            SpringArm::UpdateAll( registry, m_World.get(), ts.GetSeconds() );
+            SpringArm::UpdateAll( registry, m_World.get(), ts.GetSeconds(), m_Scene->GetViewTarget() );
             // The local pawn's acceptance numbers against the camera this frame placed (PawnProbe.report reads them).
             PawnProbe::Sample( registry, *m_World, ts.GetSeconds() );
         }

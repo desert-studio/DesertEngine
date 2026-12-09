@@ -29,8 +29,8 @@ namespace Desert::ECS
     // A MESH OF A PAWN WHOSE OWN CAMERA IS INSIDE THE PAWN'S CAPSULE (NAMAQ-PAWN; UE Lyra: the camera mode's
     // penetration avoidance calls OnCameraPenetratingTarget and the character hides itself). A spring arm pulled
     // in against a wall behind the pawn leaves the camera inside the pawn's own body: drawn, the view is the
-    // mesh's inside. SpringArm::UpdateAll stamps it on every mesh entity under the arm's pawn while the camera is
-    // inside the capsule and removes it when the camera leaves. Runtime only, never saved; kept apart from the
+    // mesh's inside. SpringArm::UpdateAll stamps it on every mesh entity under the pawn of the arm whose camera
+    // is the view target while that camera is inside the capsule, and removes it when the camera leaves. Runtime only, never saved; kept apart from the
     // authored VisibilityComponent for the same reason as StreamingPendingComponent.
     struct HiddenFromOwnCameraComponent
     {

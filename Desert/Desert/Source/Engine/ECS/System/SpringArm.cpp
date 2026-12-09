@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Desert::ECS::SpringArm
 {
@@ -237,8 +238,11 @@ namespace Desert::ECS::SpringArm
         return out;
     }
 
-    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt )
+    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt, entt::entity viewCamera )
     {
+        // The pawn the view camera's arm hangs from, when that camera ends this update inside its capsule.
+        entt::entity hiddenOwner = entt::null;
+
         auto arms = registry.view<SpringArmComponent>();
         for ( const entt::entity entity : arms )
         {
@@ -273,24 +277,34 @@ namespace Desert::ECS::SpringArm
                 if ( registry.has<CameraComponent>( child ) && registry.has<TransformComponent>( child ) )
                     ECS::SetLocalTranslation( registry, child, local );
 
-            // UE Lyra OnCameraPenetratingTarget: a camera the walls pulled in inside the pawn's own capsule
-            // would see the mesh from inside; the pawn's meshes hide until it leaves. Stamped only on a change,
-            // so a steady frame fires no render-state signal.
-            const entt::entity owner = FindArmOwner( registry, entity );
-            if ( owner == entt::null )
+            // Only the arm the view is drawn through hides its pawn: another pawn's camera inside its own
+            // capsule sees nothing on screen.
+            const auto* viewRelation =
+                 registry.valid( viewCamera ) ? registry.try_get<RelationshipComponent>( viewCamera ) : nullptr;
+            if ( viewRelation == nullptr || viewRelation->Parent != entity || world == nullptr )
                 continue;
-            const bool inside = camera != entt::null && world != nullptr &&
-                                InsideOwnerCapsule( registry, owner, *world, solve.CameraPosition );
-            auto stamp = [&registry, inside]( entt::entity mesh )
-            {
-                const bool stamped = registry.has<HiddenFromOwnCameraComponent>( mesh );
-                if ( inside && !stamped )
-                    registry.emplace<HiddenFromOwnCameraComponent>( mesh );
-                else if ( !inside && stamped )
-                    registry.remove<HiddenFromOwnCameraComponent>( mesh );
-            };
-            ForEachMeshUnder( registry, owner, stamp );
+            if ( const entt::entity owner = FindArmOwner( registry, entity );
+                 owner != entt::null && InsideOwnerCapsule( registry, owner, *world, solve.CameraPosition ) )
+                hiddenOwner = owner;
         }
+
+        // UE Lyra OnCameraPenetratingTarget: a view camera the walls pulled in inside its pawn's own capsule
+        // would see the mesh from inside; the pawn's meshes hide until it leaves. Every other carrier is
+        // cleared (a pawn the view left, an arm or a camera destroyed while inside); the tag is written only on
+        // a change, so a steady frame fires no render-state signal.
+        std::vector<entt::entity> hide;
+        auto                      collect = [&hide]( entt::entity mesh ) { hide.push_back( mesh ); };
+        if ( hiddenOwner != entt::null )
+            ForEachMeshUnder( registry, hiddenOwner, collect );
+        std::vector<entt::entity> shown;
+        for ( const entt::entity carrier : registry.view<HiddenFromOwnCameraComponent>() )
+            if ( std::find( hide.begin(), hide.end(), carrier ) == hide.end() )
+                shown.push_back( carrier );
+        for ( const entt::entity carrier : shown )
+            registry.remove<HiddenFromOwnCameraComponent>( carrier );
+        for ( const entt::entity mesh : hide )
+            if ( !registry.has<HiddenFromOwnCameraComponent>( mesh ) )
+                registry.emplace<HiddenFromOwnCameraComponent>( mesh );
     }
 } // namespace Desert::ECS::SpringArm
 
