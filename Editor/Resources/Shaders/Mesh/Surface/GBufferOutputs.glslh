@@ -2,7 +2,9 @@
 #define DESERT_GBUFFER_OUTPUTS_GLSLH
 // THE G-BUFFER TEXEL'S ONE WRITER: the six colour slots of Graphic::GBufferLayout (ViewTargetLayouts.hpp) and how a
 // surface fills them. Included by the two pass headers that write the G-buffer: the raster (Pass_GBuffer.glslh) and
-// the visibility resolve (Pass_VisibilityResolve.glslh, GRASS-VIS), so a texel means the same whichever wrote it.
+// the visibility resolve (Pass_VisibilityResolve.glslh, GRASS-VIS), so a texel means the same whichever wrote it. The
+// two grass resolves write the same six slots into the grass's own surface (Graphic::GrassSurfaceLayout,
+// View/GrassCoverage.hpp: GBufferLayout's slots and formats), which "Grass: Coverage Merge" mixes into the G-buffer.
 // Needs SurfaceInput / SurfaceOutput (SurfaceTypes.glslh) and DESERT_SHADING_MODEL_INDEX (the parser).
 #include <Generated/ShadingModels.glslh>
 #include <Common/GBufferOcclusion.glslh>
@@ -42,17 +44,6 @@ layout( location = 5 ) out float oThinGeometryCoverage;
 // the whole of its width's turn.
 mat3 g_DesertVisibilityTBNdx = mat3( 0.0 );
 mat3 g_DesertVisibilityTBNdy = mat3( 0.0 );
-#ifndef DESERT_SURFACE_VIRTUAL_GEOMETRY
-// THE GRASS EDGE (GRASS-ROOT, GRASS-FLICKER-FINAL; the target "Grass.BladeEdge", Common/BladeEdgeCoverage.glslh):
-// the last colour slot of the two grass resolves, "Grass: Visibility Resolve" (blades) and the mesh grass resolve
-// (cards, the Instanced main) - both on Graphic::GrassBladeResolveLayout, not a slot of Graphic::GBufferLayout. Every
-// grass pixel writes it: a blade the distance to its rebuilt outline, a masked card the distance to its mask's clip
-// line, an unmasked card kBladeEdgeNone (Pass_VisibilityResolve.glslh). The virtual-geometry resolve (the same pass
-// header, a pass of its own on Graphic::GBufferLayout) declares no such output; a pixel no grass resolve reaches
-// keeps the clear, kBladeEdgeNone.
-#include <Common/BladeEdgeCoverage.glslh>
-layout( location = 6 ) out vec4 oBladeEdge;
-#endif
 #endif
 
 // The shading normal @p N's change across one pixel in x (@p dNdx) and y (@p dNdy), for the specular AA.
@@ -72,6 +63,19 @@ void DesertSurfaceNormalFootprint( const SurfaceInput i, const SurfaceOutput s, 
 #endif
 }
 
+// THE TEXEL the writer writes, as values: what DesertWriteGBuffer puts in the six slots. The grass resolves
+// (Pass_VisibilityResolve.glslh, GRASS-COVERAGE) form one for each of the two blades of a pixel and mix them
+// (DesertGBufferTexelMix) before they write.
+struct DesertGBufferTexel
+{
+    vec4  A;                    // oGBufferA
+    vec4  B;                    // oGBufferB
+    uvec2 ShadingWord;          // oGBufferShadingWord
+    vec4  Emissive;             // oGBufferEmissive
+    vec4  Velocity;             // oVelocity
+    float ThinGeometryCoverage; // oThinGeometryCoverage
+};
+
 // @p castsContactShadow: the primitive's contact-shadow cast (UE bCastContactShadow), as its draw states it.
 // @p emits: the draw writes the surface's emission (DESERT_PRIMITIVE_FLAG_NO_EMISSION clears it).
 // @p emissionIsLight: the emission is a MegaLights light source (DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT, the binned
@@ -81,9 +85,9 @@ void DesertSurfaceNormalFootprint( const SurfaceInput i, const SurfaceOutput s, 
 // @p velocity: the surface's velocity as the pass formed it (Common/Velocity.glslh): the raster cell whose clip is its
 // pixel's from its one motion interpolant (DesertVelocityFromClipMotion), every other cell through the pair overload
 // below - one numeric route for both ends of the vector either way.
-void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4 velocity,
-                         const bool castsContactShadow, const bool emits, const bool emissionIsLight,
-                         const bool receivesDecals )
+DesertGBufferTexel DesertGBufferTexelOf( const SurfaceInput i, const SurfaceOutput s, const vec4 velocity,
+                                         const bool castsContactShadow, const bool emits, const bool emissionIsLight,
+                                         const bool receivesDecals )
 {
     vec3  N         = DesertSurfaceWorldNormal( i, s );
     vec3  baseColor = s.BaseColor;
@@ -104,30 +108,77 @@ void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4
     vec3 dNdx, dNdy;
     DesertSurfaceNormalFootprint( i, s, N, dNdx, dNdy );
     const DesertPayload payload = DesertEncodeSurfacePayload( s, baseColor );
-    oGBufferA = vec4( baseColor, metallic );
-    oGBufferB = vec4( N, DesertSpecularAA( max( roughness, kDesertMinRoughness ), dNdx, dNdy ) );
+    DesertGBufferTexel  texel;
+    texel.A = vec4( baseColor, metallic );
+    texel.B = vec4( N, DesertSpecularAA( max( roughness, kDesertMinRoughness ), dNdx, dNdy ) );
     const uvec2 word =
          DesertPackShadingWord( DESERT_SHADING_MODEL_INDEX, s.SampledTextureCount, s.Specular, payload );
     // The material's sun-shadow receive, then the primitive's contact-shadow cast and its emission-is-a-light mark.
-    oGBufferShadingWord = DesertMarkEmissionIsLight(
+    texel.ShadingWord = DesertMarkEmissionIsLight(
          DesertMarkContactShadowCast(
               DesertMarkSunSelfShadow( DesertMarkSunShadowReceive( word, s.ReceiveSunShadows ), s.SunSelfShadow ),
               castsContactShadow ),
          emissionIsLight );
-    oGBufferEmissive =
+    texel.Emissive =
          vec4( emits ? s.Emissive : vec3( 0.0 ),
                PackGBufferOcclusion( ao, DesertHasBackfaceDiffuse( DESERT_SHADING_MODEL_INDEX ) ) );
-    oVelocity             = velocity;
-    oThinGeometryCoverage = DesertThinGeometryCoverage( DESERT_SHADING_MODEL_INDEX );
+    texel.Velocity             = velocity;
+    texel.ThinGeometryCoverage = DesertThinGeometryCoverage( DESERT_SHADING_MODEL_INDEX );
+    return texel;
 }
 
-// The writer of a cell that holds both ends of its motion as clip positions formed one way (the visibility resolve
+// The texel of a cell that holds both ends of its motion as clip positions formed one way (the visibility resolve
 // rebuilds both from the same position, Pass_VisibilityResolve.glslh): their velocity, DesertVelocity.
+DesertGBufferTexel DesertGBufferTexelOf( const SurfaceInput i, const SurfaceOutput s, const vec4 clip,
+                                         const vec4 prevClip, const float objectMoved, const bool castsContactShadow,
+                                         const bool emits, const bool emissionIsLight, const bool receivesDecals )
+{
+    return DesertGBufferTexelOf( i, s, DesertVelocity( clip, prevClip, objectMoved ), castsContactShadow, emits,
+                                 emissionIsLight, receivesDecals );
+}
+
+// Two texels of ONE cell (one material, one shading model) mixed: @p b by @p weight, @p a by 1 - weight - the
+// colour, metallic, roughness, emission and occlusion as values (the occlusion's packing, GBufferOcclusion.glslh, is
+// affine on either side of its sign and the far-side mark is the cell's shading model's, so both texels stand on the
+// same side), the normal renormalised (two faces of a two-sided blade that cancel keep @p a's). The integer and
+// per-surface slots - shading word, velocity, thin mark - are @p a's: the texel's owner.
+DesertGBufferTexel DesertGBufferTexelMix( const DesertGBufferTexel a, const DesertGBufferTexel b, const float weight )
+{
+    DesertGBufferTexel texel        = a;
+    texel.A                         = mix( a.A, b.A, weight );
+    const vec3         normal       = mix( a.B.xyz, b.B.xyz, weight );
+    const float        normalLength = length( normal );
+    texel.B        = vec4( normalLength > 1.0e-4 ? normal / normalLength : a.B.xyz, mix( a.B.w, b.B.w, weight ) );
+    texel.Emissive = mix( a.Emissive, b.Emissive, weight );
+    return texel;
+}
+
+// The texel into the six slots.
+void DesertWriteGBufferTexel( const DesertGBufferTexel texel )
+{
+    oGBufferA             = texel.A;
+    oGBufferB             = texel.B;
+    oGBufferShadingWord   = texel.ShadingWord;
+    oGBufferEmissive      = texel.Emissive;
+    oVelocity             = texel.Velocity;
+    oThinGeometryCoverage = texel.ThinGeometryCoverage;
+}
+
+// The writer: the texel of @p i, @p s (DesertGBufferTexelOf, the parameters' meaning above) into the six slots.
+void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4 velocity,
+                         const bool castsContactShadow, const bool emits, const bool emissionIsLight,
+                         const bool receivesDecals )
+{
+    DesertWriteGBufferTexel(
+         DesertGBufferTexelOf( i, s, velocity, castsContactShadow, emits, emissionIsLight, receivesDecals ) );
+}
+
+// The writer of a cell that holds both ends of its motion as clip positions formed one way: their velocity.
 void DesertWriteGBuffer( const SurfaceInput i, const SurfaceOutput s, const vec4 clip, const vec4 prevClip,
                          const float objectMoved, const bool castsContactShadow, const bool emits,
                          const bool emissionIsLight, const bool receivesDecals )
 {
-    DesertWriteGBuffer( i, s, DesertVelocity( clip, prevClip, objectMoved ), castsContactShadow, emits, emissionIsLight,
-                        receivesDecals );
+    DesertWriteGBufferTexel( DesertGBufferTexelOf( i, s, clip, prevClip, objectMoved, castsContactShadow, emits,
+                                                   emissionIsLight, receivesDecals ) );
 }
 #endif
