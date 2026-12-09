@@ -17,6 +17,7 @@
 
 namespace Desert::Graphic
 {
+    struct GrassCoverageTargets; // View/GrassCoverage.hpp
     // RDG-A2. The transients of THIS frame graph that one renderer's passes produce and a LATER renderer's passes
     // read (UE: FSceneTextures / the RDG texture fields passed between AddPass helpers). The producer's
     // AddFrame* creates the texture with Builder::CreateTexture (desc from this frame's view) and stores the ref
@@ -196,11 +197,13 @@ namespace Desert::Graphic
         // The view's thin-geometry coverage (ViewRasterTargets.hpp CreateViewThinGeometryCoverage): a colour slot of
         // the scene target and of the G-buffer, written by the passes that write the view's depth   -> TSR
         RDG::TextureRef ThinGeometryCoverage;
-        // GRASS-ROOT: the blade edge of this frame ("Grass.BladeEdge", View/BladeEdgeComposite.hpp
-        // CreateBladeEdgeTarget; the texel is Shaders Common/BladeEdgeCoverage.glslh), declared before the first grass resolve
-        // of the frame - the last colour slot of "Grass: Visibility Resolve" and "Grass: Mesh Visibility Resolve",
-        // which both load it; invalid when no grass resolves this frame   -> "Grass: Edge Composite" (SceneRenderer::AddFrameTemporal)
-        RDG::TextureRef BladeEdge;
+        // GRASS-COVERAGE: the grass coverage targets of this frame (View/GrassCoverage.hpp GrassCoverage::
+        // CreateTargets), declared by phase 1's grass raster (SceneRenderer::AddFrameGrassVisibility), rastered
+        // again by phase 2's, read by "Grass: Coverage Classify", the two grass resolves and "Grass: Coverage
+        // Merge" (AddFrameGrassVisibilityResolve); invalid (Samples 0) when the grass draws no section through
+        // the visibility buffer this frame
+        // Held by pointer: View/GrassCoverage.hpp is the renderer layer, this header the render core.
+        std::shared_ptr<const GrassCoverageTargets> GrassCoverage;
         // The scene/view inputs every lit pass samples (UE: the view uniform buffer's shadow / sky /
         // PreIntegratedGF textures), imported once per graph by SceneRenderer::ImportSceneViewTextures before any
         // node is added: the sun's cascade array (MeshRenderer::AcquireCascadeMaps, layer c = cascade c; a cleared
@@ -498,6 +501,14 @@ namespace Desert::Graphic
     // The G-buffer cell of a Masked section the masked depth prepass drew (Mesh/Surface/Pass_GBuffer.glslh): drawn
     // with an equal depth test, it does not repeat the clip (MeshRenderer::BuildGpuInstancedDraws).
     inline constexpr std::string_view kSurfaceDepthEqualDefine = "DESERT_SURFACE_DEPTH_EQUAL";
+    // GRASS-COVERAGE: the frame's grass coverage sample count (2, 4 or 8; GrassCoverageTargets::Samples) for every
+    // program that includes Shaders Common/GrassCoverage.glslh - the grass Visibility and VisibilityResolve cells
+    // (MeshRenderer::GpuInstancedDrawOf) - as "GRASS_COVERAGE_SAMPLES=<n>".
+    inline constexpr std::string_view kGrassCoverageSamplesDefine = "GRASS_COVERAGE_SAMPLES";
+    // GRASS-COVERAGE: "Grass.CoverageRecord" (GrassCoverageTargets::Record, RG32_UINT) as the two grass resolve
+    // cells read it - a read-only storage image of that name (Mesh/Surface/Pass_VisibilityResolve.glslh), bound by
+    // MeshRenderer::DeclareGrassVisibilityResolveDraws.
+    inline constexpr RDG::StorageTextureParameter kGrassCoverageRecord{ "GrassCoverageRecord" };
     // GPU-COST-22: the Instanced / GrassBlade cell of a GPU-instanced section drawn through a list of ids
     // (GpuInstanceRefs::Ids; Mesh/Surface/Vertex_Instanced.glslh, Vertex_GrassBlade.glslh,
     // Pass_VisibilityResolve.glslh): the instance index names a slot of GpuInstanceIds, the slot the row of
