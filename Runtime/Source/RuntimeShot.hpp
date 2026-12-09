@@ -79,6 +79,12 @@ namespace Desert::Player
         /// `--shot-step <seconds>`: every frame's world step is exactly this (Application::SetFixedDeltaTime,
         /// the --render-movie mechanism), so frame N of every run is the same moment of play. 0 = wall clock.
         float Step = 0.0f;
+        /// `--shot-sway <pixels>,<frames>`: the mouse moves the view up by `pixels` a game frame for `frames`
+        /// frames, then down as long, and again (through the window's cursor callback, the route of a real
+        /// mouse) - the small look up and down under which a thin-geometry flicker shows on a still scene.
+        /// 0 = no sway.
+        float    SwayPixels = 0.0f;
+        uint32_t SwayPeriod = 0;
 
         [[nodiscard]] bool Active() const
         {
@@ -196,6 +202,25 @@ namespace Desert::Player
                 out.HoldKey       = static_cast<char>( std::toupper( static_cast<unsigned char>( value[0] ) ) );
                 out.HoldFromFrame = from.GetValue();
             }
+            else if ( args[i] == "--shot-sway" )
+            {
+                if ( i + 1 >= args.size() )
+                    return Common::MakeError<bool>( "--shot-sway needs <pixels>,<frames>, e.g. --shot-sway 1,30" );
+                const std::string&         value  = args[++i];
+                const size_t               comma  = value.find( ',' );
+                size_t                     used   = 0;
+                const std::optional<float> pixels = comma == std::string::npos
+                                                         ? std::nullopt
+                                                         : Common::FloatFromText( value.substr( 0, comma ), &used );
+                if ( !pixels || used != comma || !std::isfinite( *pixels ) || !( *pixels > 0.0f ) )
+                    return Common::MakeFormattedError<bool>(
+                         "--shot-sway '{}': pixels above 0 before a comma, e.g. --shot-sway 1,30", value );
+                const auto period = ParseShotFrameNumber( "--shot-sway", value.substr( comma + 1 ) );
+                if ( !period )
+                    return Common::MakeError<bool>( period.GetError() );
+                out.SwayPixels = *pixels;
+                out.SwayPeriod = period.GetValue();
+            }
             else if ( args[i] == "--shot-step" )
             {
                 if ( i + 1 >= args.size() )
@@ -213,9 +238,10 @@ namespace Desert::Player
         // The series' own flags shape a capture: without `--shot` there is none, and they would be dropped
         // silently.
         const bool seriesAsked =
-             out.Count != 1 || !out.AntiAliasing.empty() || out.HoldKey != 0 || out.Step > 0.0f;
+             out.Count != 1 || !out.AntiAliasing.empty() || out.HoldKey != 0 || out.Step > 0.0f ||
+             out.SwayPixels > 0.0f;
         if ( seriesAsked && !out.Active() )
-            return Common::MakeError<bool>( "--shot-count, --shot-aa, --shot-hold and --shot-step shape a capture "
+            return Common::MakeError<bool>( "--shot-count, --shot-aa, --shot-hold, --shot-sway and --shot-step shape a capture "
                                             "and need --shot <out.png>" );
         // A key pressed after the last frame of the series is a hold nobody photographs.
         if ( out.HoldKey != 0 && out.HoldFromFrame > out.Frames + out.Count - 1 )

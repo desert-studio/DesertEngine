@@ -1404,6 +1404,30 @@ namespace Desert::Player
                   pressed ? "pressed" : "released", m_GameFrames + ( pressed ? 1u : 0u ) );
     }
 
+    void RuntimeLayer::SendSway()
+    {
+        // The window's installed cursor callback, read as SendHeldKey reads the key one: the move takes the route
+        // of a real mouse into Mouse::OnCursorPos, whose delta feeds the look action.
+        auto* const window = static_cast<GLFWwindow*>( EngineContext::GetInstance().GetNativeWindowHandle() );
+        const GLFWcursorposfun callback = window != nullptr ? glfwSetCursorPosCallback( window, nullptr ) : nullptr;
+        if ( window != nullptr )
+            glfwSetCursorPosCallback( window, callback );
+        if ( callback == nullptr )
+        {
+            LOG_ERROR( "[Shot] --shot-sway: the window has no cursor callback to move the mouse through" );
+            m_ShotExitCode = 1;
+            return;
+        }
+        const auto& shot = RuntimeShot::Get();
+        const bool  up   = ( m_SwayFrames / shot.SwayPeriod ) % 2 == 0;
+        m_SwayY += up ? -shot.SwayPixels : shot.SwayPixels;
+        ++m_SwayFrames;
+        callback( window, 0.0, m_SwayY );
+        if ( m_SwayFrames == 1 )
+            LOG_INFO( "[Shot] --shot-sway: {} px a frame, {} frames each way, from game frame {}", shot.SwayPixels,
+                      shot.SwayPeriod, m_GameFrames + 1 );
+    }
+
     void RuntimeLayer::RequestLoadingShotIfDue()
     {
         // THE LOADING SCREEN IS THE PRESENTER'S: its shot is the presenter's next present, read back and written
@@ -1927,6 +1951,8 @@ namespace Desert::Player
             if ( shot.HoldKey != 0 && !m_HoldPressed && m_ShotNext < shot.Count &&
                  m_GameFrames + 1 >= shot.HoldFromFrame )
                 SendHeldKey( true );
+            if ( shot.SwayPixels > 0.0f && m_ShotNext < shot.Count )
+                SendSway();
         }
 #endif
 

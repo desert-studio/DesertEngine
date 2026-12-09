@@ -189,7 +189,7 @@ namespace Desert::Player
 static void RefuseDevelopmentFlags( int argc, char** argv )
 {
     static constexpr const char* kDevelopmentFlags[] = { "--shot",        "--shot-frames", "--shot-count",
-                                                           "--shot-aa",     "--shot-hold",   "--shot-step",
+                                                           "--shot-aa",     "--shot-hold",   "--shot-step",   "--shot-sway",
                                                            "--boot-report", "--boot-shot",   "--render-movie",
                                                            "--travel",      "--travel-shot" };
     for ( int i = 1; i < argc; ++i )

@@ -371,6 +371,8 @@ namespace Desert::Player
         uint32_t      m_ShotNext          = 0;
         bool          m_ShotPending       = false;
         bool          m_HoldPressed       = false; ///< --shot-hold's key is down (pressed through the window)
+        double        m_SwayY             = 0.0;   ///< --shot-sway's cursor height sent so far
+        uint32_t      m_SwayFrames        = 0;     ///< --shot-sway's game frames swayed so far
         BootShotState m_BootShot          = BootShotState::Waiting;
         bool          m_BootReportWritten = false;
         // Milliseconds from the process start (RuntimeStartup::ProcessStart).
@@ -410,6 +412,7 @@ namespace Desert::Player
         /// --shot-hold: the key pressed or released through the window's own GLFW key callback, so it reaches
         /// the player by the path a real key takes (OnKeyPressed -> InputPlayerKey).
         void SendHeldKey( bool pressed );
+        void SendSway();
         /// Under the presenter: asks it for the loading shot that is due, if any.
         void RequestLoadingShotIfDue();
         /// The loading shots whose writes have finished: their results, into the exit code.
