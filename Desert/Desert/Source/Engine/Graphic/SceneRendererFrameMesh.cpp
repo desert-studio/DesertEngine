@@ -11,7 +11,7 @@
 #include <Engine/Graphic/VirtualGeometry/VirtualMeshTable.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRenderer.hpp>
-#include <Engine/Graphic/View/BladeEdgeComposite.hpp>
+#include <Engine/Graphic/View/GrassCoverage.hpp>
 
 #include <Common/Core/Profiler.hpp>
 
@@ -691,6 +691,9 @@ namespace Desert::Graphic
         // (masked: clipped) depth, the GPU-culled bins first (MeshDrawList::RecordBinnedFirst), and the G-buffer
         // below LOADs it and draws those meshes EQUAL without depth writes
         // (MeshRenderer::DeclareMaskedDepthDraws).
+        // GRASS-COVERAGE: the frame's coverage sample count, before the prepass chooses the grass sections (its
+        // raster carrier exists only at a count the device rasterises; MeshRenderer::SetGrassCoverageSamples).
+        meshRenderer->SetGrassCoverageSamples( m_GrassQuality.CoverageSamples );
         AddRaster(
              graph, "Deferred: Masked Depth Prepass", depthOnly, {}, meshDepthLoad, {},
              [meshRenderer]( const RDG::PassContext& context ) -> Common::BoolResultStr
@@ -700,7 +703,7 @@ namespace Desert::Graphic
         // THE GRASS VISIBILITY BUFFER'S DEPTH BEFORE THE DECALS (FPS-GRASS-VISBUF-DECALS; UE: Nanite emits its
         // depth before RenderDBuffer, so a decal lands on Nanite geometry as on any opaque mesh). A view that
         // draws decals runs the full early-Z (OnUpdate: EarlyZPassMode::All), so this depth already holds every
-        // opaque occluder and the ground: phase 1's raster tests it, "Grass: Visibility Depth" writes the blades'
+        // opaque occluder and the ground: phase 1's raster tests it, "Grass: Coverage Depth Full" writes the blades'
         // depth, and "Deferred: Decals" below reconstructs its receivers from it - the resolve folds the DBuffer
         // in like the G-buffer cells (Pass_VisibilityResolve.glslh). The base pass, the ground and the particles
         // after it then test the blades' depth (EQUAL / LESS as ever), and the resolve's CloserOrEqual keeps what
@@ -772,27 +775,24 @@ namespace Desert::Graphic
                                                      const bool                                    postOcclusion )
     {
         const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
-        // THE GRASS VISIBILITY BUFFER (GRASS-VIS; UE 5 Nanite: the raster into VisBuffer64, then the material
-        // pass). The raster LOADs the G-buffer's depth (the early-Z's - the ground, the large occluders, the
-        // masked meshes; every opaque mesh in a view with decals - before "Deferred: Decals" and the base pass
-        // whenever the ground prepassed or a decal is drawn, AddFrameGBuffer; else the opaque scene, the terrain
-        // and the particles after the base pass), tests it and writes none: a blade fragment that survives its
-        // mask atomic-maxes its word, so the nearest wins whatever order the draws ran in and no overdraw is
-        // shaded. GRASS-VIS-23 (UE Nanite EmitDepthTargets): after phase 1's raster "Grass: Visibility Depth"
-        // writes the words' depth WITHOUT the material, so the HZB phase 2 tests sees the grass; the material runs
-        // once, after phase 2 (AddFrameGrassVisibilityResolve)
-        // - before, the phase-1 words were resolved twice (FPS-FIELD-BARN scn-1031-101332: Resolve 1.64 + Resolve
-        // Post 1.67 ms).
+        // THE GRASS COVERAGE RASTER (GRASS-COVERAGE; Burns & Hunt 2013, the multisampled visibility buffer:
+        // visibility per sample, shading per surface). Phase 1 seeds every sample of the coverage depth with the
+        // G-buffer's depth (the early-Z's - the ground, the large occluders, the masked meshes; every opaque mesh
+        // in a view with decals - before "Deferred: Decals" and the base pass whenever the ground prepassed or a
+        // decal is drawn, AddFrameGBuffer; else the opaque scene, the terrain and the particles after the base
+        // pass), then rasters the blades into the payload with the hardware's depth test and write per sample, so
+        // the nearest blade of each sample wins whatever order the draws ran in. "Grass: Coverage Depth Full"
+        // writes the depth of the pixels the grass covers whole into the G-buffer's, so the base pass, the decals
+        // and the HZB phase 2 tests see the grass; the material runs once, after phase 2
+        // (AddFrameGrassVisibilityResolve).
         const auto targets = TargetsOf( textures, m_GBuffer, "GBuffer", "Grass: Visibility Raster" );
         if ( !targets || meshRenderer == nullptr )
             return;
-        // VG-SW-RASTER R2 (UE Nanite EmitDepthTargets, whatever rastered the words): a frame whose words hold only
-        // the virtual geometry's SW clusters (no grass section drawn through the buffer) still writes their depth
-        // after phase 1, so the base pass tests against them and the HZB phase 2 tests sees them.
-        if ( !meshRenderer->DrawsGrassVisibility() )
+        // VG-SW-RASTER R2 (UE Nanite EmitDepthTargets): phase 1's words hold only the virtual geometry's SW
+        // clusters (the grass rasters into its own payload); their depth goes into the G-buffer's before the
+        // grass's seed, so the base pass, the blades and the HZB phase 2 tests see them.
+        if ( !postOcclusion && visibility.HasVirtualGeometryRows() )
         {
-            if ( postOcclusion || !visibility.HasVirtualGeometryRows() )
-                return;
             RasterTargets vgDepthOnly;
             vgDepthOnly.Depth = targets->Depth;
             AddRaster(
@@ -801,98 +801,80 @@ namespace Desert::Graphic
                  { return m_GrassVisibility.RecordDepth( context ); },
                  [this, words = visibility.Words]( RDG::PassBuilder& pass )
                  { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
-            return;
         }
-        RasterTargets depthOnly;
-        depthOnly.Depth = targets->Depth;
+        if ( !meshRenderer->DrawsGrassVisibility() )
+            return;
+        if ( !postOcclusion )
+        {
+            textures.Transients.GrassCoverage.reset();
+            const Common::ResultStr<RDG::TextureDesc> extentOf = graph.GetTextureDesc( targets->Depth );
+            if ( !extentOf )
+            {
+                LOG_ERROR( "[SceneRenderer] no grass coverage this frame: the extent of the G-buffer depth is "
+                           "unknown: {}",
+                           extentOf.GetError() );
+                return;
+            }
+            const Common::ResultStr<GrassCoverageTargets> made = m_GrassCoverage.CreateTargets(
+                 graph, extentOf.GetValue().Size, meshRenderer->GrassCoverageSamples() );
+            if ( !made )
+            {
+                LOG_ERROR( "[SceneRenderer] no grass coverage this frame: {}", made.GetError() );
+                return;
+            }
+            const Common::BoolResultStr seeded = m_GrassCoverage.AddSeed( graph, made.GetValue(), targets->Depth );
+            if ( !seeded )
+            {
+                LOG_ERROR( "[SceneRenderer] no grass coverage this frame: {}", seeded.GetError() );
+                return;
+            }
+            textures.Transients.GrassCoverage = std::make_shared<const GrassCoverageTargets>( made.GetValue() );
+        }
+        if ( textures.Transients.GrassCoverage == nullptr || !textures.Transients.GrassCoverage->IsValid() )
+            return;
+        const GrassCoverageTargets& coverage = *textures.Transients.GrassCoverage;
+        RasterTargets rasterTargets;
+        rasterTargets.Colors.push_back( coverage.Payload );
+        rasterTargets.Depth        = coverage.Depth;
         const SceneViewInputs view = SceneViewInputsOf( textures.GraphRefs() );
         // FPS-GRASS-RASTER-VS: the blade strips are placed from this phase's setup records
         // (Vertex_GrassBlade.glslh, AddFrameGrassBladeSetup ran before), read through the cells' bound
         // GrassBladeSetupRecords block (FPS-GRASS-BLADE-SETUP-BIND): each raster declares the read.
         const RDG::BufferRef bladeSetup =
              m_Systems.Grass != nullptr ? m_Systems.Grass->BladeSetupRef() : RDG::BufferRef{};
-        using Slice = System::MeshRenderer::GrassRasterSlice;
-        // FPS-GRASS-VIS-2, THE OCCLUDERS FIRST (MeshRenderer::GrassRasterSlice): phase 1 rasters the sections'
-        // nearest buckets, writes the words' depth ("Grass: Visibility Depth Near", the pass below's twin), then
-        // rasters the rest against it - a far fragment behind a near blade dies in early-Z, not in its fragment
-        // stage; the words, and so the frame, are the ones one raster would have left.
-        if ( !postOcclusion )
+        using Slice                = System::MeshRenderer::GrassRasterSlice;
+        const auto addRaster = [&]( const char* name, const Slice slice )
         {
             AddRaster(
-                 graph, "Grass: Visibility Raster Near", depthOnly, {}, RDG::LoadOp::Load(), {},
-                 [meshRenderer]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return meshRenderer->RenderGrassVisibilityRasterManual( context, false, Slice::Near ); },
-                 [meshRenderer, view, words = visibility.Words, bladeSetup]( RDG::PassBuilder& pass )
+                 graph, name, rasterTargets, textures.ColorLoads( rasterTargets, RDG::LoadOp::Load() ),
+                 RDG::LoadOp::Load(), {},
+                 [meshRenderer, postOcclusion, slice]( const RDG::PassContext& context ) -> Common::BoolResultStr
+                 { return meshRenderer->RenderGrassVisibilityRasterManual( context, postOcclusion, slice ); },
+                 [meshRenderer, view, postOcclusion, slice, bladeSetup]( RDG::PassBuilder& pass )
                  {
                      if ( bladeSetup.IsValid() )
                          pass.Read( bladeSetup, RDG::Access::StorageRead );
-                     meshRenderer->DeclareGrassVisibilityRasterDraws( pass, view, words, false, Slice::Near );
+                     meshRenderer->DeclareGrassVisibilityRasterDraws( pass, view, postOcclusion, slice );
                  } );
-            AddRaster(
-                 graph, "Grass: Visibility Depth Near", depthOnly, {}, RDG::LoadOp::Load(), {},
-                 [this]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return m_GrassVisibility.RecordDepth( context ); },
-                 [this, words = visibility.Words]( RDG::PassBuilder& pass )
-                 { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
-            // FPS-GRASS-RASTER-3: the mid buckets against the near depth, then their depth too - the one-segment
-            // far blades (most of the field) rasterize behind both (MeshRenderer::GrassRasterSlice).
-            AddRaster(
-                 graph, "Grass: Visibility Raster Mid", depthOnly, {}, RDG::LoadOp::Load(), {},
-                 [meshRenderer]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return meshRenderer->RenderGrassVisibilityRasterManual( context, false, Slice::Mid ); },
-                 [meshRenderer, view, words = visibility.Words, bladeSetup]( RDG::PassBuilder& pass )
-                 {
-                     if ( bladeSetup.IsValid() )
-                         pass.Read( bladeSetup, RDG::Access::StorageRead );
-                     meshRenderer->DeclareGrassVisibilityRasterDraws( pass, view, words, false, Slice::Mid );
-                 } );
-            AddRaster(
-                 graph, "Grass: Visibility Depth Mid", depthOnly, {}, RDG::LoadOp::Load(), {},
-                 [this]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return m_GrassVisibility.RecordDepth( context ); },
-                 [this, words = visibility.Words]( RDG::PassBuilder& pass )
-                 { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
-            // FPS-GRASS-RASTER-COST: the far ring against the near and mid depth, then its depth too - the
-            // farthest buckets (the one-segment blades past it, the small bucket) rasterize behind all three.
-            AddRaster(
-                 graph, "Grass: Visibility Raster Far", depthOnly, {}, RDG::LoadOp::Load(), {},
-                 [meshRenderer]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return meshRenderer->RenderGrassVisibilityRasterManual( context, false, Slice::Far ); },
-                 [meshRenderer, view, words = visibility.Words, bladeSetup]( RDG::PassBuilder& pass )
-                 {
-                     if ( bladeSetup.IsValid() )
-                         pass.Read( bladeSetup, RDG::Access::StorageRead );
-                     meshRenderer->DeclareGrassVisibilityRasterDraws( pass, view, words, false, Slice::Far );
-                 } );
-            AddRaster(
-                 graph, "Grass: Visibility Depth Far", depthOnly, {}, RDG::LoadOp::Load(), {},
-                 [this]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return m_GrassVisibility.RecordDepth( context ); },
-                 [this, words = visibility.Words]( RDG::PassBuilder& pass )
-                 { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
+        };
+        // FPS-GRASS-VIS-2, THE OCCLUDERS FIRST (MeshRenderer::GrassRasterSlice): phase 1 rasters the sections'
+        // nearest buckets, then the mid, far and the rest against the per-sample depth they wrote - a far fragment
+        // behind a near blade dies in early-Z, not in its fragment stage. GRASS-VIS phase 2 (@p postOcclusion):
+        // phase 2's records after this frame's HZB, into the same payload and depth, so the phase-1 blades in front
+        // of them keep their samples.
+        if ( !postOcclusion )
+        {
+            addRaster( "Grass: Visibility Raster Near", Slice::Near );
+            addRaster( "Grass: Visibility Raster Mid", Slice::Mid );
+            addRaster( "Grass: Visibility Raster Far", Slice::Far );
+            addRaster( "Grass: Visibility Raster", Slice::Rest );
         }
-        // GRASS-VIS phase 2 (@p postOcclusion): the same two nodes over phase 2's records, after this frame's HZB;
-        // the words still hold phase 1's winners, and the G-buffer depth they resolved rejects what lies behind.
-        const Slice slice = postOcclusion ? Slice::All : Slice::Rest;
-        AddRaster(
-             graph, postOcclusion ? "Grass: Visibility Raster Post-Occlusion" : "Grass: Visibility Raster", depthOnly,
-             {}, RDG::LoadOp::Load(), {},
-             [meshRenderer, postOcclusion, slice]( const RDG::PassContext& context ) -> Common::BoolResultStr
-             { return meshRenderer->RenderGrassVisibilityRasterManual( context, postOcclusion, slice ); },
-             [meshRenderer, view, words = visibility.Words, postOcclusion, slice, bladeSetup]( RDG::PassBuilder& pass )
-             {
-                 if ( bladeSetup.IsValid() )
-                     pass.Read( bladeSetup, RDG::Access::StorageRead );
-                 meshRenderer->DeclareGrassVisibilityRasterDraws( pass, view, words, postOcclusion, slice );
-             } );
-        if ( postOcclusion )
-            return;
-        AddRaster(
-             graph, "Grass: Visibility Depth", depthOnly, {}, RDG::LoadOp::Load(), {},
-             [this]( const RDG::PassContext& context ) -> Common::BoolResultStr
-             { return m_GrassVisibility.RecordDepth( context ); },
-             [this, words = visibility.Words]( RDG::PassBuilder& pass )
-             { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
+        else
+            addRaster( "Grass: Visibility Raster Post-Occlusion", Slice::All );
+        const Common::BoolResultStr depth = m_GrassCoverage.AddDepth(
+             graph, coverage, targets->Depth, GrassCoverageDepth::Full, postOcclusion ? " Post-Occlusion" : "" );
+        if ( !depth )
+            LOG_ERROR( "[SceneRenderer] the grass's depth is not written into the G-buffer's: {}", depth.GetError() );
     }
 
     void
@@ -902,18 +884,41 @@ namespace Desert::Graphic
     {
         const RDG::GpuStatScope gpuStat( RDG::GpuStat::Foliage );
         // Two triangles per screen tile per blade section over the camera's list, the tiles that hold none of the
-        // section's rows collapsed in its vertex stage (FPS-GRASS-RESOLVE; UE 5 Nanite material tile culling):
-        // "Grass: Visibility Classify" reads every word once after phase 2's raster and writes the tiles' records
-        // and the draws' instance count. Phase 2 appended its slots to the
-        // same ids (GrassGenerate PostOcclusion), so phase 1's draws name every word's row. The G-buffer depth
-        // holds the phase-1 words' depth ("Grass: Visibility Depth") and phase 2's meshes; the resolve writes each
-        // word's own depth CloserOrEqual, so a phase-2 mesh in front keeps its texel.
+        // section's rows collapsed in its vertex stage (FPS-GRASS-RESOLVE; UE 5 Nanite material tile culling).
+        // After phase 2's raster "Grass: Coverage Classify" writes each grass pixel's dominant blade into its word
+        // and the second blade and both sample masks into the record; "Grass: Visibility Classify" then reads every
+        // word once and writes the tiles' records and the draws' instance count. Phase 2 appended its slots to the
+        // same ids (GrassGenerate PostOcclusion), so phase 1's draws name every word's row.
         const auto targets = TargetsOf( textures, m_GBuffer, "GBuffer", "Grass: Visibility Resolve" );
         // VG-SW-RASTER R2: the classify, the material depth and the depth pass run for the grass's sections, the
         // VG's SW rows, or both; each resolve below only for the rows it owns.
         if ( !targets || meshRenderer == nullptr ||
              ( !meshRenderer->DrawsGrassVisibility() && !visibility.HasVirtualGeometryRows() ) )
             return;
+        // The VG's phase-2 SW clusters' depth into the G-buffer's, from words that hold only theirs: before the
+        // grass's classify writes its dominant blades into them.
+        if ( visibility.HasVirtualGeometryRows() )
+        {
+            RasterTargets vgDepthOnly;
+            vgDepthOnly.Depth = targets->Depth;
+            AddRaster(
+                 graph, "VirtualGeometry: Visibility Depth Post-Occlusion", vgDepthOnly, {}, RDG::LoadOp::Load(), {},
+                 [this]( const RDG::PassContext& context ) -> Common::BoolResultStr
+                 { return m_GrassVisibility.RecordDepth( context ); },
+                 [this, words = visibility.Words]( RDG::PassBuilder& pass )
+                 { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
+        }
+        const GrassCoverageTargets  noCoverage;
+        const GrassCoverageTargets& coverage =
+             textures.Transients.GrassCoverage != nullptr ? *textures.Transients.GrassCoverage : noCoverage;
+        const bool drawsGrass = meshRenderer->DrawsGrassVisibility() && coverage.IsValid();
+        if ( drawsGrass )
+        {
+            const Common::BoolResultStr classified =
+                 m_GrassCoverage.AddClassify( graph, coverage, visibility.Words, visibility.Width, visibility.Height );
+            if ( !classified )
+                LOG_ERROR( "[SceneRenderer] the grass coverage is not classified: {}", classified.GetError() );
+        }
         // GRASS-VIS-MESH-2: the blades and the mesh grass resolve in passes of their own, so the profile states
         // each one's price ("Grass: Mesh Visibility Resolve" is what the mesh grass pays instead of the masked depth
         // prepass + EQUAL G-buffer pair); a frame without a section of one path adds no pass for it.
@@ -931,87 +936,82 @@ namespace Desert::Graphic
         m_GrassVisibility.AddClassify( graph, visibility );
         // FPS-GRASS-RESOLVE (UE 5 Nanite EmitMaterialDepth + the material pass's depth EQUAL): the material depth
         // of each won pixel's section, tested EQUAL by every resolve on its own depth target, so the hardware
-        // drops another section's pixels and a pixel a nearer mesh holds before the fragment stage; then the
-        // phase-2 words' depth into the G-buffer depth (the resolves write no depth), CloserOrEqual as they did.
-        RasterTargets depthOnly;
-        depthOnly.Depth = targets->Depth;
+        // drops another section's pixels and a pixel a nearer mesh holds before the fragment stage.
         const RDG::TextureRef materialDepth =
              m_GrassVisibility.AddMaterialDepth( graph, visibility, targets->Depth );
         if ( !materialDepth.IsValid() )
             return;
-        AddRaster(
-             graph, "Grass: Visibility Depth Post-Occlusion", depthOnly, {}, RDG::LoadOp::Load(), {},
-             [this]( const RDG::PassContext& context ) -> Common::BoolResultStr
-             { return m_GrassVisibility.RecordDepth( context ); },
-             [this, words = visibility.Words]( RDG::PassBuilder& pass )
-             { m_GrassVisibility.DeclareDepthBindings( pass, words ); } );
         RasterTargets resolveTargets = *targets;
         resolveTargets.Depth         = materialDepth;
         constexpr std::array<ResolvePass, 2> kResolvePasses{
              ResolvePass{ "Grass: Visibility Resolve", MeshVertexPath::GrassBlade },
              ResolvePass{ "Grass: Mesh Visibility Resolve", MeshVertexPath::Instanced } };
-        // GRASS-FLICKER-FINAL: both grass resolves carry "Grass.BladeEdge" as their last colour slot (output
-        // location 6, Shaders Common/BladeEdgeCoverage.glslh; GrassBladeResolveLayout): a blade writes its hull, a
-        // masked card its clip line, an unmasked card kBladeEdgeNone. The target is declared once, ahead of the
-        // first grass resolve the frame adds, at the extent the grass resolves at, and read by "Grass: Edge
-        // Composite" before the frame's anti-aliasing (FrameTransients::BladeEdge; View/BladeEdgeComposite.hpp).
-        // A frame that adds no grass resolve has no such target and no composite. The virtual geometry resolve
-        // below keeps resolveTargets, without it.
-        const bool drawsGrass = std::ranges::any_of( kResolvePasses, [meshRenderer]( const ResolvePass& resolve )
-                                                     { return meshRenderer->DrawsGrassVisibility( resolve.Path ); } );
-        RasterTargets grassTargets;
-        bool          edgeDeclared = false;
+        // GRASS-COVERAGE: both grass resolves write the grass's own surface (GrassSurfaceLayout, the G-buffer's
+        // slots and formats), the first clearing it to zero; "Grass: Coverage Merge" then mixes it into the
+        // G-buffer by each pixel's share of grass samples, and "Grass: Coverage Depth Majority" gives the pixels
+        // the grass holds by half or more their dominant blade's depth. The virtual geometry resolve below keeps
+        // resolveTargets, the G-buffer.
+        bool resolved = false;
         if ( drawsGrass )
         {
-            const Common::ResultStr<RDG::TextureDesc> extentOf = graph.GetTextureDesc( materialDepth );
-            if ( extentOf )
+            RasterTargets surfaceTargets;
+            surfaceTargets.Colors = { coverage.SurfaceA,        coverage.SurfaceB,        coverage.SurfaceShadingWord,
+                                      coverage.SurfaceEmissive, coverage.SurfaceVelocity, coverage.SurfaceThin };
+            surfaceTargets.Depth  = materialDepth;
+            for ( const ResolvePass& resolve : kResolvePasses )
             {
-                textures.Transients.BladeEdge = CreateBladeEdgeTarget( graph, extentOf.GetValue().Size );
-                // The clear to kBladeEdgeNone is a node of its own and both resolves LOAD the slot: were the clear
-                // a resolve's, a fault of that resolve would leave the target without contents and cull the
-                // composite - and with it the scene colour of everything after (RDG/RDGFault.hpp). This way a
-                // faulted resolve leaves "no grass owns any pixel", which the composite passes through unchanged.
-                RasterTargets clearTargets;
-                clearTargets.Colors.push_back( textures.Transients.BladeEdge );
-                const std::array<RDG::LoadOp, 1> clearLoads{
-                     RDG::LoadOp{ RDG::LoadAction::Clear, kBladeEdgeNoneClear } };
-                AddRaster( graph, "Grass: Blade Edge Clear", clearTargets, clearLoads, RDG::LoadOp::Load(), {},
-                           []( const RDG::PassContext& ) -> Common::BoolResultStr { return BOOLSUCCESS; } );
-                grassTargets = resolveTargets;
-                grassTargets.Colors.push_back( textures.Transients.BladeEdge );
-                edgeDeclared = true;
+                if ( !meshRenderer->DrawsGrassVisibility( resolve.Path ) )
+                    continue;
+                const MeshVertexPath path  = resolve.Path;
+                const RDG::LoadOp    loads = resolved ? RDG::LoadOp::Load()
+                                                      : RDG::LoadOp::ClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+                AddRaster(
+                     graph, resolve.Name, surfaceTargets, textures.ColorLoads( surfaceTargets, loads ),
+                     RDG::LoadOp::Load(), {},
+                     [meshRenderer, path]( const RDG::PassContext& context ) -> Common::BoolResultStr
+                     { return meshRenderer->RenderGrassVisibilityResolveManual( context, path ); },
+                     [meshRenderer, view = SceneViewInputsOf( textures.GraphRefs() ), words = visibility.Words,
+                      args = visibility.ResolveArgs, record = coverage.Record, path, bladeSetup]( RDG::PassBuilder& pass )
+                     {
+                         // The setup records, read through bound blocks (GpuInstancedRenderData::SetupRecords): a
+                         // blade's through GrassBladeSetupRecords at its raster-stream row
+                         // (FPS-GRASS-BLADE-SETUP-BIND), a mesh instance's through GrassMeshSetup at
+                         // GrassMeshVisibilityData Slots.z (FPS-GRASS-MESH-SETUP-5).
+                         if ( bladeSetup.IsValid() )
+                             pass.Read( bladeSetup, RDG::Access::StorageRead );
+                         meshRenderer->DeclareGrassVisibilityResolveDraws( pass, view, words, args, record, path );
+                     } );
+                resolved = true;
             }
-            else
-                LOG_ERROR( "[SceneRenderer] the grass visibility resolves are not recorded: the extent of their "
-                           "depth target is unknown, so 'Grass.BladeEdge' cannot be declared: {}",
-                           extentOf.GetError() );
         }
-        for ( const ResolvePass& resolve : kResolvePasses )
+        if ( resolved )
         {
-            if ( !edgeDeclared || !meshRenderer->DrawsGrassVisibility( resolve.Path ) )
-                continue;
-            const MeshVertexPath path = resolve.Path;
-            AddRaster(
-                 graph, resolve.Name, grassTargets, textures.ColorLoads( grassTargets, RDG::LoadOp::Load() ),
-                 RDG::LoadOp::Load(), {},
-                 [meshRenderer, path]( const RDG::PassContext& context ) -> Common::BoolResultStr
-                 { return meshRenderer->RenderGrassVisibilityResolveManual( context, path ); },
-                 [meshRenderer, view = SceneViewInputsOf( textures.GraphRefs() ), words = visibility.Words,
-                  args = visibility.ResolveArgs, path, bladeSetup]( RDG::PassBuilder& pass )
-                 {
-                     // The setup records, read through bound blocks (GpuInstancedRenderData::SetupRecords): a
-                     // blade's through GrassBladeSetupRecords at its raster-stream row
-                     // (FPS-GRASS-BLADE-SETUP-BIND), a mesh instance's through GrassMeshSetup at
-                     // GrassMeshVisibilityData Slots.z (FPS-GRASS-MESH-SETUP-5).
-                     if ( bladeSetup.IsValid() )
-                         pass.Read( bladeSetup, RDG::Access::StorageRead );
-                     meshRenderer->DeclareGrassVisibilityResolveDraws( pass, view, words, args, path );
-                 } );
+            if ( targets->Colors.size() != GrassSurfaceLayout().ColorFormats.size() )
+                LOG_ERROR( "[SceneRenderer] the grass is not merged into the G-buffer: it has {} colour slots, the "
+                           "grass's surface {}",
+                           targets->Colors.size(), GrassSurfaceLayout().ColorFormats.size() );
+            else
+            {
+                const GrassCoverageGBuffer gbuffer{ .A           = targets->Colors[0],
+                                                    .B           = targets->Colors[1],
+                                                    .ShadingWord = targets->Colors[2],
+                                                    .Emissive    = targets->Colors[3],
+                                                    .Velocity    = targets->Colors[4],
+                                                    .Thin        = targets->Colors[5] };
+                const Common::BoolResultStr merged = m_GrassCoverage.AddMerge( graph, coverage, gbuffer );
+                if ( !merged )
+                    LOG_ERROR( "[SceneRenderer] the grass is not merged into the G-buffer: {}", merged.GetError() );
+                const Common::BoolResultStr depth =
+                     m_GrassCoverage.AddDepth( graph, coverage, targets->Depth, GrassCoverageDepth::Majority, "" );
+                if ( !depth )
+                    LOG_ERROR( "[SceneRenderer] the grass's majority depth is not written into the G-buffer's: {}",
+                               depth.GetError() );
+            }
         }
         // VG-SW-RASTER R1 (UE 5 Nanite's material pass over VisBuffer64): the software raster's words, shaded per
         // G-buffer IndirectGroup through its `.VisibilityResolve.Binned.VirtualGeometry` cell on the same material
         // depth (VgMaterialDepth stamped each VG pixel with its group's value), EQUAL. Their depth is already in
-        // the G-buffer depth ("Grass: Visibility Depth" of every word).
+        // the G-buffer depth ("VirtualGeometry: Visibility Depth" of each phase's SW words).
         if ( !visibility.HasVirtualGeometryRows() )
             return;
         const System::MeshRenderer::VirtualGeometryResolveInputs vgInputs{

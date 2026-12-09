@@ -1,6 +1,7 @@
 // MeshRenderer's deferred half: the manual G-buffer pass and its pipeline.
 #include "MeshRendererInternal.hpp"
 #include <Engine/Graphic/ViewTargetLayouts.hpp>
+#include <Engine/Graphic/View/GrassCoverage.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
 #include <Engine/Graphic/GpuInstances.hpp>
 #include <Engine/Graphic/View/ViewFrame.hpp>
@@ -718,24 +719,18 @@ namespace Desert::Graphic::System
     }
 
     void MeshRenderer::DeclareGrassVisibilityRasterDraws( RDG::PassBuilder& pass, const SceneViewInputs& view,
-                                                          const RDG::BufferRef visibility, const bool postOcclusion,
-                                                          const GrassRasterSlice slice )
+                                                          const bool postOcclusion, const GrassRasterSlice slice )
     {
         MeshRendererDetail::MeshDrawList& list =
              postOcclusion ? m_GrassVisibilityRasterPostDraws : GrassVisibilityRasterList( slice );
         list.Clear();
-        if ( m_GrassVisibilitySections.empty() || !visibility.IsValid() || !m_InstancedVisibilityPipeline )
+        if ( m_GrassVisibilitySections.empty() || !m_InstancedVisibilityPipeline )
             return;
         BuildGpuInstancedDraws( list, m_InstancedVisibilityPipeline.get(), MeshPass::Visibility,
                                 CaptureFrameState( m_SceneRenderer->GetViewFrame() ), nullptr, postOcclusion,
                                 std::nullopt, postOcclusion ? GrassRasterSlice::All : slice );
-        list.Declare( pass, view,
-                      [visibility]( RDG::BindingBlockBuilder& block, const SlottedLayout& slotted )
-                      {
-                          if ( slotted.Slots.Has( SceneViewSlot::VisibilityBuffer ) )
-                              block.Storage( SceneResources::kVisibilityBuffer, visibility,
-                                             RDG::Access::StorageWrite );
-                      } );
+        // GRASS-COVERAGE: the cells write their payload and depth as attachments (the node's targets); no block.
+        list.Declare( pass, view, []( RDG::BindingBlockBuilder&, const SlottedLayout& ) {} );
     }
 
     Common::BoolResultStr MeshRenderer::RenderGrassVisibilityRasterManual( const RDG::PassContext& context,
@@ -745,6 +740,64 @@ namespace Desert::Graphic::System
         if ( postOcclusion )
             return m_GrassVisibilityRasterPostDraws.Record( context );
         return GrassVisibilityRasterList( slice ).Record( context );
+    }
+
+    void MeshRenderer::SetGrassCoverageSamples( const uint32_t asked )
+    {
+        // The device's counts: those a colour AND a depth attachment take (CapabilityCatalog::MSAACounts, the
+        // VkSampleCountFlagBits values), and whether its sample positions are the standard ones the shader
+        // contract states (Shaders Common/GrassCoverage.glslh kGrassCoverageSamplePosition).
+        const auto& capabilities = EngineContext::GetInstance().GetCapabilities();
+        uint32_t    deviceCounts = 0u;
+        for ( const int count : capabilities.Catalog.MSAACounts )
+            deviceCounts |= static_cast<uint32_t>( count );
+        const Common::ResultStr<uint32_t> clamped =
+             ClampGrassCoverageSamples( asked, deviceCounts, capabilities.StandardSampleLocations );
+        const uint32_t samples = clamped ? clamped.GetValue() : 0u;
+        if ( asked != m_GrassCoverageAsked || samples != m_GrassCoverageSamples )
+        {
+            if ( !clamped )
+                LOG_ERROR( "[MeshRenderer] Foliage.GrassCoverageSamples {}: {}; the grass sections keep the G-buffer "
+                           "path",
+                           asked, clamped.GetError() );
+            else if ( samples != asked )
+                LOG_WARN( "[MeshRenderer] Foliage.GrassCoverageSamples {} is not rasterised by this device: the grass "
+                          "coverage runs at {} samples",
+                          asked, samples );
+        }
+        m_GrassCoverageAsked = asked;
+        if ( samples == m_GrassCoverageSamples )
+            return;
+        m_GrassCoverageSamples = samples;
+        m_InstancedVisibilityPipeline.reset();
+        if ( samples == 0u || !m_InstancedVisibilityResolvePipeline )
+            return;
+        // The raster's carrier (GRASS-COVERAGE): the masked prepass's depth state on GrassCoverageRasterLayout -
+        // the payload slot and the per-sample depth - CloserOrEqual with depth writes, so a blade behind one already
+        // rastered dies in early-Z per sample. A section's cell is swapped in (CellPipeline); its records are
+        // re-resolved by the new carrier and count (GpuInstancedDrawOf).
+        GraphicsPipelineSpecification raster;
+        raster.DebugName         = "GrassCoverageRaster";
+        raster.Layout            = MeshVertexLayout( MeshVertexPath::Instanced );
+        raster.DepthCompareOp    = DepthCompare::CloserOrEqual;
+        raster.DepthWriteEnabled = true;
+        raster.CullMode          = CullMode::Back;
+        raster.Shader            = DefaultSurfaceProgram( MeshVertexPath::Instanced, MeshPass::Depth );
+        raster.TargetLayout      = GrassCoverageRasterLayout( samples );
+        if ( !raster.Shader )
+        {
+            LOG_ERROR( "[MeshRenderer] no grass coverage raster at {} samples: no (Instanced x Depth) cell; the grass "
+                       "sections keep the G-buffer path",
+                       samples );
+            return;
+        }
+        const auto made = m_SceneRenderer->GetPipelineCache().GetOrCreate( raster );
+        if ( made )
+            m_InstancedVisibilityPipeline = made.GetValue();
+        else
+            LOG_ERROR( "[MeshRenderer] no grass coverage raster at {} samples: {}; the grass sections keep the "
+                       "G-buffer path",
+                       samples, made.GetError() );
     }
 
     MeshRendererDetail::MeshDrawList& MeshRenderer::GrassVisibilityRasterList( const GrassRasterSlice slice )
@@ -771,26 +824,32 @@ namespace Desert::Graphic::System
     }
 
     void MeshRenderer::DeclareGrassVisibilityResolveDraws( RDG::PassBuilder& pass, const SceneViewInputs& view,
-                                                           const RDG::BufferRef visibility,
-                                                           const RDG::BufferRef resolveArgs, const MeshVertexPath path )
+                                                           const RDG::BufferRef  visibility,
+                                                           const RDG::BufferRef  resolveArgs,
+                                                           const RDG::TextureRef coverageRecord,
+                                                           const MeshVertexPath  path )
     {
         MeshRendererDetail::MeshDrawList& list =
              path == MeshVertexPath::Instanced ? m_GrassMeshVisibilityResolveDraws : m_GrassVisibilityResolveDraws;
         list.Clear();
         m_GrassResolveArgs = resolveArgs;
-        // GRASS-FLICKER-FINAL: one carrier for both passes, on GrassBladeResolveLayout (the targets
-        // SceneRenderer::AddFrameGrassVisibilityResolve gives both: the G-buffer's slots plus "Grass.BladeEdge").
+        // One carrier for both passes, on GrassSurfaceLayout (the targets SceneRenderer::
+        // AddFrameGrassVisibilityResolve gives both: the grass's own surface, GRASS-COVERAGE).
         GraphicsPipeline* const carrier = GrassVisibilityResolveCarrier( path );
-        if ( !DrawsGrassVisibility( path ) || !visibility.IsValid() || !resolveArgs.IsValid() || carrier == nullptr )
+        if ( !DrawsGrassVisibility( path ) || !visibility.IsValid() || !resolveArgs.IsValid() ||
+             !coverageRecord.IsValid() || carrier == nullptr )
             return;
         BuildGpuInstancedDraws( list, carrier, MeshPass::VisibilityResolve,
                                 CaptureFrameState( m_SceneRenderer->GetViewFrame() ), nullptr, false, path );
+        // Every grass resolve cell reads both: the dominant blade's word and the pixel's record (the second blade,
+        // the sample masks) - a cell without the record's slot is refused by the binding, by name.
         list.Declare( pass, view,
-                      [visibility]( RDG::BindingBlockBuilder& block, const SlottedLayout& slotted )
+                      [visibility, coverageRecord]( RDG::BindingBlockBuilder& block, const SlottedLayout& slotted )
                       {
                           if ( slotted.Slots.Has( SceneViewSlot::VisibilityBuffer ) )
                               block.Storage( SceneResources::kVisibilityBuffer, visibility,
                                              RDG::Access::StorageRead );
+                          block.Storage( kGrassCoverageRecord, coverageRecord, RDG::Access::StorageRead );
                       } );
     }
 
@@ -1250,48 +1309,26 @@ namespace Desert::Graphic::System
                     else
                         refused = std::format( "depth: {} | equal: {}", depthPipeline ? "ok" : depthPipeline.GetError(),
                                                equalPipeline ? "ok" : equalPipeline.GetError() );
-                    // GRASS-VIS carriers: the raster tests the view's depth and writes none (its output is the
-                    // visibility word), the resolve is a full-screen triangle into the G-buffer with the word's depth.
-                    GraphicsPipelineSpecification visibility = depth;
-                    visibility.DebugName                     = "GrassVisibilityRaster";
-                    visibility.DepthWriteEnabled             = false;
-                    GraphicsPipelineSpecification resolve    = ispec;
-                    resolve.DebugName                        = "GrassVisibilityResolve";
-                    resolve.CullMode                         = CullMode::None;
+                    // GRASS-VIS's resolve carrier: a full-screen triangle into the grass's own surface
+                    // (GrassSurfaceLayout, GRASS-COVERAGE; "Grass: Coverage Merge" mixes it into the G-buffer). The
+                    // raster's carrier depends on the frame's coverage sample count and is made by
+                    // SetGrassCoverageSamples.
+                    GraphicsPipelineSpecification resolve = ispec;
+                    resolve.DebugName                     = "GrassVisibilityResolve";
+                    resolve.CullMode                      = CullMode::None;
                     // FPS-GRASS-RESOLVE: its depth target is the material depth ("Grass: Visibility Material
                     // Depth"), its tiles at the section's own value: EQUAL, nothing written.
                     resolve.DepthTestEnabled  = true;
                     resolve.DepthCompareOp    = DepthCompare::Equal;
                     resolve.DepthWriteEnabled = false;
-                    // GRASS-FLICKER-FINAL: both grass resolves draw into the G-buffer's slots plus
-                    // "Grass.BladeEdge" (GrassBladeResolveLayout): the blades write their hull, a masked card its
-                    // clip line. The carrier's own program writes no location 6: that slot's write mask is 0 in it,
-                    // and it never draws - a section's cell is swapped in (CellPipeline).
-                    resolve.TargetLayout = GrassBladeResolveLayout();
-                    // FPS-GRASS-VIS: an opaque cell's raster writes the depth it passes
-                    // (m_InstancedVisibilityWritePipeline): the nearest fragment's depth is the word's own
-                    // (gl_FragCoord.z both), so "Grass: Visibility Depth" and the resolve write the same value and
-                    // the frame is unchanged; the blades behind it are culled by early-Z instead of each running
-                    // an atomic.
-                    GraphicsPipelineSpecification visibilityWrite = depth;
-                    visibilityWrite.DebugName                     = "GrassVisibilityRasterDepthWrite";
-                    visibilityWrite.DepthWriteEnabled             = true;
-                    const auto visibilityPipeline = m_SceneRenderer->GetPipelineCache().GetOrCreate( visibility );
-                    const auto visibilityWritePipeline =
-                         m_SceneRenderer->GetPipelineCache().GetOrCreate( visibilityWrite );
+                    resolve.TargetLayout      = GrassSurfaceLayout();
                     const auto resolvePipeline = m_SceneRenderer->GetPipelineCache().GetOrCreate( resolve );
-                    if ( visibilityPipeline && visibilityWritePipeline && resolvePipeline )
-                    {
-                        m_InstancedVisibilityPipeline        = visibilityPipeline.GetValue();
-                        m_InstancedVisibilityWritePipeline   = visibilityWritePipeline.GetValue();
+                    if ( resolvePipeline )
                         m_InstancedVisibilityResolvePipeline = resolvePipeline.GetValue();
-                    }
                     else
                         LOG_ERROR( "[MeshRenderer] no grass visibility buffer path: the blades keep the G-buffer. "
-                                   "raster: {} | raster (depth write): {} | resolve: {}",
-                                   visibilityPipeline ? "ok" : visibilityPipeline.GetError(),
-                                   visibilityWritePipeline ? "ok" : visibilityWritePipeline.GetError(),
-                                   resolvePipeline ? "ok" : resolvePipeline.GetError() );
+                                   "resolve: {}",
+                                   resolvePipeline.GetError() );
                 }
                 if ( !refused.empty() )
                     LOG_ERROR( "[MeshRenderer] no early-Z pass for instanced meshes: masked grass, auto-batched "
