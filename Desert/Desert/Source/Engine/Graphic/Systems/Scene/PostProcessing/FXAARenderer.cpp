@@ -9,28 +9,15 @@ namespace Desert::Graphic::System
 {
     Common::BoolResultStr FXAARenderer::Initialize()
     {
-        const auto& targetFramebuffer = m_TargetFramebuffer.lock();
-        if ( !targetFramebuffer )
-        {
-            DESERT_VERIFY( false );
-        }
-
-        constexpr std::string_view debugName = "SceneFXAA";
-
-        FramebufferSpecification fbSpec;
-        fbSpec.DebugName = debugName;
-        fbSpec.Attachments.Attachments.emplace_back( ViewTargetFormats::kFXAA );
-
-        m_Framebuffer = Graphic::Framebuffer::Create( fbSpec );
-        m_Framebuffer->Resize( targetFramebuffer->GetFramebufferWidth(),
-                               targetFramebuffer->GetFramebufferHeight() );
-
         const auto shader = Runtime::ResourceRegistry::GetShaderService()->GetByName( "FXAA" );
 
+        // The output is a graph transient of the scene colour's format: the pipeline is built against that one
+        // colour target, not against a framebuffer.
         Graphic::GraphicsPipelineSpecification pipeSpec;
-        pipeSpec.DebugName   = debugName;
-        pipeSpec.Framebuffer = m_Framebuffer;
-        pipeSpec.Shader      = shader;
+        pipeSpec.DebugName    = "SceneFXAA";
+        pipeSpec.TargetLayout = RenderTargetLayout{ .ColorFormats = { ViewTargetFormats::kFXAA },
+                                                    .DepthFormat  = std::nullopt };
+        pipeSpec.Shader       = shader;
 
         // Same unchecked GetByName as TonemapRenderer: a missing 'FXAA' shader was a null dereference.
         const auto pipeline = Graphic::GraphicsPipeline::Create( pipeSpec );
@@ -45,12 +32,6 @@ namespace Desert::Graphic::System
         return BOOLSUCCESS;
     }
 
-    void FXAARenderer::Resize( uint32_t width, uint32_t height )
-    {
-        if ( m_Framebuffer )
-            m_Framebuffer->Resize( width, height );
-    }
-
     void FXAARenderer::DeclareBindings( RDG::PassBuilder& pass, RDG::TextureRef input ) const
     {
         if ( !m_Pipeline || !m_MaterialFXAA )
@@ -58,8 +39,9 @@ namespace Desert::Graphic::System
         pass.Prepares( *m_MaterialFXAA->GetMaterialExecutor() );
         pass.Bindings( m_BindingLayout.Get( m_Pipeline->GetSpecification().Shader ),
                        m_MaterialFXAA->GetMaterialExecutor()->GetRouteFill() )
-             .Texture( FXAAShaderParameters::LdrSceneColorTexture, input, RDG::Access::SampledGraphics, RDG::SubresourceRange::All() )
-             .Sampler( FXAAShaderParameters::LinearRepeatSampler, RDG::SamplerDesc::LinearRepeat() );
+             .Texture( FXAAShaderParameters::SceneColorTexture, input, RDG::Access::SampledGraphics,
+                       RDG::SubresourceRange::All() )
+             .Sampler( FXAAShaderParameters::LinearClampSampler, RDG::SamplerDesc::LinearClamp() );
     }
 
     Common::BoolResultStr FXAARenderer::Record( const RDG::PassContext& context )

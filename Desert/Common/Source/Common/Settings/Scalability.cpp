@@ -538,6 +538,10 @@ namespace Common::Scalability
                "blade's "
                "raster strip spans its card's cooked hull, GrassBladeHull BladeRowHullOf)",
                0, Vis::Advanced },
+             { P::FoliageGrassCoverageSamples, G::Foliage, "Foliage.GrassCoverageSamples", 2, 8, CL::None,
+               "SceneRenderer::BeginScene -> GrassQuality::CoverageSamples -> SceneRenderer::"
+               "AddFrameGrassVisibility (the grass coverage raster's samples a pixel, ClampGrassCoverageSamples)",
+               8, Vis::Advanced },
              { P::EarlyZPass, G::ViewDistance, "RenderPipeline.EarlyZPass", 0, 2, CL::None,
                "SceneRenderer::OnUpdate -> MeshRenderer::SetEarlyZPass (the deferred early-Z pass: no mesh, the "
                "masked ones, or every opaque and masked one; the G-buffer draws them EQUAL; a frame with a "

@@ -3,7 +3,8 @@ Shader "SMAAEdges"
 {
     Fragment
     {
-        // SMAA pass 1: luma edge detection. Reads the tonemapped LDR color; writes 2-channel edges into .rg.
+        // SMAA pass 1: luma edge detection. Reads the encoded scene colour (SMAAEncode, PostAAEncode); writes
+        // 2-channel edges into .rg.
         // The one sampler state of every input below (separate textures); Common/SMAA.glslh samples through it.
         Uniform(3) sampler LinearClampSampler;
         #include <Common/SMAA.glslh>
