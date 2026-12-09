@@ -26,51 +26,76 @@
 // Needs, declared by the includer: `Blade` (the variety's GrassBladeShapeData), `BladeHullTexels` (vec4: mask
 // level-0 texels xy, z = 1 when the hull is drawn) `BladeHull` (vec4[128]: GrassBladeShapeRecord.BladeHull),
 // `BladeHullLine` (vec4[32]: GrassBladeShapeRecord.BladeHullLine) and the view's cameraUB.
+
+// THE ROW'S FLOOR TEST (GRASS-MOTION) - the one part of this file the visibility raster's fragment stage reads
+// (Mesh/Surface/Pass_Visibility.glslh defines GRASS_BLADE_ROW_FLOOR_ONLY and includes this file for it alone: the
+// rest needs the variety's shape and the view's camera, which that stage does not declare).
+#ifndef GRASS_BLADE_ROW_FLOOR_GLSLH
+#define GRASS_BLADE_ROW_FLOOR_GLSLH
+// A row's opacity below this was drawn wider than its blade (BladeRowOpacity below). Half a step of the edge
+// texel's 8-bit share under 1: a row at or above the floor writes exactly 1, and the rounding of interpolating three
+// 1s (the raster's varying, the resolve's barycentrics) never reads as a floored row.
+const float kBladeRowWhole = 1.0 - 0.5 / 255.0;
+
+// The interpolated row opacity @p opacity is a floored row's: the strip is the blade, its mask cuts nothing - the
+// visibility raster writes it whole and the resolve measures it with BladeMaskWhole (Common/BladeEdgeCoverage.glslh).
+bool BladeRowFloored( const float opacity )
+{
+    return opacity < kBladeRowWhole;
+}
+#endif // GRASS_BLADE_ROW_FLOOR_GLSLH
+
+#ifndef GRASS_BLADE_ROW_FLOOR_ONLY
 #ifndef GRASS_BLADE_HULL_GLSLH
 #define GRASS_BLADE_HULL_GLSLH
 
 #include <Generated/Grass/Grass.glslh>
 
-// THE THIN-GEOMETRY FLOOR (GRASS-ZERO D3, GRASS-ROOT; Ghost of Tsushima grass, GDC 2021, and E. Persson's
-// "Phone-wire AA", GPU Pro 3: a blade is never drawn narrower than about a pixel, and its opacity falls by the
-// factor its width grew, so its screen coverage is the same at every distance). The strip of a row whose centre
-// stands at view depth z is drawn max(width, F x z / P) wide - F the variety's floor in render pixels
-// (BladeHullTexels.w = MinScreenWidth), P its render pixels per unit of x at depth 1 (CameraUB::GrassLens.y,
-// GrassFieldLens::PixelsPerUnit). The widened strip is rastered WHOLE, the same in every frame: no fragment is
-// dropped for the width. What the width costs is a value of the frame with one writer - the blade's visibility
-// resolve reads BladeFloorCoverage (true width / drawn width) and writes it as the opacity of the blade's edge
-// texel (Pass_VisibilityResolve.glslh, Common/BladeEdgeCoverage.glslh), which "Grass: Edge Composite" spends.
-// The floor stands for a Masked template's view cells (GRASS_BLADE_THIN_FLOOR below); a caster (a light view: no
-// GrassLens, and its texel law is MeshRenderer::BladeShadowSet's) draws the true width. Every raster cell and the
-// visibility resolve reach it through BladeHullSideOf / BladeHullPointOf, so they place the same corners.
-// GrassCull.shader GrassLawScaleBound bounds this width for the chunk cull (GrassParams Lean.w = the variety's
-// MinScreenWidth / P, the same floor).
+// THE THIN-GEOMETRY FLOOR (GRASS-ZERO D3, GRASS-ROOT, GRASS-MOTION; Ghost of Tsushima grass, GDC 2021, and E.
+// Persson's "Phone-wire AA", GPU Pro 3: a blade is never drawn narrower than about a pixel, and its opacity falls by
+// the factor its width grew, so its screen coverage is the same at every distance). The floor holds the width the
+// eye SEES, not the card's: a row's VISIBLE strip is its hull span (hL, hR) - BladeHullSideOf at side -1 and +1, the
+// part of the card its mask can keep - 0.5 x width x (hR - hL) wide. The row is drawn max(visible, F x z / P) wide,
+// centred on the visible strip - F the variety's floor in render pixels (BladeHullTexels.w = MinScreenWidth), P its
+// render pixels per unit of x at depth 1 (CameraUB::GrassLens.y, GrassFieldLens::PixelsPerUnit), z the row centre's
+// view depth. A row the floor widened is the blade: the raster writes it whole, the same in every frame (no mask
+// cut, BladeRowFloored), and what the width costs is the row's opacity, visible / drawn (BladeRowOpacity), which
+// the blade's visibility resolve writes into its edge texel's shares (Pass_VisibilityResolve.glslh,
+// Common/BladeEdgeCoverage.glslh) and "Grass: Edge Composite" spends. A row at or above the floor has opacity 1 and
+// its mask cuts it as any masked surface's. The floor stands for a Masked template's view cells
+// (GRASS_BLADE_THIN_FLOOR below); a caster (a light view: no GrassLens, and its texel law is
+// MeshRenderer::BladeShadowSet's) draws the true width, its span the whole card (-1, 1). Every raster cell and the
+// visibility resolve reach it through BladeRowHullOf / BladeHullPointOf / BladeRowOpacity, so they place the same
+// corners and pay the same opacity. BladeFloorWidth (the card's width floored) is the hull class's measure alone;
+// GrassCull.shader GrassLawScaleBound bounds the drawn width by it for the chunk cull (GrassParams Lean.w = the
+// variety's MinScreenWidth / P, the same floor; the drawn width never exceeds it).
 #if defined( DESERT_SURFACE_MASKED ) && !defined( DESERT_SURFACE_CASTER_PASS )
 #define GRASS_BLADE_THIN_FLOOR 1
 #endif
 
-// The strip width a row whose true strip is @p width wide and whose BladeAt at @p side is @p blade is drawn with.
-float BladeFloorWidth( const BladePoint blade, const float width, const float side )
+// The floor's width at the row whose BladeAt at @p side is @p blade, on a strip @p width wide: F x z / P at the
+// row's centre; 0 where the view or the variety has no floor.
+float BladeFloorOf( const BladePoint blade, const float width, const float side )
 {
 #ifdef GRASS_BLADE_THIN_FLOOR
     const float floorPixels   = BladeHullTexels.w;
     const float pixelsPerUnit = cameraUB.GrassLens.y;
     if ( floorPixels <= 0.0 || pixelsPerUnit <= 0.0 )
-        return width;
-    // The row's centre: the two corners of a row are drawn equally wide, so the strip stays centred on its curve.
+        return 0.0;
+    // The row's centre: both corners of a row measure the floor there, so they draw it equally wide.
     const vec3  centre = blade.Position - blade.Right * ( 0.5 * width * side );
     const float depth  = ( cameraUB.ViewProjection * vec4( centre, 1.0 ) ).w;
-    return max( width, floorPixels * max( depth, 0.0 ) / pixelsPerUnit );
+    return floorPixels * max( depth, 0.0 ) / pixelsPerUnit;
 #else
-    return width;
+    return 0.0;
 #endif
 }
 
-// The opacity of the row at @p blade: true width / drawn width (<= 1; 1 where the blade stands at or above the
-// floor). Read by the blade's visibility resolve alone, for the b of its edge texel (Common/BladeEdgeCoverage.glslh).
-float BladeFloorCoverage( const BladePoint blade, const float width, const float side )
+// The card's width at the row floored (@p width the card's strip): what the hull class spreads the card's texels
+// over (BladeHullClass), never the width a row is drawn with (BladeRowDrawn).
+float BladeFloorWidth( const BladePoint blade, const float width, const float side )
 {
-    return width / max( BladeFloorWidth( blade, width, side ), 1.0e-6 );
+    return max( width, BladeFloorOf( blade, width, side ) );
 }
 
 // Pixels of the view that the world-space step @p d at @p p spans on screen (its projection's derivative).
@@ -109,8 +134,8 @@ vec2 BladeHullBand( const uint card, const uint cls, const uint band )
 // variety draws no hull.
 // @p card is the blade's card (BladeCardIndex), @p width its strip's true width (BladeWidth): the resolve takes both
 // from the blade's setup record (Mesh/Surface/GrassBlade.glslh GrassBladeSetupData), a raster cell from its matrix
-// (BladeHullSide below). The side is a share of the card, so it holds on the floor-widened strip as well; the
-// class is the drawn strip's (its card texels spread over the drawn width).
+// (BladeRowHull below); both reach it through BladeRowHullOf, once a side. The side is a share of the card; the
+// class spreads the card's texels over the card's floored width (BladeFloorWidth).
 float BladeHullSideOf( const uint card, const float width, const BladePoint blade, const float side, const float t,
                        const float rowSpan )
 {
@@ -143,28 +168,76 @@ float BladeHullSideOf( const uint card, const float width, const BladePoint blad
         return 0.0; // nothing of the row's segments passes: a zero-width row
     return clamp( side < 0.0 ? span.x : span.y, -1.0, 1.0 );
 }
-float BladeHullSide( const mat4 model, const BladePoint blade, const float side, const float t, const float rowSpan )
+// THE ROW'S HULL SPAN (hL, hR): BladeHullSideOf at side -1 and +1 of the row whose BladeAt at @p side is @p blade
+// (on a strip @p width wide; @p card, @p t, @p rowSpan as BladeHullSideOf's). Each corner of a row places the two
+// corners' points from its own (BladeAt's position is affine in side, its frame is not a function of it), so both
+// corners know the row's visible width. (-1, 1) when the variety draws no hull.
+vec2 BladeRowHullOf( const uint card, const float width, const BladePoint blade, const float side, const float t,
+                     const float rowSpan )
 {
     if ( BladeHullTexels.z < 0.5 )
-        return side;
-    return BladeHullSideOf( BladeCardIndex( Blade, model[0].w ), BladeWidth( Blade, model ), blade, side, t,
-                            rowSpan );
+        return vec2( -1.0, 1.0 );
+    BladePoint left = blade, right = blade;
+    left.Position  -= blade.Right * ( 0.5 * width * ( 1.0 + side ) );
+    right.Position += blade.Right * ( 0.5 * width * ( 1.0 - side ) );
+    return vec2( BladeHullSideOf( card, width, left, -1.0, t, rowSpan ),
+                 BladeHullSideOf( card, width, right, 1.0, t, rowSpan ) );
+}
+vec2 BladeRowHull( const mat4 model, const BladePoint blade, const float side, const float t, const float rowSpan )
+{
+    if ( BladeHullTexels.z < 0.5 )
+        return vec2( -1.0, 1.0 );
+    return BladeRowHullOf( BladeCardIndex( Blade, model[0].w ), BladeWidth( Blade, model ), blade, side, t,
+                           rowSpan );
 }
 
-// The point of the strip at the narrowed side @p hullSide of the row whose BladeAt at @p side is @p blade, on a
-// strip @p width wide drawn BladeFloorWidth wide: the row's place moved across to the drawn strip's hullSide
-// (BladeAt's position is affine in side, its frame is not a function of it). Every cell and the resolve place a
-// corner through this one expression.
-BladePoint BladeHullPointOf( const float width, const BladePoint blade, const float side, const float hullSide )
+// The narrowed side of the corner at @p side of a row whose hull span is @p hull: where its UV0 and its shading
+// normal stand on the card (BladeCardUV, BladeHullNormal) - on a floored row the drawn strip stretches the visible
+// part of the card over its width.
+float BladeRowSide( const vec2 hull, const float side )
 {
-    const float drawn = BladeFloorWidth( blade, width, side );
+    return side < 0.0 ? hull.x : hull.y;
+}
+
+// The row's visible width: the hull span @p hull of a strip @p width wide.
+float BladeRowVisible( const float width, const vec2 hull )
+{
+    return 0.5 * width * ( hull.y - hull.x );
+}
+
+// The width the row whose BladeAt at @p side is @p blade (hull span @p hull, strip @p width) is drawn with: its
+// visible width floored. A row nothing of whose card passes (hL = hR) has no width to floor and draws none.
+float BladeRowDrawn( const BladePoint blade, const float width, const float side, const vec2 hull )
+{
+    const float visible = BladeRowVisible( width, hull );
+    return visible > 0.0 ? max( visible, BladeFloorOf( blade, width, side ) ) : 0.0;
+}
+
+// The row's opacity: visible / drawn width - exactly 1 at or above the floor (and on a row drawn with no width),
+// under 1 where the floor drew it wider (BladeRowFloored). The visibility raster reads it interpolated
+// (Vertex_GrassBlade.glslh v_BladeRowOpacity), the resolve interpolates it to the pixel and writes it into the edge
+// texel's shares (Common/BladeEdgeCoverage.glslh).
+float BladeRowOpacity( const BladePoint blade, const float width, const float side, const vec2 hull )
+{
+    const float drawn = BladeRowDrawn( blade, width, side, hull );
+    return drawn > 0.0 ? BladeRowVisible( width, hull ) / drawn : 1.0;
+}
+
+// The corner at @p side of the row whose BladeAt at @p side is @p blade, on a strip @p width wide with the hull span
+// @p hull: the drawn strip (BladeRowDrawn) centred on the visible one, c = (hL + hR) / 2 -
+//   blade.Position + Right x 0.5 x (width x c + drawn x side - width x side).
+// At or above the floor (drawn = visible) that is the hull's own corner, width / 2 x hL or x hR from the row's
+// centre. Every cell and the resolve place a corner through this one expression.
+BladePoint BladeHullPointOf( const float width, const BladePoint blade, const float side, const vec2 hull )
+{
+    const float drawn = BladeRowDrawn( blade, width, side, hull );
     BladePoint  p     = blade;
-    p.Position += blade.Right * ( 0.5 * ( drawn * hullSide - width * side ) );
+    p.Position += blade.Right * ( 0.5 * ( width * 0.5 * ( hull.x + hull.y ) + drawn * side - width * side ) );
     return p;
 }
-BladePoint BladeHullPoint( const mat4 model, const BladePoint blade, const float side, const float hullSide )
+BladePoint BladeHullPoint( const mat4 model, const BladePoint blade, const float side, const vec2 hull )
 {
-    return BladeHullPointOf( BladeWidth( Blade, model ), blade, side, hullSide );
+    return BladeHullPointOf( BladeWidth( Blade, model ), blade, side, hull );
 }
 
 // The shading normal at the narrowed side @p hullSide of the row whose full strip has its corners at side -1 / +1:
@@ -176,4 +249,5 @@ vec3 BladeHullNormal( const BladePoint blade, const float side, const float hull
     return mix( BladeNormal( blade, -1.0 ), BladeNormal( blade, 1.0 ), 0.5 + 0.5 * hullSide );
 }
 
-#endif
+#endif // GRASS_BLADE_HULL_GLSLH
+#endif // GRASS_BLADE_ROW_FLOOR_ONLY
