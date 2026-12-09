@@ -172,19 +172,19 @@ namespace Desert::Graphic
             if ( !payload )
                 return Common::MakeFormattedError<RDG::Extent3D>( "{}: Grass.CoveragePayload: {}", node,
                                                                   payload.GetError() );
-            const RDG::Extent3D                                                extent = payload.GetValue().Size;
-            const std::array<std::pair<const char*, Common::BoolResultStr>, 3> checks{
-                 std::pair{ "Grass.CoveragePayload",
-                            CheckTexture( graph, node, "Grass.CoveragePayload", targets.Payload, extent,
-                                          kGrassCoveragePayload, targets.Samples ) },
-                 std::pair{ "Grass.CoverageDepth", CheckTexture( graph, node, "Grass.CoverageDepth", targets.Depth,
-                                                                 extent, kGrassCoverageDepth, targets.Samples ) },
-                 std::pair{ "Grass.CoverageRecord",
-                            CheckTexture( graph, node, "Grass.CoverageRecord", targets.Record, extent,
-                                          kGrassCoverageRecord, 1 ) } };
-            for ( const auto& [name, check] : checks )
-                if ( !check )
-                    return Common::MakeError<RDG::Extent3D>( check.GetError() );
+            const RDG::Extent3D extent = payload.GetValue().Size;
+            if ( const auto valid = CheckTexture( graph, node, "Grass.CoveragePayload", targets.Payload, extent,
+                                                  kGrassCoveragePayload, targets.Samples );
+                 !valid )
+                return Common::MakeError<RDG::Extent3D>( valid.GetError() );
+            if ( const auto valid = CheckTexture( graph, node, "Grass.CoverageDepth", targets.Depth, extent,
+                                                  kGrassCoverageDepth, targets.Samples );
+                 !valid )
+                return Common::MakeError<RDG::Extent3D>( valid.GetError() );
+            if ( const auto valid = CheckTexture( graph, node, "Grass.CoverageRecord", targets.Record, extent,
+                                                  kGrassCoverageRecord, 1 );
+                 !valid )
+                return Common::MakeError<RDG::Extent3D>( valid.GetError() );
             return Common::MakeSuccess( extent );
         }
 
