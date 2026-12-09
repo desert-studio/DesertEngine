@@ -97,7 +97,8 @@ namespace Desert::Editor
         }
     } // namespace
 
-    Common::ResultStr<SourceSceneReport> BuildSourceScene( const SourceScene& scene, ImportManager& manager,
+    Common::ResultStr<SourceSceneReport> BuildSourceScene( const SourceScene&       scene,
+                                                           const SourceSceneOrigin& origin, ImportManager& manager,
                                                            const std::string&             sceneKey,
                                                            const SourceSceneBuildOptions& options )
     {
@@ -120,7 +121,7 @@ namespace Desert::Editor
             pawn = handle.GetValue();
         }
 
-        auto assets = WriteSourceSceneAssets( scene, manager );
+        auto assets = WriteSourceSceneAssets( scene, origin, manager );
         if ( !assets )
             return refuse( assets.GetError() );
 
