@@ -42,11 +42,14 @@
 Когда lua "gameMode.pawn():addCameraPitch(1.6)"
 Когда advance 1
 Когда lua "PawnProbe.report('p6_ground')"
-Тогда-вид p6_ground camera pitched into the ground rests above the grass, pawn whole, never under the terrain
+Тогда-вид p6_ground camera pitched into the ground rests on the terrain looking up past the pawn (pitch limit 85, as UE); never under the terrain, no terrain seen from below
 Когда lua "gameMode.pawn():addCameraPitch(-1.6)"
 Когда lua "local w=gameMode.pawn(); local p=w:getPosition(); local d=math.atan2(-(1800-p.x), -(-3500-p.z))-w:controlYaw(); if d>math.pi then d=d-2*math.pi elseif d<-math.pi then d=d+2*math.pi end; w:addYaw(d)"
 Когда input keydown - - leftshift
 Когда input keydown - - w
+# The barn's +Z wall is ~5800 cm from the rock; 8 s (scn-1209-084143) stopped 1000 cm short after the fences: 12 s ends against it.
+Когда advance 2
+Когда advance 2
 Когда advance 2
 Когда advance 2
 Когда advance 2
@@ -56,7 +59,7 @@
 Когда lua "gameMode.pawn():addYaw(3.14159)"
 Когда advance 1
 Когда lua "PawnProbe.report('p7_wall')"
-Тогда-вид p7_wall pawn stopped at the barn wall, camera turned into the wall stays in front of it
+Тогда-вид p7_wall pawn stopped at the barn wall, camera pressed to the wall looks past the hidden pawn into the field; no pawn fragments over the view
 Порог p0_spawn pawn:spawndrop <= 5
 Порог p1_walk pawn:speed >= 475
 Порог p1_walk pawn:speed <= 525

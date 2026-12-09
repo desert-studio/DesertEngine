@@ -17,9 +17,10 @@
 //               with the mouse), above kLookNoiseDeg.
 //   blocked     frames with move input held and a horizontal speed below kBlockedSpeedCmS.
 //   inside      frames whose camera, as a sphere of its near-plane corner radius, overlaps a body that blocks
-//               the Camera channel.
+//               the Camera channel, or whose camera point is inside the pawn's own capsule while a mesh of the
+//               pawn is still drawn (the view is the mesh's inside; SpringArm::UpdateAll hides it there).
 //   groundangle the steepest floor under the grounded pawn in the window.
-//   blockername what a waist-high sweep along the move direction met on the last frame the pawn was held back
+//   blockername what the capsule's side above its step height, swept along the move direction, met on the last frame the pawn was held back
 //               (move input held, speed under kHeldBackFraction of the speed the move asked), or none.
 
 #include <Engine/Gameplay/PawnControl.hpp>
@@ -78,7 +79,7 @@ namespace Desert::PawnProbe
         {
             entt::entity Pawn = entt::null;
             std::string  Refusal;        // why no pawn is probed; logged once per text
-            std::string  ChannelRefusal; // why inside is not measured; logged once per text
+            std::string  InsideRefusal;  // why inside is not measured; logged once per text
 
             bool      HasPrevious     = false;
             glm::vec3 PreviousCentre  = { 0.0f, 0.0f, 0.0f };
@@ -209,22 +210,32 @@ namespace Desert::PawnProbe
             s.HasViewOffset      = true;
             s.PreviousViewOffset = offset;
 
-            const float radius =
+            const auto radius =
                  ECS::SpringArm::NearPlaneCornerDistance( registry.get<ECS::CameraComponent>( camera ) );
-            if ( !( radius > 0.0f ) )
+            if ( !radius.IsSuccess() )
+            {
+                const std::string refusal = "the near-plane corner radius: " + radius.GetError();
+                if ( s.InsideRefusal != refusal )
+                    LOG_ERROR( "[PawnProbe] inside is not measured: {}", refusal );
+                s.InsideRefusal = refusal;
                 return;
+            }
             const auto channel =
                  world.GetCollisionProfiles().ResolveChannel( Physics::EngineTraceChannels::kCamera );
             if ( !channel.IsSuccess() )
             {
                 const std::string refusal = "the Camera channel: " + channel.GetError();
-                if ( s.ChannelRefusal != refusal )
-                    LOG_WARN( "[PawnProbe] inside is not measured: {}", refusal );
-                s.ChannelRefusal = refusal;
+                if ( s.InsideRefusal != refusal )
+                    LOG_ERROR( "[PawnProbe] inside is not measured: {}", refusal );
+                s.InsideRefusal = refusal;
                 return;
             }
             ++s.Window.InsideSamples;
-            if ( world.OverlapsSphere( glm::vec3( cameraWorld[3] ), radius, channel.GetValue() ) )
+            const glm::vec3 cameraAt( cameraWorld[3] );
+            const bool      inWorld = world.OverlapsSphere( cameraAt, radius.GetValue(), channel.GetValue() );
+            const bool      inOwnDrawnPawn = ECS::SpringArm::InsideOwnerCapsule( registry, pawn, world, cameraAt ) &&
+                                        ECS::SpringArm::OwnerMeshDrawn( registry, pawn );
+            if ( inWorld || inOwnDrawnPawn )
                 ++s.Window.Inside;
         }
     } // namespace
@@ -304,10 +315,25 @@ namespace Desert::PawnProbe
                 {
                     const glm::vec3 wish = Gameplay::ControlRightFlat( control ) * cc.MoveInput.x +
                                            Gameplay::ControlForwardFlat( control ) * cc.MoveInput.y;
-                    const auto hit = world.CastSphere(
-                         centre, wish, cc.Data.Radius * kBlockerRadiusFrac,
-                         cc.Data.Radius * ( 1.0f - kBlockerRadiusFrac ) + kBlockerReachCm, *pawnChannel );
-                    s.Window.BlockerName = hit ? BodyName( registry, hit->Body ) : std::string( "none" );
+                    // The capsule's side above the step height, as a stack of spheres: whatever the pawn cannot
+                    // step over, from a knee-high rock to a wall, is met by one of them (a waist-high sweep alone
+                    // passed over boulder_01, 84 cm tall, in scn-1209-084143). The nearest hit is the blocker.
+                    const float sweepRadius = cc.Data.Radius * kBlockerRadiusFrac;
+                    const float reach       = cc.Data.Radius * ( 1.0f - kBlockerRadiusFrac ) + kBlockerReachCm;
+                    const float feetY       = centre.y - cc.Data.Height * 0.5f;
+                    const float lowestY     = feetY + cc.Data.MaxStepHeight + sweepRadius;
+                    const float highestY    = std::max( lowestY, centre.y + cc.Data.Height * 0.5f - sweepRadius );
+                    std::optional<Physics::RayHit> nearest;
+                    for ( float y = lowestY;; y = std::min( y + sweepRadius, highestY ) )
+                    {
+                        const auto hit = world.CastSphere( glm::vec3( centre.x, y, centre.z ), wish, sweepRadius,
+                                                           reach, *pawnChannel );
+                        if ( hit && ( !nearest || hit->Distance < nearest->Distance ) )
+                            nearest = hit;
+                        if ( y >= highestY )
+                            break;
+                    }
+                    s.Window.BlockerName = nearest ? BodyName( registry, nearest->Body ) : std::string( "none" );
                 }
             }
             else if ( s.IdleS > kIdleSettleS )

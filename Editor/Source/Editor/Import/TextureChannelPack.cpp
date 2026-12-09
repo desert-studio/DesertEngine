@@ -3,6 +3,7 @@
 #include <Common/Core/AssetHandle.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Editor/Import/DdsSource.hpp>
+#include <Editor/Import/ExrSource.hpp>
 #include <Engine/Assets/TextureSourceAsset.hpp>
 
 // STB_IMAGE(_WRITE)_IMPLEMENTATION is compiled into stb_image.cpp; declarations only here.
@@ -37,10 +38,13 @@ namespace Desert::Editor
         };
 
         // One source image as RGBA8 texels: a loose image or a texture asset (an embedded texture's), read
-        // through Assets::ReadTextureSourceImage. A DDS (a Lumberyard Bistro / ORCA packed map) is decoded by the
-        // one DDS reader, as the texture cook does; stb has no DDS decoder and would refuse it as an "unknown
-        // image type".
-        Common::ResultStr<Pixels> DecodeSourceImage( const std::filesystem::path& source )
+        // through Assets::ReadTextureSourceImage. A DDS (a Lumberyard Bistro / ORCA packed map) and an EXR (every
+        // Poly Haven normal and roughness map) are decoded by the one DDS and the one EXR reader, as the texture
+        // cook does; stb has neither decoder and refused both as an "unknown image type". The EXR's scene-linear
+        // floats become the 8-bit codes of `colorSpace`, the space the pack is created in: linear quantisation
+        // for a Linear slot (an ORM or mask pack), the sRGB OETF on R, G and B for an sRGB one.
+        Common::ResultStr<Pixels> DecodeSourceImage( const std::filesystem::path&                     source,
+                                                     const ::Desert::Core::Formats::TextureColorSpace colorSpace )
         {
             const auto bytes = Assets::ReadTextureSourceImage( Common::Constants::Path::FullPath( source ) );
             if ( !bytes.IsSuccess() )
@@ -62,6 +66,18 @@ namespace Desert::Editor
                 image.Width            = static_cast<int>( decoded.Width );
                 image.Height           = static_cast<int>( decoded.Height );
                 image.Owned            = std::move( decoded.Rgba8 );
+                return Common::MakeSuccess( std::move( image ) );
+            }
+            if ( IsExrSource( rawText, source.generic_string() ) )
+            {
+                auto exr = DecodeExrSource( rawText );
+                if ( !exr.IsSuccess() )
+                    return Common::MakeError<Pixels>(
+                         std::format( "cannot read '{}' ({})", source.generic_string(), exr.GetError() ) );
+                const ExrSourceImage decoded = exr.ExtractValue();
+                image.Width                  = static_cast<int>( decoded.Width );
+                image.Height                 = static_cast<int>( decoded.Height );
+                image.Owned                  = QuantiseToUnorm8( decoded.Rgba, colorSpace );
                 return Common::MakeSuccess( std::move( image ) );
             }
             int components = 0;
@@ -104,7 +120,7 @@ namespace Desert::Editor
         std::vector<Pixels> images;
         for ( const auto& part : slot.Parts )
         {
-            auto decoded = DecodeSourceImage( part.Source );
+            auto decoded = DecodeSourceImage( part.Source, slot.ColorSpace );
             if ( !decoded.IsSuccess() )
                 return Common::MakeError<PackOutcome>(
                      std::format( "[Import] slot '{}': {}", slot.Slot, decoded.GetError() ) );
@@ -185,7 +201,7 @@ namespace Desert::Editor
         if ( found == material.Entries.end() || !found->second.Texture )
             return Common::MakeSuccess( Assets::FbxSpecularMap::Specular ); // no map: nothing to route
         const std::filesystem::path& map     = *found->second.Texture;
-        auto                         decoded = DecodeSourceImage( map );
+        auto                         decoded = DecodeSourceImage( map, SourceKeyColorSpace( kFbxSpecularMapKey ) );
         if ( !decoded.IsSuccess() )
             return Common::MakeError<Assets::FbxSpecularMap>( std::format(
                  "[Import] material '{}': the FBX Specular map's meaning is read from its texels, and "

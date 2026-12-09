@@ -40,9 +40,9 @@ namespace Desert::Editor
 
     // Writes the textures, materials and meshes of @p scene. Refused, naming the asset: a texture that cannot be
     // copied or does not import, a material no template takes or that does not serialize, a mesh that does not
-    // convert or write.
-    [[nodiscard]] Common::ResultStr<SourceSceneAssets> WriteSourceSceneAssets( const SourceScene& scene,
-                                                                               ImportManager&     manager );
+    // convert or write. Every mesh names @p origin as its source file and hash (MeshImportInfo, Imported).
+    [[nodiscard]] Common::ResultStr<SourceSceneAssets>
+    WriteSourceSceneAssets( const SourceScene& scene, const SourceSceneOrigin& origin, ImportManager& manager );
 
     // Copies @p sky's panorama under the skybox root (Textures/HDR/<sceneName>/) and imports it as a Skybox
     // texture asset; its handle.

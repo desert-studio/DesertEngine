@@ -4,9 +4,13 @@
 #include <Engine/Core/Camera.hpp>
 #include <Engine/ECS/Entity.hpp>
 #include <Engine/ECS/CameraComponent.hpp>
+#include <Engine/ECS/EntityVisibility.hpp>
 #include <Engine/ECS/RelationshipComponent.hpp>
+#include <Engine/ECS/SkinnedMeshComponent.hpp>
 #include <Engine/ECS/SpringArmComponent.hpp>
+#include <Engine/ECS/StaticMeshComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
+#include <Engine/Physics/CharacterControllerComponent.hpp>
 
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
@@ -15,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Desert::ECS::SpringArm
 {
@@ -75,6 +80,19 @@ namespace Desert::ECS::SpringArm
             glm::extractEulerAngleZYX( glm::mat4_cast( rotation ), z, y, x );
             return { x, y, z };
         }
+
+        // Calls @p visit for every StaticMesh or SkinnedMesh entity at or under @p root (the pawn's drawn parts).
+        template <typename Visit>
+        void ForEachMeshUnder( const entt::registry& registry, entt::entity root, Visit& visit )
+        {
+            if ( !registry.valid( root ) )
+                return;
+            if ( registry.has<StaticMeshComponent>( root ) || registry.has<SkinnedMeshComponent>( root ) )
+                visit( root );
+            if ( const auto* relation = registry.try_get<RelationshipComponent>( root ) )
+                for ( const entt::entity child : relation->Children )
+                    ForEachMeshUnder( registry, child, visit );
+        }
     } // namespace
 
     glm::quat WorldRotationOf( const glm::mat4& world )
@@ -89,16 +107,17 @@ namespace Desert::ECS::SpringArm
         return arm.ZoomTarget.value_or( arm.Data.TargetArmLength );
     }
 
-    float NearPlaneCornerDistance( const CameraComponent& camera )
+    Common::ResultStr<float> NearPlaneCornerDistance( const CameraComponent& camera )
     {
         if ( !camera.Camera )
-            return 0.0f;
+            return Common::MakeError<float>( "the camera is not the view Play draws through" );
         const std::optional<float> aspect = camera.Camera->GetViewportAspect();
         if ( !aspect )
-            return 0.0f;
+            return Common::MakeError<float>( "the viewport it is drawn into has no size yet" );
         const float halfHeight = camera.Data.Near * std::tan( glm::radians( camera.Data.FOV ) * 0.5f );
         const float halfWidth  = halfHeight * *aspect;
-        return std::sqrt( camera.Data.Near * camera.Data.Near + halfHeight * halfHeight + halfWidth * halfWidth );
+        return Common::MakeSuccess(
+             std::sqrt( camera.Data.Near * camera.Data.Near + halfHeight * halfHeight + halfWidth * halfWidth ) );
     }
 
     glm::quat ControlRotationQuat( const Gameplay::ControlRotationComponent& control )
@@ -129,6 +148,43 @@ namespace Desert::ECS::SpringArm
             if ( registry.has<CameraComponent>( child ) && registry.has<TransformComponent>( child ) )
                 return child;
         return entt::null;
+    }
+
+    entt::entity FindArmOwner( const entt::registry& registry, entt::entity arm )
+    {
+        for ( entt::entity at = arm; at != entt::null; )
+        {
+            const auto* relation = registry.try_get<RelationshipComponent>( at );
+            at                   = relation != nullptr ? relation->Parent : entt::entity( entt::null );
+            if ( at != entt::null && registry.has<CharacterControllerComponent>( at ) )
+                return at;
+        }
+        return entt::null;
+    }
+
+    bool InsideOwnerCapsule( const entt::registry& registry, entt::entity owner, const Physics::PhysicsWorld& world,
+                             const glm::vec3& point )
+    {
+        const auto* cc        = registry.try_get<CharacterControllerComponent>( owner );
+        const auto* transform = registry.try_get<TransformComponent>( owner );
+        if ( cc == nullptr || transform == nullptr || cc->RuntimeCharacter == Physics::kInvalidCharacter )
+            return false;
+        const Physics::CharacterCapsule capsule = world.GetCharacterCapsule( cc->RuntimeCharacter );
+        if ( !( capsule.Radius > 0.0f ) )
+            return false;
+        // The drawn capsule's centre (PlaceDrawnCharacter puts the pawn entity there), its axis world up.
+        const glm::vec3 centre( transform->GetWorldTransform()[3] );
+        const float     along = std::clamp( point.y - centre.y, -capsule.HalfHeight, capsule.HalfHeight );
+        const glm::vec3 apart = point - ( centre + glm::vec3( 0.0f, along, 0.0f ) );
+        return glm::dot( apart, apart ) < capsule.Radius * capsule.Radius;
+    }
+
+    bool OwnerMeshDrawn( const entt::registry& registry, entt::entity owner )
+    {
+        bool drawn = false;
+        auto visit = [&registry, &drawn]( entt::entity mesh ) { drawn = drawn || !IsHidden( registry, mesh ); };
+        ForEachMeshUnder( registry, owner, visit );
+        return drawn;
     }
 
     ArmSolve Solve( SpringArmComponent& arm, const glm::vec3& origin, const glm::quat& rotation, float dt,
@@ -182,8 +238,11 @@ namespace Desert::ECS::SpringArm
         return out;
     }
 
-    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt )
+    void UpdateAll( entt::registry& registry, const Physics::PhysicsWorld* world, float dt, entt::entity viewCamera )
     {
+        // The pawn the view camera's arm hangs from, when that camera ends this update inside its capsule.
+        entt::entity hiddenOwner = entt::null;
+
         auto arms = registry.view<SpringArmComponent>();
         for ( const entt::entity entity : arms )
         {
@@ -201,8 +260,13 @@ namespace Desert::ECS::SpringArm
 
             const glm::mat4    armWorld = Entity( entity, registry ).GetWorldTransform();
             const entt::entity camera   = FindArmCamera( registry, entity );
-            const float        nearCorner =
-                 camera != entt::null ? NearPlaneCornerDistance( registry.get<CameraComponent>( camera ) ) : 0.0f;
+            // A camera without a near plane on screen (not the view, or before the viewport's first size) sweeps
+            // Probe Size alone: there is nothing of it to clip yet.
+            float nearCorner = 0.0f;
+            if ( camera != entt::null )
+                if ( const auto corner = NearPlaneCornerDistance( registry.get<CameraComponent>( camera ) );
+                     corner.IsSuccess() )
+                    nearCorner = corner.GetValue();
             const ArmSolve solve =
                  Solve( arm, glm::vec3( armWorld[3] ), WorldRotationOf( armWorld ), dt, world, nearCorner );
 
@@ -212,7 +276,35 @@ namespace Desert::ECS::SpringArm
             for ( const entt::entity child : registry.get<RelationshipComponent>( entity ).Children )
                 if ( registry.has<CameraComponent>( child ) && registry.has<TransformComponent>( child ) )
                     ECS::SetLocalTranslation( registry, child, local );
+
+            // Only the arm the view is drawn through hides its pawn: another pawn's camera inside its own
+            // capsule sees nothing on screen.
+            const auto* viewRelation =
+                 registry.valid( viewCamera ) ? registry.try_get<RelationshipComponent>( viewCamera ) : nullptr;
+            if ( viewRelation == nullptr || viewRelation->Parent != entity || world == nullptr )
+                continue;
+            if ( const entt::entity owner = FindArmOwner( registry, entity );
+                 owner != entt::null && InsideOwnerCapsule( registry, owner, *world, solve.CameraPosition ) )
+                hiddenOwner = owner;
         }
+
+        // UE Lyra OnCameraPenetratingTarget: a view camera the walls pulled in inside its pawn's own capsule
+        // would see the mesh from inside; the pawn's meshes hide until it leaves. Every other carrier is
+        // cleared (a pawn the view left, an arm or a camera destroyed while inside); the tag is written only on
+        // a change, so a steady frame fires no render-state signal.
+        std::vector<entt::entity> hide;
+        auto                      collect = [&hide]( entt::entity mesh ) { hide.push_back( mesh ); };
+        if ( hiddenOwner != entt::null )
+            ForEachMeshUnder( registry, hiddenOwner, collect );
+        std::vector<entt::entity> shown;
+        for ( const entt::entity carrier : registry.view<HiddenFromOwnCameraComponent>() )
+            if ( std::find( hide.begin(), hide.end(), carrier ) == hide.end() )
+                shown.push_back( carrier );
+        for ( const entt::entity carrier : shown )
+            registry.remove<HiddenFromOwnCameraComponent>( carrier );
+        for ( const entt::entity mesh : hide )
+            if ( !registry.has<HiddenFromOwnCameraComponent>( mesh ) )
+                registry.emplace<HiddenFromOwnCameraComponent>( mesh );
     }
 } // namespace Desert::ECS::SpringArm
 

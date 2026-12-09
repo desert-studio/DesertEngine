@@ -42,6 +42,15 @@ namespace Desert::Editor::ImportOptions
 
     namespace
     {
+        // Whether @p assetPath is a mesh its stated @p source wrote beside itself (a combined or node mesh,
+        // NodeMeshAssetPath): only such a mesh is imported again, and has its materials judged, through that
+        // source. A mesh elsewhere (a scene's, Meshes/<Scene>/) names the file of a whole import.
+        bool ImportedBesideSource( const std::filesystem::path& assetPath, const std::filesystem::path& source )
+        {
+            return Common::AssetHandle::StableKeyForPath( assetPath.parent_path() ) ==
+                   Common::AssetHandle::StableKeyForPath( source.parent_path() );
+        }
+
         namespace Ser = Assets::Serialization;
 
         constexpr const char* kWindowTitle = "Import Options###ImportOptionsWindow";
@@ -986,7 +995,10 @@ namespace Desert::Editor::ImportOptions
              asset.GetValue().Import.SourceFile.empty() )
             return std::nullopt;
         std::filesystem::path source = Common::AssetHandle::PathForStableKey( asset.GetValue().Import.SourceFile );
-        if ( !std::filesystem::is_regular_file( source, ec ) )
+        // A node mesh lies beside its source (NodeMeshAssetPath). A mesh elsewhere names the file of a whole
+        // import (a scene's mesh names the scene, SourceSceneAssets) that is imported again only as that whole:
+        // the asset is its own file here.
+        if ( !ImportedBesideSource( assetPath, source ) || !std::filesystem::is_regular_file( source, ec ) )
             return std::nullopt;
         return source;
     }
@@ -1185,11 +1197,13 @@ namespace Desert::Editor::ImportOptions
                 settings.PreserveArea = on;
             // The materials are judged where the import wrote them (MaterialAdoption: beside the import source); a
             // mesh with no import source names its own folder.
-            const std::filesystem::path materialsOf =
+            const std::filesystem::path statedSource =
                  stored.Import.Provenance == Assets::MeshSourceProvenance::Imported &&
                            !stored.Import.SourceFile.empty()
                       ? Common::AssetHandle::PathForStableKey( stored.Import.SourceFile )
-                      : assetPath;
+                      : std::filesystem::path{};
+            const std::filesystem::path materialsOf =
+                 !statedSource.empty() && ImportedBesideSource( assetPath, statedSource ) ? statedSource : assetPath;
             if ( const auto refused =
                       VirtualGeometryRefusal( settings, stored.Source.MaterialSlots, materialsOf ) )
                 return Common::MakeFormattedError<bool>( "'{}': Virtual Geometry refused: {}",

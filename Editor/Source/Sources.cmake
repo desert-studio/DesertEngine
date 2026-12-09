@@ -233,6 +233,8 @@ set(DESERT_SOURCES
     "Editor/Import/CookedJsonWrite.hpp"
     "Editor/Import/DdsSource.cpp"
     "Editor/Import/DdsSource.hpp"
+    "Editor/Import/ExrSource.cpp"
+    "Editor/Import/ExrSource.hpp"
     "Editor/Import/GrassCoverLookBuilder.cpp"
     "Editor/Import/GrassCoverLookBuilder.hpp"
     "Editor/Import/IAssetImporter.hpp"

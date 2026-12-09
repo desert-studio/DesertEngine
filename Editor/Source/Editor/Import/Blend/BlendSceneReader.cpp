@@ -431,6 +431,17 @@ namespace Desert::Editor
             {
                 if ( row.PlacementCount == 0 )
                     return Common::MakeFormattedError<SourceScene>( "mesh '{}' has no placement", row.Name );
+                uint64_t rowTriangles = 0;
+                for ( const ManifestSubmesh& s : row.Submeshes )
+                    rowTriangles += s.TriangleCount;
+                if ( rowTriangles == 0 )
+                {
+                    LOG_WARN( "[SourceScene] mesh '{}' has no triangles; it and its {} placement(s) are left out",
+                              row.Name, row.PlacementCount );
+                    scene.EmptyMeshes.push_back( { row.Name, row.PlacementCount } );
+                    matrixAt += row.PlacementCount * kMatrixBytes;
+                    continue;
+                }
                 auto mesh = ReadMesh( row, entry, scene.Materials, triangles );
                 if ( !mesh )
                     return Common::MakeError<SourceScene>( mesh.GetError() );
@@ -442,11 +453,12 @@ namespace Desert::Editor
                 scene.Meshes.push_back( std::move( sceneMesh ) );
             }
 
+            const size_t meshCount = scene.Meshes.size() + scene.EmptyMeshes.size();
             if ( placementCount != manifest.Census.Instances + manifest.Census.Objects ||
-                 scene.Meshes.size() != manifest.Census.UniqueMeshes || triangles != manifest.Census.Triangles )
+                 meshCount != manifest.Census.UniqueMeshes || triangles != manifest.Census.Triangles )
                 return Common::MakeFormattedError<SourceScene>(
                      "{}: read {} placements, {} meshes, {} triangles; the census says {} + {}, {}, {}",
-                     entry.string(), placementCount, scene.Meshes.size(), triangles, manifest.Census.Instances,
+                     entry.string(), placementCount, meshCount, triangles, manifest.Census.Instances,
                      manifest.Census.Objects, manifest.Census.UniqueMeshes, manifest.Census.Triangles );
 
             for ( const ManifestSun& row : manifest.Suns )

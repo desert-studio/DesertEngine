@@ -119,11 +119,20 @@ namespace Desert::Editor
     };
 
     /// What the reader left out or simplified, each with its reason, for the import report. Nothing is dropped
-    /// without a row here.
+    /// without a row here (an empty mesh gets its row from SourceScene::EmptyMeshes when the report is built).
     struct SourceSceneNote
     {
         std::string Subject; ///< an object, view layer, material or node of the source, by its name there
         std::string Reason;
+    };
+
+    /// A mesh of the source with no triangles (UE FBX/USD scene import: a mesh node with no polygons is skipped
+    /// with a warning naming it, its actors not spawned, the rest of the scene imported). It is not in
+    /// SourceScene::Meshes and none of its placements is written; the import report names it under Excluded.
+    struct SourceSceneEmptyMesh
+    {
+        std::string Name;           ///< the source's name of the mesh data
+        uint64_t    Placements = 0; ///< how many placements the source gives it, all left out
     };
 
     /// What the source itself counts, taken from the same pass the meshes were read in. The builder writes
@@ -151,6 +160,8 @@ namespace Desert::Editor
         SourceSceneCensus            Census;
         std::vector<SourceSceneNote> Excluded;     ///< present in the source, absent from the scene
         std::vector<SourceSceneNote> Approximated; ///< present, but simpler than the source
+        /// Meshes left out because they hold no triangle; Census still counts them and their placements.
+        std::vector<SourceSceneEmptyMesh> EmptyMeshes;
     };
 
     /// The file extensions ReadSourceScene reads, lower case with the dot (".blend").
@@ -162,7 +173,8 @@ namespace Desert::Editor
     /// unchanged source is read from the bucket without the tool.
     /// Refused, naming the cause: an extension no reader takes, the tool not installed, a texture a material
     /// names that is not on disk, a material whose surface has neither a Principled BSDF nor an Emission, a
-    /// placement with a negative determinant, a mesh with no UV layer that a textured material draws.
+    /// placement with a negative determinant, a mesh with no UV layer that a textured material draws. A mesh with
+    /// no triangles is not refused: it goes to SourceScene::EmptyMeshes with one warning naming it.
     [[nodiscard]] Common::ResultStr<SourceScene> ReadSourceScene( const std::filesystem::path& source );
 
     /// How BuildSourceScene turns placements into entities. Numbers, not names: no rule here reads a mesh name.
@@ -192,6 +204,14 @@ namespace Desert::Editor
         std::vector<SourceSceneNote> Approximated;
     };
 
+    /// The source file a scene was read from and its content hash (Assets::HashMeshSourceFile), computed once by
+    /// ImportSourceScene (UE UAssetImportData): every asset of the scene that records its source names these.
+    struct SourceSceneOrigin
+    {
+        std::filesystem::path File; ///< absolute
+        uint64_t              Hash = 0;
+    };
+
     class ImportManager;
 
     /// Writes the assets of @p scene under the open project (Meshes/<Name>/, Materials/<Name>/, Textures/<Name>/,
@@ -199,16 +219,16 @@ namespace Desert::Editor
     /// "Scenes/X.desce"): a mesh with two or more placements becomes one foliage field (an entity with an
     /// InstancedStaticMeshComponent holding every placement and a FoliageComponent naming the mesh's .defoliage
     /// type), a mesh with one placement one static mesh entity; every mesh is stored with Virtual Geometry asked
-    /// for and judged by GateVirtualGeometry; then the suns, the skybox, one camera entity per camera, a
-    /// PlayerStart and SceneSettings::DefaultPawn. The scene is built in a Core::Scene of its own and saved
-    /// through Core::SceneSerializer; the editor's open scene is not touched.
-    /// Refused, with no scene file left under @p sceneKey: InstancesWritten + ObjectsWritten differing from
-    /// Census.Instances + Census.Objects, a material no import template takes (ChooseImportTemplate), a texture
-    /// that does not import, an asset that does not serialize, @p options.DefaultPawn naming no prefab.
-    [[nodiscard]] Common::ResultStr<SourceSceneReport> BuildSourceScene( const SourceScene&             scene,
-                                                                        ImportManager&                 manager,
-                                                                        const std::string&             sceneKey,
-                                                                        const SourceSceneBuildOptions& options );
+    /// for and judged by GateVirtualGeometry and names @p origin as its source; then the suns, the skybox, one
+    /// camera entity per camera, a PlayerStart and SceneSettings::DefaultPawn. The scene is built in a Core::Scene
+    /// of its own and saved through Core::SceneSerializer; the editor's open scene is not touched. Refused, with
+    /// no scene file left under @p sceneKey: InstancesWritten + ObjectsWritten differing from Census.Instances +
+    /// Census.Objects less the placements of SourceScene::EmptyMeshes, a material no import template takes
+    /// (ChooseImportTemplate), a texture that does not import, an asset that does not serialize,
+    /// @p options.DefaultPawn naming no prefab.
+    [[nodiscard]] Common::ResultStr<SourceSceneReport>
+    BuildSourceScene( const SourceScene& scene, const SourceSceneOrigin& origin, ImportManager& manager,
+                      const std::string& sceneKey, const SourceSceneBuildOptions& options );
 
     /// The whole import, the one entry the control channel's `import-scene` calls: ReadSourceScene, then
     /// BuildSourceScene, then one log line
