@@ -85,8 +85,11 @@ namespace Desert::Graphic::ViewTargetFormats
     // transients the spatial upscale, the SSAA downsample or the post chain read in its place.
     inline constexpr ImageFormat kFXAA           = kSceneColor;
     // SMAA's input: the scene colour through the reversible encoding (Programs/FXAA/PostAAEncoding.glslh) the
-    // edge detection's luma threshold and the neighbourhood blend work in; values in [0, 1), half float.
-    inline constexpr ImageFormat kSMAAEncoded    = kSceneColor;
+    // edge detection's luma threshold and the neighbourhood blend work in; values in [0, 1). Single float, not
+    // the scene colour's half: the encoding crowds bright values just below 1, where a half float steps by 2^-11
+    // and SMAABlend's decode would round a colour of 100 by 5 %, of 1000 by 50 % (the sun disk, specular glints)
+    // - single float keeps the round trip near 1e-4 at 1000 and under 1 % up to the half float maximum.
+    inline constexpr ImageFormat kSMAAEncoded    = ImageFormat::RGBA32F;
     inline constexpr ImageFormat kSMAAEdges      = ImageFormat::RGBA8F;
     inline constexpr ImageFormat kSMAABlend      = kSceneColor;
     inline constexpr ImageFormat kBloom          = ImageFormat::RGBA16F;

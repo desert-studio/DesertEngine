@@ -24,14 +24,16 @@ vec3 PostAAEncode( vec3 sceneColor )
     return sqrt( c / ( 1.0 + PostAAMax3( c ) ) );
 }
 
-// The inverse of PostAAEncode. An encoded value reaches 1 only for an infinite colour; the divisor is bounded at
-// the step of a half float just below 1 (2^-11), so a filtered value at 1 decodes to at most 2048 (inside the
-// half float range) instead of a division by zero.
+// The inverse of PostAAEncode, in single float: FXAA keeps its taps in registers and SMAA's encoded target is
+// RGBA32F (ViewTargetFormats kSMAAEncoded), so no half float step rounds a bright value before it. An encoded
+// value reaches 1 only for an infinite colour; the divisor is bounded at 1 / 65504, so every colour up to the half
+// float maximum of the scene colour decodes to itself and a filtered value at 1 to that maximum, never to a
+// division by zero.
 vec3 PostAADecode( vec3 encoded )
 {
     const vec3 t = clamp( encoded, vec3( 0.0 ), vec3( 1.0 ) );
     const vec3 squared = t * t;
-    return squared / max( 1.0 - PostAAMax3( squared ), 1.0 / 2048.0 );
+    return squared / max( 1.0 - PostAAMax3( squared ), 1.0 / 65504.0 );
 }
 
 #endif // DESERT_POST_AA_ENCODING_GLSLH
