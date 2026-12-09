@@ -132,6 +132,14 @@ namespace Desert::Editor
         report.TexturesWritten  = assets.GetValue().Textures;
         report.Excluded         = scene.Excluded;
         report.Approximated     = scene.Approximated;
+        uint64_t emptyPlacements = 0;
+        for ( const SourceSceneEmptyMesh& empty : scene.EmptyMeshes )
+        {
+            report.Excluded.push_back(
+                 { empty.Name, std::format( "mesh with no triangles; its {} placement(s) are not in the scene",
+                                            empty.Placements ) } );
+            emptyPlacements += empty.Placements;
+        }
 
         ::Desert::Core::Scene world( scenePath.stem().string(), nullptr, ::Desert::Core::WorldKind::Document );
 
@@ -192,10 +200,12 @@ namespace Desert::Editor
             report.InstancesWritten += mesh.Placements.size();
         }
 
-        const uint64_t expected = scene.Census.Instances + scene.Census.Objects;
+        const uint64_t expected = scene.Census.Instances + scene.Census.Objects - emptyPlacements;
         if ( report.InstancesWritten + report.ObjectsWritten != expected )
-            return refuse( std::format( "scene '{}': {} instances + {} objects written, the source places {}",
-                                        scene.Name, report.InstancesWritten, report.ObjectsWritten, expected ) );
+            return refuse( std::format( "scene '{}': {} instances + {} objects written, the source places {} "
+                                        "outside its {} mesh(es) with no triangles",
+                                        scene.Name, report.InstancesWritten, report.ObjectsWritten, expected,
+                                        scene.EmptyMeshes.size() ) );
 
         // LIGHT: each sun its own directional light in lux, not the atmosphere's sun.
         for ( const SourceSceneSun& sun : scene.Suns )
