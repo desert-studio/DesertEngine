@@ -44,6 +44,11 @@ namespace Desert::Graphic::System
         // (Assets::GrassCardHull; UE SubUV cutout), not the whole card rect - the transparent fragments the mask
         // would discard are never rasterised. false = the full card (the look is the same either way).
         bool               BladeCardHull     = true;
+        // Foliage.GrassCoverageSamples (GRASS-COVERAGE): visibility samples a pixel of the grass coverage raster
+        // (View/GrassCoverage.hpp; 2, 4 or 8, clamped to the device by ClampGrassCoverageSamples). The share of
+        // a pixel a blade covers is counted from them inside the frame, so a view with no temporal method
+        // (None, FXAA, SMAA) shows the same coverage a held TAA frame converges to.
+        uint32_t           CoverageSamples   = 4;
         // Textures.MipBias / 100: what the varieties' texture demand leaves out (TextureStreamingDemand::BiasedPixels).
         float              TextureMipBias    = 0.0f;
         [[nodiscard]] bool operator==( const GrassQuality& ) const = default;
