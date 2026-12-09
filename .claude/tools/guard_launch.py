@@ -23,6 +23,8 @@ INSTRUMENT = re.compile(r"^\s*Прибор:\s*`?([^`\s]+)`?", re.M)
 FEATURE_LINE = re.compile(r"^\s*Фича:\s*(\S[^\n]*?)\s*$", re.M)
 CAUSE_LINE = re.compile(r"^\s*Причина:[^\n]*?([\w/.-]+\.(?:cpp|hpp|h|mm|glslh|shader|py|lua|scn):\d+|"
                         r"\b(?:проход|pass|ресурс|resource|поток|thread|блокировк|lock)\w*)", re.M | re.I)
+FLICKER = re.compile(r"flicker|sparkle|shimmer|мерцан|искр|дрож", re.I)
+GPU_INSTRUMENT = re.compile(r"\.(ngfx-capture|ngfx-gputrace|rdc)$|passdiff[\w.-]*\.txt$", re.I)
 NOT_INSTRUMENT = re.compile(r"(\.(png|jpe?g|bmp|exr|mp4|webm|gif|scn)$|BRIEF[\w-]*\.md$|DESIGN[\w.-]*\.md$|(^|/)frames(/|$))", re.I)
 GOALS_MD = os.path.join(limits.REPO, ".claude", "GOALS.md")  # the self-check points it at its own file
 
@@ -280,6 +282,10 @@ def instrument_refusal(kind, prompt, text=""):
         path = found.group(1).strip("\"'")
         if not os.path.exists(path):
             return f"«Прибор: {path}» — такого файла нет. Сначала сними прибор (навык desert-engine-debuggers), путь — в бриф."
+        if FLICKER.search(both) and not GPU_INSTRUMENT.search(path.replace("\\", "/")):
+            return (f"«Прибор: {path}» — мерцание/искры/дрожь ловятся только захватом GPU соседних кадров "
+                    "(owner 12-09: лог и кадры его уже подвели): `ngfx-capture -n 2`, затем "
+                    "`.claude/tools/ngfx.py passdiff` — путь к .ngfx-capture или к выводу passdiff в «Прибор:».")
         if NOT_INSTRUMENT.search(path.replace("\\", "/")):
             return (f"«Прибор: {path}» — это кадр, сценарий или записка, не прибор: по кадру причина угадывается (аудит Н1). "
                     "Захват, дамп проходов, стеки, минидамп, трасса GPU или лог валидации — навык desert-engine-debuggers.")
