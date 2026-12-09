@@ -260,8 +260,10 @@ float SPHistoryFrames( SPHistoryTaps taps )
 // never stands. A pixel AT REST closes one whole cycle of the noise into the exact mean (Common/TemporalAntiFlicker.glslh
 // THE CYCLE ACCUMULATOR), reaches it over the next cycle (THE RAMP) and holds it - its own history texel,
 // unresampled, unblended - until the next mean is reached. Means of two cycles differ wherever the gather's input is
-// not periodic with the cycle (scn-1209-092639: the sixth close stepped 36-42 % of the foliage pixels by a level,
-// as many up as down), so no output ever switches to a mean on one frame.
+// not periodic with the cycle (a still meadow: a close stepped about 40 % of the foliage pixels by a level, as many
+// up as down), so no output ever switches to a mean on one frame. A phase frozen mid-ramp
+// (FrameDeterminism::FrozenNoiseIndex) keeps covering 1 / (Length - phase) per frame: at Length - 1 the rest of the
+// ramp lands in that one frame, once - the measure that froze it renders one sample sequence, not a hold.
 // Length 0 (a view with a temporal method: its chain owns the hold): the cycle textures are 1x1 and never touched,
 // and the resolve is the running filter alone, bit for bit.
 //   AT REST: the cycle on; the pixel's own history texel kept; it travels under kAntiFlickerRestTravelPixels over a
