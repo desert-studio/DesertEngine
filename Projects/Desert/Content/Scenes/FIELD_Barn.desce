@@ -308,6 +308,14 @@
                 "Radius": 1000.0,
                 "Gustiness": 0.5,
                 "GustSize": 2000.0
+            },
+            "Script": {
+                "Scripts": [
+                    {
+                        "ScriptKey": "assets:Scripts/World/WindToggle.lua",
+                        "Props": []
+                    }
+                ]
             }
         },
         {
