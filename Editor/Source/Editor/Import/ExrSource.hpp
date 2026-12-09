@@ -2,9 +2,10 @@
 
 // AN `.exr` FILE AS A TEXTURE SOURCE — decoded to the float RGBA image it stands for. stb has no EXR decoder
 // (it answers "unknown image type"); OpenEXRCore (`ThirdParty/openexr`) is the one, and this file is the one
-// place that drives it. Every reader of a texture source goes through here: the texture cook
-// (`TextureImporter.cpp`) and the channel pack of a scene import (`TextureChannelPack.cpp`), as `DdsSource`
-// is the one DDS reader for both.
+// place that drives it: the texture cook (`TextureImporter.cpp`) and the channel pack of a scene import
+// (`TextureChannelPack.cpp`) decode an EXR here, as `DdsSource` is the one DDS reader for both. The Assimp alpha
+// check (`Assimp/SourceAlphaMode.cpp`) and the asset-browser thumbnails (`Widgets/ThumbnailPrefetch.cpp`) still
+// read through stb alone, so an EXR is unread there.
 //
 // WHAT IS READ. Part 0 of a scanline EXR, every compression OpenEXR has (NONE/RLE/ZIPS/ZIP/PIZ/PXR24/B44/B44A/
 // DWAA/DWAB/HTJ2K/ZSTD), any pixel type. A channel feeds RGBA by the name after its last '.' (a layered
@@ -13,6 +14,7 @@
 // guessed at. The error text is OpenEXR's reason; the caller names the path.
 
 #include <Common/Core/ResultStr.hpp>
+#include <Engine/Core/Formats/ImageFormat.hpp>
 
 #include <cstdint>
 #include <span>
@@ -36,8 +38,11 @@ namespace Desert::Editor
     /// Decode the file's bytes. The error text is OpenEXR's reason; the caller names the path.
     [[nodiscard]] Common::ResultStr<ExrSourceImage> DecodeExrSource( std::string_view bytes );
 
-    /// Float texels quantised linearly to 8 bits (clamped to [0, 1], a non-finite value 0, no transfer curve):
-    /// the one float -> RGBA8 step of a float source (an EXR or a float DDS) that is direction or mask data —
-    /// a normal map, a roughness map — rather than radiance.
-    [[nodiscard]] std::vector<unsigned char> QuantiseToUnorm8( std::span<const float> rgba );
+    /// Linear float RGBA as the 8-bit codes of @p space, each channel through Common::Math::QuantiseUnitToByte
+    /// (clamped to [0, 1], NaN 0): Linear quantises the values as they are (a normal map, a roughness or mask
+    /// map); SRGB first encodes R, G and B with Graphic::LinearToSrgbUnit and leaves alpha linear (coverage,
+    /// not light), as PixelPack's scRGB readback does. The float -> RGBA8 step of a float source (an EXR, a
+    /// float DDS) wherever one has to become 8-bit.
+    [[nodiscard]] std::vector<unsigned char> QuantiseToUnorm8( std::span<const float>                     rgba,
+                                                               ::Desert::Core::Formats::TextureColorSpace space );
 } // namespace Desert::Editor

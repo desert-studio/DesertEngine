@@ -523,7 +523,7 @@ namespace Desert::Editor
             h                        = static_cast<int>( exr.Height );
             if ( authoredIntent == Fmt::TextureIntent::NormalMap )
             {
-                base = QuantiseToUnorm8( exr.Rgba );
+                base = QuantiseToUnorm8( exr.Rgba, Fmt::TextureColorSpace::Linear );
             }
             else
             {
@@ -599,7 +599,7 @@ namespace Desert::Editor
             }
             else if ( authoredIntent == Fmt::TextureIntent::NormalMap )
             {
-                base = QuantiseToUnorm8( image.RgbaF );
+                base = QuantiseToUnorm8( image.RgbaF, Fmt::TextureColorSpace::Linear );
             }
             else
             {

@@ -5,14 +5,12 @@
 #include <Editor/Import/DdsSource.hpp>
 #include <Editor/Import/ExrSource.hpp>
 #include <Engine/Assets/TextureSourceAsset.hpp>
-#include <Engine/Graphic/PixelPack.hpp>
 
 // STB_IMAGE(_WRITE)_IMPLEMENTATION is compiled into stb_image.cpp; declarations only here.
 #include <stb_image/stb_image.h>
 #include <stb_image/stb_image_write.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -76,14 +74,10 @@ namespace Desert::Editor
                 if ( !exr.IsSuccess() )
                     return Common::MakeError<Pixels>(
                          std::format( "cannot read '{}' ({})", source.generic_string(), exr.GetError() ) );
-                ExrSourceImage decoded = exr.ExtractValue();
-                if ( colorSpace == ::Desert::Core::Formats::TextureColorSpace::SRGB )
-                    for ( std::size_t i = 0; i < decoded.Rgba.size(); ++i )
-                        if ( i % 4 != 3 && std::isfinite( decoded.Rgba[i] ) ) // alpha is never sRGB-coded
-                            decoded.Rgba[i] = Graphic::LinearToSrgbUnit( decoded.Rgba[i] );
-                image.Width  = static_cast<int>( decoded.Width );
-                image.Height = static_cast<int>( decoded.Height );
-                image.Owned  = QuantiseToUnorm8( decoded.Rgba );
+                const ExrSourceImage decoded = exr.ExtractValue();
+                image.Width                  = static_cast<int>( decoded.Width );
+                image.Height                 = static_cast<int>( decoded.Height );
+                image.Owned                  = QuantiseToUnorm8( decoded.Rgba, colorSpace );
                 return Common::MakeSuccess( std::move( image ) );
             }
             int components = 0;

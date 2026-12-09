@@ -1,10 +1,12 @@
 #include <Editor/Import/ExrSource.hpp>
 
+#include <Common/Core/Math/Rounding.hpp>
+#include <Engine/Graphic/PixelPack.hpp>
+
 #include <openexr.h>
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -209,13 +211,15 @@ namespace Desert::Editor
         return Common::MakeSuccess( std::move( out ) );
     }
 
-    std::vector<unsigned char> QuantiseToUnorm8( const std::span<const float> rgba )
+    std::vector<unsigned char> QuantiseToUnorm8( const std::span<const float>                     rgba,
+                                                 const ::Desert::Core::Formats::TextureColorSpace space )
     {
+        const bool                 srgb = space == ::Desert::Core::Formats::TextureColorSpace::SRGB;
         std::vector<unsigned char> bytes( rgba.size() );
         for ( size_t i = 0; i < rgba.size(); ++i )
         {
-            const float v = std::isfinite( rgba[i] ) ? std::clamp( rgba[i], 0.0f, 1.0f ) : 0.0f;
-            bytes[i]      = static_cast<unsigned char>( std::lround( v * 255.0f ) );
+            const float v = srgb && i % 4 != 3 ? Graphic::LinearToSrgbUnit( rgba[i] ) : rgba[i];
+            bytes[i]      = Common::Math::QuantiseUnitToByte( v );
         }
         return bytes;
     }
