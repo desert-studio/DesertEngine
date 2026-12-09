@@ -1358,7 +1358,7 @@ namespace Desert::Player
         std::string offered;
         for ( const SC::AntiAliasingMethod method : SC::QualityState::Catalog().AntiAliasingMethods )
         {
-            const std::string_view methodName = rfl::enum_to_string( method );
+            const std::string methodName = rfl::enum_to_string( method );
             if ( methodName != name )
             {
                 offered += offered.empty() ? "" : ", ";

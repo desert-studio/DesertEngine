@@ -32,8 +32,8 @@
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Мерило
-Когда frames 16 --series coststill --warmup 200
 Когда profile-dump
+Когда frames 16 --series coststill --warmup 200
 Тогда-вид coststill_15 TAA, the meadow at rest from the gated camera: the same grass as in the Runtime walks, nothing missing
 Порог coststill_15 profile:gpu-system:Shadows < 100
 # [runtime] D1/D2/D3: the owner's game itself - Runtime, Play with w held from game frame 60, 16 consecutive game
