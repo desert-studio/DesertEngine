@@ -1,12 +1,14 @@
 #pragma once
 
 #include <Common/Core/ResultStr.hpp>
+#include <Engine/Core/ShaderCompiler/ShaderVariant.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
 #include <Engine/Graphic/RDG/RDGResources.hpp>
 #include <Engine/Graphic/ViewTargetFormats.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace Desert::Graphic::RDG
 {
@@ -117,6 +119,9 @@ namespace Desert::Graphic
         ~GrassCoverage();
         GrassCoverage( const GrassCoverage& )            = delete;
         GrassCoverage& operator=( const GrassCoverage& ) = delete;
+
+        // Every program of the nodes at every sample count: the permutations PackageCook ships.
+        [[nodiscard]] static std::vector<Core::CookedProgramVariant> ProgramVariants();
 
         // Declares every transient of GrassCoverageTargets at @p renderExtent (the G-buffer's extent). Error
         // (named) when @p samples is not 2, 4 or 8 or the extent is empty.

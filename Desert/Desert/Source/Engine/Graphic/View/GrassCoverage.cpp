@@ -128,6 +128,13 @@ namespace Desert::Graphic
             return samples == 2 || samples == 4 || samples == 8;
         }
 
+        // Every sample count the raster runs at is a permutation the cook ships (ShaderVariant.hpp);
+        // the one place its define is spelled, read by the program table and by ProgramVariants.
+        Core::ShaderVariant CoverageVariant( const uint32_t samples )
+        {
+            return { .Defines = { std::format( "GRASS_COVERAGE_SAMPLES={}", samples ) }, .ShippedByCook = true };
+        }
+
         size_t SampleIndex( const uint32_t samples )
         {
             return static_cast<size_t>( std::countr_zero( samples ) ) - 1;
@@ -234,9 +241,7 @@ namespace Desert::Graphic
                 Runtime::ShaderService* service = Runtime::ResourceRegistry::GetShaderService();
                 if ( !service )
                     return Common::MakeFormattedError<GrassCoverageBuilt>( "{}: no shader service", name );
-                // Every sample count the raster runs at is a permutation the cook ships (ShaderVariant.hpp).
-                const Core::ShaderVariant variant{
-                     .Defines = { std::format( "GRASS_COVERAGE_SAMPLES={}", samples ) }, .ShippedByCook = true };
+                const Core::ShaderVariant variant = CoverageVariant( samples );
                 const auto acquired = service->AcquireVariant( name, variant );
                 if ( !acquired )
                     return Common::MakeFormattedError<GrassCoverageBuilt>(
@@ -325,6 +330,15 @@ namespace Desert::Graphic
 
     GrassCoverage::GrassCoverage() : m_Programs( std::make_unique<Programs>() )
     {
+    }
+
+    std::vector<Core::CookedProgramVariant> GrassCoverage::ProgramVariants()
+    {
+        std::vector<Core::CookedProgramVariant> variants;
+        for ( const char* const name : kProgramNames )
+            for ( const uint32_t samples : { 2u, 4u, 8u } )
+                variants.push_back( { std::string( name ), CoverageVariant( samples ) } );
+        return variants;
     }
 
     GrassCoverage::~GrassCoverage() = default;

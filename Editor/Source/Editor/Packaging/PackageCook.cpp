@@ -28,6 +28,7 @@
 #include <Engine/Core/Serialize/SceneFormat.hpp>
 #include <Landscape/Public/LandscapeGrassTypeService.hpp>
 #include <Engine/Runtime/Services/Material/MaterialService.hpp>
+#include <Engine/Graphic/View/GrassCoverage.hpp>
 #include <Engine/Graphic/View/TemporalSuperResolution.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
@@ -255,6 +256,7 @@ namespace Desert::Editor
             append( GI::ReSTIRGather::ProgramVariants() );
             append( Graphic::SurfaceCache::SurfaceCacheRenderer::ProgramVariants() );
             append( Graphic::System::SSRRenderer::ProgramVariants() );
+            append( Graphic::GrassCoverage::ProgramVariants() );
             append( Graphic::System::RayTracedTranslucencyRenderer::ProgramVariants() );
             append( Graphic::System::DeferredLightingRenderer::ProgramVariants() );
             append( Graphic::System::SSAORenderer::ProgramVariants() );
