@@ -39,12 +39,18 @@ namespace Desert::Editor
             SourceSceneReport          Report;
         };
 
+        // The one spelling of a content hash in the report (StoredSceneImport, StoredTexture).
+        std::string HashText( const uint64_t hash )
+        {
+            return std::to_string( hash );
+        }
+
         Common::ResultStr<std::string> ContentHash( const fs::path& file )
         {
             auto hash = Assets::HashMeshSourceFile( file );
             if ( !hash )
                 return Common::MakeError<std::string>( hash.GetError() );
-            return Common::MakeSuccess( std::to_string( hash.GetValue() ) );
+            return Common::MakeSuccess( HashText( hash.GetValue() ) );
         }
 
         // The stored report of @p reportPath when it states @p sourceHash and every texture it lists still
@@ -95,14 +101,17 @@ namespace Desert::Editor
         const fs::path scenePath  = Common::Constants::Path::ASSETS_PATH / sceneKey;
         const fs::path reportPath = scenePath.parent_path() / ( scenePath.stem().string() + ".import.json" );
 
-        const auto sourceHash = ContentHash( file );
+        // The scene file's hash, once: the report keeps it and every mesh of the scene names it.
+        const auto sourceHash = Assets::HashMeshSourceFile( file );
         if ( !sourceHash )
             return Common::MakeFormattedError<Result>( "source '{}': {}", file.generic_string(),
                                                        sourceHash.GetError() );
+        const SourceSceneOrigin origin{ file, sourceHash.GetValue() };
+        const std::string       sourceHashText = HashText( origin.Hash );
 
         std::error_code ec;
         if ( fs::is_regular_file( scenePath, ec ) )
-            if ( auto stored = StoredReportIfCurrent( reportPath, sourceHash.GetValue(), options ) )
+            if ( auto stored = StoredReportIfCurrent( reportPath, sourceHashText, options ) )
             {
                 stored->UpToDate = true;
                 LogImport( file, *stored );
@@ -115,7 +124,7 @@ namespace Desert::Editor
                                                        scene.GetError() );
 
         StoredSceneImport stored;
-        stored.SourceHash         = sourceHash.GetValue();
+        stored.SourceHash         = sourceHashText;
         stored.DefaultPawn        = options.DefaultPawn;
         stored.MinCollidingSizeCm = options.MinCollidingSizeCm;
         for ( const ImportedMaterial& material : scene.GetValue().Materials )
@@ -144,7 +153,7 @@ namespace Desert::Editor
         }
 
         ImportManager manager;
-        auto          built = BuildSourceScene( scene.GetValue(), manager, sceneKey, options );
+        auto          built = BuildSourceScene( scene.GetValue(), origin, manager, sceneKey, options );
         if ( !built )
             return Common::MakeFormattedError<Result>( "source '{}': {}", file.generic_string(),
                                                        built.GetError() );

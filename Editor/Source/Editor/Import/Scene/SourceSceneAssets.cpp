@@ -1,5 +1,6 @@
 #include <Editor/Import/Scene/SourceSceneAssets.hpp>
 
+#include <Common/Core/AssetHandle.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Common/Utilities/FileSystem.hpp>
@@ -81,7 +82,8 @@ namespace Desert::Editor
         return LoadedHandleOf( file );
     }
 
-    Common::ResultStr<SourceSceneAssets> WriteSourceSceneAssets( const SourceScene& scene, ImportManager& manager )
+    Common::ResultStr<SourceSceneAssets>
+    WriteSourceSceneAssets( const SourceScene& scene, const SourceSceneOrigin& origin, ImportManager& manager )
     {
         using Result             = SourceSceneAssets;
         const fs::path    anchor = SourceSceneAnchor( scene.Name );
@@ -174,14 +176,16 @@ namespace Desert::Editor
                  !warning.empty() )
                 LOG_WARN( "{}", warning );
 
-            // No per-mesh provenance (SourceFile/SourceHash): these meshes are re-imported only as the scene,
-            // whose hash ImportSourceScene keeps in the report.
+            // Imported from the scene file: every mesh names it and its hash (as NodeMeshSplit names the one
+            // source its node meshes came from); the scene is re-imported as a whole, never one mesh of it.
             Assets::MeshSourceAsset asset;
-            asset.Kind            = Common::Content::ContentKind::StaticMesh;
-            asset.Guid            = NodeMeshGuid( anchor, sourceMesh.Name );
-            asset.Name            = path.stem().string();
-            asset.Import.Settings = GateVirtualGeometry( asked, mesh, named, anchor, path.generic_string() );
-            asset.Source          = std::move( converted.ExtractValue().Source );
+            asset.Kind              = Common::Content::ContentKind::StaticMesh;
+            asset.Guid              = NodeMeshGuid( anchor, sourceMesh.Name );
+            asset.Name              = path.stem().string();
+            asset.Import.SourceFile = Common::AssetHandle::StableKeyForPath( origin.File );
+            asset.Import.SourceHash = origin.Hash;
+            asset.Import.Settings   = GateVirtualGeometry( asked, mesh, named, anchor, path.generic_string() );
+            asset.Source            = std::move( converted.ExtractValue().Source );
             if ( auto written = Assets::WriteMeshSourceAssetFile( path, asset ); !written )
                 return Common::MakeFormattedError<Result>( "mesh '{}' could not be written to '{}': {}",
                                                            sourceMesh.Name, path.generic_string(),
