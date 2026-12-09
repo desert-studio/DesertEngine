@@ -19,7 +19,7 @@
 //   inside      frames whose camera, as a sphere of its near-plane corner radius, overlaps a body that blocks
 //               the Camera channel.
 //   groundangle the steepest floor under the grounded pawn in the window.
-//   blockername what a waist-high sweep along the move direction met on the last frame the pawn was held back
+//   blockername what the capsule's side above its step height, swept along the move direction, met on the last frame the pawn was held back
 //               (move input held, speed under kHeldBackFraction of the speed the move asked), or none.
 
 #include <Engine/Gameplay/PawnControl.hpp>
@@ -310,10 +310,25 @@ namespace Desert::PawnProbe
                 {
                     const glm::vec3 wish = Gameplay::ControlRightFlat( control ) * cc.MoveInput.x +
                                            Gameplay::ControlForwardFlat( control ) * cc.MoveInput.y;
-                    const auto hit = world.CastSphere(
-                         centre, wish, cc.Data.Radius * kBlockerRadiusFrac,
-                         cc.Data.Radius * ( 1.0f - kBlockerRadiusFrac ) + kBlockerReachCm, *pawnChannel );
-                    s.Window.BlockerName = hit ? BodyName( registry, hit->Body ) : std::string( "none" );
+                    // The capsule's side above the step height, as a stack of spheres: whatever the pawn cannot
+                    // step over, from a knee-high rock to a wall, is met by one of them (a waist-high sweep alone
+                    // passed over boulder_01, 84 cm tall, in scn-1209-084143). The nearest hit is the blocker.
+                    const float sweepRadius = cc.Data.Radius * kBlockerRadiusFrac;
+                    const float reach       = cc.Data.Radius * ( 1.0f - kBlockerRadiusFrac ) + kBlockerReachCm;
+                    const float feetY       = centre.y - cc.Data.Height * 0.5f;
+                    const float lowestY     = feetY + cc.Data.MaxStepHeight + sweepRadius;
+                    const float highestY    = std::max( lowestY, centre.y + cc.Data.Height * 0.5f - sweepRadius );
+                    std::optional<Physics::RayHit> nearest;
+                    for ( float y = lowestY;; y = std::min( y + sweepRadius, highestY ) )
+                    {
+                        const auto hit = world.CastSphere( glm::vec3( centre.x, y, centre.z ), wish, sweepRadius,
+                                                           reach, *pawnChannel );
+                        if ( hit && ( !nearest || hit->Distance < nearest->Distance ) )
+                            nearest = hit;
+                        if ( y >= highestY )
+                            break;
+                    }
+                    s.Window.BlockerName = nearest ? BodyName( registry, nearest->Body ) : std::string( "none" );
                 }
             }
             else if ( s.IdleS > kIdleSettleS )
