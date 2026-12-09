@@ -1,27 +1,34 @@
-// Surface cell pass: THE VISIBILITY BUFFER RASTER (GRASS-VIS, MeshRenderer "Grass: Visibility Raster"; UE 5 Nanite's
-// programmable raster into VisBuffer64, NaniteRasterizer.usf WritePixel). No colour attachment: the view's depth is
-// bound read-only and tested before this stage runs (early fragment tests, nothing written), so a blade behind the
-// opaque scene costs no atomic; a surviving fragment of a Masked template makes DESERT_SURFACE_CLIP's two cuts
-// (SurfaceTypes.glslh): the other level of a dithered LOD transition, then the material's own opacity mask - not
-// at the centre alone (GRASS-MOTION; B. Golus, "Anti-aliased Alpha Test", 2017: a mask's cut is a coverage, not a
-// yes or no at the centre): the fragment stays while the mask reaches the clip at its centre or half a pixel from
-// it along x or y (Common/BladeEdgeCoverage.glslh BladeMaskReaches), so every pixel a mask's edge covers a part of
-// has an owner, whose resolve writes how much. A blade row the thin floor drew wider than the blade
-// (Mesh/Surface/GrassBladeHull.glslh BladeRowFloored) is the blade: the mask cuts nothing of it, it is written
-// whole, the same in every frame - what its width costs is the opacity its resolve writes. Then the fragment
-// atomic-maxes its reversed-Z depth over its raster-stream row and triangle into the pixel's word
-// (Common/VisibilityBuffer.glslh). The nearest blade wins the
-// word whatever order the draws ran in: no overdraw is ever SHADED - the material runs once per pixel, in the
-// resolve (Pass_VisibilityResolve.glslh).
+// Surface cell pass: THE GRASS COVERAGE RASTER (GRASS-VIS, GRASS-COVERAGE; MeshRenderer "Grass: Visibility Raster";
+// C. Burns, W. Hunt, "The Visibility Buffer", JCGT 2013: a multisampled visibility buffer). The pass draws into
+// Graphic::GrassCoverageRasterLayout (View/GrassCoverage.hpp): "Grass.CoveragePayload" (R32_UINT) and
+// "Grass.CoverageDepth", GRASS_COVERAGE_SAMPLES samples a pixel, the hardware depth test and write per sample. The
+// shader runs once a pixel, not once a sample: what it writes is the blade's payload (Common/GrassCoverage.glslh
+// GrassCoveragePayloadOf: its raster-stream row and triangle), and every sample the triangle covers, the depth test
+// keeps and the sample mask leaves takes it. The nearest blade of each SAMPLE wins whatever order the draws ran in,
+// and no overdraw is ever SHADED - the material runs in the resolve (Pass_VisibilityResolve.glslh), on the blades
+// "Grass: Coverage Classify" found in the pixel's samples.
+//
+// The sample mask is how a coverage below the triangle's becomes samples, never a yes or no at the centre (B. Golus,
+// "Anti-aliased Alpha Test", 2017):
+//  - a Masked template: the mask's alpha at the pixel centre and its screen gradient give the alpha at each sample
+//    (Common/GrassCoverage.glslh GrassCoverageAlphaMask), after DESERT_SURFACE_CLIP's other cut (the other level
+//    of a dithered LOD transition discards the fragment);
+//  - a blade row the thin floor drew wider than the blade (Mesh/Surface/GrassBladeHull.glslh BladeRowFloored): the
+//    strip is the blade, its mask cuts nothing, and what the width costs is the row's opacity as samples
+//    (GrassCoverageOpacityMask), phased by a hash of the blade's row so two blades of one pixel keep different
+//    samples and one blade keeps the same samples at every pose.
+// An empty mask discards. A cell that writes a mask cannot take the early fragment tests (the depth of every
+// covered sample would be written before the mask is known): only the unmasked cell keeps them.
 #include <Common/MaterialTransport.glslh>
-#include <Common/VisibilityBuffer.glslh>
-#include <Common/BladeEdgeCoverage.glslh>
+#include <Common/GrassCoverage.glslh>
 #ifdef DESERT_SURFACE_PATH_GrassBlade
 #define GRASS_BLADE_ROW_FLOOR_ONLY
 #include <Mesh/Surface/GrassBladeHull.glslh>
 #endif
 
+#ifndef DESERT_SURFACE_MASKED
 layout( early_fragment_tests ) in;
+#endif
 
 DESERT_SURFACE_VARYINGS( in )
 layout( location = 15 ) flat in uint v_VisibilityRow;
@@ -30,57 +37,58 @@ layout( location = 15 ) flat in uint v_VisibilityRow;
 layout( location = 14 ) in float v_BladeRowOpacity;
 #endif
 
+// The sample's blade (Common/GrassCoverage.glslh: 0 = no grass, the clear value).
+layout( location = 0 ) out uint oCoveragePayload;
+
+#if defined( DESERT_SURFACE_MASKED ) && defined( DESERT_SURFACE_PATH_GrassBlade )
+// The phase of a floored row's samples (GrassCoverageOpacityMask): a multiplicative hash of the blade's row (Knuth),
+// its top bits - the row is the blade's law row of its variety, the same at every pose.
+uint BladeCoveragePhase( const uint row )
+{
+    return ( row * 2654435769u ) >> 24u;
+}
+#endif
+
 void main()
 {
     DESERT_SURFACE_BEGIN_FRAGMENT();
+    // A row holds 128 triangles of one instance: a blade strip has fewer (its row is v_VisibilityRow), a mesh
+    // instance's draw one row per 128 of its triangles (GRASS-VIS-MESH-1, Mesh/Surface/GrassMeshVisibility.glslh).
+    // GrassCoveragePayloadOf( v_VisibilityRow + primitive / 128, primitive % 128 ) is the row's payload at
+    // triangle 0 plus the primitive: the row's 128 triangles are its low bits.
+    const uint primitive = uint( gl_PrimitiveID );
+    const uint payload   = GrassCoveragePayloadOf( v_VisibilityRow, 0u ) + primitive;
 #ifdef DESERT_SURFACE_MASKED
     const SurfaceInput i = DesertSurfaceInput( v_Surface.WorldPosition, v_Surface.Normal, v_Surface.UV0, DESERT_SURFACE_VARYING_TBN,
                                                v_Surface.UV1, DESERT_SURFACE_VARYING_VERTEX_COLOR, gl_FrontFacing );
-    // FPS-GRASS-COST: the mask fetch only for a fragment that can still win its word. The UV's gradients are taken
-    // here, in uniform control flow (a quad whose neighbour leaves below has no implicit derivative), scaled by the
-    // view's material bias as SurfaceSampleMaterial's bias form scales the level; a fragment behind its pixel's
-    // nearest blade (the field's overdraw) skips the fetch and the atomic - the word is the one it would have been.
+    // One fetch of the mask at the pixel centre, in uniform control flow: its screen gradient is the quad's fine
+    // derivative of the fetched value (the alpha one pixel along x / y on this triangle's plane), taken before any
+    // fragment of the quad leaves.
 #ifdef DESERT_SURFACE_OPACITY_MASK_COMPUTED
-    // A computed mask (impostor frame coverage) has no UV/gradient pair: hidden test first, then the function.
-    if ( DesertVisibilityHidden( ivec2( gl_FragCoord.xy ), gl_FragCoord.z ) )
-        return;
-    if ( DESERT_SURFACE_LOD_CLIPPED() || DesertSurfaceOpacityMask( i ) < DESERT_SURFACE_CLIP_THRESHOLD() )
-        discard;
+    // A computed mask (impostor frame coverage) has no UV/gradient pair: the function itself.
+    const float alpha = DesertSurfaceOpacityMask( i );
 #else
+    // The fetch's footprint: the UV's gradients scaled by the view's material bias, as SurfaceSampleMaterial's bias
+    // form scales the level.
     const vec2  maskUV   = DesertSurfaceOpacityMaskUV( i );
-    const vec2  pixelDx  = dFdxCoarse( maskUV ); // the UV one pixel along x / y: the half-pixel samples' offsets
-    const vec2  pixelDy  = dFdyCoarse( maskUV );
     const float mipScale = exp2( cameraUB.MaterialMipBias );
-    const vec2  maskDx   = pixelDx * mipScale;
-    const vec2  maskDy   = pixelDy * mipScale;
-    if ( DesertVisibilityHidden( ivec2( gl_FragCoord.xy ), gl_FragCoord.z ) )
-        return;
-    // DESERT_SURFACE_CLIP's two cuts: the other level of a dithered LOD transition (no fetch), then the mask.
+    const float alpha    = DesertSurfaceOpacityMaskGrad( maskUV, dFdxCoarse( maskUV ) * mipScale,
+                                                         dFdyCoarse( maskUV ) * mipScale );
+#endif
+    const vec2 alphaGradient = vec2( dFdxFine( alpha ), dFdyFine( alpha ) );
+    // DESERT_SURFACE_CLIP's first cut: the other level of a dithered LOD transition (the whole fragment).
     if ( DESERT_SURFACE_LOD_CLIPPED() )
         discard;
+    uint mask = GrassCoverageAlphaMask( alpha, alphaGradient, DESERT_SURFACE_CLIP_THRESHOLD() );
 #ifdef DESERT_SURFACE_PATH_GrassBlade
-    if ( !BladeRowFloored( v_BladeRowOpacity ) )
+    // A floored row is the blade: no mask cut, its opacity as samples.
+    if ( BladeRowFloored( v_BladeRowOpacity ) )
+        mask = GrassCoverageOpacityMask( v_BladeRowOpacity,
+                                         BladeCoveragePhase( GrassCoverageRowOf( payload ) ) );
 #endif
-    {
-        const float clip   = DESERT_SURFACE_CLIP_THRESHOLD();
-        const float centre = DesertSurfaceOpacityMaskGrad( maskUV, maskDx, maskDy );
-        // The four half-pixel samples only where the centre misses the clip (an edge pixel, not the inside).
-        if ( centre < clip )
-        {
-            const vec4 halfPixel =
-                 vec4( DesertSurfaceOpacityMaskGrad( maskUV - 0.5 * pixelDx, maskDx, maskDy ),
-                       DesertSurfaceOpacityMaskGrad( maskUV + 0.5 * pixelDx, maskDx, maskDy ),
-                       DesertSurfaceOpacityMaskGrad( maskUV - 0.5 * pixelDy, maskDx, maskDy ),
-                       DesertSurfaceOpacityMaskGrad( maskUV + 0.5 * pixelDy, maskDx, maskDy ) );
-            if ( !BladeMaskReaches( centre, halfPixel, clip ) )
-                discard;
-        }
-    }
+    if ( mask == 0u )
+        discard;
+    gl_SampleMask[0] = int( mask );
 #endif
-#endif
-    // A row holds 128 triangles of one instance: a blade strip has fewer (its row is v_VisibilityRow), a mesh
-    // instance's draw one row per 128 of its triangles (GRASS-VIS-MESH-1, Mesh/Surface/GrassMeshVisibility.glslh).
-    const uint primitive = uint( gl_PrimitiveID );
-    DesertWriteVisibility( ivec2( gl_FragCoord.xy ), gl_FragCoord.z, v_VisibilityRow + ( primitive >> kVisTriangleBits ),
-                           primitive & kVisTriangleMask );
+    oCoveragePayload = payload;
 }

@@ -32,13 +32,14 @@
 // rest needs the variety's shape and the view's camera, which that stage does not declare).
 #ifndef GRASS_BLADE_ROW_FLOOR_GLSLH
 #define GRASS_BLADE_ROW_FLOOR_GLSLH
-// A row's opacity below this was drawn wider than its blade (BladeRowOpacity below). Half a step of the edge
-// texel's 8-bit share under 1: a row at or above the floor writes exactly 1, and the rounding of interpolating three
-// 1s (the raster's varying, the resolve's barycentrics) never reads as a floored row.
+// A row's opacity below this was drawn wider than its blade (BladeRowOpacity below). A tolerance under 1 (half a
+// step of 8 bits): a row at or above the floor has exactly 1, and the rounding of interpolating three 1s (the
+// raster's varying) never reads as a floored row.
 const float kBladeRowWhole = 1.0 - 0.5 / 255.0;
 
 // The interpolated row opacity @p opacity is a floored row's: the strip is the blade, its mask cuts nothing - the
-// visibility raster writes it whole and the resolve measures it with BladeMaskWhole (Common/BladeEdgeCoverage.glslh).
+// visibility raster covers the share of its samples the opacity names (Common/GrassCoverage.glslh
+// GrassCoverageOpacityMask) in place of the mask's.
 bool BladeRowFloored( const float opacity )
 {
     return opacity < kBladeRowWhole;
@@ -58,10 +59,9 @@ bool BladeRowFloored( const float opacity )
 // part of the card its mask can keep - 0.5 x width x (hR - hL) wide. The row is drawn max(visible, F x z / P) wide,
 // centred on the visible strip - F the variety's floor in render pixels (BladeHullTexels.w = MinScreenWidth), P its
 // render pixels per unit of x at depth 1 (CameraUB::GrassLens.y, GrassFieldLens::PixelsPerUnit), z the row centre's
-// view depth. A row the floor widened is the blade: the raster writes it whole, the same in every frame (no mask
-// cut, BladeRowFloored), and what the width costs is the row's opacity, visible / drawn (BladeRowOpacity), which
-// the blade's visibility resolve writes into its edge texel's shares (Pass_VisibilityResolve.glslh,
-// Common/BladeEdgeCoverage.glslh) and "Grass: Edge Composite" spends. A row at or above the floor has opacity 1 and
+// view depth. A row the floor widened is the blade: no mask cuts it (BladeRowFloored), and what the width costs is
+// the row's opacity, visible / drawn (BladeRowOpacity), which the visibility raster turns into the share of the
+// pixel's samples the row covers (Pass_Visibility.glslh, Common/GrassCoverage.glslh GrassCoverageOpacityMask). A row at or above the floor has opacity 1 and
 // its mask cuts it as any masked surface's. The floor stands for a Masked template's view cells
 // (GRASS_BLADE_THIN_FLOOR below); a caster (a light view: no GrassLens, and its texel law is
 // MeshRenderer::BladeShadowSet's) draws the true width, its span the whole card (-1, 1). Every raster cell and the
@@ -204,8 +204,8 @@ float BladeRowDrawn( const BladePoint blade, const float width, const float side
 
 // The row's opacity: visible / drawn width - exactly 1 at or above the floor (and on a row drawn with no width: no
 // floor and nothing of the card passes), under 1 where the floor drew it wider (BladeRowFloored). The visibility
-// raster reads it interpolated (Vertex_GrassBlade.glslh v_BladeRowOpacity), the resolve interpolates it to the pixel
-// and writes it into the edge texel's shares (Common/BladeEdgeCoverage.glslh).
+// raster reads it interpolated (Vertex_GrassBlade.glslh v_BladeRowOpacity) and covers that share of the pixel's
+// samples (Common/GrassCoverage.glslh GrassCoverageOpacityMask).
 float BladeRowOpacity( const BladePoint blade, const float width, const float side, const vec2 hull )
 {
     const float drawn = BladeRowDrawn( blade, width, side, hull );
