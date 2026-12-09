@@ -1,4 +1,4 @@
-# GRASS-COVERAGE: the meadow of FIELD_Barn under a camera raised 0.04 deg a frame (0.78 render px at 87 %, 0.90 px at 100 %: never a whole pixel), no wind: None, FXAA, SMAA, TAA against the same poses held 32 frames under TAA, at the level, at 100 % and at an explicit 87 %, then the Runtime.
+# GRASS-COVERAGE: the meadow of FIELD_Barn under a camera raised 0.04 deg a frame (0.78 render px at 87 %, 0.90 px at 100 %: never a whole pixel), no wind: None, FXAA, SMAA, TAA against the same poses held 32 frames under TAA, at the level, at 100 % and at an explicit 77 % (the palette offers 33/50/58/67/77/100/150/200; the level's 87 is covered above), then the Runtime.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано run Quality "Quality: Textures High"
@@ -95,7 +95,7 @@
 Когда frames 16 --series r100 --warmup 30 --hold 32
 Когда --subject viewport set Camera.Tilt 0
 Тогда-вид r100_15 TAA at 100 %, every pose held 32 frames: the reference of n100
-Когда run Quality "Quality: Resolution.Percent 87"
+Когда run Quality "Quality: Resolution.Percent 77"
 Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
 Когда run View "View mode: Lit"
 Когда --subject viewport set Camera.Glide 0
@@ -104,9 +104,9 @@
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
 Когда --subject viewport set Camera.Tilt 0.04
-Когда frames 16 --series x87f --warmup 30
+Когда frames 16 --series x77f --warmup 30
 Когда --subject viewport set Camera.Tilt 0
-Тогда-вид x87f_15 FXAA at an explicit 87 % render scale: antialiased before the upscale, edges smooth, no blade flashing
+Тогда-вид x77f_15 FXAA at an explicit 77 % render scale: antialiased before the upscale, edges smooth, no blade flashing
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Когда run View "View mode: Lit"
 Когда --subject viewport set Camera.Glide 0
@@ -115,9 +115,9 @@
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
 Когда --subject viewport set Camera.Tilt 0.04
-Когда frames 16 --series x87r --warmup 30 --hold 32
+Когда frames 16 --series x77r --warmup 30 --hold 32
 Когда --subject viewport set Camera.Tilt 0
-Тогда-вид x87r_15 TAA at 87 %, every pose held 32 frames: the reference of x87f
+Тогда-вид x77r_15 TAA at 77 %, every pose held 32 frames: the reference of x77f
 Когда run Quality "Quality: Resolution.Percent Level"
 # [cost] the GPU cost at the gated view, TAA: the Foliage system stays under 3.77 ms (2.770 before, +1.0 ms ceiling).
 Когда --subject viewport set Camera.Glide 0
@@ -144,8 +144,8 @@
 Порог ttaa_15 posepop:ttaa,tref < 5
 Порог n100_15 flickermovedmatched:n100_0,r100 < 1.0
 Порог n100_15 posepop:n100,r100 < 5
-Порог x87f_15 flickermovedmatched:x87f_0,x87r < 1.0
-Порог x87f_15 posepop:x87f,x87r < 5
+Порог x77f_15 flickermovedmatched:x77f_0,x77r < 1.0
+Порог x77f_15 posepop:x77f,x77r < 5
 Порог tnone_15 sharp > 36
 Порог n100_15 sharp > 36
 Порог tnone_15 shiftmean:tnone_0 > 0.5
