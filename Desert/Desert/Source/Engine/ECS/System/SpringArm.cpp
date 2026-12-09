@@ -4,9 +4,13 @@
 #include <Engine/Core/Camera.hpp>
 #include <Engine/ECS/Entity.hpp>
 #include <Engine/ECS/CameraComponent.hpp>
+#include <Engine/ECS/EntityVisibility.hpp>
 #include <Engine/ECS/RelationshipComponent.hpp>
+#include <Engine/ECS/SkinnedMeshComponent.hpp>
 #include <Engine/ECS/SpringArmComponent.hpp>
+#include <Engine/ECS/StaticMeshComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
+#include <Engine/Physics/CharacterControllerComponent.hpp>
 
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
@@ -75,6 +79,19 @@ namespace Desert::ECS::SpringArm
             glm::extractEulerAngleZYX( glm::mat4_cast( rotation ), z, y, x );
             return { x, y, z };
         }
+
+        // Calls @p visit for every StaticMesh or SkinnedMesh entity at or under @p root (the pawn's drawn parts).
+        template <typename Visit>
+        void ForEachMeshUnder( const entt::registry& registry, entt::entity root, Visit& visit )
+        {
+            if ( !registry.valid( root ) )
+                return;
+            if ( registry.has<StaticMeshComponent>( root ) || registry.has<SkinnedMeshComponent>( root ) )
+                visit( root );
+            if ( const auto* relation = registry.try_get<RelationshipComponent>( root ) )
+                for ( const entt::entity child : relation->Children )
+                    ForEachMeshUnder( registry, child, visit );
+        }
     } // namespace
 
     glm::quat WorldRotationOf( const glm::mat4& world )
@@ -130,6 +147,43 @@ namespace Desert::ECS::SpringArm
             if ( registry.has<CameraComponent>( child ) && registry.has<TransformComponent>( child ) )
                 return child;
         return entt::null;
+    }
+
+    entt::entity FindArmOwner( const entt::registry& registry, entt::entity arm )
+    {
+        for ( entt::entity at = arm; at != entt::null; )
+        {
+            const auto* relation = registry.try_get<RelationshipComponent>( at );
+            at                   = relation != nullptr ? relation->Parent : entt::entity( entt::null );
+            if ( at != entt::null && registry.has<CharacterControllerComponent>( at ) )
+                return at;
+        }
+        return entt::null;
+    }
+
+    bool InsideOwnerCapsule( const entt::registry& registry, entt::entity owner, const Physics::PhysicsWorld& world,
+                             const glm::vec3& point )
+    {
+        const auto* cc        = registry.try_get<CharacterControllerComponent>( owner );
+        const auto* transform = registry.try_get<TransformComponent>( owner );
+        if ( cc == nullptr || transform == nullptr || cc->RuntimeCharacter == Physics::kInvalidCharacter )
+            return false;
+        const Physics::CharacterCapsule capsule = world.GetCharacterCapsule( cc->RuntimeCharacter );
+        if ( !( capsule.Radius > 0.0f ) )
+            return false;
+        // The drawn capsule's centre (PlaceDrawnCharacter puts the pawn entity there), its axis world up.
+        const glm::vec3 centre( transform->GetWorldTransform()[3] );
+        const float     along = std::clamp( point.y - centre.y, -capsule.HalfHeight, capsule.HalfHeight );
+        const glm::vec3 apart = point - ( centre + glm::vec3( 0.0f, along, 0.0f ) );
+        return glm::dot( apart, apart ) < capsule.Radius * capsule.Radius;
+    }
+
+    bool OwnerMeshDrawn( const entt::registry& registry, entt::entity owner )
+    {
+        bool drawn = false;
+        auto visit = [&registry, &drawn]( entt::entity mesh ) { drawn = drawn || !IsHidden( registry, mesh ); };
+        ForEachMeshUnder( registry, owner, visit );
+        return drawn;
     }
 
     ArmSolve Solve( SpringArmComponent& arm, const glm::vec3& origin, const glm::quat& rotation, float dt,
@@ -218,6 +272,24 @@ namespace Desert::ECS::SpringArm
             for ( const entt::entity child : registry.get<RelationshipComponent>( entity ).Children )
                 if ( registry.has<CameraComponent>( child ) && registry.has<TransformComponent>( child ) )
                     ECS::SetLocalTranslation( registry, child, local );
+
+            // UE Lyra OnCameraPenetratingTarget: a camera the walls pulled in inside the pawn's own capsule
+            // would see the mesh from inside; the pawn's meshes hide until it leaves. Stamped only on a change,
+            // so a steady frame fires no render-state signal.
+            const entt::entity owner = FindArmOwner( registry, entity );
+            if ( owner == entt::null )
+                continue;
+            const bool inside = camera != entt::null && world != nullptr &&
+                                InsideOwnerCapsule( registry, owner, *world, solve.CameraPosition );
+            auto stamp = [&registry, inside]( entt::entity mesh )
+            {
+                const bool stamped = registry.has<HiddenFromOwnCameraComponent>( mesh );
+                if ( inside && !stamped )
+                    registry.emplace<HiddenFromOwnCameraComponent>( mesh );
+                else if ( !inside && stamped )
+                    registry.remove<HiddenFromOwnCameraComponent>( mesh );
+            };
+            ForEachMeshUnder( registry, owner, stamp );
         }
     }
 } // namespace Desert::ECS::SpringArm

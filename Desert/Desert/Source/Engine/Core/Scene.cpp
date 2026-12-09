@@ -1383,6 +1383,7 @@ namespace Desert::Core
         r.prepare<ECS::HiddenByDataLayersComponent>();
         r.prepare<ECS::StreamingPendingComponent>(); // ECS::IsHidden reads it from every collector
         r.prepare<ECS::StreamingOutComponent>();     // and this one (DestroyEntityAtFence)
+        r.prepare<ECS::HiddenFromOwnCameraComponent>(); // and this one (SpringArm::UpdateAll)
 
         // Renderables.
         r.prepare<ECS::StaticMeshComponent>();
@@ -1813,6 +1814,8 @@ namespace Desert::Core
         connect.template operator()<ECS::VisibilityComponent>();
         // The editor's data-layer hiding (UE bHiddenEdLayer): ECS::IsHidden reads it beside VisibilityComponent.
         connect.template operator()<ECS::HiddenByDataLayersComponent>();
+        // A pawn mesh its own camera is inside (SpringArm::UpdateAll): ECS::IsHidden reads it too.
+        connect.template operator()<ECS::HiddenFromOwnCameraComponent>();
         // A field's foliage type: the ISM record's fade and wind source (MeshECSSystem's Ism channel).
         connect.template operator()<ECS::FoliageComponent>();
         // Every component that holds render caches parks them as it dies (UE: the proxy's RHI objects are
