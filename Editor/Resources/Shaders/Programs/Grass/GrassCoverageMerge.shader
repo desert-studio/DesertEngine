@@ -18,6 +18,7 @@ Shader "GrassCoverageMerge"
         #endif
         #include <Common/GrassCoverage.glslh>
         #include <Common/GBufferOcclusion.glslh>
+        #include <ShadingModels/ShadingModelContract.glslh> // DesertMarkContactShadowCast
 
         Uniform(0) sampler PointClampSampler;
         Uniform(1) utexture2D CoverageRecordTexture;
@@ -43,11 +44,16 @@ Shader "GrassCoverageMerge"
         layout(binding = 12, rgba16f) restrict writeonly uniform image2D GBufferVelocity;
         layout(binding = 13, r8) restrict writeonly uniform image2D GBufferThin;
 
-        // The slots that are one surface's or the other's, never a mix: the grass's where it owns the pixel.
+        // The slots that are one surface's or the other's, never a mix: the grass's where it owns the pixel. A
+        // grass texel casts no contact shadow (GRASS-FLICKER-INDEP: the sun contact trace reads one depth a pixel and a
+        // blade is thinner than the pixel, so its occluders flipped with a 0.04 deg turn - Shadow Factor matched 2.655
+        // -> 0.040 with the trace off); the blades' own shadow comes from the shadow map.
         void ReplaceOwned(const ivec2 pixel)
         {
             imageStore(GBufferShadingWord, pixel,
-                       uvec4(texelFetch(GrassSurfaceShadingWordTexture, pixel, 0).rg, 0u, 0u));
+                       uvec4(DesertMarkContactShadowCast(texelFetch(GrassSurfaceShadingWordTexture, pixel, 0).rg,
+                                                         false),
+                             0u, 0u));
             imageStore(GBufferVelocity, pixel, texelFetch(GrassSurfaceVelocityTexture, pixel, 0));
             imageStore(GBufferThin, pixel, texelFetch(GrassSurfaceThinTexture, pixel, 0));
         }
