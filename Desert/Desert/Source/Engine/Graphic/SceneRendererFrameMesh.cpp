@@ -987,9 +987,11 @@ namespace Desert::Graphic
         if ( resolved )
         {
             if ( targets->Colors.size() != GrassSurfaceLayout().ColorFormats.size() )
+            {
                 LOG_ERROR( "[SceneRenderer] the grass is not merged into the G-buffer: it has {} colour slots, the "
                            "grass's surface {}",
                            targets->Colors.size(), GrassSurfaceLayout().ColorFormats.size() );
+            }
             else
             {
                 const GrassCoverageGBuffer gbuffer{ .A           = targets->Colors[0],

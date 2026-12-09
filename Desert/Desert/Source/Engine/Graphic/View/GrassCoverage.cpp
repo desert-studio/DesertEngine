@@ -115,7 +115,7 @@ namespace Desert::Graphic
         constexpr const char* kClassifyPassName = "Grass: Coverage Classify";
         constexpr const char* kMergePassName    = "Grass: Coverage Merge";
 
-        constexpr uint32_t kGroupSize = 8; // GrassCoverageClassify / GrassCoverageMerge.shader: LocalSize(8, 8, 1)
+        constexpr uint32_t kCoverageGroupSize = 8; // GrassCoverageClassify / GrassCoverageMerge.shader: LocalSize(8, 8, 1)
 
         // GrassSurfaceLayout's colour slots, in its order (GBufferLayout: A, B, shading word, emissive, velocity,
         // thin mark): the transient names of the grass's own surface.
@@ -140,9 +140,9 @@ namespace Desert::Graphic
             return static_cast<size_t>( std::countr_zero( samples ) ) - 1;
         }
 
-        uint32_t Groups( const uint32_t size )
+        uint32_t CoverageGroups( const uint32_t size )
         {
-            return ( size + kGroupSize - 1 ) / kGroupSize;
+            return ( size + kCoverageGroupSize - 1 ) / kCoverageGroupSize;
         }
 
         // @p texture is a texture of this graph at @p extent, in @p format, with @p samples per pixel.
@@ -507,7 +507,7 @@ namespace Desert::Graphic
              [pipeline = built.Compute, width, height]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
-                 return Renderer::DispatchCompute( bindings, *pipeline, Groups( width ), Groups( height ), 1 );
+                 return Renderer::DispatchCompute( bindings, *pipeline, CoverageGroups( width ), CoverageGroups( height ), 1 );
              } );
         return BOOLSUCCESS;
     }
@@ -580,8 +580,8 @@ namespace Desert::Graphic
              [pipeline = built.Compute, size]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
-                 return Renderer::DispatchCompute( bindings, *pipeline, Groups( size.Width ),
-                                                   Groups( size.Height ), 1 );
+                 return Renderer::DispatchCompute( bindings, *pipeline, CoverageGroups( size.Width ),
+                                                   CoverageGroups( size.Height ), 1 );
              } );
         return BOOLSUCCESS;
     }

@@ -757,13 +757,17 @@ namespace Desert::Graphic::System
         if ( asked != m_GrassCoverageAsked || samples != m_GrassCoverageSamples )
         {
             if ( !clamped )
+            {
                 LOG_ERROR( "[MeshRenderer] Foliage.GrassCoverageSamples {}: {}; the grass sections keep the G-buffer "
                            "path",
                            asked, clamped.GetError() );
+            }
             else if ( samples != asked )
+            {
                 LOG_WARN( "[MeshRenderer] Foliage.GrassCoverageSamples {} is not rasterised by this device: the grass "
                           "coverage runs at {} samples",
                           asked, samples );
+            }
         }
         m_GrassCoverageAsked = asked;
         if ( samples == m_GrassCoverageSamples )
