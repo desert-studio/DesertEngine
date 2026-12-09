@@ -123,14 +123,14 @@ namespace Common::Scalability
         const auto key = []( const Parameter parameter ) { return std::string( SpecOf( parameter ).Key ); };
         const ParameterValue presetK = static_cast<ParameterValue>( DlssPreset::K );
         recommendation.Overrides     = {
-             { key( Parameter::AntiAliasingMethod ), static_cast<ParameterValue>( AntiAliasingMethod::DLSS ) },
              { key( Parameter::DlssPresetPerformance ), presetK },
              { key( Parameter::DlssPresetUltraPerformance ), presetK },
         };
         recommendation.Reason = std::format(
-             "DLSS Super Resolution, preset K for Performance and Ultra Performance: {} at a {} Hz display (Ray "
-             "Reconstruction costs 3.4-3.5 ms there against ~0.9 ms for Super Resolution K; NVIDIA's M / L "
-             "defaults are its heavier networks); Ray Reconstruction stays the path tracer's denoiser",
+             "preset K for Performance and Ultra Performance: {} at a {} Hz display (Ray Reconstruction costs "
+             "3.4-3.5 ms there against ~0.9 ms for Super Resolution K; NVIDIA's M / L defaults are its heavier "
+             "networks); the method stays the table's AntiAliasing level, Ray Reconstruction the path tracer's "
+             "denoiser",
              architecture, targetHz );
         return recommendation;
     }

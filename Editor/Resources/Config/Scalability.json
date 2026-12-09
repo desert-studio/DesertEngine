@@ -3,7 +3,7 @@
     "Groups": {
         "AntiAliasing": {
             "Low": {
-                "AntiAliasing.Method": "TSR",
+                "AntiAliasing.Method": "DLSS",
                 "AntiAliasing.TemporalQuality": 0,
                 "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 0,
@@ -19,7 +19,7 @@
                 "AntiAliasing.DLSSRRPreset.UltraPerformance": "D"
             },
             "Medium": {
-                "AntiAliasing.Method": "TSR",
+                "AntiAliasing.Method": "DLSS",
                 "AntiAliasing.TemporalQuality": 1,
                 "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 1,
