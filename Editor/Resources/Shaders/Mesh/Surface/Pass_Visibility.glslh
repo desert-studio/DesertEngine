@@ -20,6 +20,12 @@
 // An empty mask discards. A cell that writes a mask cannot take the early fragment tests (the depth of every
 // covered sample would be written before the mask is known): only the unmasked cell keeps them.
 #include <Common/MaterialTransport.glslh>
+// The cell's default permutation (its registration compile, the descriptor layouts reflected from it) is the
+// High count; every frame acquires the cell in MeshRenderer::GrassCoverageVariant at the frame's count, and
+// the layouts do not depend on the count.
+#ifndef GRASS_COVERAGE_SAMPLES
+#define GRASS_COVERAGE_SAMPLES 8
+#endif
 #include <Common/GrassCoverage.glslh>
 #ifdef DESERT_SURFACE_PATH_GrassBlade
 #define GRASS_BLADE_ROW_FLOOR_ONLY

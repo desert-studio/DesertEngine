@@ -162,6 +162,12 @@ vec3 VisibilityUnitTurn( const vec3 v0, const vec3 v1, const vec3 v2, const vec3
 // pass's lighting slots are not in them; InstanceTransforms 17, GpuInstanceIds 18, the scene-read range from 25).
 // Bound by name (GrassCoverageRecordTexture) as a sampled image; read without a sampler.
 #extension GL_EXT_samplerless_texture_functions : require
+// The cell's default permutation (its registration compile, the descriptor layouts reflected from it) is the
+// High count; every frame acquires the cell in MeshRenderer::GrassCoverageVariant at the frame's count, and
+// the layouts do not depend on the count.
+#ifndef GRASS_COVERAGE_SAMPLES
+#define GRASS_COVERAGE_SAMPLES 8
+#endif
 #include <Common/GrassCoverage.glslh>
 #define GRASS_COVERAGE_RECORD_BINDING 15
 layout( binding = GRASS_COVERAGE_RECORD_BINDING ) uniform utexture2D GrassCoverageRecordTexture;
