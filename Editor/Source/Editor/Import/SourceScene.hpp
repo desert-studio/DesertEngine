@@ -223,8 +223,9 @@ namespace Desert::Editor
     /// camera entity per camera, a PlayerStart and SceneSettings::DefaultPawn. The scene is built in a Core::Scene
     /// of its own and saved through Core::SceneSerializer; the editor's open scene is not touched. Refused, with
     /// no scene file left under @p sceneKey: InstancesWritten + ObjectsWritten differing from Census.Instances +
-    /// Census.Objects less the placements of SourceScene::EmptyMeshes, a material no import template takes (ChooseImportTemplate), a texture that does not import,
-    /// an asset that does not serialize, @p options.DefaultPawn naming no prefab.
+    /// Census.Objects less the placements of SourceScene::EmptyMeshes, a material no import template takes
+    /// (ChooseImportTemplate), a texture that does not import, an asset that does not serialize,
+    /// @p options.DefaultPawn naming no prefab.
     [[nodiscard]] Common::ResultStr<SourceSceneReport>
     BuildSourceScene( const SourceScene& scene, const SourceSceneOrigin& origin, ImportManager& manager,
                       const std::string& sceneKey, const SourceSceneBuildOptions& options );
