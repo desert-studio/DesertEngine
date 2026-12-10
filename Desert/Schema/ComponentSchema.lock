@@ -241,7 +241,7 @@ Settings.SSRMaxDistance: float
 Settings.ShadowsMethod: enum ShadowMethod {CascadedMaps=0, VirtualMaps=1, HardwareTraced=2, Stochastic=3}
 Settings.ContactShadows: bool
 Settings.DistanceFieldShadows: bool
-Settings.Tonemapper: enum TonemapOperator {ACES=0, Reinhard=1, Filmic=2}
+Settings.Tonemapper: enum TonemapOperator {ACES=0, Reinhard=1, Filmic=2, AgX=3}
 Settings.FilmSlope: float
 Settings.FilmToe: float
 Settings.FilmShoulder: float
@@ -481,6 +481,7 @@ AerialPerspectiveDistance: float
 [Skybox] Version 1
 SkyboxHandle: AssetHandle
 Intensity: float
+LightingScale: float
 Rotation: float
 Tint: vec3
 
