@@ -5,11 +5,17 @@
 // layers' understory at every distance (Common/LandscapeGrassCover.glslh, GRASS-DOME) and keeps no copy of it.
 //
 // Past StartCullDistance S the share of instances kept falls with the square of the distance, (S / d)^2 - a blade's
-// screen area falls so, and so does what it costs to draw it - and on top of that UE's fade, down to nothing at
-// EndCullDistance E. S = 0 states no full-density zone to scale from: the variety fades as UE's does, linearly.
+// screen area falls so, and so does what it costs to draw it: a constant count of instances per pixel out to
+// EndCullDistance E (LOOK-1208; Sucker Punch, "Procedural Grass in Ghost of Tsushima", GDC 2021: tile density falls
+// as 1 / d^2 out to the meadow's visible horizon). Only the last kGrassFieldFadeReach of E fades the field to
+// nothing (UE's fade, kept to the range's rim): a fade over the whole S..E took the grass off the ground long before
+// E (S 2400, E 8000: 0.57 of (S / d)^2 at 30 m, 0.06 at 60 m). S = 0 states no full-density zone to scale from: the
+// variety keeps every instance out to the fade. The CPU bound of the same law - the rows a view needs and the reach
+// a row budget pays for - is Graphic/Systems/Scene/Grass/GrassDistanceLaw.hpp.
 // A blade survivor stands for the 1 / share blades dropped around it, so its footprint widens by 1 / sqrt(share) (the
-// share clamped at 0.05: past that a survivor does not grow further) at its own height; the height falls only over
-// the last 20 % of the fade, so the far edge melts into the ground instead of the whole band shrinking.
+// share clamped at kGrassFieldWidenFloor: past that a survivor does not grow further) at its own height; the height
+// falls only over the last 20 % of the fade, so the far edge melts into the ground instead of the whole band
+// shrinking.
 //
 // The screen-width floor (GRASS-WIDTH) thins too: past the distance D where the mean blade stands MinScreenWidth
 // pixels wide the generator keeps (D / d)^2 and lifts each kept card to the floor width. Both thinnings at once keep
@@ -31,9 +37,9 @@
 
 struct GrassFieldShare
 {
-    float Faded;  // UE's fade between S and E, 0..1
+    float Faded;  // UE's fade over the last kGrassFieldFadeReach of E, 0..1
     float Kept;   // the share of the field's instances kept: (S / d)^2 x (1 - Faded)
-    float Widen;  // a survivor's width multiplier, 1 / sqrt(max(Kept, 0.05))
+    float Widen;  // a survivor's width multiplier, 1 / sqrt(max(Kept, kGrassFieldWidenFloor))
     float Height; // a survivor's height multiplier, 1 down to 0 over the last 20 % of the fade
     float Floor;  // the share the screen-width floor keeps: (D / d)^2 (1 before D, and with no floor)
     float Ahead;  // the share Kept is kGrassMeshShrinkReach x farther: a mesh survivor whose draw beats it is whole
@@ -42,6 +48,12 @@ struct GrassFieldShare
 // How far before the distance its thinning drops it a mesh survivor starts to shrink: over the last 1 / 1.25 of it
 // (GPU-COST-29). Past StartCullDistance (S / d)^2 then falls to 0.64 of itself across the band.
 const float kGrassMeshShrinkReach = 1.25;
+
+// The share of EndCullDistance over which the field fades to nothing (UE's fade, at the range's rim only): from
+// (1 - kGrassFieldFadeReach) E out to E.
+const float kGrassFieldFadeReach = 0.15;
+// The least share a blade survivor widens for: 1/64 - a survivor stands for at most 64 blades, 8 x as wide.
+const float kGrassFieldWidenFloor = 1.0 / 64.0;
 
 // The share a (F / d)^2 thinning keeps at @p distance past @p from F (1 before it; F = 0 states no thinning). The
 // one form of every distance thinning of the field: the generator's past StartCullDistance (below), its
@@ -53,21 +65,27 @@ float GrassThinShare( float distance, float from )
     return from > 0.0 ? min( 1.0, ( from * from ) / max( distance * distance, 1.0 ) ) : 1.0;
 }
 
+// The fade at @p distance for EndCullDistance @p endCull: 0 inside (1 - kGrassFieldFadeReach) E, 1 at E and past it.
+float GrassFieldFade( float distance, float endCull )
+{
+    const float reach = kGrassFieldFadeReach * endCull;
+    return clamp( ( distance - ( endCull - reach ) ) / max( reach, 1.0 ), 0.0, 1.0 );
+}
+
 // The field's share at @p distance for a variety with Start/EndCullDistance @p startCull / @p endCull and its
 // screen-width floor's distance @p floorDistance (0: no floor) - all in the same units, cm, through the view's
 // Foliage quality and lens (GrassRenderer GrassFieldLens).
 GrassFieldShare GrassFieldShareAt( float distance, float startCull, float endCull, float floorDistance )
 {
     GrassFieldShare s;
-    s.Faded      = clamp( ( distance - startCull ) / max( endCull - startCull, 1.0 ), 0.0, 1.0 );
+    s.Faded      = GrassFieldFade( distance, endCull );
     float screen = GrassThinShare( distance, startCull );
     s.Kept       = screen * ( 1.0 - s.Faded );
-    s.Widen      = inversesqrt( max( s.Kept, 0.05 ) );
+    s.Widen      = inversesqrt( max( s.Kept, kGrassFieldWidenFloor ) );
     s.Height     = 1.0 - clamp( ( s.Faded - 0.8 ) / 0.2, 0.0, 1.0 );
     s.Floor      = GrassThinShare( distance, floorDistance );
     float ahead  = distance * kGrassMeshShrinkReach;
-    s.Ahead      = GrassThinShare( ahead, startCull ) *
-              ( 1.0 - clamp( ( ahead - startCull ) / max( endCull - startCull, 1.0 ), 0.0, 1.0 ) );
+    s.Ahead      = GrassThinShare( ahead, startCull ) * ( 1.0 - GrassFieldFade( ahead, endCull ) );
     return s;
 }
 
@@ -102,7 +120,9 @@ struct GrassBladeLod
 };
 // The far LOD's share of the field kept at @p size (as GrassBladeLodAt's): size^2 below the far LOD's screen size,
 // down to half - one LOD step - and the whole field above it or with no far LOD (size 0). The one law of a blade's
-// far LOD and a mesh's (GrassMeshFarLod).
+// far LOD and a mesh's (GrassMeshFarLod). It reads the screen size alone, so it thins the whole ring S..E alike out
+// to EndCullDistance - the one thinning on top of the distance law's (S / d)^2 (LOOK-1208: the far LOD carries the
+// field as far as E reaches; it never stood past E, where no instance is kept at all).
 float GrassFarLodShare( float size )
 {
     return size > 0.0 && size < 1.0 ? clamp( size * size, 0.5, 1.0 ) : 1.0;

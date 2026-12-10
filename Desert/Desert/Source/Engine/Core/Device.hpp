@@ -68,6 +68,10 @@ namespace Desert::Engine
         // --- Raster / lines -------------------------------------------------------------------------
         bool  SupportsWideLines = false;
         float MaxLineWidth      = 1.0f;
+        /// The device puts multisample positions at the API's standard locations (Vulkan
+        /// VkPhysicalDeviceLimits::standardSampleLocations; D3D12 always). Reader: the grass coverage raster
+        /// (MeshRenderer::SetGrassCoverageSamples), whose shader states the standard positions.
+        bool StandardSampleLocations = false;
         bool  SupportsAnisotropy = false;
         /// VK fillModeNonSolid: wireframe (VK_POLYGON_MODE_LINE) pipelines. Independent from wideLines —
         /// MoltenVK supports non-solid fill but NOT wide lines.

@@ -126,6 +126,15 @@ namespace Desert::Physics
                                                                Joined( names ) );
     }
 
+    Common::ResultStr<CollisionChannelId> CollisionProfiles::ResolveChannel( std::string_view name ) const
+    {
+        for ( std::size_t i = 0; i < m_Channels.size(); ++i )
+            if ( m_Channels[i] == name )
+                return Common::MakeSuccess( static_cast<CollisionChannelId>( i ) );
+        return Common::MakeFormattedError<CollisionChannelId>( "no collision channel '{}' (channels: {})", name,
+                                                               Joined( m_Channels ) );
+    }
+
     CollisionResponse CollisionProfiles::PhysicsResponse( CollisionProfileId a, CollisionProfileId b ) const
     {
         const Profile& pa = m_Profiles[a];

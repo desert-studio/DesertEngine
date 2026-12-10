@@ -44,6 +44,10 @@ namespace Desert::Graphic
         /// lighting as well as the backdrop.
         float Intensity = 1.0f;
 
+        /// Extra multiplier on the lighting side only (SkyboxComponent::LightingScale). The visible dome
+        /// ignores it; SkyboxRenderer folds it into Intensity for every consumer that lights with the sky.
+        float LightingScale = 1.0f;
+
         /// Linear colour the sky is graded through. White is the file as authored.
         glm::vec3 Tint = glm::vec3( 1.0f );
 
