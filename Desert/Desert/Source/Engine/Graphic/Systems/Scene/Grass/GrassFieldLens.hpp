@@ -85,8 +85,12 @@ namespace Desert::Graphic::System
     // FIELD_Barn, None, 100 %, the tilt poses of GRASS-AA-ALL.scn (flickermovedmatched against the same poses held
     // 32 frames under TAA; doses in Common/GrassFootprint.glslh): turn 0.75 x LOD 16 -> 256 px gives 1.53, sharp
     // 58 (turn 0: 3.42, sharp 102; turn 1.0 reads as a mat, sharp 41 below the TAA reference's 48).
-    inline constexpr float kGrassNoHistoryLodScale   = 16.0f; // x GrassQuality::LodScreenPixels, a ratio
-    inline constexpr float kGrassNoHistoryNormalTurn = 0.75f; // GrassFieldLens::NormalTurn, a fraction
+    // Acceptance 12-10 (GRASS-AA-ALL.scn + GRASS-NONE-LOD-DOSE.scn, posepop against the TAA reference, < 5):
+    // the turn whitens the meadow (turn 0.75: posepop 6182 even at LOD x1) and the LOD x16 thins the near blades
+    // (turn 0: posepop 9942 at x16, 1116 at x4, 308 at x2); only turn 0 x1 keeps the look (posepop < 5, flicker
+    // 3.32). Both stay at the identity until a prefilter keeps the meadow's mean radiance.
+    inline constexpr float kGrassNoHistoryLodScale   = 1.0f; // x GrassQuality::LodScreenPixels, a ratio
+    inline constexpr float kGrassNoHistoryNormalTurn = 0.0f; // GrassFieldLens::NormalTurn, a fraction
 
     // Computed ONCE per scene view (SceneRenderer::OnUpdate -> ViewFrame::GrassLens); every reader takes the
     // frame's.
