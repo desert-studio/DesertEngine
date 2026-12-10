@@ -264,7 +264,7 @@ def image_metric(run, frame, kind, arg, root):
     return float(d[1] if kind.endswith("max") else d[0])
 
 
-TONE_METRICS = ("p5", "below", "sat", "greenred")
+TONE_METRICS = ("p5", "luma", "below", "sat", "greenred")
 REC709 = (0.2126, 0.7152, 0.0722)
 
 
@@ -292,10 +292,12 @@ def tone_metric(run, frame, kind, rest):
     if not os.path.isfile(path):
         raise Refused(f"{path} does not exist")
     rgb = crop(load(path), region).astype(np.float64)
-    if kind in ("p5", "below"):
+    if kind in ("p5", "luma", "below"):
         luma = rgb @ np.array(REC709)
         if kind == "p5":
             return float(np.percentile(luma, 5.0))
+        if kind == "luma":  # mean Rec.709 luma of the region (a sky band against its reference)
+            return float(luma.mean())
         return float((luma < level).mean() * 100.0)
     if kind == "sat":
         hi = rgb.max(axis=2)

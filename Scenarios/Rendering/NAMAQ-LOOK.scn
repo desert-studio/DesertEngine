@@ -51,3 +51,8 @@
 Тогда-вид walk the pawn walked 2 s forward over the sand, upright and animated, the camera behind it
 Порог spawn log-count:could not move to mip 0 <= 0
 Порог spawn log-count:emit NOTHING <= 0
+Порог cam_main log-count:caster of its own <= 0
+Порог cam_main log-count:has no Import row <= 0
+Порог cam_main luma#0,0,1,0.12 >= 99.8
+Порог cam_main luma#0,0,1,0.12 <= 149.7
+Порог turn_5 below:20#0,0,1,0.12 <= 5
