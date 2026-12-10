@@ -71,21 +71,41 @@ namespace Desert::Graphic::System
         // A variety's far LOD distance is its radius x this (GrassRenderer::PrepareVariety, p.Lod.z).
         // 0 = no far LOD (no quality value, an orthographic lens, no render extent).
         float FarLodScale = 0.0f;
+        // GRASS-AA-ALL D5, THE FOOTPRINT PREFILTER OF A VIEW WITH NO HISTORY: how far the grass coverage merge
+        // turns the blades' normal to the field's up (Common/GrassFootprint.glslh GrassFootprintNormal; 0 = the
+        // blade's own normal, 1 = the field's up). kGrassNoHistoryNormalTurn for a view whose ViewFrame::Method is
+        // TemporalMethod::None, 0 for every view with history.
+        float NormalTurn = 0.0f;
     };
+
+    // THE VIEW WITHOUT HISTORY (GRASS-AA-ALL D5): None, FXAA, SMAA and MSAA show each frame's one sample of a
+    // blade thinner than a pixel, a method with history integrates the samples over frames. Such a view keeps
+    // fewer, wider blades far away (its far LOD's screen size x kGrassNoHistoryLodScale, the far-LOD share law
+    // GrassFarLodShare unchanged) and shades them with the footprint's mean normal (NormalTurn). Dosed on
+    // FIELD_Barn, None, 100 %, the tilt poses of GRASS-AA-ALL.scn (flickermovedmatched against the same poses held
+    // 32 frames under TAA; doses in Common/GrassFootprint.glslh): turn 0.75 x LOD 16 -> 256 px gives 1.53, sharp
+    // 58 (turn 0: 3.42, sharp 102; turn 1.0 reads as a mat, sharp 41 below the TAA reference's 48).
+    inline constexpr float kGrassNoHistoryLodScale   = 16.0f; // x GrassQuality::LodScreenPixels, a ratio
+    inline constexpr float kGrassNoHistoryNormalTurn = 0.75f; // GrassFieldLens::NormalTurn, a fraction
+
     // Computed ONCE per scene view (SceneRenderer::OnUpdate -> ViewFrame::GrassLens); every reader takes the
     // frame's.
     [[nodiscard]] GrassFieldLens MakeGrassFieldLens( const GrassQuality& quality, const ViewFrame& frame );
 
     // The lens as ViewFrame::GrassLens / CameraUB::GrassLens carry it: x = DistanceScale, y = PixelsPerUnit (the
-    // one component a shader reads, GrassBladeHull.glslh), z = FarLodScale, w = 0. The one packing, so the writer
-    // (SceneRenderer) and a C++ reader (GrassRenderer) cannot swap them.
+    // one component a shader reads, GrassBladeHull.glslh), z = FarLodScale, w = NormalTurn (the grass coverage
+    // merge's, handed to it by its pass: GrassCoverage::AddMerge). The one packing, so the writer (SceneRenderer)
+    // and a C++ reader (GrassRenderer, the coverage merge's caller) cannot swap them.
     [[nodiscard]] inline glm::vec4 PackGrassFieldLens( const GrassFieldLens& lens )
     {
-        return glm::vec4( lens.DistanceScale, lens.PixelsPerUnit, lens.FarLodScale, 0.0f );
+        return glm::vec4( lens.DistanceScale, lens.PixelsPerUnit, lens.FarLodScale, lens.NormalTurn );
     }
     [[nodiscard]] inline GrassFieldLens UnpackGrassFieldLens( const glm::vec4& packed )
     {
-        return GrassFieldLens{ .DistanceScale = packed.x, .PixelsPerUnit = packed.y, .FarLodScale = packed.z };
+        return GrassFieldLens{ .DistanceScale = packed.x,
+                               .PixelsPerUnit = packed.y,
+                               .FarLodScale   = packed.z,
+                               .NormalTurn    = packed.w };
     }
 
     // The screen-width floor's distance D (GRASS-WIDTH, cm; 0 = none): where a mean blade @p meanWidth cm wide

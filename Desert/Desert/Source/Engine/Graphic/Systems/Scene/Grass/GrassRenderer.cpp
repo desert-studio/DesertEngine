@@ -63,8 +63,14 @@ namespace Desert::Graphic::System
                   perspective && frame.Split.Render.Width > 0u
                        ? std::abs( frame.Projection[0][0] ) * 0.5f * static_cast<float>( frame.Split.Render.Width )
                        : 0.0f };
-        if ( quality.LodScreenPixels > 0.0f )
-            lens.FarLodScale = lens.PixelsPerUnit / quality.LodScreenPixels;
+        // A view with no history (GRASS-AA-ALL D5, GrassFieldLens.hpp kGrassNoHistory*): its far LOD stands at
+        // kGrassNoHistoryLodScale times the quality's screen size and its blades shade the footprint's mean
+        // normal; a view with history keeps both as the quality states them.
+        const bool  noHistory = frame.Method == TemporalMethod::None;
+        const float lodPixels = quality.LodScreenPixels * ( noHistory ? kGrassNoHistoryLodScale : 1.0f );
+        if ( lodPixels > 0.0f )
+            lens.FarLodScale = lens.PixelsPerUnit / lodPixels;
+        lens.NormalTurn = noHistory ? kGrassNoHistoryNormalTurn : 0.0f;
         return lens;
     }
 

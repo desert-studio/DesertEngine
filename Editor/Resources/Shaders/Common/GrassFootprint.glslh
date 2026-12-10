@@ -1,0 +1,38 @@
+#ifndef DESERT_COMMON_GRASS_FOOTPRINT_GLSLH
+#define DESERT_COMMON_GRASS_FOOTPRINT_GLSLH
+
+// THE GRASS FOOTPRINT PREFILTER OF A VIEW WITH NO HISTORY (GRASS-AA-ALL D5).
+//
+// A blade thinner than a pixel gets one sample a pixel a frame; a method with history (TAA, TSR, DLSS, FSR)
+// integrates the samples over frames, a method without one (None, FXAA, SMAA) shows each of them. What blinks
+// between two poses is the blade's own normal: one pixel holds a blade facing the sun, its neighbour a blade
+// facing away, and the lit result follows whichever the sample hit. The prefilter is the one Toksvig / LEAN
+// mapping applies to a normal map under minification: the normal of a footprint wider than the feature is the
+// mean of the normals inside it, and the mean of a clump of blades is the field's up.
+//
+// Measured on FIELD_Barn, None, 100 %, the tilt poses of GRASS-AA-ALL.scn (flickermovedmatched against the
+// same poses held 32 frames under TAA; sharp of the frame):
+//   turn 0     far LOD 16 px : 3.42, sharp 102
+//   turn 0.5   far LOD 16 px : 3.35, sharp 102
+//   turn 0.75  far LOD 16 px : 2.18, sharp 72
+//   turn 0.75  far LOD 64 px : 1.96, sharp 68
+//   turn 0.75  far LOD 256 px: 1.53, sharp 58
+//   turn 1.0   far LOD 16 px : 1.25, sharp 41 (below the 48 of the TAA reference: the meadow reads as a mat)
+//
+// The turn is a property of the VIEW, not of the shader: GrassFieldLens::NormalTurn (GrassFieldLens.hpp) is
+// kGrassNoHistoryNormalTurn for a view whose ViewFrame::Method is TemporalMethod::None and 0 for every view
+// with history, so a method with history shades the blade's own normal bit for bit as before. The one reader
+// is the grass coverage merge (Programs/Grass/GrassCoverageMerge.shader), which writes the grass normal into
+// the G-buffer; no other pass turns a normal.
+
+// The field's up: the mean normal of a clump of blades (world up, the engine's Y).
+const vec3 kGrassFootprintUp = vec3( 0.0, 1.0, 0.0 );
+
+// The grass normal a footprint of many blades shades with: @p normal turned to the field's up by @p turn
+// (0 = the blade's own normal, returned untouched; 1 = the field's up). @p normal is unit length.
+vec3 GrassFootprintNormal( vec3 normal, float turn )
+{
+    return turn > 0.0 ? normalize( mix( normal, kGrassFootprintUp, turn ) ) : normal;
+}
+
+#endif // DESERT_COMMON_GRASS_FOOTPRINT_GLSLH
