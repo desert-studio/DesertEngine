@@ -335,6 +335,14 @@ namespace Desert::Graphic::System
         }
         const auto slots     = static_cast<uint32_t>( slotsWanted );
         const auto levelSide = [side]( const uint32_t level ) { return GrassTileLevelSideCm( side, level ); };
+        // A level's ring side (VarietyGpu::TileRings): its span, or one cell for a level no tile within the radius
+        // can be built at (GrassTileLevelUsed) - the walk still asks it for residents on the way down.
+        const auto ringSideOf = [&]( const uint32_t level ) -> uint32_t
+        {
+            return GrassTileLevelUsed( level, startCull, radius )
+                        ? GrassTileLevelSpan( level, startCull, radius, stray, side )
+                        : 1u;
+        };
         // The nearest an instance of the level-@p level tile (x, z) can lie to the eye on the ground (its 3D
         // distance is at least that).
         const auto nearestOf = [&]( const uint32_t level, const int32_t x, const int32_t z )
@@ -517,10 +525,10 @@ namespace Desert::Graphic::System
             gpu.PlacementKey = std::move( placement );
             // CPU-GRASS-POOL-2: each level's ring holds that level's residents about the eye - the band one of
             // them is kept in and a tile more a side for the rounding of floor( eye / side )
-            // (GrassTileLevelSpan, VarietyGpu::TileRings).
+            // (GrassTileLevelSpan, VarietyGpu::TileRings); a level no tile can be built at holds one cell.
             for ( uint32_t level = 0u; level <= kGrassTileMaxLevel; ++level )
             {
-                gpu.TileRingSides[level] = GrassTileLevelSpan( level, startCull, radius, stray, side );
+                gpu.TileRingSides[level] = ringSideOf( level );
                 gpu.TileRings[level].assign( static_cast<std::size_t>( gpu.TileRingSides[level] ) *
                                                   gpu.TileRingSides[level],
                                              VarietyGpu::ResidentTile{} );
@@ -666,7 +674,7 @@ namespace Desert::Graphic::System
         // its residents are placed again, none built again.
         for ( uint32_t level = 0u; level <= kGrassTileMaxLevel; ++level )
         {
-            const uint32_t ringSide = GrassTileLevelSpan( level, startCull, radius, stray, side );
+            const uint32_t ringSide = ringSideOf( level );
             if ( ringSide <= gpu.TileRingSides[level] )
                 continue;
             std::vector<VarietyGpu::ResidentTile> moved = std::move( gpu.TileRings[level] );
