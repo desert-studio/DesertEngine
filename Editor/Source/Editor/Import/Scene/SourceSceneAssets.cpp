@@ -175,7 +175,8 @@ namespace Desert::Editor
     }
 
     Common::ResultStr<SourceSceneAssets>
-    WriteSourceSceneAssets( const SourceScene& scene, const SourceSceneOrigin& origin, ImportManager& manager )
+    WriteSourceSceneAssets( const SourceScene& scene, const SourceSceneOrigin& origin, ImportManager& manager,
+                            const std::vector<fs::path>& replaceable )
     {
         using Result             = SourceSceneAssets;
         const fs::path    anchor = SourceSceneAnchor( scene.Name );
@@ -207,8 +208,9 @@ namespace Desert::Editor
                 copies.emplace_back( source, copy.ExtractValue() );
             }
 
-        // MATERIALS: a .demat already under Materials/<Name>/ is kept with its GUID (MaterialAdoption), and the
-        // meshes are pointed at that GUID below; a missing one is written through the template it chooses.
+        // MATERIALS: a .demat already under Materials/<Name>/ keeps its GUID (MaterialAdoption), and the meshes
+        // are pointed at that GUID below; a missing one, or one in @p replaceable (the importer's own, unedited),
+        // is written through the template it chooses. Any other existing one is the artist's and is kept.
         std::vector<std::pair<Common::Content::AssetGuid, Common::Content::AssetGuid>> adopted;
         for ( ImportedMaterial& material : materials )
         {
@@ -221,7 +223,12 @@ namespace Desert::Editor
                 adopted.emplace_back( material.Guid, *existing.GetValue() );
                 material.Guid = *existing.GetValue();
             }
-            if ( auto written = manager.SerializeMaterialAsset( material, anchor, ImportPass::Import ); !written )
+            const fs::path path    = MaterialAdoption::MaterialAssetPath( anchor, material.Name );
+            const auto     replace = std::ranges::find( replaceable, path ) != replaceable.end()
+                                          ? ExistingMaterial::Replace
+                                          : ExistingMaterial::Keep;
+            if ( auto written = manager.SerializeMaterialAsset( material, anchor, ImportPass::Import, replace );
+                 !written )
                 return Common::MakeFormattedError<Result>( "material '{}': {}", material.Name,
                                                            written.GetError() );
         }

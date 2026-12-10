@@ -1,4 +1,6 @@
 #include <Editor/Import/ImportManager.hpp>
+#include <Editor/Import/MaterialAdoption.hpp>
+#include <Editor/Import/Scene/SourceSceneAssets.hpp>
 #include <Editor/Import/SourceScene.hpp>
 
 #include <Common/Core/Constants.hpp>
@@ -26,7 +28,7 @@ namespace Desert::Editor
     {
         namespace fs = std::filesystem;
 
-        struct StoredTexture
+        struct StoredFile
         {
             std::string Path;
             std::string Hash;
@@ -34,15 +36,19 @@ namespace Desert::Editor
 
         struct StoredSceneImport
         {
-            std::string                SourceHash;
-            std::string                Importer; ///< Common::Version::Full() of the editor that wrote the scene
-            std::string                DefaultPawn; ///< SourceSceneBuildOptions the scene was built with
-            float                      MinCollidingSizeCm = 0.0f;
-            std::vector<StoredTexture> Textures;
-            SourceSceneReport          Report;
+            std::string             SourceHash;
+            std::string             Importer; ///< Common::Version::Full() of the editor that wrote the scene
+            std::string             DefaultPawn; ///< SourceSceneBuildOptions the scene was built with
+            float                   MinCollidingSizeCm = 0.0f;
+            std::vector<StoredFile> Textures;
+            /// Every .demat of the scene as this import left it (MaterialAdoption::MaterialAssetPath, content
+            /// hash): the next import replaces the ones still hashing so. Absent in a report written before it
+            /// was kept: every .demat of such a scene is the importer's own.
+            std::optional<std::vector<StoredFile>> Materials;
+            SourceSceneReport                      Report;
         };
 
-        // The one spelling of a content hash in the report (StoredSceneImport, StoredTexture).
+        // The one spelling of a content hash in the report (StoredSceneImport, StoredFile).
         std::string HashText( const uint64_t hash )
         {
             return std::to_string( hash );
@@ -56,29 +62,34 @@ namespace Desert::Editor
             return Common::MakeSuccess( HashText( hash.GetValue() ) );
         }
 
-        // The stored report of @p reportPath when it states @p sourceHash and every texture it lists still
-        // hashes to what it stored, built with @p options; nullopt otherwise (logged when the file is there and does not parse).
-        std::optional<SourceSceneReport> StoredReportIfCurrent( const fs::path&    reportPath,
-                                                                const std::string& sourceHash,
-                                                            const SourceSceneBuildOptions& options )
+        // The report at @p reportPath; nullopt when there is none (logged when the file is there and does not parse).
+        std::optional<StoredSceneImport> ReadStoredImport( const fs::path& reportPath )
         {
             const auto read = Common::Utils::FileSystem::ReadFileContentIfExists( reportPath );
             if ( !read || !read.GetValue().has_value() )
                 return std::nullopt;
-            const auto parsed = rfl::json::read<StoredSceneImport>( *read.GetValue() );
+            auto parsed = rfl::json::read<StoredSceneImport>( *read.GetValue() );
             if ( !parsed )
             {
                 LOG_WARN( "[SceneImport] report '{}' does not parse; the source is imported again",
                           reportPath.generic_string() );
                 return std::nullopt;
             }
-            const StoredSceneImport& stored = parsed.value();
+            return std::move( parsed.value() );
+        }
+
+        // The report of @p stored when it states @p sourceHash and every texture it lists still hashes to what it
+        // stored, built with @p options; nullopt otherwise.
+        std::optional<SourceSceneReport> StoredReportIfCurrent( const StoredSceneImport&       stored,
+                                                                const std::string&             sourceHash,
+                                                                const SourceSceneBuildOptions& options )
+        {
             // A new editor build may carry a new importer (BlendSceneExport.py, SceneBuilder): its scene is built again.
             if ( stored.SourceHash != sourceHash || stored.Importer != Common::Version::Full() ||
                  stored.DefaultPawn != options.DefaultPawn ||
                  stored.MinCollidingSizeCm != options.MinCollidingSizeCm )
                 return std::nullopt;
-            for ( const StoredTexture& texture : stored.Textures )
+            for ( const StoredFile& texture : stored.Textures )
             {
                 const auto now = ContentHash( texture.Path );
                 if ( !now || now.GetValue() != texture.Hash )
@@ -114,9 +125,10 @@ namespace Desert::Editor
         const SourceSceneOrigin origin{ file, sourceHash.GetValue() };
         const std::string       sourceHashText = HashText( origin.Hash );
 
-        std::error_code ec;
-        if ( fs::is_regular_file( scenePath, ec ) )
-            if ( auto stored = StoredReportIfCurrent( reportPath, sourceHashText, options ) )
+        const std::optional<StoredSceneImport> previous = ReadStoredImport( reportPath );
+        std::error_code                        ec;
+        if ( previous && fs::is_regular_file( scenePath, ec ) )
+            if ( auto stored = StoredReportIfCurrent( *previous, sourceHashText, options ) )
             {
                 stored->UpToDate = true;
                 LogImport( file, *stored );
@@ -140,7 +152,7 @@ namespace Desert::Editor
                     continue;
                 const std::string path = entry.Texture->generic_string();
                 if ( std::any_of( stored.Textures.begin(), stored.Textures.end(),
-                                  [&]( const StoredTexture& t ) { return t.Path == path; } ) )
+                                  [&]( const StoredFile& t ) { return t.Path == path; } ) )
                     continue;
                 const auto hash = ContentHash( *entry.Texture );
                 if ( !hash )
@@ -158,13 +170,59 @@ namespace Desert::Editor
             stored.Textures.push_back( { panorama.generic_string(), hash.GetValue() } );
         }
 
+        // THE IMPORTER REFRESHES ITS OWN MATERIALS (owner 12-10: a re-import gives the scene with no hand edits).
+        // A .demat still hashing to what the previous import left is the importer's, written again by this one
+        // (a fixed exporter reaches the material); an edited one is the artist's and is kept, named in the log.
+        const fs::path        anchor = SourceSceneAnchor( scene.GetValue().Name );
+        std::vector<fs::path> materialPaths;
+        for ( const ImportedMaterial& material : scene.GetValue().Materials )
+            materialPaths.push_back( MaterialAdoption::MaterialAssetPath( anchor, material.Name ) );
+        SourceSceneBuildOptions build = options;
+        std::vector<fs::path>   written; // the .demat files this import writes (missing or replaceable)
+        for ( const fs::path& path : materialPaths )
+        {
+            if ( !fs::is_regular_file( Common::Constants::Path::FullPath( path ), ec ) )
+            {
+                written.push_back( path );
+                continue;
+            }
+            if ( !previous )
+                continue; // no import of this scene wrote it: the artist's
+            if ( !previous->Materials )
+            {
+                build.ReplaceableMaterials.push_back( path ); // written before the hashes were kept
+                written.push_back( path );
+                continue;
+            }
+            const auto was = std::ranges::find( *previous->Materials, path.generic_string(), &StoredFile::Path );
+            const auto now = ContentHash( Common::Constants::Path::FullPath( path ) );
+            if ( was != previous->Materials->end() && now && now.GetValue() == was->Hash )
+            {
+                build.ReplaceableMaterials.push_back( path );
+                written.push_back( path );
+            }
+            else
+                LOG_WARN( "[SceneImport] material '{}' was edited after its import; it is kept, not replaced by "
+                          "this import (delete it to take the importer's)",
+                          path.generic_string() );
+        }
+
         ImportManager manager;
-        auto          built = BuildSourceScene( scene.GetValue(), origin, manager, sceneKey, options );
+        auto          built = BuildSourceScene( scene.GetValue(), origin, manager, sceneKey, build );
         if ( !built )
             return Common::MakeFormattedError<Result>( "source '{}': {}", file.generic_string(),
                                                        built.GetError() );
 
         stored.Report = built.GetValue();
+        stored.Materials.emplace(); // only what the importer wrote: a kept .demat stays the artist's next time too
+        for ( const fs::path& path : written )
+        {
+            const auto hash = ContentHash( Common::Constants::Path::FullPath( path ) );
+            if ( !hash )
+                return Common::MakeFormattedError<Result>( "material '{}': {}", path.generic_string(),
+                                                           hash.GetError() );
+            stored.Materials->push_back( { path.generic_string(), hash.GetValue() } );
+        }
         {
             std::ofstream out( reportPath, std::ios::binary | std::ios::trunc );
             out << rfl::json::write( stored );

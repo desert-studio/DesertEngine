@@ -463,7 +463,7 @@ namespace Desert::Editor
                 continue;
             }
             stated.Source = routed.ExtractValue();
-            record( SerializeMaterialAsset( stated, sourcePath, pass ) );
+            record( SerializeMaterialAsset( stated, sourcePath, pass, ExistingMaterial::Keep ) );
         }
 
         // IMPORT OPTIONS REACH EVERY MESH OF THE FILE (UE FBX Import Options): a static mesh carries them in its
@@ -843,7 +843,8 @@ namespace Desert::Editor
 
     Common::BoolResultStr ImportManager::SerializeMaterialAsset( const ImportedMaterial&      material,
                                                                  const std::filesystem::path& sourcePath,
-                                                                 const ImportPass             pass )
+                                                                 const ImportPass             pass,
+                                                                 const ExistingMaterial       existing )
     {
         // Imported materials are EDITABLE CONTENT, not cooked intermediates -> write them into the content
         // tree at Content/Materials/<meshRelativeId>/<materialName>.demat (browsable + editable in
@@ -860,8 +861,10 @@ namespace Desert::Editor
         // Only write if MISSING: re-importing a mesh must NOT clobber the user's edits to its material (UE
         // behaviour — re-import updates geometry, keeps the material asset). Delete the .demat to regenerate.
         // The kept file's GUID was already adopted into `material` and the submeshes (MaterialAdoption).
+        // `Replace` is the importer's own unedited file: written again under that adopted GUID.
         std::error_code ec;
-        if ( std::filesystem::exists( Common::Constants::Path::FullPath( path ), ec ) )
+        if ( existing == ExistingMaterial::Keep &&
+             std::filesystem::exists( Common::Constants::Path::FullPath( path ), ec ) )
             return BOOLSUCCESS; // deliberately kept, not a failure to write
         // Neither the material nor the textures it packs and imports below are the cook's to create.
         if ( const auto allowed = ContentWriteAllowed( pass, sourcePath, path, "material" ); !allowed )

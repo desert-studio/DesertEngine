@@ -198,6 +198,9 @@ namespace Desert::Editor
         /// The prefab Play spawns at the PlayerStart (SceneSettings::DefaultPawn), by its key under the assets
         /// root; empty = the scene is written without one.
         std::string DefaultPawn;
+        /// The .demat files (MaterialAdoption::MaterialAssetPath) this import writes over: the scene importer
+        /// wrote them and nobody edited them since (SourceSceneImport). Every other existing .demat is kept.
+        std::vector<std::filesystem::path> ReplaceableMaterials;
     };
 
     /// The numbers of one import, also written as JSON beside the scene (<scene stem>.import.json).

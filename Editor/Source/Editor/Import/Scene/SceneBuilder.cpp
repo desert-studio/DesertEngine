@@ -190,7 +190,7 @@ namespace Desert::Editor
             pawn = handle.GetValue();
         }
 
-        auto assets = WriteSourceSceneAssets( scene, origin, manager );
+        auto assets = WriteSourceSceneAssets( scene, origin, manager, options.ReplaceableMaterials );
         if ( !assets )
             return refuse( assets.GetError() );
 
