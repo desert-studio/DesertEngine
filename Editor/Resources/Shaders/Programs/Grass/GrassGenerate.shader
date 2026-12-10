@@ -209,11 +209,15 @@ Shader "GrassGenerate"
         // GRASS-REACH-SLOTS, THE STRATIFIED FADE DRAW (GrassTileLevels.hpp). A level-l block is 2^l x 2^l cells of the
         // world grid (a level-0 block is a cell); block b of level l lies in block b >> 1 of level l + 1 (the shift
         // is arithmetic: negative blocks round down). The key of a block: a hash of its coordinates, its level and the
-        // variety's seed (the one a cell's state starts from, PlaceCell), salted apart from the cell's own state.
-        uint BlockKey( ivec2 block, uint level, uint seed )
+        // variety's seed (the one a cell's state starts from, PlaceCell), salted apart from the cell's own state. The
+        // salt (BlockSalt) is the level's and the seed's, taken once per level: a key is then one hash.
+        uint BlockSalt( uint level, uint seed )
         {
-            return Hash( ( uint( block.x ) * 0x85ebca6bu ^ uint( block.y ) * 0xc2b2ae35u ) +
-                         Hash( seed ^ ( level + 1u ) * 0x9e3779b9u ) );
+            return Hash( seed ^ ( level + 1u ) * 0x9e3779b9u );
+        }
+        uint BlockKey( ivec2 block, uint salt )
+        {
+            return Hash( ( uint( block.x ) * 0x85ebca6bu ^ uint( block.y ) * 0xc2b2ae35u ) + salt );
         }
         // The sibling @p index (0..3: x + 2 z within the parent) of the level-@p level blocks of parent block
         // @p parent (of level @p level + 1).
@@ -221,19 +225,20 @@ Shader "GrassGenerate"
         {
             return ( parent << 1 ) + ivec2( int( index & 1u ), int( index >> 1u ) );
         }
-        // The rank (0..3) of level-@p level block @p block among the four blocks of its parent: the siblings with a
-        // smaller key, an equal key ranked by the sibling index. The four ranks are 0..3 once each.
-        uint BlockRank( ivec2 block, uint level, uint seed )
+        // The rank (0..3) of block @p block among the four blocks of its parent (keys salted with @p salt, its
+        // level's BlockSalt): the siblings with a smaller key, an equal key ranked by the sibling index. The four
+        // ranks are 0..3 once each.
+        uint BlockRank( ivec2 block, uint salt )
         {
             ivec2 parent = block >> 1;
             uint  own    = uint( block.x - ( parent.x << 1 ) ) + 2u * uint( block.y - ( parent.y << 1 ) );
-            uint  key    = BlockKey( block, level, seed );
+            uint  key    = BlockKey( block, salt );
             uint  rank   = 0u;
             for ( uint j = 0u; j < 4u; ++j )
             {
                 if ( j == own )
                     continue;
-                uint other = BlockKey( ChildBlock( parent, j ), level, seed );
+                uint other = BlockKey( ChildBlock( parent, j ), salt );
                 if ( other < key || ( other == key && j < own ) )
                     ++rank;
             }
@@ -246,7 +251,7 @@ Shader "GrassGenerate"
         {
             uint k = 0u;
             for ( uint l = 1u; l <= kFadeDigits; ++l )
-                k |= BlockRank( cell >> int( l - 1u ), l - 1u, seed ) << ( 2u * ( kFadeDigits - l ) );
+                k |= BlockRank( cell >> int( l - 1u ), BlockSalt( l - 1u, seed ) ) << ( 2u * ( kFadeDigits - l ) );
             return k;
         }
         // The cell of level-@p level block @p block whose draw is the block's least: from the block down to a cell,
@@ -258,11 +263,12 @@ Shader "GrassGenerate"
             {
                 if ( l > level )
                     continue;
+                uint salt    = BlockSalt( l - 1u, seed );
                 uint best    = 0u;
-                uint bestKey = BlockKey( ChildBlock( block, 0u ), l - 1u, seed );
+                uint bestKey = BlockKey( ChildBlock( block, 0u ), salt );
                 for ( uint j = 1u; j < 4u; ++j )
                 {
-                    uint key = BlockKey( ChildBlock( block, j ), l - 1u, seed );
+                    uint key = BlockKey( ChildBlock( block, j ), salt );
                     if ( key < bestKey )
                     {
                         best    = j;
