@@ -162,8 +162,9 @@ namespace Desert::Graphic::System
             return m_TonemapOperator;
         }
 
-        // The scene's tonemapping curve (Filmic by default, UE's). The grade table bakes it (CombineLUTsRenderer);
-        // the composite reads it only to invert Reinhard for the exposure fusion.
+        // The scene's tonemapping curve, any Core::TonemapOperator (ACES, Reinhard, Filmic, AgX). The grade table
+        // bakes it (CombineLUTsRenderer, FilmDisplayLinear); the composite reads it only to invert Reinhard for the
+        // exposure fusion - every other operator fuses through the ACES fit's inverse (LocalExposure.glslh).
         void SetTonemapOperator( Core::TonemapOperator op )
         {
             m_TonemapOperator = op;
