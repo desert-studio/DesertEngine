@@ -1,13 +1,23 @@
 #pragma once
 
-// THE GRASS DISTANCE LAW'S ROW BOUND (LOOK-1208 contract; edited by no package).
+// THE GRASS DISTANCE LAW AND THE REACH THE ROWS PAY FOR (LOOK-1208 D3, GRASS-AA-FINISH D6).
 //
-// The law itself lives in Editor/Resources/Shaders/Common/GrassFieldShare.glslh (GrassFieldShare): inside
-// StartCm every instance is kept; past it the kept share is (StartCm / d)^2, so the instances per pixel stay
-// constant, down to EndCm. This header is the CPU side of the same law: how many rows a view needs under it,
-// and the largest reach a row budget pays for. The frame passes size the view's rows with it and hand the
-// reach to the shader through GrassFieldLens::CullDistanceScale - the pool never refuses a view, it shortens
-// the reach and says so.
+// A variety keeps every instance inside its dense radius S (StartCullDistance), the share (S / d)^2 of them at a
+// distance d past it and none past its reach E (EndCullDistance); a kept blade is widened by 1 / sqrt(share), so
+// the area the field covers does not change with the distance (Common/GrassFieldShare.glslh). The instances the
+// law keeps on a disc of radius E are therefore
+//
+//     rows = density x pi x S^2 x (1 + 2 ln(E / S))
+//
+// - the dense disc, plus one dense disc's worth for every e-fold of distance past it. The reach is cheap (it
+// costs a logarithm), the dense radius is dear (it costs a square).
+//
+// A view holds a fixed number of rows (GrassDetail::ViewRowBudget, GrassRowBudget.hpp). When the law asks for
+// more, the DENSE RADIUS shortens and the reach stays where the asset and the Foliage quality put it: the field
+// thins from nearer the eye and still stands out to its EndCullDistance. Only a budget too small even for a dense
+// radius of kGrassMinDenseShare of the asked one shortens the reach as well. Measured on FIELD_Barn, Foliage High
+// (S 2000 cm, E 24000 cm, the worst variety's share holds 0.298 of the rows it asks): the old law, which scaled S
+// and E together, drew S 1092 cm and E 13104 cm (scale 0.546); this one draws S 980 cm and E 24000 cm.
 
 #include <algorithm>
 #include <cmath>
@@ -15,58 +25,91 @@
 
 namespace Desert::Graphic::System
 {
-    /// One variety's distances, in centimetres, before the quality scale.
+    /// A variety's authored distances, cm (.degrasstype StartCullDistance / EndCullDistance).
     struct GrassDistanceLaw
     {
-        float StartCm = 0.0f; ///< .degrasstype StartCullDistance: full density inside
-        float EndCm   = 0.0f; ///< .degrasstype EndCullDistance: no instance past it
+        float StartCm = 0.0f; ///< full density inside
+        float EndCm   = 0.0f; ///< no instance past it
     };
 
-    /// What a row budget pays for.
+    /// The scales a frame draws a variety's distances with: StartCm x DenseScale, EndCm x Scale.
     struct GrassReach
     {
-        float Scale   = 1.0f;  ///< the cull distance scale the frame draws with (<= the asked one)
-        bool  Clamped = false; ///< true when the asked scale did not fit the budget
+        float DenseScale = 1.0f;  ///< of StartCm; <= Scale
+        float Scale      = 1.0f;  ///< of EndCm; <= the asked cull distance scale
+        bool  Clamped    = false; ///< the asked scale did not fit the rows: DenseScale < the asked scale
+        bool  Shortened  = false; ///< the reach itself was shortened: Scale < the asked scale (implies Clamped)
+
+        [[nodiscard]] bool operator==( const GrassReach& ) const = default;
     };
 
-    /// The ground area (cm2) whose instances the law keeps around one eye, at full density: the disc inside
-    /// Start plus the integral of (Start / d)^2 over the ring Start..End. An upper bound of the shader's kept
-    /// count (its tail fade only removes instances).
-    [[nodiscard]] inline double GrassKeptAreaCm2( const GrassDistanceLaw& law, float scale ) noexcept
+    /// The least share of the asked scale the dense radius is shortened to before the reach gives way.
+    inline constexpr float kGrassMinDenseShare = 0.25f;
+
+    /// The area (cm2) whose instances the law keeps: the dense disc of radius StartCm x @p denseScale and the
+    /// thinned ring out to EndCm x @p scale. A law with no thinning (Start >= End, or Start 0) keeps the whole disc.
+    [[nodiscard]] inline double GrassKeptAreaCm2( const GrassDistanceLaw& law, const float denseScale,
+                                                  const float scale ) noexcept
     {
         constexpr double kPi   = 3.14159265358979323846;
-        const double     start = std::max( 0.0, double( law.StartCm ) * double( scale ) );
+        const double     start = std::max( 0.0, double( law.StartCm ) * double( denseScale ) );
         const double     end   = std::max( 0.0, double( law.EndCm ) * double( scale ) );
         if ( end <= start || start <= 0.0 )
             return kPi * end * end;
         return kPi * start * start * ( 1.0 + 2.0 * std::log( end / start ) );
     }
 
-    /// The rows one view needs: kept area times the variety's density (instances per cm2 of ground).
-    [[nodiscard]] inline std::uint64_t GrassRowsNeeded( const GrassDistanceLaw& law, float scale,
-                                                        double instancesPerCm2 ) noexcept
+    /// The rows the law keeps at @p instancesPerCm2 (the variety's density under the Foliage quality).
+    [[nodiscard]] inline std::uint64_t GrassRowsNeeded( const GrassDistanceLaw& law, const float denseScale,
+                                                        const float scale, const double instancesPerCm2 ) noexcept
     {
-        return static_cast<std::uint64_t>( std::ceil( GrassKeptAreaCm2( law, scale ) * instancesPerCm2 ) );
+        return static_cast<std::uint64_t>(
+             std::ceil( GrassKeptAreaCm2( law, denseScale, scale ) * instancesPerCm2 ) );
     }
 
-    /// The largest scale <= @p askedScale whose rows fit @p rowBudget. The kept area grows monotonically with
-    /// the scale, so a bisection of 24 steps names it to 1e-7 of the asked scale. A budget of zero rows
-    /// returns scale 0 (Clamped): the caller reports it, the view draws its terrain cover alone.
-    [[nodiscard]] inline GrassReach GrassReachForRowBudget( const GrassDistanceLaw& law, float askedScale,
-                                                            double instancesPerCm2,
-                                                            std::uint64_t rowBudget ) noexcept
+    /// The reach @p rowBudget rows pay for when the view asks for @p askedScale of both distances: the asked one
+    /// when it fits; else the asked reach with the largest dense radius that fits, down to kGrassMinDenseShare of
+    /// the asked one; else the largest reach that fits with the dense radius at that share of it. The kept rows
+    /// grow with either scale, so each search is a bisection (24 steps: 6e-8 of the asked scale).
+    [[nodiscard]] inline GrassReach GrassReachForRowBudget( const GrassDistanceLaw& law, const float askedScale,
+                                                            const double        instancesPerCm2,
+                                                            const std::uint64_t rowBudget ) noexcept
     {
-        if ( GrassRowsNeeded( law, askedScale, instancesPerCm2 ) <= rowBudget )
-            return GrassReach{ askedScale, false };
+        if ( GrassRowsNeeded( law, askedScale, askedScale, instancesPerCm2 ) <= rowBudget )
+            return GrassReach{ askedScale, askedScale, false, false };
+
+        const float leastDense = kGrassMinDenseShare * askedScale;
+        if ( GrassRowsNeeded( law, leastDense, askedScale, instancesPerCm2 ) <= rowBudget )
+        {
+            float low = leastDense, high = askedScale;
+            for ( int step = 0; step < 24; ++step )
+            {
+                const float mid = 0.5f * ( low + high );
+                if ( GrassRowsNeeded( law, mid, askedScale, instancesPerCm2 ) <= rowBudget )
+                    low = mid;
+                else
+                    high = mid;
+            }
+            return GrassReach{ low, askedScale, true, false };
+        }
+
         float low = 0.0f, high = askedScale;
         for ( int step = 0; step < 24; ++step )
         {
             const float mid = 0.5f * ( low + high );
-            if ( GrassRowsNeeded( law, mid, instancesPerCm2 ) <= rowBudget )
+            if ( GrassRowsNeeded( law, kGrassMinDenseShare * mid, mid, instancesPerCm2 ) <= rowBudget )
                 low = mid;
             else
                 high = mid;
         }
-        return GrassReach{ low, true };
+        return GrassReach{ kGrassMinDenseShare * low, low, true, true };
+    }
+
+    /// The reach every one of two varieties' rows pay for: the lesser dense radius and the lesser reach. A frame
+    /// draws all its varieties with one reach, so the meadow's mix of varieties does not change with the distance.
+    [[nodiscard]] inline GrassReach GrassTighterReach( const GrassReach& a, const GrassReach& b ) noexcept
+    {
+        return GrassReach{ std::min( a.DenseScale, b.DenseScale ), std::min( a.Scale, b.Scale ),
+                           a.Clamped || b.Clamped, a.Shortened || b.Shortened };
     }
 } // namespace Desert::Graphic::System
