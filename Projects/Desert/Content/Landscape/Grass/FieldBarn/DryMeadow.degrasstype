@@ -75,7 +75,7 @@
             "Density": 26000.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2000,
-            "EndCullDistance": 6000,
+            "EndCullDistance": 24000,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -167,7 +167,7 @@
             "Density": 650.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2000,
-            "EndCullDistance": 6000,
+            "EndCullDistance": 24000,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -211,7 +211,7 @@
             "Density": 60.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -255,7 +255,7 @@
             "Density": 60.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -299,7 +299,7 @@
             "Density": 20.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2100.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -343,7 +343,7 @@
             "Density": 30.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2700.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -387,7 +387,7 @@
             "Density": 15.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0

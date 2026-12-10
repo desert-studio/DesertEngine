@@ -25,6 +25,7 @@
 #include "Editor/Core/Selection/ModelingStateProperties.hpp"
 #include "Editor/Panels/Foliage/FoliageToolProperties.hpp"
 #include "Editor/Panels/FileExplorer/MigrateDialog.hpp"
+#include "Editor/Import/SourceScene.hpp"
 #include "Editor/Core/Selection/ViewportMode.hpp"
 #include "Editor/Core/Selection/SelectionManager.hpp"
 #include "Editor/Core/Selection/UIPreview.hpp"
@@ -82,6 +83,8 @@
 #include <Engine/Core/Serialize/WorldPartitionRules.hpp>
 #include <Engine/ECS/System/PhysicsBodyLifetime.hpp>
 #include <format>
+#include <string_view>
+#include <utility>
 #include <Engine/ECS/CameraComponent.hpp>
 #include <Engine/ECS/DirectionLightComponent.hpp>
 #include <Engine/ECS/PrefabComponent.hpp>
@@ -512,13 +515,9 @@ namespace Desert::Editor
                 // The pre-exposure follows the adapted luminance one frames-in-flight read-back later
                 // (SceneRenderer: ScenePreExposure's source).
                 if ( m_Burst->Burst.SettlesExposureOn( *frame, EngineContext::GetInstance().GetMaxFramesInFlight() ) )
-                {
-                    if ( const ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
-                        SettleExposureOf( *camera );
-                    else if ( m_Burst->Error.empty() )
-                        m_Burst->Error = NoEditorCameraReason();
-                }
+                    SettleBurstExposure();
             }
+        // Only the editor camera is driven from here; in Play the pose is the world's step (DrivenFrameSeconds).
         if ( m_FrameAdvances )
             if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
                 m_CameraDrive.Step( *camera );
@@ -586,6 +585,14 @@ namespace Desert::Editor
             return reply;
         if ( !burst.Error.empty() )
             return Control::Response::Failure( reply.Id(), burst.Error );
+        // A series is the views of the one scene CutBurstViews cut: Play entered or left on the way swaps the
+        // active scene, and images of two scenes, the second never cut, are no series.
+        const auto& activeScene = m_Workspace.ActiveScene();
+        if ( burst.CutScene.expired() || burst.CutScene.lock() != activeScene )
+            return Control::Response::Failure(
+                 reply.Id(), std::format( "the series '{}' changed scene before its last pose (Play entered or "
+                                          "left); its images are not one view's consecutive poses.",
+                                          burst.Burst.Series ) );
         if ( burst.Written != burst.Burst.Poses )
             return Control::Response::Failure(
                  reply.Id(),
@@ -625,16 +632,37 @@ namespace Desert::Editor
 
     namespace
     {
-        // The renderer of every view of the active scene @p camera feeds: the one rule CutViewsOf and
-        // SettleExposureOf reach their views by.
-        template <typename Apply>
-        void ForEachRendererOf( SceneWorkspace& workspace, const ::Desert::Core::EditorCamera& camera, Apply&& apply )
+        // The refusal of whatever addresses the active scene's views when there is no scene.
+        constexpr std::string_view NoSceneReason = "there is no scene, so there is no view to address.";
+
+        // THE ONE WALK OVER THE ACTIVE SCENE'S VIEWS: the renderer of every view whose camera @p feeds accepts.
+        template <typename Feeds, typename Apply>
+        void ForEachViewRenderer( SceneWorkspace& workspace, Feeds&& feeds, Apply&& apply )
         {
             if ( const auto& scene = workspace.ActiveScene() )
                 for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                    if ( scene->GetViewCamera( view ).get() == &camera )
+                    if ( feeds( scene->GetViewCamera( view ).get() ) )
                         if ( auto* renderer = scene->GetViewRenderer( view ) )
                             apply( *renderer );
+        }
+
+        // Every view of the active scene, whatever camera feeds it: a frame burst's views, in the editor and
+        // in Play alike (CutBurstViews, SettleBurstExposure).
+        template <typename Apply>
+        void ForEachRenderer( SceneWorkspace& workspace, Apply&& apply )
+        {
+            ForEachViewRenderer(
+                 workspace, []( const ::Desert::Core::Camera* ) { return true; }, std::forward<Apply>( apply ) );
+        }
+
+        // Only the views @p camera feeds: a placed pose of the editor camera (CutViewsOf).
+        template <typename Apply>
+        void ForEachRendererOf( SceneWorkspace& workspace, const ::Desert::Core::EditorCamera& camera,
+                                Apply&& apply )
+        {
+            ForEachViewRenderer(
+                 workspace, [&camera]( const ::Desert::Core::Camera* viewCamera )
+                 { return viewCamera == &camera; }, std::forward<Apply>( apply ) );
         }
     } // namespace
 
@@ -666,11 +694,19 @@ namespace Desert::Editor
         ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
     }
 
-    void ControlService::SettleExposureOf( const ::Desert::Core::EditorCamera& camera )
+    void ControlService::CutBurstViews()
     {
-        // A FRAME BURST'S WARM-UP ENDS (Common::FrameBurst::SettlesExposureOn): every view this camera
-        // feeds lands its eye adaptation on what this frame measures, as CutViewsOf finds them; nothing else resets.
-        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.SettleExposure(); } );
+        // A FRAME BURST STARTS: every view of the active scene is cut as a placed pose cuts its views. The series
+        // belongs to the scene's views, not to the editor camera, so a Play view (the pawn's camera entity) is
+        // cut the same way (GRASS-SPARKLE D2: a burst in Play was refused for want of an editor camera).
+        ForEachRenderer( m_Workspace, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
+    }
+
+    void ControlService::SettleBurstExposure()
+    {
+        // A FRAME BURST'S WARM-UP ENDS (Common::FrameBurst::SettlesExposureOn): every view of the active scene
+        // lands its eye adaptation on what this frame measures, as CutBurstViews finds them; nothing else resets.
+        ForEachRenderer( m_Workspace, []( auto& renderer ) { renderer.SettleExposure(); } );
     }
 
     void ControlService::ServiceRequest()
@@ -1786,21 +1822,29 @@ namespace Desert::Editor
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Value[0] );
                 else
                 {
-                    // A FRAME BURST (Common::FrameBurst, UE Movie Render Queue): the editor camera's views are cut
+                    // A FRAME BURST (Common::FrameBurst, UE Movie Render Queue): the active scene's views are cut
                     // as a placed pose cuts them, then every frame of the burst is counted - none renders between
-                    // two of them - so two plays of one burst give the same images.
-                    ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera();
-                    if ( camera == nullptr )
-                        return Control::Response::Failure( request.Id, NoEditorCameraReason() );
+                    // two of them - so two plays of one burst give the same images. It needs a scene, not the
+                    // editor camera: in Play the pose is the world's fixed step and the view the game's.
+                    if ( !m_Workspace.ActiveScene() )
+                        return Control::Response::Failure( request.Id, std::string( NoSceneReason ) );
+                    // In Play a pose is one fixed step of the world's clock (DrivenFrameSeconds); a Play without
+                    // one would run the series on the wall clock and hand over images that are no steps at all.
+                    const std::optional<double> playClock = PlaySimulatedSeconds();
+                    if ( m_Play.InPlayMode() && !playClock )
+                        return Control::Response::Failure(
+                             request.Id,
+                             "a series in Play steps the world's clock once per pose, and this Play has "
+                             "none to step (the scene has no running physics world)." );
                     // From the cut on, the texture streamer settles every move before a frame is drawn
                     // (StreamingBlock), so a replay samples the mips its own frames asked for (GRASS-FLICKER-CYCLE
                     // D7: the quiescence wait holds only uncounted frames, and every burst frame is counted).
-                    CutViewsOf( *camera );
+                    CutBurstViews();
                     m_Burst.reset(); // the old owner lets the streamer go before the new one holds it
                     Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
-                    m_Burst.emplace( RunningBurst{
-                         *request.Burst, m_FrameIndex, PlaySimulatedSeconds(),
-                         StreamingBlock{ textures, m_StreamingHolders } } );
+                    m_Burst.emplace( RunningBurst{ *request.Burst, m_FrameIndex, playClock,
+                                                   m_Workspace.ActiveScene(),
+                                                   StreamingBlock{ textures, m_StreamingHolders } } );
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
                 // MEM-BUDGET2 D1: the memory window of these counted frames, both forms - the renderer's frame
@@ -1888,12 +1932,7 @@ namespace Desert::Editor
                 // or relative to it), or an absolute path.
                 std::filesystem::path asset( request.Path );
                 if ( asset.is_relative() )
-                {
-                    const auto first = asset.begin();
-                    asset            = ( first != asset.end() && *first == "Content" )
-                                            ? Common::Constants::Path::ASSETS_PATH / asset.lexically_relative( "Content" )
-                                            : Common::Constants::Path::ASSETS_PATH / asset;
-                }
+                    asset = Common::Constants::Path::ASSETS_PATH / Control::ProtocolDetail::AssetKeyOf( request.Path );
                 if ( std::error_code ec; !std::filesystem::is_regular_file( asset, ec ) )
                     return Control::Response::Failure( request.Id,
                                                        std::format( "spawn: no asset file '{}'", asset.generic_string() ) );
@@ -1974,6 +2013,43 @@ namespace Desert::Editor
                     return Control::Response::Failure( request.Id, migrated.GetError() );
                 Common::Json::Object payload;
                 payload["report"] = Common::Json::Value( migrated.GetValue() );
+                return Control::Response::Success( request.Id, std::move( payload ) );
+            }
+            case Control::Op::ImportScene:
+            {
+                // The one scene import (SourceScene.hpp ImportSourceScene: read, build, one [SceneImport] line,
+                // the stored report for an unchanged source); a refusal answers with its reason as the error.
+                SourceSceneBuildOptions options;
+                options.DefaultPawn = request.ImportPawn;
+                const auto imported = ImportSourceScene( request.ImportSource, request.ImportScene, options );
+                if ( !imported )
+                    return Control::Response::Failure( request.Id, imported.GetError() );
+                const SourceSceneReport& report = imported.GetValue();
+                const auto               count  = []( const uint64_t value )
+                { return Common::Json::Value( static_cast<int64_t>( value ) ); };
+                const auto subjects = []( const std::vector<SourceSceneNote>& notes )
+                {
+                    Common::Json::Value::Array named;
+                    named.reserve( notes.size() );
+                    for ( const auto& note : notes )
+                        named.push_back( Common::Json::Value( note.Subject + ": " + note.Reason ) );
+                    return Common::Json::Value( std::move( named ) );
+                };
+                Common::Json::Object payload;
+                payload["sourceInstances"] = count( report.Source.Instances );
+                payload["sourceObjects"]   = count( report.Source.Objects );
+                payload["sourceMeshes"]    = count( report.Source.UniqueMeshes );
+                payload["sourceTriangles"] = count( report.Source.Triangles );
+                payload["instances"]       = count( report.InstancesWritten );
+                payload["objects"]         = count( report.ObjectsWritten );
+                payload["meshes"]          = count( report.MeshesWritten );
+                payload["materials"]       = count( report.MaterialsWritten );
+                payload["textures"]        = count( report.TexturesWritten );
+                payload["fields"]          = count( report.FoliageFields );
+                payload["colliding"]       = count( report.CollidingMeshes );
+                payload["upToDate"]        = Common::Json::Value( report.UpToDate );
+                payload["excluded"]        = subjects( report.Excluded );
+                payload["approximated"]    = subjects( report.Approximated );
                 return Control::Response::Success( request.Id, std::move( payload ) );
             }
 
@@ -2094,9 +2170,10 @@ namespace Desert::Editor
     std::string ControlService::NoEditorCameraReason() const
     {
         if ( !m_Workspace.ActiveScene() )
-            return "there is no scene, so there is no view to address.";
-        return "the active view has no camera to address: it is neither the editor's fly camera nor, in Play, "
-               "a camera entity the player looks through. Open a scene view, or leave Play ('Action' / 'Stop').";
+            return std::string( NoSceneReason );
+        return "the active view has no camera this command can address: it addresses the editor's fly camera "
+               "(in Play only the pose and the lens of the camera entity the player looks through, never a glide, "
+               "spin or tilt). Open a scene view, or leave Play ('Action' / 'Stop').";
     }
 
     // `selection set SunElevation|SunAzimuth <deg>`: the Details direction widget's two numbers, through the same

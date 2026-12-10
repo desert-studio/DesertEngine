@@ -1,19 +1,18 @@
 #pragma once
 
+#include <Audio/StreamingVoice.hpp>
 #include <Engine/Media/MediaPlayer.hpp>
-
-#include <memory>
 
 namespace Desert::Media
 {
-    // The MediaPlayer's sound, into the engine's miniaudio mix (Audio::AudioEngine): a streaming data
-    // source the device thread pulls from. PlayedFrames counts what the DEVICE has consumed — that count is
-    // the player's master clock, so an underrun (silence) stalls the picture instead of letting it run away.
+    // The MediaPlayer's sound, into the engine's mix through an Audio::StreamingVoice in the project's media
+    // sound class. PlayedFrames counts what the DEVICE has consumed — that count is the player's master clock,
+    // so an underrun (silence) stalls the picture instead of letting it run away.
     class MediaAudioOutput final : public IMediaAudioSink
     {
     public:
-        MediaAudioOutput();
-        ~MediaAudioOutput() override;
+        MediaAudioOutput()           = default;
+        ~MediaAudioOutput() override = default;
         MediaAudioOutput( const MediaAudioOutput& )            = delete;
         MediaAudioOutput& operator=( const MediaAudioOutput& ) = delete;
 
@@ -26,9 +25,7 @@ namespace Desert::Media
 
         void SetVolume( float volume );
 
-        struct Impl;
-
     private:
-        std::unique_ptr<Impl> m_Impl;
+        Audio::StreamingVoice m_Voice;
     };
 } // namespace Desert::Media

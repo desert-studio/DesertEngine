@@ -248,7 +248,7 @@
             // The colour the tinted ground varies about, for the cover to carry the ground's detail.
             const vec3 groundMean =
                  c.Lai > 0.0 ? LandscapeGroundMeanAlbedo( CurrentTerrain, TerrainMaterial(), w0, w1 ) * tint : vec3( 1.0 );
-            cover = LandscapeApplyGrassCover( c, groundMean, V, normalize( v_Normal ), s.Albedo, s.N, s.Roughness, s.AO,
+            cover = LandscapeApplyGrassCover( c, groundMean, V, normalize( v_Normal ), s.Albedo, s.Roughness, s.AO,
                                               transmission );
             return s;
         }

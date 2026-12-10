@@ -365,8 +365,29 @@ namespace Desert::Player
             Recorded,
             Collected
         };
-        bool          m_ShotRecorded      = false;
-        bool          m_ShotCollected     = false; ///< written once; the frames presented before Close lands skip it
+        // THE SERIES (--shot-count): frame m_ShotNext of it is recorded on game frame Frames + m_ShotNext and
+        // written at its present; m_ShotNext == Count = the series is over (the frames presented before Close
+        // lands record nothing). A pending frame is recorded and not yet written.
+        uint32_t      m_ShotNext          = 0;
+        bool          m_ShotPending       = false;
+        // THE SHOT CLOCK: --shot-frames, --shot-hold and the series count game frames from the first one on which
+        // no pipeline (engine or material) is compiling and the frame before started none. Material pipelines do
+        // not hold the reveal (PipelineBuilds.hpp), so a game frame counted from the reveal can still draw grass
+        // and ground with the default surface; a measurement must photograph the world it asked for.
+        std::optional<uint32_t> m_ShotSettledAt;      ///< m_GameFrames before the first settled game frame
+        uint64_t           m_ShotCompilesStarted = 0; ///< pipeline compiles started, seen at the last game frame
+        [[nodiscard]] bool ShotClockRuns() const
+        {
+            return m_ShotSettledAt.has_value();
+        }
+        [[nodiscard]] uint32_t ShotFrames() const
+        {
+            return m_ShotSettledAt ? m_GameFrames - *m_ShotSettledAt : 0;
+        }
+        void          AdvanceShotClock();
+        bool          m_HoldPressed       = false; ///< --shot-hold's key is down (pressed through the window)
+        double        m_SwayY             = 0.0;   ///< --shot-sway's cursor height sent so far
+        uint32_t      m_SwayFrames        = 0;     ///< --shot-sway's game frames swayed so far
         BootShotState m_BootShot          = BootShotState::Waiting;
         bool          m_BootReportWritten = false;
         // Milliseconds from the process start (RuntimeStartup::ProcessStart).
@@ -401,6 +422,12 @@ namespace Desert::Player
         void                                MeasureTravelPresent( double gapMs );
         /// Recorded into the command buffer if this game frame is the one asked for. Nothing otherwise.
         void RecordShotIfDue();
+        /// --shot-aa: the method set the way the quality menu sets it; an unknown name refuses the start.
+        [[nodiscard]] Common::BoolResultStr ApplyShotAntiAliasing() const;
+        /// --shot-hold: the key pressed or released through the window's own GLFW key callback, so it reaches
+        /// the player by the path a real key takes (OnKeyPressed -> InputPlayerKey).
+        void SendHeldKey( bool pressed );
+        void SendSway();
         /// Under the presenter: asks it for the loading shot that is due, if any.
         void RequestLoadingShotIfDue();
         /// The loading shots whose writes have finished: their results, into the exit code.

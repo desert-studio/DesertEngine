@@ -300,6 +300,9 @@ namespace Desert::Graphic
                 // height fog reads back as a texture, so its precision is the precision of every distance it
                 // reconstructs.
                 gbufferSpec.Attachments.Attachments.emplace_back( ViewTargetFormats::kGBufferDepth );
+                // The colours are storage images too: "Grass: Coverage Merge" blends the grass into them in place.
+                for ( FramebufferAttachment& colour : gbufferSpec.Attachments.Attachments )
+                    colour.Storage = colour.Format != ViewTargetFormats::kGBufferDepth;
                 m_GBuffer = Graphic::Framebuffer::Create( gbufferSpec );
                 m_GBuffer->Resize( width, height );
 
@@ -635,23 +638,22 @@ namespace Desert::Graphic
             }
             case 21:
             {
-                const auto& tonemapSystem = m_Systems.Tonemap;
-                // FXAA consumes the tonemapped image (LDR). It only runs when the machine's post AA is FXAA
-                // (Common::Settings::MachineSettings::AA — it left SceneSettings with К3).
-                RegisterSystem<System::FXAARenderer>( m_Systems.FXAA, this,
-                                                      tonemapSystem->GetSystemFramebuffer() );
+                // FXAA filters the HDR scene colour at the render extent before any upscale (GRASS-COVERAGE D9,
+                // AddFrameTemporal): its input and output are graph textures, so it has no target framebuffer.
+                // It only runs when the machine's post AA is FXAA.
+                RegisterSystem<System::FXAARenderer>( m_Systems.FXAA, this, std::shared_ptr<Framebuffer>{} );
                 if ( !m_Systems.FXAA->Initialize() )
-                    LOG_ERROR( "[SceneRenderer] FXAA did not initialise; the image is drawn without post AA." );
+                    LOG_ERROR( "[SceneRenderer] FXAA did not initialise; every frame under it names the refusal "
+                               "(AddFrameTemporal)." );
                 return "FXAA";
             }
             case 22:
             {
-                const auto& tonemapSystem = m_Systems.Tonemap;
-                // SMAA consumes the same tonemapped image. Runs only when the machine's post AA is SMAA.
-                RegisterSystem<System::SMAARenderer>( m_Systems.SMAA, this,
-                                                      tonemapSystem->GetSystemFramebuffer() );
+                // SMAA filters the same scene colour, as FXAA does. Runs only when the machine's post AA is SMAA.
+                RegisterSystem<System::SMAARenderer>( m_Systems.SMAA, this, std::shared_ptr<Framebuffer>{} );
                 if ( !m_Systems.SMAA->Initialize() )
-                    LOG_ERROR( "[SceneRenderer] SMAA did not initialise; the image is drawn without post AA." );
+                    LOG_ERROR( "[SceneRenderer] SMAA did not initialise; every frame under it names the refusal "
+                               "(AddFrameTemporal)." );
 
                 return "SMAA";
             }
@@ -1295,6 +1297,17 @@ namespace Desert::Graphic
                                    m_RenderPath == Core::RenderPath::Deferred && m_GBuffer, m_ProgramRefusals );
         m_GIPipeline    = GlobalIllumination::PipelineFor( m_RenderMethods.GlobalIllumination.Effective, quality,
                                                            Common::Scalability::QualityState::Catalog() );
+        // The tier's final gather on that pipeline: ReSTIR only where its tracer is (ReSTIRGatherRuns: the
+        // hardware one) and while its programs are not refused (m_ProgramRefusals.FinalGather); otherwise the
+        // screen probes gather, and the methods row says why.
+        {
+            const auto finalGather = static_cast<Common::Scalability::ScreenProbeGatherMethod>(
+                 quality.As<int>( Parameter::ScreenProbeGatherMethod ) );
+            ResolveFinalGather( m_RenderMethods, finalGather, m_GIPipeline.Traced && m_GIPipeline.ScreenProbes,
+                                GlobalIllumination::ReSTIRGatherRuns( finalGather, m_GIPipeline ),
+                                m_ProgramRefusals );
+            m_ReSTIRGather = ReSTIRGathers( m_RenderMethods );
+        }
         ReportRenderMethods( m_RenderMethods );
         ReleaseUnread();
         // A PATH-TRACED VIEW renders its own anti-aliasing: each path starts at a random point of its pixel and
@@ -1356,12 +1369,6 @@ namespace Desert::Graphic
         m_ScreenProbeTemporalMaxFastUpdate =
              static_cast<float>( quality.As<int>( Parameter::ScreenProbeTemporalFastUpdatePercent ) ) / 100.0f;
         m_ScreenProbeSpatialFilter = quality.As<int>( Parameter::ScreenProbeSpatialFilter ) != 0;
-        // The tier's final gather, run only where its tracer is (ReSTIRGatherRuns: the hardware one); every other
-        // traced view gathers with the screen probes.
-        m_ReSTIRGather =
-             GlobalIllumination::ReSTIRGatherRuns( static_cast<Common::Scalability::ScreenProbeGatherMethod>(
-                                                        quality.As<int>( Parameter::ScreenProbeGatherMethod ) ),
-                                                   m_GIPipeline );
         m_SurfaceCacheAsyncRadiosity = quality.As<int>( Parameter::SurfaceCacheAsyncRadiosity ) != 0;
         m_ScreenProbeDownsample      = quality.As<uint32_t>( Parameter::ScreenProbeDownsample );
         m_ScreenProbeTracedTexels    = quality.As<uint32_t>( Parameter::ScreenProbeTracedTexels );
@@ -1412,7 +1419,8 @@ namespace Desert::Graphic
                  .BladeSegmentPixels =
                       static_cast<float>( quality.As<int>( Parameter::FoliageGrassBladeSegmentPixels ) ),
                  .BladeCardHull  = quality.As<int>( Parameter::FoliageGrassBladeCardHull ) != 0,
-                 .TextureMipBias = TextureMipBiasOf( quality ) };
+                 .CoverageSamples = quality.As<uint32_t>( Parameter::FoliageGrassCoverageSamples ),
+                 .TextureMipBias  = TextureMipBiasOf( quality ) };
             if ( const auto& grass = m_Systems.Grass )
                 grass->SetQuality( grassQuality );
             // The scene view's frame carries the lens made of it (ViewFrame::GrassLens, OnUpdate).
@@ -1926,6 +1934,11 @@ namespace Desert::Graphic
         // accumulation is the image, and an upscaler's history would only blur the converging estimate.
         int                settingPercent  = m_Quality.As<int>( Parameter::RenderScalePercent );
         std::optional<int> overridePercent = m_DebugView.ScreenPercentage;
+        // An explicit Resolution.Percent (a scalability override, not the level's value) is a percent the user
+        // asked for, as the viewport's is: ResolveViewResolution keeps it whatever the method (GRASS-COVERAGE D8,
+        // a method with no history renders the LEVEL's percent at 100 %). The viewport's own wins over it.
+        if ( !overridePercent && m_Quality.Overridden[static_cast<std::size_t>( Parameter::RenderScalePercent )] )
+            overridePercent = settingPercent;
         // The wireframe view renders without anti-aliasing (BeginScene): no temporal method to reconstruct with. A
         // path-traced view under PathTracing.Denoiser RR keeps Ray Reconstruction and the render scale, at most
         // 100 %: the network takes no supersampled input (SupersampleRefusal), and a supersampled path-traced
@@ -3420,15 +3433,6 @@ namespace Desert::Graphic
             AddFrameLensFlare( graph, textures, postInput, values );
             AddFrameTonemap( graph, textures, outlined.IsValid() ? outlined : postSource, frame );
 
-            if ( m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA )
-            {
-                AddFrameFXAA( graph, textures );
-            }
-            else if ( m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA )
-            {
-                AddFrameSMAA( graph, textures );
-            }
-
             // THE GAME UI OVER THE FINAL IMAGE (UE: Slate/UMG draw over the display-referred final image, after
             // the tonemapper). The canvas holds display-encoded colours: drawn before the post chain it was
             // exposed, tonemapped and bloomed as scene light, and a buffer view (World Normal...), which skips the
@@ -4654,6 +4658,18 @@ namespace Desert::Graphic
                        Common::Scalability::kShadowMethodNames, program, error );
     }
 
+    bool SceneRendererImpl::EnsureReSTIRGatherPrograms()
+    {
+        const auto built = m_ScreenProbeGather->EnsureReSTIRPrograms( m_GIPipeline );
+        if ( built )
+            return true;
+        static constexpr std::array kReSTIR{ Common::Scalability::ScreenProbeGatherMethod::ReSTIR };
+        RefuseMethods( m_ProgramRefusals.FinalGather, m_RetriedProgramRefusals.FinalGather,
+                       std::span<const Common::Scalability::ScreenProbeGatherMethod>( kReSTIR ), "Final gather",
+                       Common::Scalability::kScreenProbeGatherMethodNames, "ReSTIRGather", built.GetError() );
+        return false;
+    }
+
     void SceneRendererImpl::RefuseShadowPrograms( const ProgramRefusals& deferred )
     {
         for ( const MethodRefusal<Common::Scalability::ShadowMethod>& refusal : deferred.Shadows )
@@ -4688,6 +4704,7 @@ namespace Desert::Graphic
         m_RetriedProgramRefusals.GlobalIllumination = std::exchange( m_ProgramRefusals.GlobalIllumination, {} );
         m_RetriedProgramRefusals.Reflections        = std::exchange( m_ProgramRefusals.Reflections, {} );
         m_RetriedProgramRefusals.Shadows            = std::exchange( m_ProgramRefusals.Shadows, {} );
+        m_RetriedProgramRefusals.FinalGather        = std::exchange( m_ProgramRefusals.FinalGather, {} );
         // The deferred composite's refused permutations are acquired and built again now (they are not made
         // lazily on use): the ones still refused are refused again, said only when the reason changed.
         const auto& deferredSystem = m_Systems.DeferredLighting;
@@ -4808,10 +4825,9 @@ namespace Desert::Graphic
         // buffer is still recording or submitted frames are executing.
         renderer.WaitDeviceIdle();
         renderer.ResizeWindowEvent( width, height );
-        // THE OUTPUT SET (ViewTargetSet::Output): the post-process chain after the temporal resolve.
+        // THE OUTPUT SET (ViewTargetSet::Output): the post-process chain after the temporal resolve (FXAA and SMAA
+        // run before it on graph textures and have no target of their own).
         m_Systems.Tonemap->Resize( width, height );
-        m_Systems.FXAA->Resize( width, height );
-        m_Systems.SMAA->Resize( width, height );
         // THE RENDER SET at the last accepted frame's scale; the next frame's own split corrects it if the
         // scale changed (OnUpdate -> ResizeRenderTargets( frame.Split.Render )).
         if ( const auto split = MakeResolutionSplit( m_ViewExtent, m_LastRenderScalePercent ) )
@@ -5600,12 +5616,15 @@ namespace Desert::Graphic
         // (UE: TAA -> DOF -> MotionBlur), under the same single-sample rule.
         const bool depthOfField = DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
                                   m_TargetFramebuffer->GetSpecification().Samples == 1;
-        // GRASS-ROOT: the blade edge composite (View/BladeEdgeComposite.hpp WHERE IT RUNS) gives every method
-        // below, and a frame with none, one scene colour; such a frame comes here as motion blur's does.
-        const bool bladeEdge = textures.Transients.BladeEdge.IsValid() && m_TargetFramebuffer &&
-                               m_TargetFramebuffer->GetSpecification().Samples == 1;
+        // GRASS-COVERAGE D9: FXAA / SMAA filter the scene colour at the render extent, before the spatial upscale
+        // and the SSAA downsample (AMD FSR 1 Integration Guide: a spatial upscale takes an already antialiased
+        // frame; UE: FXAA before PrimaryUpscale) - at 87 % they ran after the stretch, on twice the aliasing. A
+        // frame with one comes here as motion blur's does. A temporal method's post AA is None (BeginScene), and
+        // FXAA / SMAA always render one sample (ResolveAntiAliasingForPath).
+        const bool postAA = m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA ||
+                            m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA;
         if ( !m_TargetFramebuffer ||
-             ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur && !bladeEdge ) )
+             ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur && !postAA ) )
             return {};
         // Every refusal below renders the frame WITHOUT the resolve and says so by name: an invalid set, so the
         // caller post-processes the scene colour and draws the overlays into the scene target.
@@ -5647,14 +5666,16 @@ namespace Desert::Graphic
              .History              = histories,
              .PrevHistory          = temporal ? m_ViewState.UpscalerHistory() : nullptr,
              .Quality              = &m_Quality };
-        if ( bladeEdge )
+        if ( postAA )
         {
-            // The colour every method below starts from, ordered by the depth the same methods read.
-            const Common::ResultStr<RDG::TextureRef> composited = m_BladeEdgeComposite.AddPass(
-                 graph, inputs.SceneColor, inputs.SceneDepth, textures.Transients.BladeEdge );
-            if ( !composited )
-                return withoutTemporal( composited.GetError() );
-            inputs.SceneColor = composited.GetValue();
+            // The colour the upscale, the downsample or the post chain starts from.
+            const Common::ResultStr<RDG::TextureRef> antiAliased =
+                 m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA
+                      ? AddFrameFXAA( graph, inputs.SceneColor )
+                      : AddFrameSMAA( graph, textures, inputs.SceneColor );
+            if ( !antiAliased )
+                return withoutTemporal( antiAliased.GetError() );
+            inputs.SceneColor = antiAliased.GetValue();
         }
         RDG::TextureRef resolvedColor;
         if ( spatial )
@@ -5828,19 +5849,11 @@ namespace Desert::Graphic
 
     std::shared_ptr<Desert::Graphic::Framebuffer> SceneRendererImpl::GetDisplayFramebuffer() const
     {
-        // FXAA/SMAA write their own framebuffer downstream of tonemap; otherwise tonemap output IS final.
-        System::RenderSystem* finalSystem = m_Systems.Tonemap.get();
-        if ( m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA )
-        {
-            finalSystem = m_Systems.FXAA.get();
-        }
-        else if ( m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA )
-        {
-            finalSystem = m_Systems.SMAA.get();
-        }
-        if ( finalSystem == nullptr )
+        // The tonemap's output is the final image under every AA mode: FXAA and SMAA run before it, on the scene
+        // colour at the render extent (AddFrameTemporal, GRASS-COVERAGE D9).
+        if ( !m_Systems.Tonemap )
             return nullptr;
-        return finalSystem->GetSystemFramebuffer();
+        return m_Systems.Tonemap->GetSystemFramebuffer();
     }
 
     const std::shared_ptr<Desert::Graphic::Image2D> SceneRendererImpl::GetFinalImage()

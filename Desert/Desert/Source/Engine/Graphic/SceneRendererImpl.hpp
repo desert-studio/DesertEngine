@@ -58,9 +58,10 @@
 #include <Engine/Graphic/GpuDriven/GpuSceneRegistry.hpp>
 #include <Engine/Graphic/GpuDriven/InstanceCulling.hpp>
 #include <Engine/Graphic/GpuDriven/InstanceCullValidation.hpp>
-#include <Engine/Graphic/View/BladeEdgeComposite.hpp>
+#include <Engine/Graphic/View/SunVisibilityResolve.hpp>
 #include <Engine/Graphic/View/DepthOfField.hpp>
 #include <Engine/Graphic/View/MotionBlur.hpp>
+#include <Engine/Graphic/View/GrassCoverage.hpp>
 #include <Engine/Graphic/View/SpatialUpscale.hpp>
 #include <Engine/Graphic/View/TemporalUpscaler.hpp>
 #include <Engine/Core/ViewBudget.hpp>
@@ -627,9 +628,14 @@ namespace Desert::Graphic
         // sharpen after any resolve (View/SpatialUpscale.hpp). Each owns its compute pipeline, like the above.
         SpatialUpscale m_SpatialUpscale;
         Sharpen        m_Sharpen;
-        // GRASS-ROOT: the blade edge composite before every method above and below (View/BladeEdgeComposite.hpp
-        // WHERE IT RUNS). Owns its compute pipeline, like them; no state between frames.
-        BladeEdgeComposite m_BladeEdgeComposite;
+        // GRASS-COVERAGE: the grass's coverage of a pixel counted inside the frame (View/GrassCoverage.hpp ORDER IN
+        // A FRAME; AddFrameGrassVisibility / AddFrameGrassVisibilityResolve). Owns the pipelines of its nodes, like
+        // the above; no state between frames.
+        GrassCoverage m_GrassCoverage;
+        // GRASS-AA-PAR: the sun's screen visibility between its estimators (the contact march, the screen mask)
+        // and the deferred lighting, reconstructed over the neighbours' sample sets (View/SunVisibilityResolve.hpp).
+        // Owns its two compute pipelines, like the above; no state between frames.
+        SunVisibilityResolve m_SunVisibility;
         // MR2: the view's motion blur (View/MotionBlur.hpp) and this frame's settings (BeginScene).
         std::unique_ptr<MotionBlur> m_MotionBlur = std::make_unique<MotionBlur>();
         MotionBlurSettings          m_MotionBlurSettings;
@@ -1633,8 +1639,13 @@ namespace Desert::Graphic
         // @p frame: the view whose lens the composite applies (LENS-POST: Panini's FOV, the grain's frame seed).
         void AddFrameTonemap( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef source,
                               const ViewFrame& frame );
-        void AddFrameFXAA( RDG::Builder& graph, FrameTextures& textures );
-        void AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures );
+        // GRASS-COVERAGE D9: FXAA / SMAA on the HDR scene colour at the render extent, before the spatial upscale
+        // and the SSAA downsample (AddFrameTemporal). @p sceneColor: the scene colour; the result is its
+        // anti-aliased copy, a graph transient of the same extent and format. Error (named) when the renderer is
+        // missing or not ready.
+        [[nodiscard]] Common::ResultStr<RDG::TextureRef> AddFrameFXAA( RDG::Builder& graph, RDG::TextureRef sceneColor );
+        [[nodiscard]] Common::ResultStr<RDG::TextureRef> AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures,
+                                                                       RDG::TextureRef sceneColor );
         // The backdrop pyramid the UI samples (invalid when the blur is not recorded this frame).
         RDG::TextureRef AddFrameBackdropBlur( RDG::Builder& graph, FrameTextures& textures,
                                               const std::vector<RDG::TextureRef>& sceneColor );
@@ -1866,6 +1877,10 @@ namespace Desert::Graphic
                                    std::string_view program, std::string_view error );
         void RefuseProgramMethods( std::span<const Common::Scalability::ShadowMethod> methods,
                                    std::string_view program, std::string_view error );
+        // The ReSTIR final gather's programs (ScreenProbeGather::EnsureReSTIRPrograms on m_GIPipeline), asked where
+        // the final gather was chosen: false when one did not build - ReSTIR is refused by name on the FinalGather
+        // axis (one ERROR line, RefuseProgramMethods' rule) and the next BeginScene gathers with the screen probes.
+        [[nodiscard]] bool EnsureReSTIRGatherPrograms();
         // The DeferredLightingRenderer's refused Shadows programs (its Refusals) through RefuseProgramMethods.
         void RefuseShadowPrograms( const ProgramRefusals& deferred );
         // The path tracer (@p program: "PathTracer" or "EmissiveLightList", static storage) could not be brought
@@ -1988,9 +2003,9 @@ namespace Desert::Graphic
         float m_ScreenProbeTemporalMaxFrames     = 10.0f;
         float m_ScreenProbeTemporalMaxFastUpdate = 0.9f; // 0..1
         bool  m_ScreenProbeSpatialFilter         = true;
-        // The traced GI's final gather is the ReSTIR one (Scalability GlobalIllumination.FinalGather = ReSTIR on
-        // the hardware tracer, GlobalIllumination::ReSTIRGatherRuns; ScreenProbeGatherInputs::ReSTIR), refreshed
-        // each BeginScene.
+        // The traced GI's final gather is the ReSTIR one (ReSTIRGathers( m_RenderMethods ): Scalability
+        // GlobalIllumination.FinalGather = ReSTIR on the hardware tracer, its programs not refused -
+        // ResolveFinalGather; ScreenProbeGatherInputs::ReSTIR), refreshed each BeginScene.
         bool m_ReSTIRGather = false;
         // The surface cache's radiosity on the async compute queue (Scalability
         // GlobalIllumination.SurfaceCacheAsyncRadiosity, SurfaceCacheRenderer::IndirectLightingInputs::Async),

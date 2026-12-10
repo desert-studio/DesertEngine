@@ -143,7 +143,9 @@ namespace Desert::Editor
     ::Desert::Core::Formats::TextureColorSpace SourceKeyColorSpace( const std::string_view sourceKey )
     {
         static constexpr std::string_view kColourKeys[] = { "gltf.baseColorTexture", "gltf.emissiveTexture",
-                                                            "fbx.DiffuseColor", "fbx.EmissiveColor" };
+                                                            "fbx.DiffuseColor", "fbx.EmissiveColor",
+                                                            "blender.BaseColor", "blender.Emission",
+                                                            "blender.SubsurfaceColor" };
         return std::ranges::find( kColourKeys, sourceKey ) != std::end( kColourKeys )
                     ? ::Desert::Core::Formats::TextureColorSpace::SRGB
                     : ::Desert::Core::Formats::TextureColorSpace::Linear;

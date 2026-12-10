@@ -959,6 +959,37 @@ namespace Desert::Graphic::System
                 }
             }
         }
+        // GRASS-COVERAGE: the grass raster's and resolve's cells of @p handle (Visibility, VisibilityResolve) at
+        // every coverage sample count the frame can pick (2, 4, 8), composed as BuildGpuInstancedDraws acquires
+        // them - InstanceDrawPermutation (the plain or ids one, and its compacted bins' rows twin for the raster
+        // pass a bin draws), then GrassCoverageVariant - so the cooked hash is the acquired one.
+        void AppendGrassCoverageVariants( const Runtime::MaterialService& materials,
+                                          const Runtime::ShaderService& shaders, const ::Common::AssetHandle& handle,
+                                          const MeshVertexPath path, const bool ids,
+                                          std::set<std::pair<std::string, uint64_t>>& listed,
+                                          std::vector<Core::CookedProgramVariant>& variants )
+        {
+            for ( const MeshPass pass : { MeshPass::Visibility, MeshPass::VisibilityResolve } )
+            {
+                const auto cell = materials.CellShaderNameOf( handle, path, pass );
+                if ( !cell || shaders.GetByName( cell.GetValue() ) == nullptr )
+                    continue;
+                const Core::ShaderVariant base =
+                     ids ? MeshRenderer::SurfaceInstanceIdsVariant() : Core::ShaderVariant{};
+                std::vector<Core::ShaderVariant> under{ base };
+                if ( std::ranges::find( MeshRenderer::kDrawRowsPasses, pass ) !=
+                     std::ranges::end( MeshRenderer::kDrawRowsPasses ) )
+                    under.push_back( MeshRenderer::SurfaceDrawRowsVariant( base ) );
+                for ( const Core::ShaderVariant& permutation : under )
+                    for ( const uint32_t samples : { 2u, 4u, 8u } )
+                    {
+                        Core::ShaderVariant coverage = MeshRenderer::GrassCoverageVariant( permutation, samples );
+                        if ( listed.emplace( cell.GetValue(), coverage.Hash() ).second )
+                            variants.push_back( { cell.GetValue(), std::move( coverage ) } );
+                    }
+            }
+        }
+
     } // namespace
 
     std::vector<Core::CookedProgramVariant> MeshRenderer::MaterialProgramVariants(
@@ -1036,6 +1067,9 @@ namespace Desert::Graphic::System
             // The compacted bins' blade cells over the full list (a section or cascade without a list of ids).
             AppendDrawRowsVariants( materials, shaders, handle, MeshVertexPath::GrassBlade, /*ids*/ false, listed,
                                     variants );
+            // Every GPU-instanced section's raster and resolve cells take the coverage permutation (cellOf).
+            for ( const MeshVertexPath path : kDrawRowsPaths )
+                AppendGrassCoverageVariants( materials, shaders, handle, path, /*ids*/ false, listed, variants );
         }
         // The cells a GPU-instanced id list is drawn through, for the materials an id list draws with only
         // (@p instanceIdHandles: the grass types' materials, LandscapeGrassTypeService::InstanceIdListMaterials).
@@ -1079,7 +1113,10 @@ namespace Desert::Graphic::System
             // section bins only through ids (DrawBinsOf, BuildGpuInstancedShadowDraws), so its bin cells come from
             // the same id-list materials as its own ids cells above: a grass material has both or neither.
             for ( const MeshVertexPath path : kDrawRowsPaths )
+            {
                 AppendDrawRowsVariants( materials, shaders, handle, path, /*ids*/ true, listed, variants );
+                AppendGrassCoverageVariants( materials, shaders, handle, path, /*ids*/ true, listed, variants );
+            }
         }
         // CPU-ISM-PACK: the cells an ISM is drawn through on the CPU path by GpuScene id (BuildStaticDraws'
         // instancedCellOf): every material's Instanced Forward / G-buffer / Depth cell in
