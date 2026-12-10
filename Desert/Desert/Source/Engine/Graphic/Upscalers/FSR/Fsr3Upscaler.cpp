@@ -12,6 +12,7 @@
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 
+#include <algorithm>
 #include <array>
 #include <cfloat>
 #include <cmath>
@@ -86,6 +87,9 @@ namespace Desert::Graphic
                Common::Scalability::Parameter::FsrMinDisocclusionAccumulation, "FMINDISOCCLUSIONACCUMULATION" },
         } };
         constexpr float                          kThousandths = 0.001f;
+        constexpr uint32_t                       kPercent     = 100;
+        // FSR's native sequence length (ffxFsr3UpscalerGetJitterPhaseCount at Render == Output).
+        constexpr uint32_t                       kNativeJitterPhases = 8;
 
         // The values the keys carry this frame, decided when the graph is built.
         using AccumulationValues = std::array<float, kAccumulationKeys.size()>;
@@ -288,12 +292,19 @@ namespace Desert::Graphic
         return {};
     }
 
-    uint32_t Fsr3Upscaler::JitterSequenceLength( const ResolutionSplit& split ) const
+    uint32_t Fsr3Upscaler::JitterSequenceLength( const ResolutionSplit&                      split,
+                                                 const Common::Scalability::ResolvedQuality& quality ) const
     {
-        if ( split.Render.Width == 0 || split.Output.Width == 0 )
-            return 8; // an empty view draws nothing; FSR's native length keeps the sequence defined
-        return static_cast<uint32_t>( ffxFsr3UpscalerGetJitterPhaseCount(
-             static_cast<int32_t>( split.Render.Width ), static_cast<int32_t>( split.Output.Width ) ) );
+        // An empty view draws nothing; FSR's native length keeps the sequence defined.
+        const uint32_t sdkPhases = split.Render.Width == 0 || split.Output.Width == 0
+                                        ? kNativeJitterPhases
+                                        : static_cast<uint32_t>( ffxFsr3UpscalerGetJitterPhaseCount(
+                                               static_cast<int32_t>( split.Render.Width ),
+                                               static_cast<int32_t>( split.Output.Width ) ) );
+        // AntiAliasing.FSR.JitterPhasePercent: Resolve clamps it to 100..800, so 100 is the SDK's own length.
+        const uint32_t percent =
+             static_cast<uint32_t>( quality.As<int>( Common::Scalability::Parameter::FsrJitterPhasePercent ) );
+        return std::max( 1u, sdkPhases * percent / kPercent );
     }
 
     glm::vec2 Fsr3Upscaler::JitterPixels( const uint32_t index, const uint32_t length ) const
