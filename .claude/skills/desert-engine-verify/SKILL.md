@@ -34,7 +34,7 @@ Who does what: an engineer writes the scenario and never runs the editor; the le
 ## Believing a frame
 1. Read `editor.log` first: VUID, `did not execute`, `refused`. Zero validation errors can mean nothing rendered.
 2. Open the frame. A black or blank frame is FAIL, not "identical": two blank files compare equal. `limits.BLANK_FRAME_BYTES` is the size below which a frame is treated as blank.
-3. Compare numerically before claiming any difference or any equality: `python scripts/Dev/frames_compare.py a.png b.png diff.png` prints the share of differing pixels, the max and mean delta and the bounding box. A "washed-out shadow" seen in a thumbnail grid was 0.013/255.
+3. Compare numerically before claiming any difference or any equality: `python scripts/Dev/frames_compare.py a.png b.png diff.png` prints the share of differing pixels, the max and mean delta and the bounding box.
 4. The noise floor is a property of the scene, not a constant: two runs of the same scenario on the same build first. Anything driven by the wall clock (particles) puts it above zero; a claim of "byte-identical" without a measured floor is not a claim.
 5. A zero floor tells you where a change landed, never whether it is an improvement. You still look.
 6. Discard the first render in a fresh worktree and the first render after a shader edit (the shader misses the cook cache and compiles during that load; measured: 100 % of pixels differed once and never again).
@@ -56,6 +56,8 @@ No defect here was found by reading code and guessing. Step one is the instrumen
 5. A hypothesis you disproved is a result: write it down where the next run will find it.
 
 Most defects here were two individually correct values that disagreed (a noise tile against a layer thickness, a fade end against a view distance, a C++ mirror against the shader's formula). Ask what the two sides of the change are and state their agreement in code: a `static_assert`, a derived default, a logged warning that names the number (skill `desert-engine-dev`, «Footguns»). Two properties catch whole classes: a bound ("a step cannot scatter more light than its source") and a monotonicity ("more cloud lies above a low sample than a high one").
+
+Temporal defect (flicker, smear): first LESSONS.md «12-10 GRASS-AA».
 
 ## Performance
 - Before any timing: the PC is unlocked and the display is on (a locked machine drops the GPU to its lowest power state and every pass reads 1.5–7× slow), and the log's VRAM budget line is under budget (over budget, WDDM paging makes many passes 10–100× slow and looks like a cache regression).
