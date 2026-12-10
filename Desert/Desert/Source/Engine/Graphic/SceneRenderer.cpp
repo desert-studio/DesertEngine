@@ -706,24 +706,6 @@ namespace Desert::Graphic
 #endif
     }
 
-    void SceneRendererImpl::ResetTemporalHistory()
-    {
-        BetweenRecordings(
-             [this]
-             {
-                 CheckWriteBetweenRecordings( "SceneRendererImpl::ResetTemporalHistory" );
-                 // In registration order, as RebindScene walks them.
-                 for ( IRenderSystem* const system : m_RenderSystemOrder )
-                     system->OnTemporalHistoryReset();
-                 // The view's own history (previous matrices, history textures, motion records) resets with the
-                 // next frame: an explicit camera cut (ViewInputs::CameraCut), consumed by the BeginFrame that
-                 // succeeds.
-                 m_CameraCutPending = true;
-                 LOG_INFO( "[SceneRenderer] {}: temporal history reset over {} render system(s).",
-                           m_ViewResources.GetName(), m_RenderSystemOrder.size() );
-             } );
-    }
-
     void SceneRendererImpl::ReleaseWorldResources()
     {
         // What is released below is what this view's job reads (RenderTask::JoinOnGameThread: a fence for a
