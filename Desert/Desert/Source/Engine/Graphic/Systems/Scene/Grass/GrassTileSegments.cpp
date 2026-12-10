@@ -42,6 +42,7 @@
 #include <unordered_set>
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRendererDetail.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassDistanceLaw.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRowBudget.hpp>
 
 namespace Desert::Graphic::System
@@ -301,9 +302,10 @@ namespace Desert::Graphic::System
     {
         const float side = static_cast<float>( kGrassTileCells ) * cell;
         // The tiles any of whose instances can lie within the radius (and the band of one tile past it a tile is
-        // kept in) fit a square of `span` tiles around the eye's: the pool's slots.
-        const int32_t  reach = static_cast<int32_t>( std::ceil( ( radius + stray ) / side ) ) + 1;
-        const auto     span  = static_cast<uint32_t>( 2 * reach + 1 );
+        // kept in) fit a square of `span` tiles around the eye's: the pool's slots (GrassTileSpan, whose count the
+        // view's slot budget bounds: AssignRowBudgets).
+        const uint32_t span  = GrassTileSpan( radius, stray, side );
+        const auto     reach = static_cast<int32_t>( ( span - 1u ) / 2u );
         const uint32_t slots = span * span;
         // The nearest an instance of tile (x, z) can lie to the eye on the ground (its 3D distance is at least
         // that).
