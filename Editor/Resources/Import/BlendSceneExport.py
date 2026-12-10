@@ -18,17 +18,25 @@
 #                          every submesh's triangles (uint32 x 3, relative to the submesh's first vertex)
 #   placements.bin       - float32 4x4 column-major world matrices, the meshes' placements in manifest order
 #   textures/<name>.png  - images the engine does not read as they are (.psd, packed), re-encoded
-#   sky.hdr              - the panorama the camera sees, its sun lobe cut out, radiance in cd/m2
+#   textures/<material>[.<mesh>].layermask.png
+#                        - the factor of a two-layer surface (a Mix Shader of two Principled BSDFs), baked by Cycles
+#                          over the render UV map: 8-bit, the weight of the second layer
+#   sky.hdr              - the panorama the camera sees (the sky dome over the world), put through the sky layer's
+#                          per-pixel compositor grade, its sun lobe cut out, linear radiance in cd/m2
 # A source the reader cannot read faithfully is refused: refusal.txt holds the reason and Blender exits non-zero.
 
 import bpy
+import bmesh
 import json
 import math
 import os
+import re
 import sys
+from collections import namedtuple
 
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 FORMAT_VERSION = 2
 
@@ -49,6 +57,32 @@ PANORAMA_SAMPLES = 16
 # region stays inside LOBE_WINDOW_DEGREES of its peak (a compact source, not a bright overcast sky).
 LOBE_THRESHOLD = 0.01
 LOBE_WINDOW_DEGREES = 20.0
+# The visible sky (dome over world, graded) can hold several suns (the world's, the dome image's), and a per-pixel
+# grade with an exponent above one lifts them far over the sky: lobes are cut while the brightest pixel is above this
+# many times the median of the sky over the horizon. A sun disc is ~1e5 times the clear sky; the brightest cloud ~1e1.
+SKY_SUN_OVER_MEDIAN = 1000.0
+# Rows of the direction grid the sky dome's share of the sphere is measured on (2 degrees a row, twice as many
+# columns): the share is reported to a tenth of a percent.
+DOME_SHARE_ROWS = 90
+
+# Compositor nodes that act on each pixel alone: the only ones the sky panorama can be put through in place of the
+# camera's frame (a blur, a glare or a lens distortion acts on neighbourhoods of the frame, not of the sky).
+PIXEL_GRADE_NODES = { 'GAMMA', 'COLORBALANCE', 'EXPOSURE', 'BRIGHTCONTRAST', 'HUE_SAT', 'HUECORRECT', 'CURVE_RGB',
+                      'COLORCORRECTION', 'INVERT', 'MIX', 'MIX_RGB' }
+# Compositor nodes a frame leaves through.
+COMPOSITOR_OUTPUTS = { 'GROUP_OUTPUT', 'COMPOSITE' }
+
+# Two-layer surfaces: the keys of the second layer, and the bake of the factor between the layers.
+BASE_PREFIX = 'blender.'
+LAYER_PREFIX = 'blender.layer.'
+LAYER_MASK_MAX_SIDE = 4096
+# A factor is a pure function of the surface point: one sample at each texel centre is its value.
+LAYER_MASK_SAMPLES = 1
+# Texels around each UV island the bake extends the island into, so filtering at a seam reads the island.
+LAYER_MASK_MARGIN = 16
+# Shader nodes whose output is data of the mesh or the object (not of the UV map): a factor that reads one is baked
+# per mesh. TEX_COORD counts unless only its UV output is read.
+MESH_DATA_NODES = { 'ATTRIBUTE', 'VERTEX_COLOR', 'NEW_GEOMETRY', 'OBJECT_INFO' }
 
 # Shadow rays past ground the player cannot stand on (foliage cards, alpha-masked leaves).
 PLAYER_START_RECASTS = 64
@@ -194,6 +228,43 @@ def input_named( node, name ):
     return s
 
 
+def enabled_input( node, name ):
+    """The enabled input called `name` (a Mix node has one per data type, all but one disabled)."""
+    for s in node.inputs:
+        if s.name == name and s.enabled:
+            return s
+    raise Refusal( 'node {} ({}) has no enabled input {}'.format( node.name, node.type, name ) )
+
+
+def upstream( sock, stack ):
+    """Every (node, output socket) feeding input `sock`, through reroutes, muted nodes and group boundaries."""
+    found = []
+    seen = set()
+    pending = [ ( sock, stack ) ]
+    while pending:
+        s, st = pending.pop()
+        out, end, st = resolve( s, st )
+        if out is None:
+            continue
+        key = ( out.as_pointer(), tuple( n.as_pointer() for n in st ) )
+        if key in seen:
+            continue
+        seen.add( key )
+        found.append( ( out.node, out ) )
+        pending.extend( ( i, st ) for i in out.node.inputs if i.enabled and i.is_linked )
+    return found
+
+
+def material_output( mat ):
+    """The Material Output Cycles renders `mat` through."""
+    outputs = [ n for n in mat.node_tree.nodes if n.type == 'OUTPUT_MATERIAL' and n.target in ( 'ALL', 'CYCLES' ) ]
+    active = [ n for n in outputs if n.is_active_output ]
+    output = ( active or outputs or [ None ] )[ 0 ]
+    if output is None:
+        raise Refusal( 'material {} has no Material Output'.format( mat.name ) )
+    return output
+
+
 # --- textures ----------------------------------------------------------------------------------------------------
 
 class Textures:
@@ -229,17 +300,22 @@ class Textures:
         self.by_image[ key ] = path
         return path
 
-    def reencode( self, image, source ):
-        stem = os.path.splitext( os.path.basename( source ) )[ 0 ] if source else image.name
+    def claim_png( self, stem ):
+        """A PNG name of the bucket no other image has: (path the manifest names, path on disk)."""
+        stem = re.sub( r'[<>:"/\\|?*]', '_', stem )
         name = stem
         n = 2
         while name.lower() in self.png_names:
             name = '{}_{}'.format( stem, n )
             n += 1
         self.png_names.add( name.lower() )
-        relative = 'textures/{}.png'.format( name )
         target = os.path.join( self.bucket, 'textures', name + '.png' )
         os.makedirs( os.path.dirname( target ), exist_ok=True )
+        return 'textures/{}.png'.format( name ), target
+
+    def reencode( self, image, source ):
+        relative, target = self.claim_png(
+            os.path.splitext( os.path.basename( source ) )[ 0 ] if source else image.name )
         if image.size[ 0 ] == 0 or image.size[ 1 ] == 0:
             raise Refusal( 'image {} ({}) could not be read by Blender'.format( image.name, source ) )
         image.file_format = 'PNG'
@@ -265,11 +341,18 @@ def sampler_of( node, subject, notes ):
     return { 'WrapU': wrap, 'WrapV': wrap, 'Filter': filter_ }
 
 
+# The factor between the two layers of a surface: `source` is the output socket feeding the Mix Shader's factor in
+# the material's own tree (the bake links it), `mesh_dependent` says the factor reads data of the mesh or object,
+# `image_side` is the largest side of the images it reads (0: none).
+LayerFactor = namedtuple( 'LayerFactor', ( 'source', 'mesh_dependent', 'image_side' ) )
+
+
 class MaterialReader:
     def __init__( self, textures, notes ):
         self.textures = textures
         self.notes = notes
         self.cache = {}
+        self.factors = {}
 
     def read( self, material ):
         """(entries dict, kind) with kind 'surface' or 'volume'."""
@@ -278,18 +361,21 @@ class MaterialReader:
             self.cache[ key ] = self._read( material )
         return self.cache[ key ]
 
+    def factor_of( self, material ):
+        """The LayerFactor of a two-layer surface, None for a single surface."""
+        self.read( material )
+        return self.factors.get( material.as_pointer() )
+
     def _read( self, mat ):
         self.subject = mat.name
         self.entries = {}
-        self.mapping = None
+        self.prefix = BASE_PREFIX
+        self.mappings = {}
+        self.layer_factor = None
         tree = mat.node_tree
         if tree is None:
             raise Refusal( 'material {} has no node tree'.format( mat.name ) )
-        outputs = [ n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL' and n.target in ( 'ALL', 'CYCLES' ) ]
-        active = [ n for n in outputs if n.is_active_output ]
-        output = ( active or outputs or [ None ] )[ 0 ]
-        if output is None:
-            raise Refusal( 'material {} has no Material Output'.format( mat.name ) )
+        output = material_output( mat )
         surface = input_named( output, 'Surface' )
         volume = input_named( output, 'Volume' )
         if not surface.is_linked:
@@ -299,13 +385,18 @@ class MaterialReader:
         if volume.is_linked:
             self.notes.approximate( mat.name, 'volume shader not read' )
 
-        found = { 'principled': None, 'emission': None, 'translucent': None, 'alpha': None }
+        found = { 'principled': None, 'layer': None, 'factor': None, 'emission': None, 'translucent': None,
+                  'alpha': None }
         self.walk( surface, [], found )
         if found[ 'principled' ] is None and found[ 'emission' ] is None:
             raise Refusal( 'material {}: its surface has neither a Principled BSDF nor an Emission'.format( mat.name ) )
 
         if found[ 'principled' ] is not None:
-            self.read_principled( *found[ 'principled' ] )
+            self.read_principled( *found[ 'principled' ], BASE_PREFIX )
+        if found[ 'layer' ] is not None:
+            self.read_principled( *found[ 'layer' ], LAYER_PREFIX )
+            self.prefix = BASE_PREFIX
+            self.read_layer_factor( mat, found[ 'factor' ] )
         if found[ 'emission' ] is not None:
             node, stack = found[ 'emission' ]
             self.read_input( input_named( node, 'Color' ), stack, 'blender.Emission' )
@@ -323,13 +414,25 @@ class MaterialReader:
             self.read_displacement( mat, displacement )
         if not mat.use_backface_culling:
             self.entries[ 'blender.doubleSided' ] = { 'Value': [ 1.0, 0.0, 0.0, 0.0 ] }
-        if self.mapping is not None:
-            scale, offset = self.mapping
+        for prefix, ( scale, offset ) in self.mappings.items():
             if scale != [ 1.0, 1.0 ]:
-                self.entries[ 'blender.uvScale' ] = { 'Value': [ scale[ 0 ], scale[ 1 ], 0.0, 0.0 ] }
+                self.entries[ prefix + 'uvScale' ] = { 'Value': [ scale[ 0 ], scale[ 1 ], 0.0, 0.0 ] }
             if offset != [ 0.0, 0.0 ]:
-                self.entries[ 'blender.uvOffset' ] = { 'Value': [ offset[ 0 ], offset[ 1 ], 0.0, 0.0 ] }
+                self.entries[ prefix + 'uvOffset' ] = { 'Value': [ offset[ 0 ], offset[ 1 ], 0.0, 0.0 ] }
         return self.entries, 'surface'
+
+    def read_layer_factor( self, mat, factor ):
+        """Marks a two-layer surface: `factor` is the Mix Shader's factor input, in the material's own tree. Its value
+        over the surface is baked later (bake_layer_mask), per mesh when it reads data of the mesh."""
+        links = [ l for l in factor.links if l.is_valid and not l.is_muted ]
+        nodes = upstream( factor, [] )
+        mesh_dependent = any( node.type in MESH_DATA_NODES or ( node.type == 'TEX_COORD' and out.name != 'UV' )
+                              for node, out in nodes )
+        image_side = max( [ max( node.image.size ) for node, out in nodes
+                            if node.type == 'TEX_IMAGE' and node.image is not None ] + [ 0 ] )
+        self.layer_factor = resolve( factor, [] )[ 0 ]
+        self.factors[ mat.as_pointer() ] = LayerFactor( links[ 0 ].from_socket, mesh_dependent, image_side )
+        self.entries[ 'source.layered' ] = { 'Value': [ 1.0, 0.0, 0.0, 0.0 ] }
 
     def walk( self, sock, stack, found ):
         out, end, stack = resolve( sock, stack )
@@ -363,6 +466,11 @@ class MaterialReader:
                 self.notes.approximate( self.subject, 'mix shader {}: transparency in its second slot (opacity 1 - '
                                         'factor) not read, drawn opaque'.format( node.name ) )
                 self.walk( first, stack, found )
+            elif self.is_layer_pair( factor, first, second, stack, found ):
+                # (1 - f) * first + f * second: two surfaces over the same UVs, f the weight of the second layer.
+                found[ 'principled' ] = self.principled_of( first, stack )
+                found[ 'layer' ] = self.principled_of( second, stack )
+                found[ 'factor' ] = factor
             else:
                 self.notes.approximate( self.subject, 'mix shader {}: both shaders read as one surface'.format(
                     node.name ) )
@@ -380,28 +488,51 @@ class MaterialReader:
         out, end, stack = resolve( sock, stack )
         return out is not None and out.node.type == 'BSDF_TRANSPARENT'
 
-    def read_principled( self, node, stack ):
-        self.read_input( input_named( node, 'Base Color' ), stack, 'blender.BaseColor' )
-        self.read_scalar( input_named( node, 'Metallic' ), stack, 'blender.Metallic' )
-        self.read_scalar( input_named( node, 'Roughness' ), stack, 'blender.Roughness' )
+    def principled_of( self, sock, stack ):
+        """(Principled BSDF node, its group stack) feeding `sock`, or None."""
+        out, end, stack = resolve( sock, stack )
+        if out is None or out.node.type != 'BSDF_PRINCIPLED':
+            return None
+        return out.node, stack
+
+    def is_layer_pair( self, factor, first, second, stack, found ):
+        """A Mix Shader read as two layers: the first two-Principled mix of the surface, in the material's own tree,
+        with a factor that varies over the surface (a constant factor is one surface, noted as such)."""
+        if found[ 'principled' ] is not None or found[ 'layer' ] is not None or stack:
+            return False
+        if self.principled_of( first, stack ) is None or self.principled_of( second, stack ) is None:
+            return False
+        return constant_of( factor, stack ) is None
+
+    def read_principled( self, node, stack, prefix ):
+        self.prefix = prefix
+        self.read_input( input_named( node, 'Base Color' ), stack, prefix + 'BaseColor' )
+        self.read_scalar( input_named( node, 'Metallic' ), stack, prefix + 'Metallic' )
+        self.read_scalar( input_named( node, 'Roughness' ), stack, prefix + 'Roughness' )
         self.read_normal( input_named( node, 'Normal' ), stack )
 
         alpha = input_named( node, 'Alpha' )
-        if alpha.is_linked:
-            self.read_alpha( alpha, stack )
-        elif alpha.default_value < 1.0:
-            self.notes.approximate( self.subject, 'constant alpha {:.3f} not read, drawn opaque'.format(
-                alpha.default_value ) )
-
         emission = input_named( node, 'Emission Color' )
         strength = input_named( node, 'Emission Strength' )
         constant_strength = constant_of( strength, stack )
         constant_emission = constant_of( emission, stack )
         emits = constant_strength is None or constant_strength[ 0 ] > 0.0
         emits = emits and ( constant_emission is None or max( constant_emission[ :3 ] ) > 0.0 )
-        if emits:
-            self.read_input( emission, stack, 'blender.Emission' )
-            self.read_scalar( strength, stack, 'blender.EmissionStrength' )
+        if prefix == LAYER_PREFIX:
+            # The second layer carries colour, metal, roughness and normal; opacity and emission are the surface's.
+            if alpha.is_linked or alpha.default_value < 1.0:
+                self.notes.approximate( self.subject, 'alpha of the second layer {} not read'.format( node.name ) )
+            if emits:
+                self.notes.approximate( self.subject, 'emission of the second layer {} not read'.format( node.name ) )
+        else:
+            if alpha.is_linked:
+                self.read_alpha( alpha, stack )
+            elif alpha.default_value < 1.0:
+                self.notes.approximate( self.subject, 'constant alpha {:.3f} not read, drawn opaque'.format(
+                    alpha.default_value ) )
+            if emits:
+                self.read_input( emission, stack, 'blender.Emission' )
+                self.read_scalar( strength, stack, 'blender.EmissionStrength' )
 
         for name in ( 'Subsurface Weight', 'Transmission Weight', 'Coat Weight', 'Sheen Weight' ):
             s = node.inputs.get( name )
@@ -471,11 +602,12 @@ class MaterialReader:
             if any( abs( r ) > 1e-6 for r in rotation[ :3 ] ):
                 self.notes.approximate( self.subject, 'mapping {}: rotation not read'.format( node.name ) )
             mapping = ( [ scale[ 0 ], scale[ 1 ] ], [ location[ 0 ], location[ 1 ] ] )
-            if self.mapping is not None and self.mapping != mapping:
+            known = self.mappings.get( self.prefix )
+            if known is not None and known != mapping:
                 self.notes.approximate( self.subject, 'mapping {}: a second UV transform; the first is used'.format(
                     node.name ) )
-            elif self.mapping is None:
-                self.mapping = mapping
+            elif known is None:
+                self.mappings[ self.prefix ] = mapping
             out, end, stack = resolve( input_named( node, 'Vector' ), stack )
             if out is None:
                 return
@@ -552,14 +684,14 @@ class MaterialReader:
         color_out, end, color_stack = resolve( input_named( node, 'Color' ), stack )
         if color_out is None:
             return
-        traced = self.trace_texture( color_out, color_stack, 'blender.Normal' )
+        traced = self.trace_texture( color_out, color_stack, self.prefix + 'Normal' )
         if traced is None or traced[ 0 ] != 'texture':
             return
         entry = self.texture_entry( traced[ 1 ], traced[ 3 ] )
         if entry is None:
             return
-        self.entries[ 'blender.Normal' ] = entry
-        self.entries[ 'blender.NormalStrength' ] = { 'Value': strength }
+        self.entries[ self.prefix + 'Normal' ] = entry
+        self.entries[ self.prefix + 'NormalStrength' ] = { 'Value': strength }
 
     def read_alpha( self, sock, stack ):
         out, end, stack = resolve( sock, stack )
@@ -596,6 +728,14 @@ class MaterialReader:
         height_out, _, height_stack = resolve( input_named( node, 'Height' ), stack )
         if height_out is None:
             return
+        layers = self.layer_heights( height_out, height_stack )
+        if layers is not None:
+            # (1 - f) * first + f * second by the surface's own layer factor: the first height is the surface's.
+            self.notes.approximate( mat.name, 'displacement of the second layer not carried ({} by {}): one Height '
+                                    'slot per surface template'.format( height_out.node.name, node.name ) )
+            height_out, height_stack = layers
+            if height_out is None:
+                return
         traced = self.trace_texture( height_out, height_stack, 'blender.Height' )
         if traced is None or traced[ 0 ] != 'texture':
             return
@@ -611,6 +751,24 @@ class MaterialReader:
         self.entries[ 'blender.Height' ] = entry
         self.entries[ 'blender.HeightScaleCm' ] = { 'Value': [ scale[ 0 ] * CM_PER_UNIT, 0.0, 0.0, 0.0 ] }
         self.entries[ 'blender.HeightCenter' ] = { 'Value': [ midlevel[ 0 ], 0.0, 0.0, 0.0 ] }
+
+    def layer_heights( self, out, stack ):
+        """For a height mixed by the layer factor of a two-layer surface: (output feeding the first layer's height or
+        None, its stack). None when the height is not such a mix."""
+        if self.layer_factor is None or out.node.type not in ( 'MIX', 'MIX_RGB' ):
+            return None
+        node = out.node
+        if node.type == 'MIX':
+            factor, first = enabled_input( node, 'Factor' ), enabled_input( node, 'A' )
+        else:
+            factor, first = input_named( node, 'Fac' ), input_named( node, 'Color1' )
+        if node.blend_type != 'MIX':
+            return None
+        factor_out = resolve( factor, stack )[ 0 ]
+        if factor_out is None or factor_out.as_pointer() != self.layer_factor.as_pointer():
+            return None
+        first_out, _, first_stack = resolve( first, stack )
+        return first_out, first_stack
 
     def is_foliage( self, material ):
         entries, kind = self.read( material )
@@ -787,6 +945,7 @@ class Capture:
         self.player_start = None
         self.layer_objects = set()
         self.camera_location = None
+        self.camera_rays = None
         self.error = None
         self.ran = False
 
@@ -882,8 +1041,13 @@ class Capture:
 
     def find_player_start( self, depsgraph, scene ):
         camera = self.cameras[ 0 ]
-        origin = scene.camera.evaluated_get( depsgraph ).matrix_world.translation.copy()
+        camera_eval = scene.camera.evaluated_get( depsgraph )
+        origin = camera_eval.matrix_world.translation.copy()
         self.camera_location = origin.copy()
+        # The camera's centre and corner rays in Blender world space: what it sees of the other view layers.
+        rotation = camera_eval.matrix_world.to_3x3()
+        self.camera_rays = [ ( rotation @ corner ).normalized() for corner in
+                             [ Vector( ( 0.0, 0.0, -1.0 ) ) ] + list( camera_eval.data.view_frame( scene=scene ) ) ]
         down = Vector( ( 0.0, 0.0, -1.0 ) )
         for _ in range( PLAYER_START_RECASTS ):
             hit, location, normal, index, hit_object, matrix = scene.ray_cast( depsgraph, origin, down )
@@ -964,27 +1128,51 @@ def emits_an_image( material ):
         n.type in ( 'TEX_IMAGE', 'TEX_ENVIRONMENT' ) and n.image is not None for n in nodes )
 
 
-def find_sky_dome( candidates, camera_position ):
-    """The mesh of another view layer that encloses the camera and emits an image: what the camera sees as sky."""
+def world_bvh( ob ):
+    """A ray-cast tree of the mesh of `ob` in Blender world space."""
+    m = ob.matrix_world
+    return BVHTree.FromPolygons( [ m @ v.co for v in ob.data.vertices ], [ tuple( p.vertices ) for p in
+                                                                           ob.data.polygons ] )
+
+
+def find_sky_dome( candidates, camera_position, camera_rays ):
+    """The sky dome: the image-emitting mesh of another view layer that the camera's centre ray and its four corner
+    rays all hit - the backdrop that view layer composites behind the scene in the camera's frame."""
     domes = []
     for name in candidates:
         ob = bpy.data.objects[ name ]
-        if ob.type != 'MESH' or not any( emits_an_image( s.material ) for s in ob.material_slots ):
+        if ob.type != 'MESH' or not ob.data.polygons or not any( emits_an_image( s.material ) for s in
+                                                                 ob.material_slots ):
             continue
-        corners = np.array( [ ob.matrix_world @ v.co for v in ob.data.vertices ] if ob.data.vertices else [] )
-        if corners.size == 0:
-            continue
-        low, high = corners.min( axis=0 ), corners.max( axis=0 )
-        if np.all( camera_position > low ) and np.all( camera_position < high ):
+        tree = world_bvh( ob )
+        if all( tree.ray_cast( camera_position, ray )[ 0 ] is not None for ray in camera_rays ):
             domes.append( ob )
     if len( domes ) > 1:
-        raise Refusal( 'several sky domes enclose the camera: {}'.format( ', '.join( d.name for d in domes ) ) )
+        raise Refusal( 'several sky domes fill the camera\'s frame: {}'.format( ', '.join( d.name for d in domes ) ) )
     return domes[ 0 ] if domes else None
 
 
+def dome_share( dome, camera_position ):
+    """The share of the sphere of directions from the camera that hits the dome (solid-angle weighted)."""
+    tree = world_bvh( dome )
+    columns = 2 * DOME_SHARE_ROWS
+    hit = 0.0
+    total = 0.0
+    for row in range( DOME_SHARE_ROWS ):
+        elevation = math.pi * ( ( row + 0.5 ) / DOME_SHARE_ROWS - 0.5 )
+        weight = math.cos( elevation )
+        for column in range( columns ):
+            azimuth = 2.0 * math.pi * ( column + 0.5 ) / columns
+            ray = Vector( ( weight * math.cos( azimuth ), weight * math.sin( azimuth ), math.sin( elevation ) ) )
+            total += weight
+            if tree.ray_cast( camera_position, ray )[ 0 ] is not None:
+                hit += weight
+    return hit / total
+
+
 def render_panorama( bucket, name, world, dome, camera_position, frame ):
-    """Cycles' own equirectangular view of `world` (and `dome`) from `camera_position`, in the environment
-    texture's layout: (H, W, 3) linear radiance in W/m2/sr, row 0 at the bottom."""
+    """Cycles' own equirectangular view of `world` with `dome` (either may be None) from `camera_position`, in the
+    environment texture's layout: (H, W, 3) linear radiance in W/m2/sr, row 0 at the bottom."""
     scene = bpy.data.scenes.new( 'DesertSkyBake' )
     scene.frame_set( frame )
     scene.world = world
@@ -1026,15 +1214,37 @@ def render_panorama( bucket, name, world, dome, camera_position, frame ):
     bpy.ops.render.render( write_still=True, scene=scene.name )
     if not os.path.isfile( target ):
         raise Refusal( 'the {} panorama was not rendered'.format( name ) )
-    image = bpy.data.images.load( target )
-    pixels = np.empty( PANORAMA_WIDTH * PANORAMA_HEIGHT * 4, np.float32 )
-    image.pixels.foreach_get( pixels )
-    bpy.data.images.remove( image )
-    os.remove( target )
+    radiance = take_float_image( target )
     bpy.data.objects.remove( camera )
     bpy.data.cameras.remove( camera_data )
     bpy.data.scenes.remove( scene )
-    return pixels.reshape( PANORAMA_HEIGHT, PANORAMA_WIDTH, 4 )[ :, :, :3 ].astype( np.float64 )
+    return radiance
+
+
+def take_float_image( path ):
+    """The RGB of a linear float image file as (H, W, 3) float64, row 0 at the bottom; the file is removed."""
+    image = bpy.data.images.load( path )
+    width, height = image.size
+    pixels = np.empty( width * height * 4, np.float32 )
+    image.pixels.foreach_get( pixels )
+    bpy.data.images.remove( image )
+    os.remove( path )
+    return pixels.reshape( height, width, 4 )[ :, :, :3 ].astype( np.float64 )
+
+
+def write_float_image( path, radiance, file_format ):
+    """Writes (H, W, 3) values as they are: the image is data, so Blender applies no colour transform on save."""
+    height, width, _ = radiance.shape
+    rgba = np.ones( ( height, width, 4 ), np.float32 )
+    rgba[ :, :, :3 ] = radiance
+    image = bpy.data.images.new( 'DesertFloat', width, height, alpha=False, float_buffer=True, is_data=True )
+    image.pixels.foreach_set( rgba.reshape( -1 ) )
+    image.filepath_raw = path
+    image.file_format = file_format
+    image.save()
+    bpy.data.images.remove( image )
+    if not os.path.isfile( path ):
+        raise Refusal( 'the image {} was not written'.format( path ) )
 
 
 def panorama_geometry( height, width ):
@@ -1119,22 +1329,189 @@ def cut_lobe( radiance, mask ):
     return cut
 
 
-def write_hdr( path, radiance ):
+# --- compositor ------------------------------------------------------------------------------------------------------
+
+def live_links( socket ):
+    return [ l for l in socket.links if l.is_valid and not l.is_muted ]
+
+
+def sky_layer_chain( tree, layer_name, notes, subject ):
+    """The per-pixel grade the compositor puts the sky layer through before it is merged into the frame:
+    [(node, input identifier, output identifier)] in order. The chain runs from the layer's Render Layers image to the
+    first node with a second linked input (the merge with the scene) or the first node that is not a per-pixel grade;
+    read_film names every node after it that reaches the frame."""
+    layers = [ n for n in tree.nodes if n.type == 'R_LAYERS' and not n.mute and n.layer == layer_name ]
+    if not layers:
+        return []
+    if len( layers ) > 1:
+        notes.approximate( subject, 'compositor: several Render Layers nodes of view layer {}; {} is followed'.format(
+            layer_name, layers[ 0 ].name ) )
+    out = layers[ 0 ].outputs[ 'Image' ]
+    chain = []
+    while True:
+        links = live_links( out )
+        if len( links ) != 1:
+            if links:
+                notes.approximate( subject, 'compositor: the sky layer branches at {} into {}; only the grade before '
+                                   'it is carried'.format( out.node.name, ', '.join( l.to_node.name for l in links ) ) )
+            return chain
+        node, into = links[ 0 ].to_node, links[ 0 ].to_socket
+        if node.type == 'REROUTE':
+            out = node.outputs[ 0 ]
+            continue
+        if node.mute:
+            through = [ il.to_socket for il in node.internal_links if il.from_socket == into ]
+            if not through:
+                notes.approximate( subject, 'compositor: the sky layer ends at muted {}, which passes nothing; the '
+                                   'grade before it is carried'.format( node.name ) )
+                return chain
+            out = through[ 0 ]
+            continue
+        if any( s.enabled and s != into and live_links( s ) for s in node.inputs ):
+            return chain
+        if into.type != 'RGBA' or node.type not in PIXEL_GRADE_NODES:
+            return chain
+        outs = [ o for o in node.outputs if o.enabled and live_links( o ) ]
+        if len( outs ) != 1:
+            notes.approximate( subject, 'compositor: the sky layer branches at {}; only the grade before it is '
+                               'carried'.format( node.name ) )
+            return chain
+        chain.append( ( node, into.identifier, outs[ 0 ].identifier ) )
+        out = outs[ 0 ]
+
+
+def apply_layer_grade( bucket, tree, chain, radiance, film_exposure ):
+    """`radiance` put through the sky layer's grade nodes by Blender's own compositor: a copy of the scene's compositor
+    tree keeps only the chain's nodes (every socket value and property as the source has them) and feeds it the
+    panorama where the layer's render was. The compositor saw the render after the film exposure, so the panorama
+    goes in times it and comes out divided by it (the engine applies the exposure to the sky as to the scene)."""
     height, width, _ = radiance.shape
-    rgba = np.ones( ( height, width, 4 ), np.float32 )
-    rgba[ :, :, :3 ] = radiance
-    image = bpy.data.images.new( 'DesertSky', width, height, alpha=False, float_buffer=True )
-    image.pixels.foreach_set( rgba.reshape( -1 ) )
-    image.filepath_raw = path
-    image.file_format = 'HDR'
-    image.save()
+    source = os.path.join( bucket, '_grade_in.exr' )
+    write_float_image( source, radiance * film_exposure, 'OPEN_EXR' )
+    image = bpy.data.images.load( source )
+    graded = tree.copy()
+    keep = { node.name for node, _, _ in chain }
+    for node in list( graded.nodes ):
+        if node.name not in keep:
+            graded.nodes.remove( node )
+    if not any( i.item_type == 'SOCKET' and i.in_out == 'OUTPUT' for i in graded.interface.items_tree ):
+        graded.interface.new_socket( 'Image', in_out='OUTPUT', socket_type='NodeSocketColor' )
+    feed = graded.nodes.new( 'CompositorNodeImage' )
+    feed.image = image
+    output = graded.nodes.new( 'NodeGroupOutput' )
+    previous = feed.outputs[ 'Image' ]
+    for node, into, out in chain:
+        copy = graded.nodes[ node.name ]
+        graded.links.new( previous, socket_by_identifier( copy.inputs, into ) )
+        previous = socket_by_identifier( copy.outputs, out )
+    graded.links.new( previous, output.inputs[ 0 ] )
+
+    scene = bpy.data.scenes.new( 'DesertSkyGrade' )
+    scene.compositing_node_group = graded
+    scene.render.use_compositing = True
+    scene.render.use_sequencer = False
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = 'OPEN_EXR'
+    scene.render.image_settings.color_depth = '32'
+    scene.view_settings.view_transform = 'Standard'
+    scene.view_settings.look = 'None'
+    scene.view_settings.exposure = 0.0
+    scene.view_settings.gamma = 1.0
+    camera_data = bpy.data.cameras.new( 'DesertSkyGrade' )
+    camera = bpy.data.objects.new( 'DesertSkyGrade', camera_data )
+    scene.collection.objects.link( camera )
+    scene.camera = camera
+    target = os.path.join( bucket, '_grade_out.exr' )
+    scene.render.filepath = target
+    bpy.ops.render.render( write_still=True, scene=scene.name )
+    if not os.path.isfile( target ):
+        raise Refusal( 'the sky layer grade was not rendered' )
+    result = take_float_image( target )
+    bpy.data.objects.remove( camera )
+    bpy.data.cameras.remove( camera_data )
+    bpy.data.scenes.remove( scene )
+    bpy.data.node_groups.remove( graded )
     bpy.data.images.remove( image )
-    if not os.path.isfile( path ):
-        raise Refusal( 'the sky panorama {} was not written'.format( path ) )
+    os.remove( source )
+    if result.shape != radiance.shape:
+        raise Refusal( 'the sky layer grade returned {} pixels for {}'.format( result.shape, radiance.shape ) )
+    return result / film_exposure
 
 
-def read_sky( bucket, scene, dome, camera_position, notes ):
-    """(sky dict or None, suns from the lighting environment)."""
+def socket_text( socket ):
+    value = socket.default_value
+    if isinstance( value, str ):
+        return value
+    return value_text( socket, default_of( socket ) )
+
+
+def downstream( tree, layer_name ):
+    """(pointers, nodes in breadth-first order) of every node fed by the view layer's Render Layers."""
+    reached = set()
+    order = []
+    pending = [ n for n in tree.nodes if n.type == 'R_LAYERS' and not n.mute and n.layer == layer_name ]
+    while pending:
+        node = pending.pop( 0 )
+        if node.as_pointer() in reached:
+            continue
+        reached.add( node.as_pointer() )
+        order.append( node )
+        pending.extend( l.to_node for o in node.outputs for l in live_links( o ) )
+    return reached, order
+
+
+def read_film( scene, tree, layer_name, sky_layer_name, carried, notes ):
+    """Names every compositor node that the scene layer's or the sky layer's render passes through on the way to the
+    frame's output: the film the engine's frame does not carry. Not named: the sky grade nodes in `carried`
+    (pointers, applied to the panorama) and the nodes where an image of the sky path joins the scene's (the engine
+    draws the scene over the sky itself); a sky value into a factor (a mask) is film."""
+    forward, order = downstream( tree, layer_name )
+    composed = set()
+    if sky_layer_name is not None:
+        sky, sky_order = downstream( tree, sky_layer_name )
+        composed = { n.as_pointer() for n in order if any(
+            i.type == 'RGBA' and l.from_node.as_pointer() in sky and l.from_node.as_pointer() not in forward
+            for i in n.inputs if i.enabled for l in live_links( i ) ) }
+        order = order + [ n for n in sky_order if n.as_pointer() not in forward ]
+        forward = forward | sky
+    outputs = [ n for n in tree.nodes if n.type in COMPOSITOR_OUTPUTS and getattr( n, 'is_active_output', True ) ]
+    backward = set()
+    pending = list( outputs )
+    while pending:
+        node = pending.pop()
+        if node.as_pointer() in backward:
+            continue
+        backward.add( node.as_pointer() )
+        pending.extend( l.from_node for i in node.inputs for l in live_links( i ) )
+    skipped = { 'REROUTE', 'R_LAYERS' } | COMPOSITOR_OUTPUTS
+    for node in order:
+        pointer = node.as_pointer()
+        if pointer not in backward or node.type in skipped or node.mute or pointer in composed or pointer in carried:
+            continue
+        parameters = []
+        for attribute in ( 'blend_type', 'operation' ):
+            if hasattr( node, attribute ):
+                parameters.append( getattr( node, attribute ) )
+        for s in node.inputs:
+            if not s.enabled:
+                continue
+            links = live_links( s )
+            if links:
+                if links[ 0 ].from_node.as_pointer() not in forward:
+                    parameters.append( '{} <- {}'.format( s.name, links[ 0 ].from_node.name ) )
+            elif hasattr( s, 'default_value' ):
+                parameters.append( '{} {}'.format( s.name, socket_text( s ) ) )
+        notes.approximate( scene.name, 'compositor {} {}: not carried ({})'.format( node.type, node.name,
+                                                                                ', '.join( parameters ) ) )
+
+
+# --- the sky panorama ----------------------------------------------------------------------------------------------
+
+def read_sky( bucket, scene, dome, camera_position, grade, film_exposure, notes ):
+    """(sky dict or None, suns from the lighting environment). `grade` is (compositor tree, chain) of the dome's view
+    layer, or None."""
     world = scene.world
     if world is None and dome is None:
         notes.approximate( scene.name, 'no world and no sky dome: the scene has no sky' )
@@ -1151,21 +1528,51 @@ def read_sky( bucket, scene, dome, camera_position, notes ):
             suns.append( lobe_sun( '{} sun'.format( world.name ), lighting, mask, direction, solid_angle ) )
             lighting_up = lighting_up - upward_irradiance( lighting, direction, solid_angle, mask )
     if dome is not None:
-        visible = render_panorama( bucket, 'visible', None, dome, camera_position, frame )
+        # The dome drawn over the world, as the camera sees it where the dome leaves the frame.
+        visible = render_panorama( bucket, 'visible', world, dome, camera_position, frame )
         notes.exclude( dome.name, 'sky dome: read as the visible sky panorama' )
+        notes.approximate( dome.name, 'sky dome covers {:.1%} of the sky seen from the camera; the rest is {}'.format(
+            dome_share( dome, camera_position ), 'the world {}'.format( world.name ) if world else 'black (no world)' ) )
+        if grade is not None and grade[ 1 ]:
+            visible = apply_layer_grade( bucket, grade[ 0 ], grade[ 1 ], visible, film_exposure )
+            notes.approximate( dome.name, 'sky panorama graded by the compositor nodes {} of its view layer, over the '
+                               'whole sphere'.format( ', '.join( node.name for node, _, _ in grade[ 1 ] ) ) )
     else:
         visible = lighting
-    mask = sun_lobe( visible )
-    if mask is not None:
-        visible = cut_lobe( visible, mask )
+    visible = cut_suns( visible, direction, dome.name if dome is not None else world.name, notes )
     visible_up = float( upward_irradiance( visible, direction, solid_angle ) @ LUMINANCE )
     if visible_up <= 0.0:
         raise Refusal( 'the visible sky panorama is black' )
     # The panorama is drawn as it is seen (Intensity 1); what it lights with is the lighting environment's upward
     # irradiance over the visible sky's, a scale on the lighting alone (SkyboxComponent::LightingScale).
     lighting_scale = float( lighting_up @ LUMINANCE ) / visible_up
-    write_hdr( os.path.join( bucket, 'sky.hdr' ), visible * LUMENS_PER_WATT )
+    write_float_image( os.path.join( bucket, 'sky.hdr' ), visible * LUMENS_PER_WATT, 'HDR' )
     return { 'Panorama': 'sky.hdr', 'RotationDegrees': 0.0, 'Intensity': 1.0, 'LightingScale': lighting_scale }, suns
+
+
+def cut_suns( visible, direction, subject, notes ):
+    """The visible panorama with every sun lobe cut out: the engine draws the sun from the lighting, and a lobe left in
+    the panorama would carry nearly all of its upward irradiance (LightingScale). Lobes are cut, brightest first, while
+    the brightest pixel is above SKY_SUN_OVER_MEDIAN times the median of the sky over the horizon."""
+    luminance = visible @ LUMINANCE
+    median = float( np.median( luminance[ direction[ :, :, 2 ] > 0.0 ] ) )
+    if median <= 0.0:
+        raise Refusal( 'the visible sky is black over at least half of the sky above the horizon' )
+    limit = SKY_SUN_OVER_MEDIAN * median
+    cuts = 0
+    while float( luminance.max() ) > limit:
+        mask = sun_lobe( visible )
+        if mask is None:
+            notes.approximate( subject, 'visible sky peak {:.3g} times its median is not a compact sun lobe: kept in '
+                               'the panorama'.format( float( luminance.max() ) / median ) )
+            break
+        visible = cut_lobe( visible, mask )
+        luminance = visible @ LUMINANCE
+        cuts += 1
+    if cuts:
+        notes.approximate( subject, '{} sun lobe cut(s) from the visible sky panorama; the engine draws the sun of the '
+                           'lighting environment only'.format( cuts ) )
+    return visible
 
 
 def read_view( scene, engine, notes ):
@@ -1184,6 +1591,120 @@ def read_view( scene, engine, notes ):
              'LumensPerWatt': LUMENS_PER_WATT }
 
 
+# --- two-layer surfaces ----------------------------------------------------------------------------------------------
+
+def layer_mask_side( factor, vertex_count ):
+    """The side of the layer mask: the largest image the factor reads, at most LAYER_MASK_MAX_SIDE. A factor of
+    vertex data alone varies once per vertex: two texels per vertex spacing along a side hold it. A factor of neither
+    (procedural over the UV square) takes the largest side."""
+    if factor.image_side > 0:
+        return min( LAYER_MASK_MAX_SIDE, factor.image_side )
+    if vertex_count is None:
+        return LAYER_MASK_MAX_SIDE
+    return min( LAYER_MASK_MAX_SIDE, 1 << math.ceil( math.log2( max( 2.0 * math.sqrt( vertex_count ), 2.0 ) ) ) )
+
+
+def layer_mask_mesh( material, mesh_object, slot ):
+    """A mesh to bake `material`'s layer factor on: the faces of `mesh_object` in `slot` (its evaluated mesh, every
+    attribute kept), or a unit UV square when mesh_object is None. (mesh, vertex count or None for the square)."""
+    if mesh_object is None:
+        mesh = bpy.data.meshes.new( 'DesertLayerMask' )
+        mesh.from_pydata( [ ( 0.0, 0.0, 0.0 ), ( 1.0, 0.0, 0.0 ), ( 1.0, 1.0, 0.0 ), ( 0.0, 1.0, 0.0 ) ], [],
+                          [ ( 0, 1, 2, 3 ) ] )
+        uv = mesh.uv_layers.new( name='UVMap' )
+        for loop, corner in zip( uv.uv, ( ( 0.0, 0.0 ), ( 1.0, 0.0 ), ( 1.0, 1.0 ), ( 0.0, 1.0 ) ) ):
+            loop.vector = corner
+        vertex_count = None
+    else:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object( mesh_object.evaluated_get( depsgraph ),
+                                                preserve_all_data_layers=True, depsgraph=depsgraph )
+        bm = bmesh.new()
+        bm.from_mesh( mesh )
+        bmesh.ops.delete( bm, geom=[ f for f in bm.faces if f.material_index != slot ], context='FACES' )
+        for f in bm.faces:
+            f.material_index = 0
+        bm.to_mesh( mesh )
+        bm.free()
+        vertex_count = len( mesh.vertices )
+    mesh.materials.clear()
+    mesh.materials.append( material )
+    return mesh, vertex_count
+
+
+def bake_layer_mask( material, factor, mesh_object, slot, target ):
+    """Cycles' own value of the layer factor of `material` (the weight of its second layer), baked through a
+    temporary Emission into the render UV map of the faces it covers, written to `target` as an 8-bit PNG. The
+    material's tree is restored before returning."""
+    mesh, vertex_count = layer_mask_mesh( material, mesh_object, slot )
+    uv = next( ( l for l in mesh.uv_layers if l.active_render ), None )
+    if uv is None:
+        raise Refusal( 'material {}: the mesh its layer mask is baked on has no UV map'.format( material.name ) )
+    side = layer_mask_side( factor, vertex_count )
+    ob = bpy.data.objects.new( 'DesertLayerMask', mesh )
+    if mesh_object is not None:
+        ob.matrix_world = mesh_object.matrix_world.copy()
+    image = bpy.data.images.new( 'DesertLayerMask', side, side, alpha=False, float_buffer=False, is_data=True )
+
+    tree = material.node_tree
+    surface = input_named( material_output( material ), 'Surface' )
+    previous = [ l.from_socket for l in surface.links ]
+    active = tree.nodes.active
+    # The Mix Shader clamps its factor and reads a colour as its grey: a clamped Add of 0 converts the same way.
+    clamp = tree.nodes.new( 'ShaderNodeMath' )
+    clamp.operation = 'ADD'
+    clamp.use_clamp = True
+    clamp.inputs[ 1 ].default_value = 0.0
+    emission = tree.nodes.new( 'ShaderNodeEmission' )
+    emission.inputs[ 'Strength' ].default_value = 1.0
+    sink = tree.nodes.new( 'ShaderNodeTexImage' )
+    sink.image = image
+    tree.links.new( factor.source, clamp.inputs[ 0 ] )
+    tree.links.new( clamp.outputs[ 0 ], emission.inputs[ 'Color' ] )
+    tree.links.new( emission.outputs[ 'Emission' ], surface )
+    tree.nodes.active = sink
+
+    scene = bpy.data.scenes.new( 'DesertLayerMask' )
+    scene.render.engine = 'CYCLES'
+    scene.cycles.samples = LAYER_MASK_SAMPLES
+    scene.world = None
+    scene.collection.objects.link( ob )
+    view_layer = scene.view_layers[ 0 ]
+    view_layer.objects.active = ob
+    ob.select_set( True, view_layer=view_layer )
+    failure = None
+    try:
+        with bpy.context.temp_override( scene=scene, view_layer=view_layer, active_object=ob, object=ob,
+                                        selected_objects=[ ob ], selected_editable_objects=[ ob ] ):
+            result = bpy.ops.object.bake( type='EMIT', target='IMAGE_TEXTURES', save_mode='INTERNAL',
+                                          use_clear=True, margin=LAYER_MASK_MARGIN, margin_type='EXTEND',
+                                          uv_layer=uv.name )
+        if result != { 'FINISHED' }:
+            failure = 'the bake returned {}'.format( ', '.join( sorted( result ) ) )
+    except RuntimeError as error:
+        failure = str( error ).strip()
+
+    tree.nodes.remove( sink )
+    tree.nodes.remove( emission )
+    tree.nodes.remove( clamp )
+    for source in previous:
+        tree.links.new( source, surface )
+    if active is not None:
+        tree.nodes.active = active
+    if failure is None:
+        image.filepath_raw = target
+        image.file_format = 'PNG'
+        image.save()
+    bpy.data.scenes.remove( scene )
+    bpy.data.objects.remove( ob )
+    bpy.data.meshes.remove( mesh )
+    bpy.data.images.remove( image )
+    if failure is not None:
+        raise Refusal( 'material {}: its layer mask was not baked: {}'.format( material.name, failure ) )
+    if not os.path.isfile( target ):
+        raise Refusal( 'material {}: its layer mask {} was not written'.format( material.name, target ) )
+
+
 # --- main ----------------------------------------------------------------------------------------------------------
 
 def export( bucket, extensions ):
@@ -1198,6 +1719,8 @@ def export( bucket, extensions ):
     CAPTURE = Capture( layer.name, materials, notes )
 
     view = read_view( scene, scene.render.engine, notes )
+    # The compositor the source renders through, read before the capture turns compositing off.
+    compositor = scene.compositing_node_group if scene.render.use_compositing else None
     bpy.utils.register_class( DesertSceneCapture )
     scene.render.engine = DesertSceneCapture.bl_idname
     scene.render.resolution_percentage = 1
@@ -1214,18 +1737,28 @@ def export( bucket, extensions ):
         raise Refusal( 'textures missing on disk: {}'.format( '; '.join( textures.missing ) ) )
 
     others = other_layer_objects( scene, layer.name, CAPTURE.layer_objects )
-    dome = find_sky_dome( others, np.array( CAPTURE.camera_location ) )
+    dome = find_sky_dome( others, CAPTURE.camera_location, CAPTURE.camera_rays )
     for name, layer_name in sorted( others.items() ):
         if dome is None or name != dome.name:
             notes.exclude( name, 'only in view layer {}, the scene is view layer {}'.format( layer_name, layer.name ) )
-    sky, lobe_suns = read_sky( bucket, scene, dome, CAPTURE.camera_location, notes )
+    grade = None
+    sky_layer_name = others[ dome.name ] if dome is not None else None
+    if compositor is not None and dome is not None:
+        grade = ( compositor, sky_layer_chain( compositor, sky_layer_name, notes, scene.name ) )
+    sky, lobe_suns = read_sky( bucket, scene, dome, CAPTURE.camera_location, grade, view[ 'FilmExposure' ], notes )
+    if compositor is not None:
+        read_film( scene, compositor, layer.name, sky_layer_name,
+                   { node.as_pointer() for node, _, _ in grade[ 1 ] } if grade else set(), notes )
 
-    # Materials: one row per distinct material the meshes use, the default surface for empty slots.
+    # Materials: one row per distinct material the meshes use, the default surface for empty slots. A two-layer
+    # surface whose factor reads data of the mesh has a row per (material, mesh), its mask baked on that mesh.
     material_rows = []
     material_index = {}
 
-    def material_row( m ):
-        key = m.as_pointer() if m else 0
+    def material_row( m, group_key, mesh_name, object_name, slot ):
+        factor = materials.factor_of( m ) if m is not None else None
+        pair = factor is not None and factor.mesh_dependent
+        key = ( m.as_pointer() if m else 0, ( group_key, slot ) if pair else None )
         if key not in material_index:
             material_index[ key ] = len( material_rows )
             if m is None:
@@ -1233,10 +1766,18 @@ def export( bucket, extensions ):
                 name = DEFAULT_MATERIAL_NAME
             else:
                 entries, kind = materials.read( m )
-                name = m.name
+                name = '{}@{}'.format( m.name, mesh_name ) if pair else m.name
                 if kind == 'volume':
                     entries = DEFAULT_MATERIAL_ENTRIES
                     name = DEFAULT_MATERIAL_NAME
+                elif factor is not None:
+                    relative, target = textures.claim_png( '{}.{}.layermask'.format( m.name, mesh_name ) if pair
+                                                           else '{}.layermask'.format( m.name ) )
+                    bake_layer_mask( m, factor, bpy.data.objects[ object_name ] if pair else None, slot, target )
+                    if not pair:
+                        notes.approximate( m.name, 'layer mask baked over the UV square 0..1, repeated outside it' )
+                    entries = dict( entries )
+                    entries[ 'blender.layerMask' ] = { 'Texture': relative }
             material_rows.append( { 'Name': name, 'Entries': [ dict( { 'Key': k }, **v ) for k, v in
                                                                  sorted( entries.items() ) ] } )
         return material_index[ key ]
@@ -1273,7 +1814,8 @@ def export( bucket, extensions ):
             if m is None:
                 notes.approximate( group[ 'object' ], 'slot {} without a material: the default surface'.format(
                     slot ) )
-            submesh_rows.append( { 'Material': material_row( m ), 'VertexCount': int( positions.shape[ 0 ] ),
+            row = material_row( m, key, unique, group[ 'object' ], slot )
+            submesh_rows.append( { 'Material': row, 'VertexCount': int( positions.shape[ 0 ] ),
                                    'TriangleCount': int( tris.shape[ 0 ] ) } )
         shadow = group[ 'shadow' ]
         if len( shadow ) > 1:
