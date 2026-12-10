@@ -1,5 +1,6 @@
 #include <Engine/Graphic/Upscalers/FSR/Fsr3Upscaler.hpp>
 
+#include <Common/Settings/Scalability.hpp>
 #include <Engine/Core/EngineContext.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanAllocator.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanContext.hpp>
@@ -14,8 +15,11 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <format>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Desert::Graphic
@@ -61,11 +65,48 @@ namespace Desert::Graphic
             return flags;
         }
 
+        // FSR 3.1.4's accumulation keys (ffx_fsr3upscaler.h FfxFsr3UpscalerConfigureKey), one quality row each, in
+        // the key's order. The rows are thousandths (Scalability.hpp, FsrVelocityFactor).
+        struct AccumulationKey
+        {
+            FfxFsr3UpscalerConfigureKey    Key;
+            Common::Scalability::Parameter Row;
+            std::string_view               Name;
+        };
+        constexpr std::array<AccumulationKey, 5> kAccumulationKeys{ {
+             { FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FVELOCITYFACTOR,
+               Common::Scalability::Parameter::FsrVelocityFactor, "FVELOCITYFACTOR" },
+             { FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FREACTIVENESSSCALE,
+               Common::Scalability::Parameter::FsrReactivenessScale, "FREACTIVENESSSCALE" },
+             { FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FSHADINGCHANGESCALE,
+               Common::Scalability::Parameter::FsrShadingChangeScale, "FSHADINGCHANGESCALE" },
+             { FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FACCUMULATIONADDEDPERFRAME,
+               Common::Scalability::Parameter::FsrAccumulationAddedPerFrame, "FACCUMULATIONADDEDPERFRAME" },
+             { FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FMINDISOCCLUSIONACCUMULATION,
+               Common::Scalability::Parameter::FsrMinDisocclusionAccumulation, "FMINDISOCCLUSIONACCUMULATION" },
+        } };
+        constexpr float                          kThousandths = 0.001f;
+
+        // The values the keys carry this frame, decided when the graph is built.
+        using AccumulationValues = std::array<float, kAccumulationKeys.size()>;
+
+        AccumulationValues ReadAccumulation( const Common::Scalability::ResolvedQuality& quality )
+        {
+            // Resolve clamps every row to its spec range, which lies inside the range the SDK clamps to.
+            AccumulationValues values{};
+            for ( std::size_t i = 0; i < kAccumulationKeys.size(); ++i )
+                values[i] = static_cast<float>( quality.As<int>( kAccumulationKeys[i].Row ) ) * kThousandths;
+            return values;
+        }
+
         // Everything one view's FSR owns. Heap-held and shared with the retirement callback: the context holds
         // pointers into itself (the backend interface, the device context).
         struct Fsr3State
         {
             ContextKey             Key;
+            // What the context's constants hold (ffxFsr3UpscalerSetConstant), empty until the first dispatch
+            // sets them: a new context starts at the SDK's defaults, which the engine does not mirror.
+            std::optional<AccumulationValues> Accumulation;
             VkDeviceContext        Device{};
             std::vector<std::byte> Scratch;
             FfxInterface           Interface{};
@@ -294,6 +335,10 @@ namespace Desert::Graphic
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "FSR3: {} history textures passed; FSR declares none (its history is in its context)",
                  inputs.History.size() );
+        if ( inputs.Quality == nullptr )
+            return Common::MakeFormattedError<TemporalUpscalerOutputs>(
+                 "{}", "FSR3: no resolved quality was given (the accumulation keys are AntiAliasing.FSR.* rows)" );
+        const AccumulationValues accumulation = ReadAccumulation( *inputs.Quality );
 
         // This view's context: the one the last frame returned when it is FSR's and still fits, else a new one.
         const ContextKey                          key{ split.Render, split.Output, ContextFlags( frame ) };
@@ -363,7 +408,7 @@ namespace Desert::Graphic
                  pass.Read( exposureRef, RDG::Access::SampledCompute );
                  pass.Write( output, RDG::Access::StorageWrite );
              },
-             [state, dispatch, in, exposureRef, output, render, upscaled,
+             [state, dispatch, accumulation, in, exposureRef, output, render, upscaled,
               unit]( RDG::PassContext& context ) mutable -> Common::BoolResultStr
              {
                  const auto commandBuffer = API::Vulkan::VulkanRdgBackend::CommandBufferOf( context );
@@ -403,6 +448,25 @@ namespace Desert::Graphic
                  dispatch.reconstructedPrevNearestDepth =
                       state->Interface.fpGetResource( &state->Interface, state->Shared[2] );
                  dispatch.commandList = ffxGetCommandListVK( commandBuffer.GetValue() );
+
+                 // The accumulation keys go to the context before the dispatch that reads them: every key on the
+                 // context's first dispatch, then each key whose row changed.
+                 for ( std::size_t i = 0; i < kAccumulationKeys.size(); ++i )
+                 {
+                     if ( state->Accumulation && ( *state->Accumulation )[i] == accumulation[i] )
+                         continue;
+                     float value = accumulation[i];
+                     if ( const FfxErrorCode error =
+                               ffxFsr3UpscalerSetConstant( &state->Context, kAccumulationKeys[i].Key, &value );
+                          error != FFX_OK )
+                     {
+                         state->Accumulation.reset(); // the context holds a mix: every key is set again next frame
+                         return Common::MakeError(
+                              std::format( "FSR3: ffxFsr3UpscalerSetConstant {} = {} failed ({})",
+                                           kAccumulationKeys[i].Name, value, FfxErrorName( error ) ) );
+                     }
+                 }
+                 state->Accumulation = accumulation;
 
                  if ( const FfxErrorCode error = ffxFsr3UpscalerContextDispatch( &state->Context, &dispatch );
                       error != FFX_OK )

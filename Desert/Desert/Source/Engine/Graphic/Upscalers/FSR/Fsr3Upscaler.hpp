@@ -29,6 +29,12 @@
 // depth convention changes; the old one is destroyed through VulkanAllocator::RT_DestroyLater, after the frames
 // that recorded with it. FSR's history is internal: HistoryDescs is empty and ViewFrame::HistoryReset is the
 // dispatch's `reset`.
+//
+// ACCUMULATION: FSR's five configure keys (FVELOCITYFACTOR, FREACTIVENESSSCALE, FSHADINGCHANGESCALE,
+// FACCUMULATIONADDEDPERFRAME, FMINDISOCCLUSIONACCUMULATION) are the quality rows AntiAliasing.FSR.* (thousandths,
+// the SDK's values by default), read from TemporalUpscalerInputs::Quality. The context receives every key before
+// its first dispatch and each changed key before the dispatch that follows the change; a refused key fails the
+// pass.
 namespace Desert::Graphic
 {
     class Fsr3Upscaler final : public ITemporalUpscaler
