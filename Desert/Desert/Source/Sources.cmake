@@ -1542,6 +1542,7 @@ set(DESERT_SOURCES
     "Engine/Graphic/Systems/Scene/Grass/GrassRenderer.hpp"
     "Engine/Graphic/Systems/Scene/Grass/GrassRendererDetail.hpp"
     "Engine/Graphic/Systems/Scene/Grass/GrassRowBudget.hpp"
+    "Engine/Graphic/Systems/Scene/Grass/GrassTileLevels.hpp"
     "Engine/Graphic/Systems/Scene/Grass/GrassTileSegments.cpp"
     "Engine/Graphic/Systems/Scene/Grass/GrassVarietyPlanning.cpp"
     "Engine/Graphic/Systems/Scene/Lights/LightFunctionAtlas.cpp"
