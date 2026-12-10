@@ -2351,16 +2351,20 @@ namespace Desert::Graphic::System
             first = m_NamedCasterMisses.insert( cell ).second;
         }
         if ( first && answer.Miss == Miss::NotOwned )
+        {
             LOG_ERROR(
                  "[Shadows] a Masked material ('{}') is not a MaterialService material, so it has no ({} x {}) "
                  "caster of its own; its objects cast NO shadow on that path (MaterialService: {}).",
                  material->GetShaderName(), MeshVertexPathName( path ), MeshPassName( pass ),
                  Runtime::MaterialService::VariantMissName( answer.Miss ) );
+        }
         else if ( first )
+        {
             LOG_ERROR( "[Shadows] a Masked material ('{}') has no ({} x {}) caster of its own; its objects cast "
                        "NO shadow on that path (MaterialService: {}, it named the cell it refused).",
                        material->GetShaderName(), MeshVertexPathName( path ), MeshPassName( pass ),
                        Runtime::MaterialService::VariantMissName( answer.Miss ) );
+        }
         return nullptr;
     }
 
