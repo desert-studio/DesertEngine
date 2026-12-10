@@ -6,8 +6,7 @@
 // only `Settings.LoadingScreen` is read, through the reflected Project::LoadingScreenOverride, and nothing else of
 // SceneSettings. Reading the whole SceneSettings there named every asset-handle field (DefaultPawn,
 // PlayerController) as "a form this build does not read" - false errors, since the real load
-// (SceneSerializer) reads them with a resolver. The boot cover (BootCoverHost) and the Runtime's level screens
-// (RuntimeLayer) ask this one function.
+// (SceneSerializer) reads them with a resolver. The Runtime's level screens (RuntimeLayer) ask this function.
 
 #include <Projects/LoadingScreenSettings.hpp>
 
