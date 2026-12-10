@@ -1337,12 +1337,12 @@ def live_links( socket ):
 
 def sky_layer_chain( tree, layer_name, notes, subject ):
     """The per-pixel grade the compositor puts the sky layer through before it is merged into the frame:
-    ([(node, input identifier, output identifier)] in order, the merge node or None). The chain runs from the
-    layer's Render Layers image to the first node with a second linked input (the merge with the scene) or the first
-    node that is not a per-pixel grade; everything from there to the output is the film (read_film)."""
+    [(node, input identifier, output identifier)] in order. The chain runs from the layer's Render Layers image to the
+    first node with a second linked input (the merge with the scene) or the first node that is not a per-pixel grade;
+    read_film names every node after it that reaches the frame."""
     layers = [ n for n in tree.nodes if n.type == 'R_LAYERS' and not n.mute and n.layer == layer_name ]
     if not layers:
-        return [], None
+        return []
     if len( layers ) > 1:
         notes.approximate( subject, 'compositor: several Render Layers nodes of view layer {}; {} is followed'.format(
             layer_name, layers[ 0 ].name ) )
@@ -1354,7 +1354,7 @@ def sky_layer_chain( tree, layer_name, notes, subject ):
             if links:
                 notes.approximate( subject, 'compositor: the sky layer branches at {} into {}; only the grade before '
                                    'it is carried'.format( out.node.name, ', '.join( l.to_node.name for l in links ) ) )
-            return chain, None
+            return chain
         node, into = links[ 0 ].to_node, links[ 0 ].to_socket
         if node.type == 'REROUTE':
             out = node.outputs[ 0 ]
@@ -1362,18 +1362,20 @@ def sky_layer_chain( tree, layer_name, notes, subject ):
         if node.mute:
             through = [ il.to_socket for il in node.internal_links if il.from_socket == into ]
             if not through:
-                return chain, None
+                notes.approximate( subject, 'compositor: the sky layer ends at muted {}, which passes nothing; the '
+                                   'grade before it is carried'.format( node.name ) )
+                return chain
             out = through[ 0 ]
             continue
         if any( s.enabled and s != into and live_links( s ) for s in node.inputs ):
-            return chain, node
+            return chain
         if into.type != 'RGBA' or node.type not in PIXEL_GRADE_NODES:
-            return chain, None
+            return chain
         outs = [ o for o in node.outputs if o.enabled and live_links( o ) ]
         if len( outs ) != 1:
             notes.approximate( subject, 'compositor: the sky layer branches at {}; only the grade before it is '
                                'carried'.format( node.name ) )
-            return chain, None
+            return chain
         chain.append( ( node, into.identifier, outs[ 0 ].identifier ) )
         out = outs[ 0 ]
 
@@ -1445,22 +1447,36 @@ def socket_text( socket ):
     return value_text( socket, default_of( socket ) )
 
 
-def read_film( scene, tree, layer_name, composed, notes ):
-    """Names every compositor node between the scene layer's Render Layers and the frame's output: the film the
-    engine's frame does not carry. `composed` - the node that lays the scene over the sky - is not named: the
-    engine draws the scene over the sky itself."""
-    starts = [ n for n in tree.nodes if n.type == 'R_LAYERS' and not n.mute and n.layer == layer_name ]
-    outputs = [ n for n in tree.nodes if n.type in COMPOSITOR_OUTPUTS and getattr( n, 'is_active_output', True ) ]
-    forward = set()
+def downstream( tree, layer_name ):
+    """(pointers, nodes in breadth-first order) of every node fed by the view layer's Render Layers."""
+    reached = set()
     order = []
-    pending = list( starts )
+    pending = [ n for n in tree.nodes if n.type == 'R_LAYERS' and not n.mute and n.layer == layer_name ]
     while pending:
         node = pending.pop( 0 )
-        if node.as_pointer() in forward:
+        if node.as_pointer() in reached:
             continue
-        forward.add( node.as_pointer() )
+        reached.add( node.as_pointer() )
         order.append( node )
         pending.extend( l.to_node for o in node.outputs for l in live_links( o ) )
+    return reached, order
+
+
+def read_film( scene, tree, layer_name, sky_layer_name, carried, notes ):
+    """Names every compositor node that the scene layer's or the sky layer's render passes through on the way to the
+    frame's output: the film the engine's frame does not carry. Not named: the sky grade nodes in `carried`
+    (pointers, applied to the panorama) and the nodes where an image of the sky path joins the scene's (the engine
+    draws the scene over the sky itself); a sky value into a factor (a mask) is film."""
+    forward, order = downstream( tree, layer_name )
+    composed = set()
+    if sky_layer_name is not None:
+        sky, sky_order = downstream( tree, sky_layer_name )
+        composed = { n.as_pointer() for n in order if any(
+            i.type == 'RGBA' and l.from_node.as_pointer() in sky and l.from_node.as_pointer() not in forward
+            for i in n.inputs if i.enabled for l in live_links( i ) ) }
+        order = order + [ n for n in sky_order if n.as_pointer() not in forward ]
+        forward = forward | sky
+    outputs = [ n for n in tree.nodes if n.type in COMPOSITOR_OUTPUTS and getattr( n, 'is_active_output', True ) ]
     backward = set()
     pending = list( outputs )
     while pending:
@@ -1471,7 +1487,8 @@ def read_film( scene, tree, layer_name, composed, notes ):
         pending.extend( l.from_node for i in node.inputs for l in live_links( i ) )
     skipped = { 'REROUTE', 'R_LAYERS' } | COMPOSITOR_OUTPUTS
     for node in order:
-        if node.as_pointer() not in backward or node.type in skipped or node.mute or node == composed:
+        pointer = node.as_pointer()
+        if pointer not in backward or node.type in skipped or node.mute or pointer in composed or pointer in carried:
             continue
         parameters = []
         for attribute in ( 'blend_type', 'operation' ):
@@ -1724,13 +1741,14 @@ def export( bucket, extensions ):
     for name, layer_name in sorted( others.items() ):
         if dome is None or name != dome.name:
             notes.exclude( name, 'only in view layer {}, the scene is view layer {}'.format( layer_name, layer.name ) )
-    grade, composed = None, None
+    grade = None
+    sky_layer_name = others[ dome.name ] if dome is not None else None
     if compositor is not None and dome is not None:
-        chain, composed = sky_layer_chain( compositor, others[ dome.name ], notes, scene.name )
-        grade = ( compositor, chain )
+        grade = ( compositor, sky_layer_chain( compositor, sky_layer_name, notes, scene.name ) )
     sky, lobe_suns = read_sky( bucket, scene, dome, CAPTURE.camera_location, grade, view[ 'FilmExposure' ], notes )
     if compositor is not None:
-        read_film( scene, compositor, layer.name, composed, notes )
+        read_film( scene, compositor, layer.name, sky_layer_name,
+                   { node.as_pointer() for node, _, _ in grade[ 1 ] } if grade else set(), notes )
 
     # Materials: one row per distinct material the meshes use, the default surface for empty slots. A two-layer
     # surface whose factor reads data of the mesh has a row per (material, mesh), its mask baked on that mesh.
