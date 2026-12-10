@@ -3,10 +3,13 @@ Shader "UpscalerExposure"
 {
     Compute
     {
-        // The exposure image a vendor temporal upscaler takes (Graphic::UpscalerExposure): 1x1, the MULTIPLIER
-        // the resolve tonemaps its samples by. It is 1 / adapted luminance — the exposure TemporalAA.shader's
-        // HdrWeight reads from the same 1x1 AutoExposure image — so a vendor upscaler weighs samples in the space
-        // the engine's own TAA does. Without auto exposure the input is the white system texture: exposure 1.
+        // The exposure image a vendor temporal upscaler takes (Graphic::UpscalerExposure, UpscalerExposure.hpp): 1x1,
+        // THE MULTIPLIER THE COMPOSITE TONEMAPS THIS FRAME WITH, by the composite's own law
+        // (SceneComposite.shader): ExposureScale / LuminanceTexture.g. Auto exposure hands AutoExposure's 1x1 (.g =
+        // the adapted luminance x 2^-compensation, AEAverage.shader) and middle grey; manual exposure hands unit
+        // luminance and the manual multiplier (TemporalUpscalerInputs::Exposure / ExposureScale). The pass has no
+        // number of its own (FidelityFX-SDK super-resolution-upscaler.md: "The exposure value should match that
+        // which the application uses during any subsequent tonemapping passes").
         // NOT divided by ViewFrame::PreExposure: FSR3 (dispatch.preExposure) and DLSS (sl preExposure) receive the
         // pre-exposure themselves and divide it out of the colour BEFORE this exposure (UE hands DLSS the absolute
         // eye-adaptation exposure next to View.PreExposure the same way).
@@ -16,14 +19,20 @@ Shader "UpscalerExposure"
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
         Uniform(2) sampler PointClampSampler;
-        Uniform(0) texture2D AdaptedLuminanceTexture;
-        #define AdaptedLuminanceTexture sampler2D(AdaptedLuminanceTexture, PointClampSampler)
+        Uniform(0) texture2D LuminanceTexture;
+        #define LuminanceTexture sampler2D(LuminanceTexture, PointClampSampler)
         layout(binding = 1, r32f) restrict writeonly uniform image2D ExposureTexture;
+
+        // The C++ side is ShaderPush::UpscalerExposure (generated), filled by Graphic::UpscalerExposure::AddPass.
+        PushConstant PushConstants
+        {
+            float ExposureScale; // the composite's scale over the luminance: middle grey or the manual multiplier
+        };
 
         void main()
         {
-            const float adaptedLum = texelFetch(AdaptedLuminanceTexture, ivec2(0), 0).r;
-            imageStore(ExposureTexture, ivec2(0), vec4(1.0 / max(adaptedLum, 1e-4), 0.0, 0.0, 0.0));
+            const float luminance = texelFetch(LuminanceTexture, ivec2(0), 0).g;
+            imageStore(ExposureTexture, ivec2(0), vec4(ExposureScale / max(luminance, 1e-4), 0.0, 0.0, 0.0));
         }
     }
 }

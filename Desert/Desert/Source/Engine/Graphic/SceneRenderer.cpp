@@ -5629,13 +5629,20 @@ namespace Desert::Graphic
         // and the SSAA downsample have no history.
         const std::vector<HistoryRefs> histories =
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
+        // The composite's multiplier as two operands (TemporalUpscalerInputs::ExposureScale); the tonemap owns its mode
+        // and manual scale. The AutoExposure node runs in manual mode too, but only auto mode tonemaps by it.
+        const System::TonemapRenderer& tonemap  = *m_Systems.Tonemap;
+        const bool                     fromNode = tonemap.IsAutoExposureEnabled() && exposure.IsValid();
+        const float exposureScale = fromNode ? kExposureMiddleGrey
+                                  : tonemap.IsAutoExposureEnabled() && m_LastExposure > 0.0f ? m_LastExposure
+                                                                                              : tonemap.GetExposure();
         TemporalUpscalerInputs inputs{
              .SceneColor   = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
              .SceneDepth   = textures.Depth( m_TargetFramebuffer, "SceneColor" ),
              .Velocity     = textures.Transients.Velocity,
              .ResponsiveAA = textures.Transients.ResponsiveAA,
-             // No exposure node this frame: unit luminance (System.White), the weight of a neutral exposure.
-             .Exposure             = exposure.IsValid() ? exposure : textures.System.White,
+             .Exposure             = fromNode ? exposure : textures.System.White,
+             .ExposureScale        = exposureScale,
              .ThinGeometryCoverage = textures.Transients.ThinGeometryCoverage,
              .OpaqueLuma           = opaqueLuma,
              .Black                = textures.System.Black,
