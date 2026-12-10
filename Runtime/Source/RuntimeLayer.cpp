@@ -89,8 +89,7 @@
 #include <Engine/Core/LoadingPresenter.hpp>
 #include <Engine/Core/RenderTask.hpp>
 #include <Engine/Core/StartupProgress.hpp>
-#include <Engine/Reflection/ReflectionRegistry.hpp>
-#include <Engine/Reflection/ReflectionSerializer.hpp>
+#include <Engine/Core/SceneLoadingScreenRead.hpp>
 #include <Common/Json/Document.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Common/Core/JobSystem.hpp>
@@ -274,23 +273,23 @@ namespace
     // the loading screen moves from the application's boot cover to this host's own Render2D.
     constexpr std::string_view kPresentPrograms[] = { "SwapchainBlit", "UI2D", "UIText", "UIGlass", "UIRetainer" };
 
-    /// THE LEVEL'S LOADING SCREEN: its scene settings' override (SceneSettings::LoadingScreen, read through the
-    /// reflection like every other scene setting), else @p projectDefault (GameSettings::LoadingScreen).
+    /// THE LEVEL'S LOADING SCREEN: its scene's override, else @p projectDefault (GameSettings::LoadingScreen).
+    /// Only Settings.LoadingScreen is read (Core::ReadLoadingScreenOverride, the boot cover's read): the rest of
+    /// SceneSettings is the real load's, which has the asset resolver (NAMAQ-PROJECT D10).
     [[nodiscard]] Desert::Project::LoadingScreenSettings
     SceneLoadingScreen( const std::optional<Common::Json::Value>&   settingsJson,
                         const Desert::Project::LoadingScreenSettings& projectDefault )
     {
-        Desert::Core::SceneSettings settings;
+        Desert::Project::LoadingScreenOverride sceneOverride;
         if ( settingsJson.has_value() )
-            if ( const auto* type = Desert::Reflection::ReflectionRegistry::Get().Find( "SceneSettings" ) )
-            {
-                Common::Json::Issues issues;
-                Desert::Reflection::DeserializeReflected(
-                     *type, &settings, Common::Json::Root( *settingsJson, Common::Json::Path().Key( "Settings" ) ),
-                     issues );
-                Common::Json::ReportIssues( issues, "scene settings (loading screen)" );
-            }
-        return Desert::Project::ResolveLoadingScreen( settings.LoadingScreen, projectDefault );
+        {
+            std::vector<std::string> errors;
+            sceneOverride = Desert::Core::ReadLoadingScreenOverride(
+                 Common::Json::Root( *settingsJson, Common::Json::Path().Key( "Settings" ) ), errors );
+            for ( const std::string& error : errors )
+                LOG_ERROR( "[Runtime] the scene's loading screen: {}", error );
+        }
+        return Desert::Project::ResolveLoadingScreen( sceneOverride, projectDefault );
     }
 
     /// The first level's screen, ON A WORKER at attach: the same file choice as the boot's (a cooked world's
