@@ -162,8 +162,10 @@ namespace Desert::Graphic
         // SceneViewState::BeginFrame into ViewFrame::JitterSequenceLength / JitterPixels. Default: the engine's
         // Halton(2,3) sequence (TemporalJitterSequenceLength / TemporalJitterPixels). An implementation whose SDK
         // prescribes its own pattern overrides both. Pixels as ViewFrame::JitterPixels: render pixels, in the
-        // frame's NDC orientation (JitterPixelsToNdc is 2 * pixels / RenderExtent).
-        [[nodiscard]] virtual uint32_t  JitterSequenceLength( const ResolutionSplit& split ) const;
+        // frame's NDC orientation (JitterPixelsToNdc is 2 * pixels / RenderExtent). @p quality as in HistoryDescs:
+        // the view's resolved rows, so a method's jitter key is read per view, in the frame that asks.
+        [[nodiscard]] virtual uint32_t  JitterSequenceLength( const ResolutionSplit&                      split,
+                                                              const Common::Scalability::ResolvedQuality& quality ) const;
         [[nodiscard]] virtual glm::vec2 JitterPixels( uint32_t index, uint32_t length ) const;
 
         // ViewFrame::MaterialMipBias under this method. Default: log2( Render.Width / Output.Width ) at Upscale,

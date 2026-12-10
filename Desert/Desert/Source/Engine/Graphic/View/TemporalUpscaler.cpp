@@ -150,7 +150,8 @@ namespace Desert::Graphic
         return false;
     }
 
-    uint32_t ITemporalUpscaler::JitterSequenceLength( const ResolutionSplit& split ) const
+    uint32_t ITemporalUpscaler::JitterSequenceLength( const ResolutionSplit& split,
+                                                      const Common::Scalability::ResolvedQuality& ) const
     {
         return TemporalJitterSequenceLength( Method(), split );
     }

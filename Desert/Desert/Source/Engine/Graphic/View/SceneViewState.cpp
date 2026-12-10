@@ -723,7 +723,7 @@ namespace Desert::Graphic
 
         // The method's own sample pattern (ITemporalUpscaler::JitterSequenceLength / JitterPixels; the engine's
         // Halton sequence unless a vendor SDK prescribes another). No upscaler = method None = no jitter.
-        f.JitterSequenceLength = upscaler != nullptr ? upscaler->JitterSequenceLength( f.Split ) : 0;
+        f.JitterSequenceLength = upscaler != nullptr ? upscaler->JitterSequenceLength( f.Split, *inputs.Scalability ) : 0;
         // THE TEMPORAL CYCLE: one counter, frames since the last reset modulo the cycle; the jitter follows the
         // noise (JitterIndex == NoiseIndex % JitterSequenceLength, and the cycle is a multiple of the jitter
         // length), so the jitter and every per-frame noise repeat together every NoiseCycleLength frames. Frozen:
