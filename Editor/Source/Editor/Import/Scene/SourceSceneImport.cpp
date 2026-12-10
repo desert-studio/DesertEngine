@@ -3,6 +3,7 @@
 
 #include <Common/Core/Constants.hpp>
 #include <Common/Core/Logger.hpp>
+#include <Common/Core/Version.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 #include <Engine/Assets/MeshDerivedData.hpp>
 
@@ -17,7 +18,8 @@
 
 // THE WHOLE IMPORT OF A SOURCE SCENE (the control channel's `import-scene`): read, build, and the report beside
 // the scene (<stem>.import.json) - the numbers of the import and the content hash of the source and of every
-// texture it names, so an unchanged source whose scene is on disk is answered from the report without reading.
+// texture it names, so an unchanged source whose scene is on disk and was written by this editor build is answered
+// from the report without reading.
 namespace Desert::Editor
 {
     namespace
@@ -33,6 +35,7 @@ namespace Desert::Editor
         struct StoredSceneImport
         {
             std::string                SourceHash;
+            std::string                Importer; ///< Common::Version::Full() of the editor that wrote the scene
             std::string                DefaultPawn; ///< SourceSceneBuildOptions the scene was built with
             float                      MinCollidingSizeCm = 0.0f;
             std::vector<StoredTexture> Textures;
@@ -70,7 +73,9 @@ namespace Desert::Editor
                 return std::nullopt;
             }
             const StoredSceneImport& stored = parsed.value();
-            if ( stored.SourceHash != sourceHash || stored.DefaultPawn != options.DefaultPawn ||
+            // A new editor build may carry a new importer (BlendSceneExport.py, SceneBuilder): its scene is built again.
+            if ( stored.SourceHash != sourceHash || stored.Importer != Common::Version::Full() ||
+                 stored.DefaultPawn != options.DefaultPawn ||
                  stored.MinCollidingSizeCm != options.MinCollidingSizeCm )
                 return std::nullopt;
             for ( const StoredTexture& texture : stored.Textures )
@@ -125,6 +130,7 @@ namespace Desert::Editor
 
         StoredSceneImport stored;
         stored.SourceHash         = sourceHashText;
+        stored.Importer           = Common::Version::Full();
         stored.DefaultPawn        = options.DefaultPawn;
         stored.MinCollidingSizeCm = options.MinCollidingSizeCm;
         for ( const ImportedMaterial& material : scene.GetValue().Materials )
