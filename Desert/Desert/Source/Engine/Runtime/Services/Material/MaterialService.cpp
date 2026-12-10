@@ -733,6 +733,13 @@ namespace Desert::Runtime
                  else
                      LOG_ERROR( "[MaterialService] '{}' was read after its asset manager closed; it stays unready",
                                 loaded->GetMetadata().Filepath.string() );
+                 // A material naming ITSELF as its instance parent resolves to nothing (Get answers null on every
+                 // path and pass): named here, once per read, since every frame's ask after this is a lookup.
+                 if ( const auto* surf = dynamic_cast<const Assets::SurfaceMaterialAsset*>( loaded.get() ) )
+                     if ( surf->Data().InstanceParentId() == std::optional<Common::UUID>{ surf->GetMaterialUUID() } )
+                         LOG_ERROR( "[Materials] '{}' names itself as its instance parent; no cell of it resolves "
+                                    "to a material until the file is fixed.",
+                                    loaded->GetMetadata().Filepath.string() );
                  ++m_InvalidationVersion;
              },
              [this, handle]
@@ -929,7 +936,7 @@ namespace Desert::Runtime
                 {
                     const auto parent = GetAssetHandleByExternal( *parentId );
                     if ( parent.IsNull() || parent == current )
-                        return nullptr; // VariantMiss::Refused: the parent chain is broken (MissOf names it)
+                        return nullptr; // VariantMiss::Refused: FindOrDiscover or the read named the broken link
                     current = parent;
                     continue;
                 }
@@ -1032,13 +1039,16 @@ namespace Desert::Runtime
         return "Unknown";
     }
 
-    MaterialService::VariantMiss MaterialService::MissOf( const BuiltOrigin& origin, Graphic::MeshVertexPath path,
-                                                          Graphic::MeshPass pass ) const
+    // The cell (path, pass) is not read: every branch below is decided by the asset chain, and its line was written
+    // once where it arose - the header's per-cell line needs a set of named cells this class does not have.
+    MaterialService::VariantMiss MaterialService::MissOf( const BuiltOrigin& origin, Graphic::MeshVertexPath,
+                                                          Graphic::MeshPass ) const
     {
         if ( !origin.Known )
             return VariantMiss::NotOwned;
-        // Get's walk, step for step, under the caller's exclusive lock: the first link that stops it is the
-        // reason.
+        // Get's walk, step for step, under the caller's exclusive lock: the first link that stops it is the reason.
+        // Every Refused below was already named ONCE where it arises (the caller asked Get under this same lock
+        // first): this function only tells which branch, so a caller asking every frame floods nothing.
         Assets::AssetHandle current = origin.Asset;
         for ( int depth = 0; depth < 8; ++depth )
         {
@@ -1049,48 +1059,23 @@ namespace Desert::Runtime
             {
                 if ( origin.Retired && current == origin.Asset )
                     return VariantMiss::Retired;
-                if ( IsKnownMissing( current ) )
-                    return VariantMiss::Refused; // FindOrDiscover named the handle the registry has no row for
-                LOG_ERROR( "[Materials] '{}' ({} x {}): the material asset is not registered and no registry row "
-                           "was read for it, so the cell has no material.",
-                           static_cast<uint64_t>( current ), Graphic::MeshVertexPathName( path ),
-                           Graphic::MeshPassName( pass ) );
-                return VariantMiss::Refused;
+                return VariantMiss::Refused; // FindOrDiscover named the handle the registry has no row for
             }
             const auto& shell = ait->second;
-            const auto  name  = shell->GetMetadata().Filepath.generic_string();
-            if ( shell->IsBroken() )
-                return VariantMiss::Refused; // the read's completion named it BROKEN
-            if ( !shell->IsReadyForUse() )
-            {
-                LOG_ERROR( "[Materials] '{}' ({} x {}): the material is unread and no read of it is in flight, so "
-                           "the cell has no material.",
-                           name, Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ) );
+            // Broken: the read's completion named it BROKEN. Unread with no read in flight: Get's RequestIfUnread
+            // started one unless the asset manager is closed, which the completion named.
+            if ( shell->IsBroken() || !shell->IsReadyForUse() )
                 return VariantMiss::Refused;
-            }
             const auto* surf = dynamic_cast<const Assets::SurfaceMaterialAsset*>( shell.get() );
             const auto  parentId =
                  ( surf != nullptr ) ? surf->Data().InstanceParentId() : std::optional<Common::UUID>{};
             if ( !parentId.has_value() )
                 break;
             const auto parent = FindHandleByExternal( *parentId );
-            if ( parent.IsNull() )
-            {
-                if ( IsKnownMissing( Assets::AssetHandle{ *parentId } ) )
-                    return VariantMiss::Refused; // FindOrDiscover named the parent the registry has no row for
-                LOG_ERROR( "[Materials] '{}' ({} x {}): its instance parent {} is not registered, so the cell has "
-                           "no material.",
-                           name, Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ),
-                           static_cast<uint64_t>( Assets::AssetHandle{ *parentId } ) );
+            // A parent with no registry row: FindOrDiscover named it. A material its own parent: its read's
+            // completion named it (RequestIfUnread).
+            if ( parent.IsNull() || parent == current )
                 return VariantMiss::Refused;
-            }
-            if ( parent == current )
-            {
-                LOG_ERROR( "[Materials] '{}' ({} x {}): the material names itself as its instance parent, so the "
-                           "cell has no material.",
-                           name, Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ) );
-                return VariantMiss::Refused;
-            }
             current = parent;
         }
         // Every link resolved: the cell itself was refused, and CreateSurfaceMaterial (or AsSurface) named it.

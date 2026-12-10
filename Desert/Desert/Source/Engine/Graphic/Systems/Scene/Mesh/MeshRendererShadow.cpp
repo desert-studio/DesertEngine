@@ -2341,10 +2341,11 @@ namespace Desert::Graphic::System
             case Miss::Refused:
                 break;
         }
-        // One line per cell: a rebuilt material is a new pointer, the cell (template, path, pass) is the same.
-        const std::string cell  = std::format( "{}|{}|{}", material->GetShaderName(), MeshVertexPathName( path ),
-                                               MeshPassName( pass ) );
-        bool              first = false;
+        // One line per cell: a rebuilt material is a new pointer, the cell (template, path, pass) is the same. The key
+        // is a hash, not a string: a refused caster asks again every frame and cascade, and allocates nothing for it.
+        const uint64_t cell = std::hash<std::string>{}( material->GetShaderName() ) * 31u * 31u +
+                              static_cast<uint64_t>( path ) * 31u + static_cast<uint64_t>( pass );
+        bool           first = false;
         {
             const std::lock_guard named( m_NamedCasterMissesLock );
             first = m_NamedCasterMisses.insert( cell ).second;

@@ -3100,8 +3100,8 @@ namespace Desert::Graphic::System
         // A Masked caster's own per-cascade (path x ShadowDepth) cell, or null; Pending/Retired set @p awaited.
         DataDrivenMaterial* MaskedCasterMaterial( const DataDrivenMaterial* material, MeshVertexPath path,
                                                   uint32_t cascade, std::atomic<bool>& awaited ) const;
-        mutable std::mutex  m_NamedCasterMissesLock; // refused cells named once: "template|path|pass"
-        mutable std::unordered_set<std::string> m_NamedCasterMisses;
+        mutable std::mutex                   m_NamedCasterMissesLock; // cells named once: hash(template|path|pass)
+        mutable std::unordered_set<uint64_t> m_NamedCasterMisses;
         // The shared caster pipelines of shadow view @p view, by path, and the cell pass they draw: ShadowDepth
         // for a cascade or local view (a sun cascade's pancaked, SetupShadowPass), VirtualShadowDepth for a
         // virtual shadow map level. Null where that caster is off.
