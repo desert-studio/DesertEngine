@@ -287,8 +287,9 @@ namespace Common::Scalability
              { P::TsrResurrection, G::AntiAliasing, "AntiAliasing.TSR.Resurrection", 0, 1, CL::None,
                "TemporalSuperResolution::HistoryDescs (persistent frames) + TSR.RejectShading resurrection", 1,
                Vis::Advanced },
-             // FSR 3.1.4's configure keys in thousandths; Default = the SDK's own value (ffx_fsr3upscaler.h
-             // :178-182), the Max of the two unbounded scales a 4x ceiling for a dose.
+             // FSR 3.1.4's configure keys in thousandths; Default = the SDK's documented value
+             // (ffx_fsr3upscaler.h:178-182; 333 / -333 stand for its 1/3 / -1/3), the Max of the two unbounded
+             // scales a 4x ceiling for a dose.
              { P::FsrVelocityFactor, G::AntiAliasing, "AntiAliasing.FSR.VelocityFactor", 0, 1000, CL::None,
                "Fsr3Upscaler (ffxFsr3UpscalerSetConstant FVELOCITYFACTOR)", 1000, Vis::Advanced },
              { P::FsrReactivenessScale, G::AntiAliasing, "AntiAliasing.FSR.ReactivenessScale", 0, 4000, CL::None,

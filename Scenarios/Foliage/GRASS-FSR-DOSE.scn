@@ -43,7 +43,7 @@
 Когда --subject viewport set Camera.Tilt 0.04
 Когда frames 16 --series q100 --warmup 30
 Когда --subject viewport set Camera.Tilt 0
-Тогда-вид q100_15 FSR (Native AA) at the SDK defaults, the tilt poses: the blades of r100_15, measured and not gated here
+Тогда-вид q100_15 FSR (Native AA) at the SDK defaults, the tilt poses: the blades of r100_15, the baseline of the dose
 Когда run Anti-Aliasing "Anti-Aliasing: FSR"
 Когда run View "View mode: Lit"
 Когда --subject viewport set Camera.Glide 0
@@ -52,7 +52,7 @@
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
 Когда frames 16 --series qr --warmup 30
-Тогда-вид qr_15 FSR at rest at the SDK defaults: the meadow stands still, measured and not gated here
+Тогда-вид qr_15 FSR at rest at the SDK defaults: the meadow stands still, the baseline of the dose
 Когда run Quality "Quality: AntiAliasing.FSR.VelocityFactor 0"
 Когда run Anti-Aliasing "Anti-Aliasing: FSR"
 Когда run View "View mode: Lit"

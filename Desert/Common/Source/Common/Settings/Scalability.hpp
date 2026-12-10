@@ -242,7 +242,8 @@ namespace Common::Scalability
         TsrResurrection,               // r.TSR.Resurrection: resurrect disoccluded history from a kept frame. 0/1
         // FSR (Graphic::Fsr3Upscaler): the five accumulation keys of FidelityFX FSR 3.1.4
         // (ffx_fsr3upscaler.h FfxFsr3UpscalerConfigureKey), in thousandths (1000 = 1.0); the defaults are the
-        // SDK's. Handed to ffxFsr3UpscalerSetConstant when the view's context is created and when a value changes.
+        // SDK's documented values (333 / -333 for its 1/3 / -1/3). Handed to ffxFsr3UpscalerSetConstant when the
+        // view's context is created and when a value changes.
         // Read only while FSR runs.
         FsrVelocityFactor,            // FVELOCITYFACTOR: how much motion lowers accumulation. 0..1000
         FsrReactivenessScale,         // FREACTIVENESSSCALE: the reactive mask's weight. 0..4000

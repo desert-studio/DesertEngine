@@ -32,7 +32,8 @@
 //
 // ACCUMULATION: FSR's five configure keys (FVELOCITYFACTOR, FREACTIVENESSSCALE, FSHADINGCHANGESCALE,
 // FACCUMULATIONADDEDPERFRAME, FMINDISOCCLUSIONACCUMULATION) are the quality rows AntiAliasing.FSR.* (thousandths,
-// the SDK's values by default), read from TemporalUpscalerInputs::Quality. The context receives every key before
+// by default the SDK's documented values: 0.333 / -0.333 stand for its 1/3 / -1/3), read from
+// TemporalUpscalerInputs::Quality. The context receives every key before
 // its first dispatch and each changed key before the dispatch that follows the change; a refused key fails the
 // pass.
 namespace Desert::Graphic
