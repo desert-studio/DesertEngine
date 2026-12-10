@@ -175,7 +175,11 @@ namespace Desert::Editor
              BlenderMaterialKey::kSubsurfaceColor,  BlenderMaterialKey::kUVScale,
              BlenderMaterialKey::kUVOffset,         BlenderMaterialKey::kDoubleSided,
              SourceMaterialKey::kAlphaMask,         SourceMaterialKey::kFoliage,
-             SourceMaterialKey::kTwoSided,
+             SourceMaterialKey::kTwoSided,          SourceMaterialKey::kLayered,
+             BlenderMaterialKey::kLayerBaseColor,   BlenderMaterialKey::kLayerMetallic,
+             BlenderMaterialKey::kLayerRoughness,   BlenderMaterialKey::kLayerNormal,
+             BlenderMaterialKey::kLayerNormalStrength, BlenderMaterialKey::kLayerUVScale,
+             BlenderMaterialKey::kLayerUVOffset,    BlenderMaterialKey::kLayerMask,
         };
 
         bool IsKnownKey( std::string_view key )

@@ -461,6 +461,7 @@ set(DESERT_SOURCES
     "Programs/Surface/FoliageSurface.shader"
     "Programs/Surface/GrassBladeSurface.shader"
     "Programs/Surface/ImpostorSurface.shader"
+    "Programs/Surface/LayeredSurface.shader"
     "Programs/Surface/StandardSurface.shader"
     "Programs/Surface/StandardSurfaceMasked.shader"
     "Programs/Surface/StaticMeshGlass.shader"
