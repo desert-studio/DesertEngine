@@ -23,16 +23,45 @@
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series r100 --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид r100_15 TAA, every tilt pose held 32 frames, the reference without aliasing: blades as dense and as wide as in GRASS-AA-FINISH scn-1210-145955 r100_15 (the stratified fade draw keeps the same share)
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series tspre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series ts --warmup 0
+Тогда-вид ts_0 TSR, the first frame of the turn: blades as sharp as tspre_1, no smear
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид ts_15 TSR, the last frame of a 2 deg a frame turn: blades as sharp as tspre_1 before the turn; the meadow is not rebuilt (the tile walk reads no view direction)
+Когда frames 16 --series tsstop --warmup 0
+Тогда-вид tsstop_0 TSR, the first frame after the turn stopped: no smear and no missing tile
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.06,-1
 Мерило
 Когда frames 16 --series far --warmup 200
-Тогда-вид far_15 TAA at rest, looking along the meadow: grass stands out to the far edge of the field (240 m), thinning into the ground; no bare band, no tile-shaped hole
+Тогда-вид far_15 TAA at rest, looking along the meadow: grass stands out to the far edge of the field (240 m), thinning into the ground; no bare band at 131 m, no tile-shaped hole; the pale patch of dry grass (5 x 3.4 m) before the camera stays (content); before: GRASS-AA-FINISH scn-1210-145955 far_15
 Когда profile-dump
 Когда frames 16 --series reach --warmup 200
-Тогда-вид reach_15 TAA at rest, the same view measured: the same meadow as far_15, grass to the far edge
+Тогда-вид reach_15 TAA at rest, the same view measured: the same meadow as far_15, grass to the far edge; editor.log has no line with (Foliage.GrassCullDistanceScalePercent) and no line with unbuilt
 Когда --subject viewport set Camera.Direction -0.15,-0.06,1
 Когда frames 4 --series back --warmup 2
 Тогда-вид back_3 TAA two frames after a half turn: the meadow behind stands whole, no tile popping in
+Порог ts_0 sharp > 43.0
+Порог tsstop_0 sharp > 42.0
+Порог r100_15 shiftmean:r100_0 > 0.5
 Порог reach_15 log-count:(Foliage.GrassCullDistanceScalePercent) < 1
 Порог reach_15 log-count:unbuilt < 1
 Порог reach_15 profile:gpu-system:Foliage < 3.77

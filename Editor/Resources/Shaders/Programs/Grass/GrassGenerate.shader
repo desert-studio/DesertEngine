@@ -7,11 +7,16 @@
 // LODs and fades the HISM's instances): the grid is cut into world tiles of kTileCells x kTileCells cells, and a
 // tile's instances - everything about an instance the view does not change - are built once into the variety's
 // tile pool (TilePool, pages of kTilePageRecords records handed out by TileWords' free-page stack) and kept while
-// the tile stays within the cull radius (VarietyGpu::TileRing). The build (Count, Allocate, Write) keeps
+// the tile stays within the cull radius (VarietyGpu's level rings). The build (Count, Allocate, Write) keeps
 // a cell's instance when its bilinear layer weight lies in AllowedDensityRange and beats the cell's random draw
 // (UE's RandomStream.GetFraction), its patches let it grow, and its fade draw beats the field's share at the nearest
 // the tile is built for (TileEntries' w): the thinning below is nested, so an instance dropped there is dropped at
 // every farther view - and the renderer rebuilds a tile the eye comes nearer than that.
+// GRASS-REACH-SLOTS, THE TILE'S LEVEL (GrassTileLevels.hpp; Ghost of Tsushima's farther tiles, twice as wide with as
+// many blades): a level-L tile covers 2^L x 2^L level-0 tiles with the same 32 x 32 threads; each thread owns a block
+// of 2^L x 2^L cells and builds the one cell of it the thinning keeps longest (LevelCell). The fade draw is
+// stratified (FadeDraw), so a share of at most 4^-L keeps exactly that cell of each block and nothing else: the
+// level tile holds the records the level-0 tiles under it would, and the cull reads no level.
 // THE VIEW LAW (GRASS-VIEW-LAW-1; UE landscape grass: a component's instances are built once, every view culls,
 // LODs and fades them per frame) is not here: the build writes each cluster's chunk (WriteTileChunk) and
 // GrassCull.shader applies the law per view and frame to the records of the chunks a view meets (GrassViewLaw:
@@ -72,8 +77,9 @@ Shader "GrassGenerate"
 
         // This frame's tile table, every tile-building variety's run of it (GrassRenderer m_TileTable,
         // CPU-GRASS-POOL-2): at Base.x x = the pool's generation (TileFeedback's mark), then each mode's entries
-        // from Mode.y - Free: x = slot; Count / Write: x = slot, y, z = the tile
-        // (world tile index), w = the nearest the tile is built for (float bits, cm); Cull: x = slot.
+        // from Mode.y - Free: x = slot; Count / Allocate / Write (a build entry, GrassPackTileBuild): x = slot |
+        // level << kTileLevelShift, y, z = the tile (its index in tiles of its level), w = the nearest the tile is
+        // built for (float bits, cm); Cull: x = slot.
         ReadBuffer(12) Tiles
         {
             uvec4 TileEntries[];
@@ -126,6 +132,13 @@ Shader "GrassGenerate"
         const uint kTileHeaderWords  = kTileClusterWord + kTileClusters * kTileClusterWords;
         // The tallest a blade's clump makes it (the build's clumpHeight, r.Clump).
         const float kMaxClumpHeight = 1.3;
+        // GrassTileLevels.hpp (shader constants, GrassLayout.hpp): a build entry's level sits above
+        // kTileLevelShift bits of slot; the coarsest level; the base-4 digits of the fade draw (k < 4^kFadeDigits,
+        // the record's unorm16).
+        const uint kTileLevelShift = GRASS_TILE_LEVEL_SHIFT;
+        const uint kTileSlotMask   = ( 1u << kTileLevelShift ) - 1u;
+        const uint kTileMaxLevel   = GRASS_TILE_MAX_LEVEL;
+        const uint kFadeDigits     = GRASS_FADE_DIGITS;
 
         // The build's cluster (Count: its count and box; Write: its records' fade draws, ranked).
         shared uint  s_ClusterScale;
@@ -193,6 +206,74 @@ Shader "GrassGenerate"
             return floor( v * 65535.0 ) / 65535.0;
         }
 
+        // GRASS-REACH-SLOTS, THE STRATIFIED FADE DRAW (GrassTileLevels.hpp). A level-l block is 2^l x 2^l cells of the
+        // world grid (a level-0 block is a cell); block b of level l lies in block b >> 1 of level l + 1 (the shift
+        // is arithmetic: negative blocks round down). The key of a block: a hash of its coordinates, its level and the
+        // variety's seed (the one a cell's state starts from, PlaceCell), salted apart from the cell's own state.
+        uint BlockKey( ivec2 block, uint level, uint seed )
+        {
+            return Hash( ( uint( block.x ) * 0x85ebca6bu ^ uint( block.y ) * 0xc2b2ae35u ) +
+                         Hash( seed ^ ( level + 1u ) * 0x9e3779b9u ) );
+        }
+        // The sibling @p index (0..3: x + 2 z within the parent) of the level-@p level blocks of parent block
+        // @p parent (of level @p level + 1).
+        ivec2 ChildBlock( ivec2 parent, uint index )
+        {
+            return ( parent << 1 ) + ivec2( int( index & 1u ), int( index >> 1u ) );
+        }
+        // The rank (0..3) of level-@p level block @p block among the four blocks of its parent: the siblings with a
+        // smaller key, an equal key ranked by the sibling index. The four ranks are 0..3 once each.
+        uint BlockRank( ivec2 block, uint level, uint seed )
+        {
+            ivec2 parent = block >> 1;
+            uint  own    = uint( block.x - ( parent.x << 1 ) ) + 2u * uint( block.y - ( parent.y << 1 ) );
+            uint  key    = BlockKey( block, level, seed );
+            uint  rank   = 0u;
+            for ( uint j = 0u; j < 4u; ++j )
+            {
+                if ( j == own )
+                    continue;
+                uint other = BlockKey( ChildBlock( parent, j ), level, seed );
+                if ( other < key || ( other == key && j < own ) )
+                    ++rank;
+            }
+            return rank;
+        }
+        // The fade draw of @p cell: k = sum over l = 1 .. kFadeDigits of r_l x 4^(kFadeDigits - l), r_l the rank of the
+        // cell's level-(l-1) block in its level-l block. k / 65535 < s <= 4^-L holds only where r_1 .. r_L are 0: one
+        // cell of each level-L block.
+        uint FadeDraw( ivec2 cell, uint seed )
+        {
+            uint k = 0u;
+            for ( uint l = 1u; l <= kFadeDigits; ++l )
+                k |= BlockRank( cell >> int( l - 1u ), l - 1u, seed ) << ( 2u * ( kFadeDigits - l ) );
+            return k;
+        }
+        // The cell of level-@p level block @p block whose draw is the block's least: from the block down to a cell,
+        // the child of rank 0 at each step (the least key, the lower index on a tie - BlockRank's order). The bound is
+        // the coarsest level, so the loop has one trip count; @p level is uniform over the build's group.
+        ivec2 LevelCell( ivec2 block, uint level, uint seed )
+        {
+            for ( uint l = kTileMaxLevel; l > 0u; --l )
+            {
+                if ( l > level )
+                    continue;
+                uint best    = 0u;
+                uint bestKey = BlockKey( ChildBlock( block, 0u ), l - 1u, seed );
+                for ( uint j = 1u; j < 4u; ++j )
+                {
+                    uint key = BlockKey( ChildBlock( block, j ), l - 1u, seed );
+                    if ( key < bestKey )
+                    {
+                        best    = j;
+                        bestKey = key;
+                    }
+                }
+                block = ChildBlock( block, best );
+            }
+            return block;
+        }
+
         // Record @p r into the pool at @p at, its root relative to its cluster's root box @p lo .. @p hi (Common/
         // GrassTileRecord.glslh GrassPackRecord, MEM-BUDGET2 D11).
         void StoreRecord( uint at, TileRecord r, vec3 lo, vec3 hi )
@@ -224,9 +305,9 @@ Shader "GrassGenerate"
             return word >= 4u && word < 7u ? 0xffffffffu : 0u;
         }
 
-        // THE BUILD (GRASS-TILE-1): the view-independent instance of @p cell, kept when its fade draw beats the
-        // tile's share @p tileShare (GrassFieldShareAt at the nearest the tile is built for) - the generation's own
-        // rules, moved.
+        // THE BUILD (GRASS-TILE-1): the view-independent instance of @p cell, kept when its fade draw (FadeDraw)
+        // beats the tile's share @p tileShare (GrassFieldShareAt at the nearest the tile is built for) - the
+        // generation's own rules, moved.
         bool PlaceCell( ivec2 cell, GrassParams p, float tileShare, out TileRecord r )
         {
             r.Clump = 1.0;
@@ -296,12 +377,13 @@ Shader "GrassGenerate"
                 return false;
 
 
-            // The draw the view's thinning drops the instance by (GrassCull.shader GrassViewLaw), on the pool's grid; the tile keeps
-            // only the instances its nearest view can keep (the thinning is nested).
-            float fade   = Fraction( state );
-            vec2  drawn  = OnUnorm16( vec2( fade, thinDraw ) );
-            r.Fade       = drawn.x;
-            r.Thin       = drawn.y;
+            // The draw the view's thinning drops the instance by (GrassCull.shader GrassViewLaw): the stratified draw
+            // (FadeDraw), k / 65535 - on the pool's grid as it is, so the record's unorm16 stores k exactly. The tile
+            // keeps only the instances its nearest view can keep (the thinning is nested). The state's draw that was
+            // the fade draw is still taken, so the scale and rotation below keep their numbers.
+            Fraction( state );
+            r.Fade = float( FadeDraw( cell, p.Info.w ) ) / 65535.0;
+            r.Thin = OnUnorm16( vec2( thinDraw, 0.0 ) ).x;
             if ( r.Fade >= tileShare )
                 return false;
             // UE FGrassBuilderBase::GetRandomScale (Z is up, the engine's Y).
@@ -485,7 +567,7 @@ Shader "GrassGenerate"
                 // TileFeedback tells the renderer to grow the pool.
                 if ( serial >= Mode.z )
                     return;
-                uint header = HeaderBase() + TileEntries[Mode.y + serial].x * kTileHeaderWords;
+                uint header = HeaderBase() + ( TileEntries[Mode.y + serial].x & kTileSlotMask ) * kTileHeaderWords;
                 uint count  = min( TileWordsData[Base.z + header], kTilePages * kTilePageRecords );
                 uint needed = ( count + kTilePageRecords - 1u ) / kTilePageRecords;
                 TileFeedbackData[Base.y] = TileEntries[Base.x].x;
@@ -517,11 +599,16 @@ Shader "GrassGenerate"
             {
                 // One thread group per cluster (8 x 8 cells), kTileClusterSide squared per tile, one tile per z. No
                 // return before the barriers: the mode and the entry are uniform over the group.
+                // A level-L tile's thread owns a block of 2^L x 2^L cells (y, z: the tile in tiles of its level) and
+                // builds the cell of it the thinning keeps longest (LevelCell).
                 uvec4 entry   = TileEntries[Mode.y + gl_WorkGroupID.z];
-                uint  header  = HeaderBase() + entry.x * kTileHeaderWords;
-                uint  cluster = HeaderBase() + entry.x * kTileHeaderWords + kTileClusterWord +
+                uint  tile    = entry.x & kTileSlotMask;
+                uint  level   = entry.x >> kTileLevelShift;
+                uint  header  = HeaderBase() + tile * kTileHeaderWords;
+                uint  cluster = header + kTileClusterWord +
                                ( gl_WorkGroupID.y * kTileClusterSide + gl_WorkGroupID.x ) * kTileClusterWords;
-                ivec2 cell    = ivec2( int( entry.y ), int( entry.z ) ) * int( kTileCells ) + ivec2( gl_GlobalInvocationID.xy );
+                ivec2 block   = ivec2( int( entry.y ), int( entry.z ) ) * int( kTileCells ) + ivec2( gl_GlobalInvocationID.xy );
+                ivec2 cell    = LevelCell( block, level, p.Info.w );
                 const GrassFieldShare built =
                      GrassFieldShareAt( uintBitsToFloat( entry.w ), p.Cull.x, p.Cull.y, p.Spread.w );
                 TileRecord r;
@@ -556,7 +643,7 @@ Shader "GrassGenerate"
                         // The tile's node starts empty: Write's clusters grow its scale (a rebuilt slot's old one
                         // would otherwise stand under the max).
                         if ( gl_WorkGroupID.x == 0u && gl_WorkGroupID.y == 0u )
-                            GrassChunkData[Ranges.y + TileNodeAt( entry.x ) + kGrassTileNodeScaleWord] = 0u;
+                            GrassChunkData[Ranges.y + TileNodeAt( tile ) + kGrassTileNodeScaleWord] = 0u;
                         TileWordsData[Base.z + cluster] = s_ClusterCount;
                         for ( uint i = 0u; i < 6u; ++i )
                             TileWordsData[Base.z + cluster + 2u + i] = s_ClusterBox[i];
@@ -584,9 +671,9 @@ Shader "GrassGenerate"
                 barrier();
                 if ( lane == 0u )
                 {
-                    WriteTileChunk( header, cluster, entry.x * kTileClusters +
+                    WriteTileChunk( header, cluster, tile * kTileClusters +
                                                          gl_WorkGroupID.y * kTileClusterSide + gl_WorkGroupID.x, s_ClusterScale );
-                    WriteTileNode( header, entry.x, s_ClusterScale );
+                    WriteTileNode( header, tile, s_ClusterScale );
                 }
                 if ( !placed )
                     return;
