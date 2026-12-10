@@ -302,6 +302,11 @@ namespace Common::Scalability
              { P::FsrMinDisocclusionAccumulation, G::AntiAliasing, "AntiAliasing.FSR.MinDisocclusionAccumulation",
                -1000, 1000, CL::None, "Fsr3Upscaler (ffxFsr3UpscalerSetConstant FMINDISOCCLUSIONACCUMULATION)",
                -333, Vis::Advanced },
+             // Not a configure key: the length of the jitter sequence FSR is drawn with, in percent of the SDK's
+             // phase count; 100 = FSR's own length.
+             { P::FsrJitterPhasePercent, G::AntiAliasing, "AntiAliasing.FSR.JitterPhasePercent", 100, 800,
+               CL::None, "Fsr3Upscaler::JitterSequenceLength (x ffxFsr3UpscalerGetJitterPhaseCount)", 100,
+               Vis::Advanced },
              { P::TextureMipBias, G::Textures, "Textures.MipBias", 0, 400, CL::None,
                "SceneViewState::BeginFrame -> ViewFrame::MaterialMipBias (sampling) + "
                "TextureStreamingDemand::BiasedPixels (streamed mip)",

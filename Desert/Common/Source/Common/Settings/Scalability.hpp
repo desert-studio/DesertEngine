@@ -252,6 +252,10 @@ namespace Common::Scalability
                                       // disocclusion or under the reactive mask. 0..1000
         FsrMinDisocclusionAccumulation, // FMINDISOCCLUSIONACCUMULATION: the accumulation a disoccluded pixel
                                         // starts from (negative: it adds from frame N+2). -1000..1000
+        FsrJitterPhasePercent,          // FSR's jitter sequence length in percent of the SDK's phase count
+                                        // (ffxFsr3UpscalerGetJitterPhaseCount, 8 at Native): 100 is FSR's own
+                                        // sequence; more phases cover the pixel more finely before they repeat.
+                                        // Read by Fsr3Upscaler::JitterSequenceLength. 100..800
         TextureMipBias,          // Textures: material texture LOD bias, 1/100 mip (UE r.Streaming.MipBias): added
                                  // to the view's MaterialMipBias and taken out of the streamed mip. 0..400
         TextureStreamingPoolMiB, // Textures: mip streaming pool budget (r.Streaming.PoolSize),
