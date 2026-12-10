@@ -30,7 +30,7 @@ import sys
 import numpy as np
 from mathutils import Vector
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 # The engine's basis change: engine = P * blender (x, z, -y), lengths times 100 (metres -> centimetres).
 AXES = np.array( [ [ 1.0, 0.0, 0.0 ], [ 0.0, 0.0, 1.0 ], [ 0.0, -1.0, 0.0 ] ] )
@@ -53,12 +53,15 @@ LOBE_WINDOW_DEGREES = 20.0
 # Shadow rays past ground the player cannot stand on (foliage cards, alpha-masked leaves).
 PLAYER_START_RECASTS = 64
 
-# Nodes the texture trace walks through (their own effect is lost and noted).
+# Nodes the texture trace walks through, each with the inputs that carry the signal, preferred first (a Hue
+# Saturation node carries its Color, never its Hue). The node's own effect is lost; its other inputs are noted with
+# their values.
 PASS_THROUGH_NODES = {
-    'HUE_SAT', 'BRIGHTCONTRAST', 'GAMMA', 'INVERT', 'CURVE_RGB', 'CURVE_FLOAT', 'VALTORGB', 'MIX', 'MIX_RGB', 'MATH',
-    'MAP_RANGE', 'CLAMP', 'RGBTOBW', 'VECT_MATH',
+    'HUE_SAT': ( 'Color', ), 'BRIGHTCONTRAST': ( 'Color', ), 'GAMMA': ( 'Color', ), 'INVERT': ( 'Color', ),
+    'CURVE_RGB': ( 'Color', ), 'RGBTOBW': ( 'Color', ), 'CURVE_FLOAT': ( 'Value', ), 'VALTORGB': ( 'Fac', ),
+    'MIX': ( 'A', 'B' ), 'MIX_RGB': ( 'Color1', 'Color2' ), 'MATH': ( 'Value', ), 'CLAMP': ( 'Value', ),
+    'MAP_RANGE': ( 'Value', 'Vector' ), 'VECT_MATH': ( 'Vector', ),
 }
-FACTOR_INPUTS = { 'Fac', 'Factor' }
 
 
 class Refusal( Exception ):
@@ -173,6 +176,15 @@ def constant_of( sock, stack ):
     if out.node.type in ( 'VALUE', 'RGB' ):
         return default_of( out )
     return None
+
+
+def value_text( sock, value ):
+    """An input's value as a note states it: a number, a tuple, or 'varying' when something non-constant feeds it."""
+    if value is None:
+        return 'varying'
+    if sock.type in ( 'VALUE', 'INT', 'BOOLEAN' ):
+        return '{:g}'.format( value[ 0 ] )
+    return '({})'.format( ', '.join( '{:g}'.format( v ) for v in value[ :len( sock.default_value ) ] ) )
 
 
 def input_named( node, name ):
@@ -496,15 +508,16 @@ class MaterialReader:
                 channel = [ s.identifier for s in node.outputs ].index( out.identifier )
                 nxt = node.inputs[ 0 ]
             elif kind in PASS_THROUGH_NODES:
-                simplified.append( node.name )
-                candidates = [ s for s in node.inputs if s.enabled and s.is_linked and s.name not in FACTOR_INPUTS ]
-                if not candidates:
-                    candidates = [ s for s in node.inputs if s.enabled and s.is_linked ]
-                if not candidates:
+                carried = [ s for name in PASS_THROUGH_NODES[ kind ] for s in node.inputs
+                            if s.name == name and s.enabled and s.is_linked ]
+                if not carried:
                     self.notes.approximate( self.subject, '{}: {} produces a constant; the input default is '
                                             'used'.format( key, node.name ) )
                     return None
-                nxt = candidates[ 0 ]
+                nxt = carried[ 0 ]
+                others = [ '{} {}'.format( s.name, value_text( s, constant_of( s, stack ) ) ) for s in node.inputs
+                           if s.enabled and s.identifier != nxt.identifier and hasattr( s, 'default_value' ) ]
+                simplified.append( '{} ({})'.format( node.name, ', '.join( others ) ) if others else node.name )
             else:
                 self.notes.approximate( self.subject, '{}: {} node {} is procedural; the input default is '
                                         'used'.format( key, kind, node.name ) )
@@ -1148,9 +1161,27 @@ def read_sky( bucket, scene, dome, camera_position, notes ):
     visible_up = float( upward_irradiance( visible, direction, solid_angle ) @ LUMINANCE )
     if visible_up <= 0.0:
         raise Refusal( 'the visible sky panorama is black' )
-    intensity = float( lighting_up @ LUMINANCE ) / visible_up
+    # The panorama is drawn as it is seen (Intensity 1); what it lights with is the lighting environment's upward
+    # irradiance over the visible sky's, a scale on the lighting alone (SkyboxComponent::LightingScale).
+    lighting_scale = float( lighting_up @ LUMINANCE ) / visible_up
     write_hdr( os.path.join( bucket, 'sky.hdr' ), visible * LUMENS_PER_WATT )
-    return { 'Panorama': 'sky.hdr', 'RotationDegrees': 0.0, 'Intensity': intensity }, suns
+    return { 'Panorama': 'sky.hdr', 'RotationDegrees': 0.0, 'Intensity': 1.0, 'LightingScale': lighting_scale }, suns
+
+
+def read_view( scene, engine, notes ):
+    """The source's display transform and exposure, read before the capture engine replaces the render engine.
+    LumensPerWatt rides along so the reader turns the exposure into a luminance with this file's one constant."""
+    view = scene.view_settings
+    if view.look != 'None':
+        notes.approximate( scene.name, 'view look {}: the engine has no look; the transform is used without it'.format(
+            view.look ) )
+    if view.gamma != 1.0:
+        notes.approximate( scene.name, 'view gamma {:g}: not carried'.format( view.gamma ) )
+    if view.use_curve_mapping:
+        notes.approximate( scene.name, 'view curves: not carried' )
+    film_exposure = float( scene.cycles.film_exposure ) if engine == 'CYCLES' else 1.0
+    return { 'Transform': view.view_transform, 'ExposureEV': float( view.exposure ), 'FilmExposure': film_exposure,
+             'LumensPerWatt': LUMENS_PER_WATT }
 
 
 # --- main ----------------------------------------------------------------------------------------------------------
@@ -1166,6 +1197,7 @@ def export( bucket, extensions ):
     materials = MaterialReader( textures, notes )
     CAPTURE = Capture( layer.name, materials, notes )
 
+    view = read_view( scene, scene.render.engine, notes )
     bpy.utils.register_class( DesertSceneCapture )
     scene.render.engine = DesertSceneCapture.bl_idname
     scene.render.resolution_percentage = 1
@@ -1268,6 +1300,7 @@ def export( bucket, extensions ):
                                         bpy.data.libraries ],
         'Suns': lobe_suns + CAPTURE.suns,
         'Sky': sky,
+        'View': view,
         'Cameras': CAPTURE.cameras,
         'PlayerStart': CAPTURE.player_start[ 'Position' ],
         'PlayerStartYawDegrees': CAPTURE.player_start[ 'YawDegrees' ],

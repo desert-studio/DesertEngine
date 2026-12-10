@@ -2,10 +2,14 @@
 #include <Editor/Import/Scene/SourceSceneCollision.hpp>
 #include <Editor/Import/SourceScene.hpp>
 
+#include <Common/Content/AssetMigrate.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Engine/Assets/AssetManager.hpp>
+#include <Engine/Assets/Prefab/PrefabAsset.hpp>
+#include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/Serialization/FoliageType.hpp>
+#include <Engine/Core/PlayerStart.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Core/SceneSettings.hpp>
 #include <Engine/Core/Serialize/SceneSerializer.hpp>
@@ -14,18 +18,22 @@
 #include <Engine/ECS/DirectionLightComponent.hpp>
 #include <Engine/ECS/InstancedStaticMeshComponent.hpp>
 #include <Engine/ECS/PlayerStartComponent.hpp>
+#include <Engine/ECS/PostProcessVolumeComponent.hpp>
 #include <Engine/ECS/SkyboxComponent.hpp>
 #include <Engine/ECS/StaticMeshComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
+#include <Engine/Graphic/PostProcessing/AutoExposureRules.hpp>
 #include <Engine/Physics/ColliderComponent.hpp>
 #include <Engine/Physics/RigidBodyComponent.hpp>
 #include <Engine/World/Foliage/FoliageComponent.hpp>
+#include <PhysicsCore/CollisionProfiles.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #define GLM_ENABLE_EXPERIMENTAL
@@ -80,6 +88,51 @@ namespace Desert::Editor
                  .generic_string();
         }
 
+        // @p root as the folder a key is spelled under (a trailing separator dropped), as PlanMigration takes it.
+        fs::path KeyRoot( const fs::path& root )
+        {
+            const fs::path normal = root.lexically_normal();
+            return normal.has_filename() ? normal : normal.parent_path();
+        }
+
+        // What Play needs for the pawn besides its prefab, listed whole: every file of the prefab's closure
+        // (scripts, animation graph, meshes, materials; Common::Content::PlanMigration, closure only), the
+        // project's audio table and its Default sound class, and the collision register with the Camera trace
+        // channel the spring arm probes. One refusal names every gap.
+        Common::ResultStr<bool> PawnPrerequisites( const std::string& key )
+        {
+            std::vector<std::string>        missing;
+            Common::Content::MigrationRoots roots;
+            roots.SourceAssets = KeyRoot( Common::Constants::Path::ASSETS_PATH );
+            roots.EngineRoot   = KeyRoot( Common::Constants::Path::RESOURCE_PATH );
+            if ( const auto plan = Common::Content::PlanMigration( roots, key ); !plan )
+                missing.push_back( plan.GetError() );
+            else
+                for ( const Common::Content::PlannedFile& row : plan.GetValue().Files )
+                    if ( row.Action == Common::Content::MigrationAction::Refuse )
+                        missing.push_back( std::format( "{}: {}", row.Key, row.Reason ) );
+            if ( const auto audio = Audio::ReadProjectAudioSettings(); !audio )
+                missing.push_back( audio.GetError() );
+            else if ( const auto soundClass = Audio::ProjectSoundClass( Audio::ProjectClassRole::Default );
+                      !soundClass )
+                missing.push_back( soundClass.GetError() );
+            const auto profiles = Physics::CollisionProfiles::Read( Common::Constants::Path::PROJECT_CONFIG_PATH /
+                                                                    Physics::kCollisionProfilesFileName );
+            if ( !profiles )
+                missing.push_back( profiles.GetError() );
+            else if ( const auto channel =
+                           profiles.GetValue().ResolveChannel( Physics::EngineTraceChannels::kCamera );
+                      !channel )
+                missing.push_back( channel.GetError() );
+            if ( missing.empty() )
+                return Common::MakeSuccess( true );
+            std::string list;
+            for ( const std::string& gap : missing )
+                list += std::format( "\n  {}", gap );
+            return Common::MakeFormattedError<bool>( "default pawn '{}': the project lacks what it needs:{}", key,
+                                                     list );
+        }
+
         Common::ResultStr<Assets::AssetHandle> DefaultPawnHandle( const std::string& key )
         {
             using Result         = Assets::AssetHandle;
@@ -90,6 +143,8 @@ namespace Desert::Editor
                                                            Common::Constants::Path::ASSETS_PATH.generic_string() );
             if ( Assets::ContentRegistry::KindForFile( path ) != Common::Content::ContentKind::Prefab )
                 return Common::MakeFormattedError<Result>( "default pawn '{}' is not a prefab", key );
+            if ( const auto needs = PawnPrerequisites( key ); !needs )
+                return Common::MakeError<Result>( needs.GetError() );
             auto handle = NotedHandleOf( path );
             if ( !handle )
                 return Common::MakeFormattedError<Result>( "default pawn '{}': {}", key, handle.GetError() );
@@ -207,15 +262,29 @@ namespace Desert::Editor
                                         scene.Name, report.InstancesWritten, report.ObjectsWritten, expected,
                                         scene.EmptyMeshes.size() ) );
 
-        // LIGHT: each sun its own directional light in lux, not the atmosphere's sun.
-        for ( const SourceSceneSun& sun : scene.Suns )
+        // LIGHT: the brightest sun is the atmosphere's sun (index 0), the next its moon (index 1) - the two
+        // directional lights the engine renders (UE: AtmosphereSunLightIndex 0 and 1). A further sun has no
+        // light to be and is a report row with its name and illuminance.
+        std::vector<SourceSceneSun> suns = scene.Suns;
+        std::stable_sort( suns.begin(), suns.end(), []( const SourceSceneSun& a, const SourceSceneSun& b )
+                          { return a.IlluminanceLux > b.IlluminanceLux; } );
+        for ( std::size_t i = 0; i < suns.size(); ++i )
         {
-            ECS::Entity& entity           = world.CreateNewEntity( std::string( sun.Name ) );
-            auto&        light            = entity.AddComponent<ECS::DirectionLightComponent>();
-            light.Data.Color              = sun.Color;
-            light.Data.Intensity          = sun.IlluminanceLux;
-            light.Data.SourceAngle        = sun.AngularDiameterDegrees;
-            light.Data.AtmosphereSunLight = false;
+            const SourceSceneSun& sun = suns[i];
+            if ( i >= 2 )
+            {
+                report.Approximated.push_back(
+                     { sun.Name, std::format( "sun of {} lux: the engine renders two atmosphere lights; not written",
+                                              sun.IlluminanceLux ) } );
+                continue;
+            }
+            ECS::Entity& entity                = world.CreateNewEntity( std::string( sun.Name ) );
+            auto&        light                 = entity.AddComponent<ECS::DirectionLightComponent>();
+            light.Data.Color                   = sun.Color;
+            light.Data.Intensity               = sun.IlluminanceLux;
+            light.Data.SourceAngle             = sun.AngularDiameterDegrees;
+            light.Data.AtmosphereSunLight      = true;
+            light.Data.AtmosphereSunLightIndex = static_cast<int>( i );
             ECS::AimDirectionalLight( *entity.GetRegistry(), entity.GetHandle(), sun.Direction );
         }
         if ( scene.Sky )
@@ -228,6 +297,21 @@ namespace Desert::Editor
             box.SkyboxHandle    = sky.GetValue();
             box.Rotation        = scene.Sky->RotationDegrees;
             box.Intensity       = scene.Sky->Intensity;
+            box.LightingScale   = scene.Sky->LightingScale;
+        }
+
+        // VIEW: the level's base grade is the source's - an unbound volume with its operator and a manual
+        // exposure that maps View.DisplayOneLuminance to 1.0, as the source does before its curve
+        // (EV100 = LuminanceToEV100( kExposureMiddleGrey * L ), the inverse of ManualExposureScale).
+        {
+            ECS::Entity& entity                      = world.CreateNewEntity( "PostProcess" );
+            auto&        volume                      = entity.AddComponent<ECS::PostProcessVolumeComponent>();
+            volume.Data.Unbound                      = true;
+            volume.Data.Settings.AutoExposure        = false;
+            volume.Data.Settings.ManualExposureEV100 = Graphic::LuminanceToEV100( Graphic::kExposureMiddleGrey *
+                                                                                  scene.View.DisplayOneLuminance );
+            volume.Data.Settings.AutoExposureBias    = 0.0f;
+            volume.Data.Settings.Tonemapper          = scene.View.Tonemapper;
         }
 
         // GAME: the cameras (the active one first, the one Play looks through when no pawn takes the view),
@@ -246,19 +330,42 @@ namespace Desert::Editor
             camera.Data.Far                   = source.FarCm;
             camera.Data.AutoActivateForPlayer = i == 0;
         }
+        // The PlayerStart is the capsule's centre (UE APlayerStart): the ground point lifted by half the default
+        // pawn's height, read from its prefab's CharacterController (Core::DefaultPawnCapsule, the one home).
+        const auto assetManager = std::make_shared<Assets::AssetManager>();
+        float      lift         = 0.0f;
+        if ( pawn )
+        {
+            world.GetSettings().DefaultPawn = *pawn;
+            const auto prefab               = assetManager->CreateAsset<Assets::PrefabAsset>(
+                 Common::Filepath( Common::Constants::Path::ASSETS_PATH / options.DefaultPawn ) );
+            if ( !prefab || prefab->GetMetadata().Handle != *pawn )
+                return refuse( std::format( "default pawn '{}' did not load under its handle {}",
+                                            options.DefaultPawn, static_cast<uint64_t>( *pawn ) ) );
+            const auto capsule = ::Desert::Core::DefaultPawnCapsule( world, *assetManager );
+            if ( !capsule )
+                return refuse( capsule.GetError() );
+            if ( capsule.GetValue() )
+                lift = 0.5f * capsule.GetValue()->Height;
+            else
+                report.Approximated.push_back(
+                     { "PlayerStart", std::format( "default pawn '{}' has no character controller: the start is "
+                                                   "the ground point",
+                                                   options.DefaultPawn ) } );
+        }
+        else
+            report.Approximated.push_back(
+                 { "PlayerStart", "no default pawn: the start is the ground point, lifted by no capsule" } );
         {
             ECS::Entity&        entity = world.CreateNewEntity( "PlayerStart" );
             ECS::LocalTransform local;
-            local.Translation = scene.PlayerStart;
+            local.Translation = scene.PlayerStart + glm::vec3( 0.0f, lift, 0.0f );
             local.Rotation    = { 0.0f, glm::radians( scene.PlayerStartYawDegrees ), 0.0f };
             ECS::SetLocalTransform( *entity.GetRegistry(), entity.GetHandle(), local );
             entity.AddComponent<ECS::PlayerStartComponent>();
         }
-        if ( pawn )
-            world.GetSettings().DefaultPawn = *pawn;
 
         // The serializer resolves every handle through the content registry; the manager is only its lookup.
-        const auto                            assetManager = std::make_shared<Assets::AssetManager>();
         const ::Desert::Core::SceneSerializer serializer( &world, assetManager.get() );
         std::error_code                       ec;
         fs::create_directories( scenePath.parent_path(), ec );

@@ -8,15 +8,19 @@
 #include <Editor/Import/CookPaths.hpp>
 #include <Editor/Import/ImportedMeshAsset.hpp>
 #include <Editor/Import/MaterialAdoption.hpp>
+#include <Editor/Import/MaterialImportContract.hpp>
 #include <Editor/Import/NodeMeshSplit.hpp>
 #include <Editor/Import/TextureImporter.hpp>
 #include <Editor/Import/VirtualGeometryGate.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/MaterialFormat.hpp>
 #include <Engine/Assets/MeshSourceAsset.hpp>
+#include <Engine/Assets/TextureSourceAsset.hpp>
 
 #include <algorithm>
 #include <format>
+#include <map>
+#include <span>
 #include <utility>
 
 namespace Desert::Editor
@@ -68,6 +72,94 @@ namespace Desert::Editor
             if ( shader.IsNull() )
                 return std::nullopt;
             return ImportManager::PublishedShaderBlend( shader );
+        }
+
+        using Intent = ::Desert::Core::Formats::TextureIntent;
+
+        // The slot that binds a texture asset, and what that slot says the image is.
+        struct SlotIntent
+        {
+            Intent      Of = Intent::Unspecified;
+            std::string Material;
+            std::string Slot;
+        };
+
+        // The intent of every texture the scene's .demat files bind, keyed by the texture asset's stable key: the
+        // `Intent(...)` its slot declares in the material's shader (ImportTemplate::TextureIntents). A slot that
+        // declares none gives no row. One texture in two slots of different intent is refused, naming both.
+        Common::ResultStr<std::map<std::string, SlotIntent>>
+        SlotIntents( const std::vector<ImportedMaterial>& materials, const fs::path& anchor )
+        {
+            using Result = std::map<std::string, SlotIntent>;
+            std::map<std::string, ImportTemplate> templates; // by the shader's stable key
+            Result                                out;
+            for ( const ImportedMaterial& material : materials )
+            {
+                const fs::path path = MaterialAdoption::MaterialAssetPath( anchor, material.Name );
+                const auto     read = Common::Utils::FileSystem::ReadFileContentIfExists( path );
+                if ( !read )
+                    return Common::MakeError<Result>( read.GetError() );
+                if ( !read.GetValue().has_value() )
+                    return Common::MakeFormattedError<Result>( "material '{}': '{}' was not written", material.Name,
+                                                               path.generic_string() );
+                const auto data = Assets::ParseMaterialJson( path.generic_string(), *read.GetValue() );
+                if ( !data )
+                    return Common::MakeError<Result>( data.GetError() );
+                // A material with no shader draws the engine default, whose slots say nothing of its images.
+                if ( !data.GetValue().Shader )
+                    continue;
+                const std::string& shaderKey = data.GetValue().Shader->Path;
+                auto               known     = templates.find( shaderKey );
+                if ( known == templates.end() )
+                {
+                    const fs::path shaderPath = Common::AssetHandle::PathForStableKey( shaderKey );
+                    const auto     text       = Common::Utils::FileSystem::ReadFileContentIfExists( shaderPath );
+                    if ( !text || !text.GetValue().has_value() )
+                        return Common::MakeFormattedError<Result>( "material '{}': its shader '{}' cannot be read",
+                                                                   material.Name, shaderPath.generic_string() );
+                    auto shader = ReadImportTemplate( *text.GetValue(), shaderKey );
+                    if ( !shader )
+                        return Common::MakeFormattedError<Result>( "material '{}': {}", material.Name,
+                                                                   shader.GetError() );
+                    known = templates.emplace( shaderKey, shader.ExtractValue() ).first;
+                }
+                for ( const Assets::MaterialAssetRef& ref : data.GetValue().Textures )
+                {
+                    const auto declared = known->second.TextureIntents.find( ref.Name );
+                    if ( declared == known->second.TextureIntents.end() )
+                        continue;
+                    const auto [row, added] =
+                         out.try_emplace( ref.Path, SlotIntent{ declared->second, material.Name, ref.Name } );
+                    if ( !added && row->second.Of != declared->second )
+                        return Common::MakeFormattedError<Result>(
+                             "texture '{}' is slot '{}' of material '{}' and slot '{}' of material '{}', whose "
+                             "intents differ",
+                             ref.Path, row->second.Slot, row->second.Material, ref.Name, material.Name );
+                }
+            }
+            return Common::MakeSuccess( std::move( out ) );
+        }
+
+        // The texture asset at @p asset takes @p intent when it states none (an asset made before its slot bound
+        // it), with the colour space that intent implies for @p source; an intent it states is the author's and
+        // stays. True when the file changed.
+        Common::ResultStr<bool> AdoptSlotIntent( const fs::path& asset, const fs::path& source, const Intent intent )
+        {
+            auto read = Assets::ReadTextureSourceAssetFile( asset );
+            if ( !read )
+                return Common::MakeError<bool>( read.GetError() );
+            Assets::TextureSourceAsset texture = read.ExtractValue();
+            if ( texture.Import.Settings.Intent != Intent::Unspecified || intent == Intent::Unspecified )
+                return Common::MakeSuccess( false );
+            const auto bytes = Common::Utils::FileSystem::ReadByteFileContent( source );
+            if ( !bytes )
+                return Common::MakeError<bool>( bytes.GetError() );
+            texture.Import.Settings.Intent = intent;
+            texture.Import.Settings.ColorSpace =
+                 Assets::DefaultTextureColorSpace( intent, std::as_bytes( std::span( bytes.GetValue() ) ) );
+            if ( const auto written = Assets::WriteTextureSourceAssetFile( asset, texture ); !written )
+                return Common::MakeError<bool>( written.GetError() );
+            return Common::MakeSuccess( true );
         }
     } // namespace
 
@@ -135,11 +227,26 @@ namespace Desert::Editor
         }
         out.Materials = materials.size();
 
-        // Every copied image is an imported texture (a kept .demat imported nothing this time).
+        // Every copied image is an imported texture with the intent of the slot that binds it (a kept .demat
+        // imported nothing this time; an asset made before its slot bound it takes the slot's intent now).
+        const auto intents = SlotIntents( materials, anchor );
+        if ( !intents )
+            return Common::MakeError<Result>( intents.GetError() );
         for ( const auto& [source, copy] : copies )
+        {
+            const fs::path asset  = TextureImporter::AssetPathFor( copy );
+            const auto     slot   = intents.GetValue().find( Common::AssetHandle::StableKeyForPath( asset ) );
+            const Intent   intent = slot != intents.GetValue().end() ? slot->second.Of : Intent::Unspecified;
+            if ( const auto made = TextureImporter::ImportSourceAsset( copy, intent ); !made )
+                return Common::MakeFormattedError<Result>( "texture '{}' (from '{}'): {}", copy.generic_string(),
+                                                           source.generic_string(), made.GetError() );
+            if ( const auto adopted = AdoptSlotIntent( asset, copy, intent ); !adopted )
+                return Common::MakeFormattedError<Result>( "texture '{}': {}", asset.generic_string(),
+                                                           adopted.GetError() );
             if ( static_cast<uint64_t>( manager.ImportTexture( copy ) ) == 0 )
                 return Common::MakeFormattedError<Result>( "texture '{}' (from '{}') did not import",
                                                            copy.generic_string(), source.generic_string() );
+        }
         out.Textures = copies.size();
 
         std::vector<Assets::MeshMaterialSlot> named;
