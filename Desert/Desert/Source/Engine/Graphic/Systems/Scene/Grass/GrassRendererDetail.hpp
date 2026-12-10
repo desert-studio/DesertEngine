@@ -361,7 +361,7 @@ namespace Desert::Graphic::System
             return std::clamp( placement.PlacementJitter, 0.0f, 0.99f ) * 0.5f;
         }
         // How far an instance can lie outside its cell @p cell cm wide: its jitter, a blade's scatter and clump
-        // pull - the band past the radius a variety's tiles are kept for (GrassTileSpan).
+        // pull - the band past the radius a variety's tiles are kept for (GrassTileLevels.hpp GrassTileLevelSpan).
         inline float TileStrayCm( const GrassVarietyDraw& variety, const GrassPlacement& placement,
                                   const float cell )
         {
@@ -431,18 +431,20 @@ namespace Desert::Graphic::System
             return kGrassTilePoolCeilings.back().Records;
         }
 
-        // GRASS-AA-FINISH-A-FIX1, THE TILE SLOTS' BUDGET (Ghost of Tsushima / UE: the grass holds a fixed memory
-        // budget, and the reach is what it pays for). A variety's tile pool keeps a slot for every tile of the
-        // square of GrassTileSpan tiles about the eye (GrassRenderer::UpdateTiles); a slot costs its most pages'
-        // words and its header (GrassTileWords), its clusters' chunks and its node (GrassChunks) and its share of
-        // the segment table (8 bytes a segment of kGrassTileSegmentPages pages, rounded up to a byte): 2397 bytes.
-        // A variety's pools round up by at most a segment's words, the words' and the chunks' header and a table
-        // word, and each of its three ranges by the pools' 256-byte alignment (GrassBufferPools kPoolAlignment).
-        // The slots grow with the density times the reach squared, as the rows do, so their bytes are a fixed
-        // share of the view's rows: 128 bytes a row, High's 4 194 304 rows -> 512 MB of GrassChunks,
-        // GrassTileWords and GrassTileSegments. Without it the asked reach through FIELD_Barn's 70-degree lens
-        // made 1.41 GB of chunks and 0.59 GB of words and ran the device out of memory (scn-1210-144337). The
-        // frame's reach is the tighter of what the rows and the slots pay for (AssignRowBudgets,
+        // GRASS-AA-FINISH-A-FIX1 / GRASS-REACH-SLOTS, THE TILE SLOTS' BUDGET (Ghost of Tsushima / UE: the grass
+        // holds a fixed memory budget, and the reach is what it pays for). A variety's tile pool keeps a slot for
+        // every resident tile of any level (GrassRenderer::UpdateTiles) and holds as many as GrassTileLevelSlots
+        // counts (GrassTileLevels.hpp); a slot costs its most pages' words and its header (GrassTileWords), its
+        // clusters' chunks and its node (GrassChunks) and its share of the segment table (8 bytes a segment of
+        // kGrassTileSegmentPages pages, rounded up to a byte): 2397 bytes, whatever its level. A variety's pools
+        // round up by at most a segment's words, the words' and the chunks' header and a table word, and each of
+        // its three ranges by the pools' 256-byte alignment (GrassBufferPools kPoolAlignment). The slots grow with
+        // the density times the dense radius squared and the logarithm of the reach, as the rows do, so their
+        // bytes are a fixed share of the view's rows: 128 bytes a row, High's 4 194 304 rows -> 512 MB of
+        // GrassChunks, GrassTileWords and GrassTileSegments. Without a ceiling the asked reach through
+        // FIELD_Barn's 70-degree lens made 1.41 GB of chunks and 0.59 GB of words with tiles of one level and ran
+        // the device out of memory (scn-1210-144337). The slots are paid after the rows, at the reach the rows
+        // paid for, the dense radius shortened first (AssignRowBudgets, GrassDistanceLaw.hpp
         // GrassReachForSlotBudget).
         inline constexpr uint64_t kGrassTileSlotBytes =
              uint64_t{ kGrassTileMostPages + kGrassTileHeaderWords + kGrassTileClusters * kChunkWords +

@@ -166,7 +166,8 @@ namespace Desert::Graphic::System
         GrassQuality Quality{};
         // The reach last said (AssignRowBudgets: one log line a change of it).
         GrassReach SaidReach{};
-        // The planned varieties' tile grids (AssignRowBudgets: the reach the tile slots pay for), reused.
+        // The planned varieties' tile grids (AssignRowBudgets: the dense radius and the reach the tile slots pay
+        // for), reused.
         std::vector<GrassTileGrid> TileGrids;
     };
 
@@ -1162,10 +1163,12 @@ namespace Desert::Graphic::System
         // (GrassFramePlan::Quality, which PrepareVariety places the field by through ScaledPlacement), so no
         // variety's law keeps more than its share. The pool never refuses the view: a reach the rows do not pay
         // for is shortened and said once a change.
-        // GRASS-AA-FINISH-A-FIX1, THE REACH THE TILE SLOTS PAY FOR: the reach is paid twice - the rows above, and
-        // the tile slots, whose count (GrassTileSpan, through this view's lens as PrepareVariety draws it) grows
-        // with the reach squared and whose bytes the Foliage tier fixes (ViewTileSlotBudget). The slots' reach
-        // comes first; the rows then pay for the dense radius at it, shortened first as before.
+        // GRASS-AA-FINISH-A-FIX1 / GRASS-REACH-SLOTS D5, THE REACH THE TILE SLOTS PAY FOR: the view pays a second
+        // budget - the tile slots, whose bytes the Foliage tier fixes (ViewTileSlotBudget) and whose count
+        // (GrassTileLevelSlots, through this view's lens as PrepareVariety draws it, the function each pool is
+        // sized by) grows with the dense radius squared and the logarithm of the reach, as the rows do. The rows
+        // are paid first, then the slots at the reach the rows paid for (GrassReachForSlotBudget); each shortens
+        // the dense radius first and the reach only past kGrassMinDenseShare of it.
         GrassFramePlan& framePlan = *m_Plan;
         const float     asked     = m_Quality.CullDistanceScale;
         const float     lens      = DrawDistanceScale(
@@ -1178,14 +1181,14 @@ namespace Desert::Graphic::System
                 continue; // the variety places nothing: it builds no tile
             const GrassPlacement p    = ScaledPlacement( plan.Variety->Placement, m_Quality );
             const float          cell = CellSizeCm( p );
-            grids.push_back( GrassTileGrid{ .EndCm   = plan.Variety->Placement.EndCullDistance,
+            grids.push_back( GrassTileGrid{ .StartCm = plan.Variety->Placement.StartCullDistance,
+                                            .EndCm   = plan.Variety->Placement.EndCullDistance,
                                             .Lens    = lens,
                                             .SideCm  = static_cast<float>( kGrassTileCells ) * cell,
                                             .StrayCm = TileStrayCm( *plan.Variety, p, cell ) } );
         }
         const uint64_t slotBudget = ViewTileSlotBudget( RowBudgetQuality( m_Quality ), grids.size() );
-        const float    slotScale  = GrassReachForSlotBudget( grids, asked, slotBudget );
-        GrassReach     reach{ slotScale, slotScale, slotScale < asked, slotScale < asked };
+        GrassReach     reach{ asked, asked, false, false };
         uint64_t       askedRows = 0u; // the law's rows at the asked distances, for the log
         uint32_t       base      = 0u; // the shares sum to at most viewRows (each rounds down)
         for ( VarietyPlan& plan : plans )
@@ -1200,40 +1203,45 @@ namespace Desert::Graphic::System
             const GrassDistanceLaw law{ .StartCm = authored.StartCullDistance, .EndCm = authored.EndCullDistance };
             const double perCm2 = static_cast<double>( ScaledPlacement( authored, m_Quality ).Density ) * 1.0e-6;
             askedRows += GrassRowsNeeded( law, asked, asked, perCm2 );
-            reach = GrassTighterReach( reach, GrassReachForRowBudget( law, slotScale, perCm2, plan.RowBudget ) );
+            reach = GrassTighterReach( reach, GrassReachForRowBudget( law, asked, perCm2, plan.RowBudget ) );
         }
+        reach = GrassReachForSlotBudget( grids, reach, slotBudget );
         framePlan.Quality                   = m_Quality;
         framePlan.Quality.CullDistanceScale = reach.Scale;
-        // The dense radius's share of the reach: 1 when the rows pay for the whole law at the slots' reach;
-        // kGrassMinDenseShare when the rows shortened the reach itself (GrassReachForRowBudget holds the dense
-        // radius at that share of it, and the tighter of two varieties' reaches keeps it: the other's dense radius
-        // is at least that share of the slots' reach); else the slots' reach with the dense radius the rows pay
-        // for. A reach of 0 draws nothing; its share is the least one.
+        // The dense radius's share of the reach: 1 when the rows and the slots pay for the whole law at the asked
+        // reach; kGrassMinDenseShare when either shortened the reach itself (each holds the dense radius at that
+        // share of it, and the tighter of two varieties' reaches keeps it: the other's dense radius is at least
+        // that share of the asked reach); else the asked reach with the dense radius both pay for. A reach of 0
+        // draws nothing; its share is the least one.
         framePlan.Quality.DenseShare = reach.Scale > 0.0f ? reach.DenseScale / reach.Scale : kGrassMinDenseShare;
         if ( !( framePlan.SaidReach == reach ) )
         {
+            // The law's slots at the asked distances, the dense radius unshortened.
+            const uint64_t askedSlots = GrassTileSlots( grids, GrassReach{ asked, asked, false, false } );
             if ( reach.Shortened )
             {
                 LOG_WARN(
                      "[Grass] the view draws its grass at a cull distance scale of {:.3f} with the dense radius "
                      "at {:.3f} of it, asked {:.3f} (Foliage.GrassCullDistanceScalePercent) through a lens of "
-                     "{:.3f}: the asked reach keeps {} rows (the view holds {} at this Foliage tier) and {} "
-                     "tile slots (the view holds {}, {:.0f} MB); the slots pay for a scale of {:.3f}",
-                     reach.Scale, framePlan.Quality.DenseShare, asked, lens, askedRows, viewRows,
-                     GrassTileSlots( grids, asked ), slotBudget,
-                     static_cast<double>( slotBudget * kGrassTileSlotBytes ) / ( 1024.0 * 1024.0 ), slotScale );
+                     "{:.3f}: the asked distances keep {} rows (the view holds {} at this Foliage tier) and {} "
+                     "tile slots (the view holds {}, {:.0f} MB), and not even a dense radius of {:.2f} of the "
+                     "asked reach fits them",
+                     reach.Scale, framePlan.Quality.DenseShare, asked, lens, askedRows, viewRows, askedSlots,
+                     slotBudget, static_cast<double>( slotBudget * kGrassTileSlotBytes ) / ( 1024.0 * 1024.0 ),
+                     kGrassMinDenseShare );
             }
             else if ( reach.Clamped )
             {
                 LOG_INFO( "[Grass] the view draws its grass to the asked reach with the dense radius at {:.3f} of "
-                          "the asked one: the distance law keeps {} rows there, the view holds {}",
-                          framePlan.Quality.DenseShare, askedRows, viewRows );
+                          "the asked one: the distance law keeps {} rows and {} tile slots there, the view holds "
+                          "{} and {}",
+                          framePlan.Quality.DenseShare, askedRows, askedSlots, viewRows, slotBudget );
             }
             else
             {
                 LOG_INFO( "[Grass] the view draws its grass at the asked cull distance scale {:.3f}: the law's {} "
-                          "rows fit the view's {}",
-                          asked, askedRows, viewRows );
+                          "rows and {} tile slots fit the view's {} and {}",
+                          asked, askedRows, askedSlots, viewRows, slotBudget );
             }
             framePlan.SaidReach = reach;
         }

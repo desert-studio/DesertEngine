@@ -19,9 +19,14 @@
 // (S 2000 cm, E 24000 cm, the worst variety's share holds 0.298 of the rows it asks): the old law, which scaled S
 // and E together, drew S 1092 cm and E 13104 cm (scale 0.546); this one draws S 980 cm and E 24000 cm.
 //
-// The reach pays a second budget (GRASS-AA-FINISH-A-FIX1): the tile slots, whose count grows with the reach
-// squared (GrassTileSpan) and whose bytes the Foliage tier fixes (GrassDetail::ViewTileSlotBudget). The frame's
-// reach is the tighter of the two; the dense radius is then shortened first for the rows at that reach.
+// The view pays a second budget (GRASS-AA-FINISH-A-FIX1, GRASS-REACH-SLOTS D5): the tile slots, whose bytes the
+// Foliage tier fixes (GrassDetail::ViewTileSlotBudget). A tile of a coarser level holds the same slot over four
+// times the ground, so the slots grow as the rows do - with the dense radius squared and the logarithm of the
+// reach (GrassTileLevels.hpp GrassTileLevelSlots counts them). The same law therefore holds for both budgets: the
+// rows are paid first, then the slots, and each shortens the DENSE RADIUS first, down to kGrassMinDenseShare of
+// its reach, and the reach only after it.
+
+#include <Engine/Graphic/Systems/Scene/Grass/GrassTileLevels.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +47,7 @@ namespace Desert::Graphic::System
     {
         float DenseScale = 1.0f;  ///< of StartCm; <= Scale
         float Scale      = 1.0f;  ///< of EndCm; <= the asked cull distance scale
-        bool  Clamped    = false; ///< the asked scale did not fit the rows: DenseScale < the asked scale
+        bool  Clamped = false; ///< the asked scale did not fit the rows or the slots: DenseScale < the asked scale
         bool  Shortened  = false; ///< the reach itself was shortened: Scale < the asked scale (implies Clamped)
 
         [[nodiscard]] bool operator==( const GrassReach& ) const = default;
@@ -110,60 +115,71 @@ namespace Desert::Graphic::System
         return GrassReach{ kGrassMinDenseShare * low, low, true, true };
     }
 
-    /// THE TILE SLOTS A REACH COSTS (GRASS-AA-FINISH-A-FIX1): a variety's tile pool keeps one slot for every tile
-    /// of a square of span x span tiles about the eye's - the tiles any of whose instances (straying up to
-    /// @p strayCm from their cells) can lie within @p radiusCm, and the band of one tile past it a tile is kept in
-    /// (GrassRenderer::UpdateTiles). The slots grow with the reach squared, where the rows grow with its
-    /// logarithm.
-    [[nodiscard]] inline std::uint32_t GrassTileSpan( const float radiusCm, const float strayCm,
-                                                      const float sideCm ) noexcept
-    {
-        const auto reach = static_cast<std::int32_t>( std::ceil( ( radiusCm + strayCm ) / sideCm ) ) + 1;
-        return static_cast<std::uint32_t>( 2 * reach + 1 );
-    }
-
-    /// A variety's tiles as a frame's reach sizes them: its authored EndCullDistance, the view's lens (the radius
-    /// is EndCm x the reach's scale x Lens, as ScaledPlacement and PrepareVariety make it), its tile's side and
-    /// how far an instance strays from its cell.
+    /// A variety's tiles as a frame's reach sizes them: its authored StartCullDistance and EndCullDistance, the
+    /// view's lens (the dense radius is StartCm x the reach's DenseScale x Lens and the radius EndCm x its Scale x
+    /// Lens, as ScaledPlacement and PrepareVariety make them: GrassParamsGpu::Cull.x and .y), its level-0 tile's
+    /// side and how far an instance strays from its cell.
     struct GrassTileGrid
     {
+        float StartCm = 0.0f;
         float EndCm   = 0.0f;
         float Lens    = 1.0f;
         float SideCm  = 1.0f;
         float StrayCm = 0.0f;
     };
 
-    /// The slots @p grids' pools hold together at a reach of @p scale x their EndCm.
+    /// THE TILE SLOTS A REACH COSTS (GRASS-REACH-SLOTS): the slots @p grids' pools hold together when the frame
+    /// draws them at @p reach - each pool's GrassTileLevelSlots, the one count its pool is sized by
+    /// (GrassRenderer::UpdateTiles).
     [[nodiscard]] inline std::uint64_t GrassTileSlots( const std::vector<GrassTileGrid>& grids,
-                                                       const float                       scale ) noexcept
+                                                       const GrassReach&                 reach ) noexcept
     {
         std::uint64_t slots = 0u;
         for ( const GrassTileGrid& grid : grids )
-        {
-            const std::uint64_t span = GrassTileSpan( grid.EndCm * scale * grid.Lens, grid.StrayCm, grid.SideCm );
-            slots += span * span;
-        }
+            slots += GrassTileLevelSlots( grid.StartCm * reach.DenseScale * grid.Lens,
+                                          grid.EndCm * reach.Scale * grid.Lens, grid.StrayCm, grid.SideCm );
         return slots;
     }
 
-    /// The largest scale, at most @p askedScale, at which @p grids' slots fit @p slotBudget (24 bisection steps:
-    /// the slots grow with the scale). 0 when not even a reach of 0 fits: each pool still holds its eye's tiles.
-    [[nodiscard]] inline float GrassReachForSlotBudget( const std::vector<GrassTileGrid>& grids,
-                                                        const float                       askedScale,
-                                                        const std::uint64_t               slotBudget ) noexcept
+    /// The reach @p slotBudget slots pay for when the rows paid for @p paid (GrassReachForRowBudget,
+    /// GrassTighterReach): @p paid when its slots fit; else @p paid's reach with the largest dense radius that
+    /// fits, down to kGrassMinDenseShare of the reach; else the largest reach that fits with the dense radius at
+    /// that share of it. The slots grow with either scale, so each search is a bisection (24 steps, as the rows').
+    /// A reach of 0 when not even that fits: each pool still holds its eye's tiles. @p paid's dense radius is at
+    /// least kGrassMinDenseShare of its reach (the rows never shorten it further), so neither search grows it.
+    [[nodiscard]] inline GrassReach GrassReachForSlotBudget( const std::vector<GrassTileGrid>& grids,
+                                                             const GrassReach&                 paid,
+                                                             const std::uint64_t slotBudget ) noexcept
     {
-        if ( GrassTileSlots( grids, askedScale ) <= slotBudget )
-            return askedScale;
-        float low = 0.0f, high = askedScale;
+        if ( GrassTileSlots( grids, paid ) <= slotBudget )
+            return paid;
+
+        const float leastDense = kGrassMinDenseShare * paid.Scale;
+        if ( paid.DenseScale > leastDense &&
+             GrassTileSlots( grids, GrassReach{ leastDense, paid.Scale, true, paid.Shortened } ) <= slotBudget )
+        {
+            float low = leastDense, high = paid.DenseScale;
+            for ( int step = 0; step < 24; ++step )
+            {
+                const float mid = 0.5f * ( low + high );
+                if ( GrassTileSlots( grids, GrassReach{ mid, paid.Scale, true, paid.Shortened } ) <= slotBudget )
+                    low = mid;
+                else
+                    high = mid;
+            }
+            return GrassReach{ low, paid.Scale, true, paid.Shortened };
+        }
+
+        float low = 0.0f, high = paid.Scale;
         for ( int step = 0; step < 24; ++step )
         {
             const float mid = 0.5f * ( low + high );
-            if ( GrassTileSlots( grids, mid ) <= slotBudget )
+            if ( GrassTileSlots( grids, GrassReach{ kGrassMinDenseShare * mid, mid, true, true } ) <= slotBudget )
                 low = mid;
             else
                 high = mid;
         }
-        return low;
+        return GrassReach{ kGrassMinDenseShare * low, low, true, true };
     }
 
     /// The reach every one of two varieties' rows pay for: the lesser dense radius and the lesser reach. A frame
