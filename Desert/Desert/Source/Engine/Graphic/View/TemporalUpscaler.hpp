@@ -68,11 +68,21 @@ namespace Desert::Graphic
         // How much of each pixel responsive translucency covers (ViewTargetFormats::kResponsiveAA, RenderExtent):
         // the current frame's weight rises to UE's 1/4 by it.
         RDG::TextureRef ResponsiveAA;
-        // Last frame's adapted luminance (AutoExposure.Previous, 1x1): the exposure input of the vendor upscalers
-        // alone (DLSSUpscaler, Fsr3Upscaler: their exposure pass). The engine's own chain never reads it: under
-        // every method it weighs its samples by a constant, 1 / middle grey (TemporalSuperResolution.cpp
-        // MakeTsrParams, WeightExposure), so no history is weighed by a number the picture feeds back.
+        // The exposure input of the vendor upscalers alone (DLSSUpscaler, Fsr3Upscaler: UpscalerExposure.hpp). The
+        // multiplier the composite tonemaps this frame with is ExposureScale / Exposure.g, and that is what a vendor
+        // SDK is handed (FSR: docs/techniques/super-resolution-upscaler.md, "should match that which the application
+        // uses during any subsequent tonemapping passes"):
+        //   * auto exposure   - Exposure = last frame's AutoExposure 1x1 (AutoExposure.Previous; .g = the adapted
+        //                       luminance x 2^-compensation, the number the composite divides middle grey by) and
+        //                       ExposureScale = kExposureMiddleGrey (AutoExposureRules.hpp);
+        //   * manual exposure - Exposure = unit luminance (System.White) and ExposureScale = the manual multiplier
+        //                       of the composite (ManualExposureScale x 2^AutoExposureBias).
+        // ExposureScale > 0 on every frame a vendor upscaler runs; 0 is refused by name, never replaced. The
+        // engine's own chain reads neither: under every method it weighs its samples by a constant, 1 / middle grey
+        // (TemporalSuperResolution.cpp MakeTsrParams, WeightExposure), so no history is weighed by a number the
+        // picture feeds back.
         RDG::TextureRef Exposure;
+        float           ExposureScale = 0.0f;
         // What the base passes say about each pixel's material (ViewTargetFormats::kThinGeometryCoverage,
         // RenderExtent, ViewRasterTargets.hpp CreateViewThinGeometryCoverage): 0 nothing / unlit, 0.5 a regular
         // surface, 1 two-sided foliage (UE TSRMeasureCoverage.usf EncodeThinGeometryMaterial). TSR's thin-geometry
@@ -162,8 +172,10 @@ namespace Desert::Graphic
         // SceneViewState::BeginFrame into ViewFrame::JitterSequenceLength / JitterPixels. Default: the engine's
         // Halton(2,3) sequence (TemporalJitterSequenceLength / TemporalJitterPixels). An implementation whose SDK
         // prescribes its own pattern overrides both. Pixels as ViewFrame::JitterPixels: render pixels, in the
-        // frame's NDC orientation (JitterPixelsToNdc is 2 * pixels / RenderExtent).
-        [[nodiscard]] virtual uint32_t  JitterSequenceLength( const ResolutionSplit& split ) const;
+        // frame's NDC orientation (JitterPixelsToNdc is 2 * pixels / RenderExtent). @p quality as in HistoryDescs:
+        // the view's resolved rows, so a method's jitter key is read per view, in the frame that asks.
+        [[nodiscard]] virtual uint32_t  JitterSequenceLength( const ResolutionSplit&                      split,
+                                                              const Common::Scalability::ResolvedQuality& quality ) const;
         [[nodiscard]] virtual glm::vec2 JitterPixels( uint32_t index, uint32_t length ) const;
 
         // ViewFrame::MaterialMipBias under this method. Default: log2( Render.Width / Output.Width ) at Upscale,
