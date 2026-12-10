@@ -1,16 +1,14 @@
 #include "SpatialUpscale.hpp"
 
+#include <Common/Core/Math/Rounding.hpp>
 #include <Engine/Generated/ShaderPushConstants.gen.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
 #include <Engine/Graphic/Renderer.hpp>
-#include <Engine/Runtime/ResourceRegistry.hpp>
-#include <Engine/Runtime/Services/Shader/ShaderService.hpp>
+#include <Engine/Graphic/View/LazyComputePipeline.hpp>
 
 #include <format>
-#include <mutex>
-#include <string>
 
 namespace
 {
@@ -38,44 +36,10 @@ namespace Desert::Graphic
         constexpr uint32_t    kUpscaleGroupSize         = 8; // both shaders: LocalSize(8, 8, 1)
         constexpr const char* kSpatialUpscaleShaderName = "SpatialUpscale";
         constexpr const char* kSharpenShaderName        = "Sharpen";
-
-        uint32_t Groups( const uint32_t size )
-        {
-            return ( size + kUpscaleGroupSize - 1 ) / kUpscaleGroupSize;
-        }
-
-        // The compute pipeline of one shader, made on the first record and kept for the owner's life (a
-        // function-local static would outlive the device).
-        struct LazyComputePipeline
-        {
-            std::string                      ShaderName;
-            std::mutex                       Mutex;
-            std::shared_ptr<ComputePipeline> Pipeline;
-
-            std::shared_ptr<ComputePipeline> Get( std::string& error )
-            {
-                const std::lock_guard lock( Mutex );
-                if ( Pipeline )
-                    return Pipeline;
-                Runtime::ShaderService*       service = Runtime::ResourceRegistry::GetShaderService();
-                const std::shared_ptr<Shader> shader  = service ? service->GetByName( ShaderName ) : nullptr;
-                if ( !shader )
-                {
-                    error = std::format( "the shader '{}' is not registered — expected "
-                                         "Editor/Resources/Shaders/Programs/TemporalAA/{}.shader",
-                                         ShaderName, ShaderName );
-                    return nullptr;
-                }
-                const auto built = ComputePipeline::Create( { .Shader = shader, .DebugName = ShaderName } );
-                if ( !built )
-                {
-                    error = std::format( "{}: {}", ShaderName, built.GetError() );
-                    return nullptr;
-                }
-                Pipeline = built.GetValue();
-                return Pipeline;
-            }
-        };
+        // Where both programs are expected (the error of an unregistered one names it).
+        constexpr const char* kSpatialUpscaleShaderFile =
+             "Editor/Resources/Shaders/Programs/TemporalAA/SpatialUpscale.shader";
+        constexpr const char* kSharpenShaderFile = "Editor/Resources/Shaders/Programs/TemporalAA/Sharpen.shader";
     } // namespace
 
     bool IsSpatialUpscale( const ViewFrame& frame )
@@ -116,15 +80,17 @@ namespace Desert::Graphic
 
     struct SpatialUpscale::PipelineHolder : LazyComputePipeline
     {
+        using LazyComputePipeline::LazyComputePipeline;
     };
 
     struct Sharpen::PipelineHolder : LazyComputePipeline
     {
+        using LazyComputePipeline::LazyComputePipeline;
     };
 
-    SpatialUpscale::SpatialUpscale() : m_Pipeline( std::make_unique<PipelineHolder>() )
+    SpatialUpscale::SpatialUpscale()
+         : m_Pipeline( std::make_unique<PipelineHolder>( kSpatialUpscaleShaderName, kSpatialUpscaleShaderFile ) )
     {
-        m_Pipeline->ShaderName = kSpatialUpscaleShaderName;
     }
 
     SpatialUpscale::~SpatialUpscale() = default;
@@ -169,22 +135,21 @@ namespace Desert::Graphic
              },
              [holder, push]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
-                 std::string                            error;
-                 const std::shared_ptr<ComputePipeline> pipeline = holder->Get( error );
+                 const auto pipeline = holder->Get();
                  if ( !pipeline )
-                     return Common::MakeFormattedError( "SpatialUpscale: {}", error );
+                     return Common::MakeFormattedError( "SpatialUpscale: {}", pipeline.GetError() );
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
                  bindings.PushConstants( push );
                  return Renderer::GetInstance().DispatchCompute(
-                      bindings, *pipeline, Groups( static_cast<uint32_t>( push.DestinationWidth ) ),
-                      Groups( static_cast<uint32_t>( push.DestinationHeight ) ), 1 );
+                      bindings, *pipeline.GetValue(),
+                      Common::Math::DivideRoundUp( static_cast<uint32_t>( push.DestinationWidth ), kUpscaleGroupSize ),
+                      Common::Math::DivideRoundUp( static_cast<uint32_t>( push.DestinationHeight ), kUpscaleGroupSize ), 1 );
              } );
         return Common::MakeSuccess( output );
     }
 
-    Sharpen::Sharpen() : m_Pipeline( std::make_unique<PipelineHolder>() )
+    Sharpen::Sharpen() : m_Pipeline( std::make_unique<PipelineHolder>( kSharpenShaderName, kSharpenShaderFile ) )
     {
-        m_Pipeline->ShaderName = kSharpenShaderName;
     }
 
     Sharpen::~Sharpen() = default;
@@ -230,15 +195,15 @@ namespace Desert::Graphic
              },
              [holder, push]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
-                 std::string                            error;
-                 const std::shared_ptr<ComputePipeline> pipeline = holder->Get( error );
+                 const auto pipeline = holder->Get();
                  if ( !pipeline )
-                     return Common::MakeFormattedError( "Sharpen: {}", error );
+                     return Common::MakeFormattedError( "Sharpen: {}", pipeline.GetError() );
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
                  bindings.PushConstants( push );
                  return Renderer::GetInstance().DispatchCompute(
-                      bindings, *pipeline, Groups( static_cast<uint32_t>( push.Width ) ),
-                      Groups( static_cast<uint32_t>( push.Height ) ), 1 );
+                      bindings, *pipeline.GetValue(),
+                      Common::Math::DivideRoundUp( static_cast<uint32_t>( push.Width ), kUpscaleGroupSize ),
+                      Common::Math::DivideRoundUp( static_cast<uint32_t>( push.Height ), kUpscaleGroupSize ), 1 );
              } );
         return Common::MakeSuccess( output );
     }

@@ -24,9 +24,25 @@ the printed number itself. METRIC is one of:
                               is not a measure of a resolve, a block of them is
   flickerblockmin:<first>     the smallest flicker over the same pairs: a duplicate shot anywhere in the block (a
                               capture of a frame an earlier shot already saw) reads near 0 and lowers flickerblock
+  changed:<first>,<step>      the percentage of pixels that change, worst pair of the block: per consecutive pair
+                              (<first> to FRAME, as flickerblock), the pixels whose |dR| + |dG| + |dB| (0-255 levels)
+                              is over <step>; the largest over the pairs. A still view reads 0 (TAA 0.0000, DLSS
+                              0.0003 at step 30); blade edges that jump read it (SMAA 0.3655). A rest cycle of 32
+                              frames is seen only by a block of 34 (33 pairs hold one cycle close)
   flickerexcess:<first>,<ref> flickerblock of <first> to FRAME minus flickerblock of the block <ref>_<i> on the same
                               indices: the flicker a resolve adds over a reference of the same trajectory (a burst's
                               path-traced replay, e.g. flickerexcess:pan_1,ptpan on pan_15); under 0 = calmer than it
+  shiftcv:<first>             the motion of a layer across the block <first> to FRAME (<name>_<i> to <name>_<j>): the
+                              screen shift, pixels, between each two consecutive shots by phase correlation (the
+                              block's per-pixel mean removed first, so what stands still - horizon, ground detail -
+                              does not vote; low-passed, sub-pixel by an upsampled DFT), then the coefficient of
+                              variation of the shift lengths, std / mean. A layer carried at a constant velocity
+                              reads near 0; one that waits and then jumps reads toward 1 and over (WIND-NEXT)
+  shiftratio:<first>          the largest shift of the same block over the median one: 1 = every step alike
+  shiftmean:<first>           the mean shift, pixels per shot: what the two above are measured on. shiftcv and
+                              shiftratio refuse a block whose mean shift is under 0.5 px (nothing moves, or the
+                              shots are too close: lengthen the step); the ratio's median is floored at the
+                              estimator's 1/50 px grid; all three take the region suffix `#x0,y0,x1,y1`
   flickermoved:<first>        the change of a block that its travel does not explain, 0-255: per consecutive pair
                               (<first> to FRAME, as flickerblock), each 16 px block of the centre half of the earlier
                               frame's luminance is moved onto the later one by the shift with the least mean |delta|
@@ -92,12 +108,20 @@ the printed number itself. METRIC is one of:
                               pixels brighter than BOTH motion-compensated neighbour frames by > 0.15 (luminance 0-1 at 448x168, so a
                               count does not depend on the capture size); the median over the frames. A still or a
                               steady motion reads ~0; blade edges that flash on every frame of a fly read hundreds
-                              (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step
+                              (16 px block matching, so a blade that only travelled is not counted); clip_check.py's size and step.
+                              Its floor is the frame's crispness, not flicker: a burst of converged poses, which cannot
+                              flicker, reads what DLSS in motion reads (vref 66.5, vdlss 67.5, GRASS-SPARKLE), so an
+                              absolute count means nothing - compare it only as sparkleexcess within one burst
   sparkleexcess:<stem>[_<first>],<ref>
                               sparkle of <stem> minus sparkle of the burst <ref>_<i> on the same indices: the
                               flashes a resolve adds over a reference of the same trajectory (the 200 % replay);
-                              the count's own floor - a turn's sub-pixel shift against the SPARKLE_SIZE grid - is in
-                              both and cancels; at or under 0 = no more flashes than the reference
+                              the count's own floor - the crispness and the block matching's misses - is in both and
+                              cancels; at or under 0 = no more flashes than the reference
+  posepop:<stem>,<ref>        one-frame flashes against the SAME pose converged: per index k = 0..FRAME's, the pixels
+                              of <stem>_k brighter than <ref>_k by > 0.15 (luminance 0-1 at 448x168, as sparkle:);
+                              the median over the frames. No motion estimate - pose k of both bursts is one camera and
+                              one world step (`frames --hold` converges the reference's poses); refused when the
+                              bursts differ in length or a frame is missing
   hdr-ref:<path>              the linear frames (FRAME.pfm, `shot-viewport --hdr`, absolute radiance): mean |a-b| as a
                               percentage of the reference's mean, against a PFM or a directory holding FRAME.pfm
   hdr-flicker:<frame>         the same percentage between FRAME.pfm and <frame>.pfm of the same run (of <frame>'s mean)
@@ -142,6 +166,10 @@ the printed number itself. METRIC is one of:
                               Runtime write (key=value lines); <key> one of kBootReportKeys in
                               Desert/Desert/Source/Engine/Core/BootReport.hpp (first-paint-ms, longest-gap-ms, ...);
                               no file, no such line or a value that is not a number is an error, not a zero
+  pawn:<key>                  <key> of the last `[PawnProbe] FRAME key=value ...` line of the run's editor.log, the
+                              line the scenario's `PawnProbe.report('FRAME')` prints (Engine/Gameplay/PawnControl.hpp
+                              PawnProbe::Report: spawndrop, speed, apex, armpop, lookexcess, blocked, inside, ...);
+                              no such line, no such key or a value that is not a finite number is an error, not a zero
   fly:<value>:<segment>       a fly measure of the run's `[FrameLog]` segment, lwc:<value> the `[LWC]` probe's mm:
                               scripts/Dev/fly_metrics.py reads them (its docstring lists the values); FRAME only
                               names the step the threshold belongs to
@@ -433,8 +461,13 @@ def profile_metric(run, arg, k):
     raise Refused(f"scope «{want}» is not in dump {k}: it did not execute, or the name differs from editor.log's")
 
 
-SPARKLE_SIZE = (448, 168)  # the size the sparkle count is taken at (clip_check.py's)
-SPARKLE_STEP = 0.15        # brighter than both neighbours by more than this (luminance 0-1)
+SPARKLE_SIZE = (448, 168)  # the size the sparkle and posepop counts are taken at (clip_check.py's)
+SPARKLE_STEP = 0.15        # brighter than both neighbours (sparkle) / than the converged pose (posepop) by more than
+                           # this (luminance 0-1)
+# The floor of `sparkle:` is the frame's crispness, not flicker: a burst of converged poses (`--hold 32`, nothing to
+# flicker) reads 66.5 where DLSS in motion reads 67.5 (GRASS-SPARKLE, scn-1208-171300) - block matching cannot hold
+# sharp grass to the pixel. An absolute sparkle count is never a gate; it is compared only as `sparkleexcess` inside
+# one burst. Flashes against the truth are `posepop:` (the same pose converged, no motion estimate).
 
 
 SPARKLE_BLOCK = 16          # motion compensation: one integer shift per block of this many pixels
@@ -522,6 +555,46 @@ def sparkle_excess_metric(run, frame, arg):
     return sparkle_metric(run, frame, mine) - sparkle_metric(run, f"{ref}_{last}", f"{ref}_{first}")
 
 
+def burst_length(run, stem):
+    """How many frames <stem>_0, <stem>_1, ... the run holds without a gap."""
+    n = 0
+    while os.path.isfile(os.path.join(run, f"{stem}_{n}.png")):
+        n += 1
+    return n
+
+
+def posepop_metric(run, frame, arg):
+    """`posepop:<stem>,<ref>`: per pose k = 0..FRAME's index, the pixels of <stem>_k brighter than <ref>_k by more
+    than SPARKLE_STEP; the median over the poses. <ref> is the same burst with every pose converged (`frames --hold`),
+    so pose k of both is one camera and one world step and no motion estimate stands between them (GRASS-SPARKLE D3:
+    block matching reads 96 on one exactly shifted frame)."""
+    import numpy as np
+    from PIL import Image
+    stem, _, ref = arg.partition(",")
+    if not stem or not ref or "," in ref or stem.rpartition("_")[2].isdigit() or ref.rpartition("_")[2].isdigit():
+        raise Refused("metric «posepop» needs posepop:<stem>,<ref stem> (both bursts from index 0, no index named)")
+    if ref == stem:
+        raise Refused(f"posepop of burst {stem} against itself is always 0")
+    have, _, last = frame.rpartition("_")
+    if not have or not last.isdigit():
+        raise Refused(f"«{frame}» is not a burst frame <stem>_<index>")
+    if have != stem:
+        raise Refused(f"posepop:{arg} names another burst than {frame}")
+    mine_n, ref_n = burst_length(run, stem), burst_length(run, ref)
+    if mine_n != ref_n:
+        raise Refused(f"posepop: burst {stem} has {mine_n} frames and {ref} has {ref_n} - the poses do not pair")
+    if int(last) >= mine_n:
+        raise Refused(f"{os.path.join(run, frame + '.png')} does not exist: the burst is not whole")
+
+    def luminance(name):
+        path = os.path.join(run, f"{name}.png")
+        return np.asarray(Image.open(path).convert("L").resize(SPARKLE_SIZE), dtype=np.float32) / 255
+
+    counts = [int(((luminance(f"{stem}_{k}") - luminance(f"{ref}_{k}")) > SPARKLE_STEP).sum())
+              for k in range(int(last) + 1)]
+    return float(np.median(counts))
+
+
 def block_indexes(frame, first, kind):
     """(stem, start, last) of a block <stem>_<start> .. FRAME = <stem>_<last>, start < last; else Refused."""
     def split(name):
@@ -563,6 +636,93 @@ def block_flicker(frames, kind):
 def block_metric(run, frame, first, kind):
     stem, start, last = block_indexes(frame, first, kind)
     return block_flicker(load_series(run, stem, start, last), kind)
+
+
+SHIFT_MIN_MEAN_PX = 0.5     # under this a block's motion is not measurable: the CV would be the estimator's noise
+SHIFT_LOWPASS_PX = 6.0      # wavelengths under ~this many pixels (TAA grain, blades) do not vote on the shift
+SHIFT_UPSAMPLE = 50         # sub-pixel grid of the peak refinement: 1/50 px
+
+
+def shift_series(run, frame, first, kind, region=None):
+    """[(dx, dy)] pixels between consecutive shots of the block <first>..FRAME, in shot order (phase correlation)."""
+    import numpy as np
+    stem, start, last = block_indexes(frame, first, kind)
+    if last - start < 3:
+        raise Refused(f"a shift block needs <first> at least 3 shots before {frame} in the same block, got «{first}»")
+    lums = []
+    for img in load_series(run, stem, start, last):
+        img = np.asarray(img, dtype=np.float64)
+        lum = img.mean(axis=2) if img.ndim == 3 else img
+        if region:
+            h, w = lum.shape
+            x0, y0, x1, y1 = region
+            lum = lum[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+        lums.append(lum)
+    h, w = lums[0].shape
+    if h < 32 or w < 32:
+        raise Refused(f"the region is {w}x{h} px: too small to correlate")
+    still = sum(lums) / len(lums)
+    window = np.outer(np.hanning(h), np.hanning(w))
+    fy = np.fft.fftfreq(h)[:, None]
+    fx = np.fft.fftfreq(w)[None, :]
+    lowpass = np.exp(-(fx * fx + fy * fy) * (2.0 * np.pi * SHIFT_LOWPASS_PX / 2.355) ** 2 / 2.0)
+    spectra = [np.fft.fft2((lum - still) * window) for lum in lums]
+    shifts = []
+    for a, b in zip(spectra, spectra[1:]):
+        cross = b * np.conj(a)
+        cross = cross / np.maximum(np.abs(cross), 1e-12) * lowpass
+        corr = np.fft.ifft2(cross).real
+        py, px = np.unravel_index(int(np.argmax(corr)), corr.shape)
+        # the peak refined on a 1/SHIFT_UPSAMPLE px grid, +-1.5 px around it: the inverse DFT evaluated there directly
+        offs = np.arange(-1.5, 1.5 + 1e-9, 1.0 / SHIFT_UPSAMPLE)
+        ky = np.exp(2j * np.pi * np.outer(py + offs, np.fft.fftfreq(h)))
+        kx = np.exp(2j * np.pi * np.outer(np.fft.fftfreq(w), px + offs))
+        fine = (ky @ cross @ kx).real
+        iy, ix = np.unravel_index(int(np.argmax(fine)), fine.shape)
+        dy, dx = py + offs[iy], px + offs[ix]
+        shifts.append((dx - w if dx > w / 2 else dx, dy - h if dy > h / 2 else dy))
+    return shifts
+
+
+def shift_metric(run, frame, kind, arg):
+    """shiftcv / shiftratio / shiftmean:<first>[#x0,y0,x1,y1] of the block <first>..FRAME (shift_series)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import np, parse_region
+    first, _, box = arg.partition("#")
+    if not first:
+        raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
+    region = None
+    if box:
+        try:
+            region = parse_region(box)
+        except ValueError as e:
+            raise Refused(str(e))
+    lengths = np.array([float(np.hypot(dx, dy)) for dx, dy in shift_series(run, frame, first, kind, region)])
+    if kind == "shiftmean":
+        return float(lengths.mean())
+    if lengths.mean() < SHIFT_MIN_MEAN_PX:
+        raise Refused(f"the block moves {lengths.mean():.3f} px a shot on average, under {SHIFT_MIN_MEAN_PX}: nothing "
+                      "moves there, or the shots are too close to measure")
+    if kind == "shiftcv":
+        return float(lengths.std() / lengths.mean())
+    # a layer that waits between jumps has a median of ~0: the ratio is then counted against the estimator's grid
+    return float(lengths.max() / max(float(np.median(lengths)), 1.0 / SHIFT_UPSAMPLE))
+
+
+def changed_metric(run, frame, arg):
+    """changed:<first>,<step>: per consecutive pair of the block <first> .. FRAME, the percentage of pixels whose
+    |dR| + |dG| + |dB| exceeds <step>; the WORST pair (a hold that steps once per cycle is one pair of the block)."""
+    first, _, step_text = arg.partition(",")
+    try:
+        step = float(step_text)
+    except ValueError:
+        raise Refused(f"metric «changed:{arg}» needs changed:<first>,<step> (<step> a sum of RGB levels, 0-765)")
+    if not first or not 0.0 <= step < 765.0:
+        raise Refused(f"metric «changed:{arg}» needs changed:<first>,<step> with 0 <= <step> < 765")
+    stem, start, last = block_indexes(frame, first, "changed")
+    frames = load_series(run, stem, start, last)
+    return max(float((abs(frames[i] - frames[i - 1]).sum(axis=2) > step).mean()) * 100.0
+               for i in range(1, len(frames)))
 
 
 def excess_metric(run, frame, arg, kind, block):
@@ -1194,6 +1354,34 @@ BOOT_REPORT_HPP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                                "Engine", "Core", "BootReport.hpp")
 
 
+PAWN_PROBE_TAG = "[PawnProbe] "  # Engine/Gameplay/PawnControl.hpp PawnProbe::Report
+
+
+def pawn_metric(run, frame, arg):
+    """pawn:<key>: <key> of the last `[PawnProbe] <FRAME> key=value ...` line of RUN/editor.log."""
+    if not arg:
+        raise Refused("metric «pawn» needs an argument: pawn:<key>")
+    fields = None
+    for line in editor_log_lines(run):
+        if PAWN_PROBE_TAG not in line:
+            continue
+        words = line.split(PAWN_PROBE_TAG, 1)[1].split()
+        if words and words[0] == frame:
+            fields = dict(w.split("=", 1) for w in words[1:] if "=" in w)
+    if fields is None:
+        raise Refused(f"editor.log has no `{PAWN_PROBE_TAG}{frame} ...` line: the scenario did not call "
+                      f"PawnProbe.report('{frame}') before the frame")
+    if arg not in fields:
+        raise Refused(f"the `{PAWN_PROBE_TAG}{frame}` line has no «{arg}=» ({', '.join(fields) or 'no keys'})")
+    try:
+        value = float(fields[arg])
+    except ValueError:
+        raise Refused(f"pawn:{arg} of {frame} is «{fields[arg]}», not a number")
+    if not math.isfinite(value):
+        raise Refused(f"pawn:{arg} of {frame} is «{fields[arg]}», not a finite number")
+    return value
+
+
 def boot_report_keys():
     """kBootReportKeys, read from the header that defines them (one list: the C++ writer's)."""
     with open(BOOT_REPORT_HPP, encoding="utf-8") as f:
@@ -1260,6 +1448,8 @@ def measure(run, frame, metric, k, root):
         return migrate_metric(run, arg)
     if kind == "boot":
         return boot_metric(run, frame, arg)
+    if kind == "pawn":
+        return pawn_metric(run, frame, arg)
     if kind == "peak-mb":
         if arg:
             raise Refused("metric «peak-mb» takes no argument")
@@ -1283,8 +1473,12 @@ def measure(run, frame, metric, k, root):
         if not arg:
             raise Refused(f"metric «{kind}» needs an argument: {kind}:<first>")
         return block_metric(run, frame, arg, kind)
+    if kind == "changed":
+        return changed_metric(run, frame, arg)
     if kind == "flickerexcess":
         return excess_metric(run, frame, arg, kind, lambda f, s: block_metric(run, f, s, "flickerblock"))
+    if kind in ("shiftcv", "shiftratio", "shiftmean"):
+        return shift_metric(run, frame, kind, arg)
     if kind == "flickermoved":
         if not arg:
             raise Refused("metric «flickermoved» needs an argument: flickermoved:<first>")
@@ -1317,17 +1511,19 @@ def measure(run, frame, metric, k, root):
         return sparkle_metric(run, frame, arg)
     if kind == "sparkleexcess":
         return sparkle_excess_metric(run, frame, arg)
+    if kind == "posepop":
+        return posepop_metric(run, frame, arg)
     if kind in ("mean", "max", "stripes", "ref", "refmax", "flicker", "flickermax"):
         if kind in ("mean", "max", "stripes") and arg:
             raise Refused(f"metric «{kind}» takes no argument")
         return image_metric(run, frame, kind, arg, root)
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, "
-                  "flickerexcess:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, changed:, "
+                  "flickerexcess:, shiftcv:, shiftratio:, shiftmean:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
-                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
-                  "migrate:, boot:, fly:, lwc:, settle:after-cut)")
+                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, posepop:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "migrate:, boot:, pawn:, fly:, lwc:, settle:after-cut)")
 
 
 def main(argv):

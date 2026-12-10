@@ -23,6 +23,10 @@
         {
             "Name": "Destructible",
             "DefaultResponse": "Block"
+        },
+        {
+            "Name": "Camera",
+            "DefaultResponse": "Block"
         }
     ],
     "Profiles": [
@@ -55,6 +59,10 @@
                 },
                 {
                     "Channel": "Destructible",
+                    "Response": "Ignore"
+                },
+                {
+                    "Channel": "Camera",
                     "Response": "Ignore"
                 }
             ]
@@ -105,6 +113,10 @@
                 {
                     "Channel": "Destructible",
                     "Response": "Overlap"
+                },
+                {
+                    "Channel": "Camera",
+                    "Response": "Overlap"
                 }
             ]
         },
@@ -114,7 +126,12 @@
             "GeneratesHitEvents": false,
             "GeneratesOverlapEvents": true,
             "ObjectChannel": "Pawn",
-            "Responses": []
+            "Responses": [
+                {
+                    "Channel": "Camera",
+                    "Response": "Ignore"
+                }
+            ]
         },
         {
             "Name": "PhysicsActor",
@@ -122,7 +139,12 @@
             "GeneratesHitEvents": true,
             "GeneratesOverlapEvents": true,
             "ObjectChannel": "PhysicsBody",
-            "Responses": []
+            "Responses": [
+                {
+                    "Channel": "Camera",
+                    "Response": "Ignore"
+                }
+            ]
         },
         {
             "Name": "Destructible",
@@ -141,6 +163,10 @@
             "Responses": [
                 {
                     "Channel": "Pawn",
+                    "Response": "Ignore"
+                },
+                {
+                    "Channel": "Camera",
                     "Response": "Ignore"
                 }
             ]
@@ -175,6 +201,10 @@
                 {
                     "Channel": "Destructible",
                     "Response": "Overlap"
+                },
+                {
+                    "Channel": "Camera",
+                    "Response": "Ignore"
                 }
             ]
         }

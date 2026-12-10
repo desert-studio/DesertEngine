@@ -1,0 +1,127 @@
+# LOOK-1208: the four owner look defects of 12-08 in FIELD_Barn - grass walking back 0-80 m, the left tree, the FXAA ground on a walk with cloud shadows on and off, the game view of Play against the Runtime frame
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда frames 1 --series g0 --warmup 120
+Тогда-вид g0_0 the meadow by the barn, 0 m: the grass is solid (reference of the run: greenred 1.172, p5 41.0)
+Когда --subject viewport set Camera.Position 0,430,5500
+Когда frames 1 --series g30 --warmup 120
+Тогда-вид g30_0 the meadow 30 m back from the barn pose: the ground stays grass-green, blades readable
+Когда --subject viewport set Camera.Position 0,610,8500
+Когда frames 1 --series g60 --warmup 120
+Тогда-вид g60_0 the meadow 60 m back from the barn pose: grass is visible, no edge of the grass anywhere
+Когда --subject viewport set Camera.Position 0,730,10500
+Когда frames 1 --series g80 --warmup 120
+Тогда-вид g80_0 the meadow 80 m back from the barn pose: grass is visible to the far field, no dark area on the ground
+Порог g30_0 greenred#0,0.5,1,1 >= 1.12
+Порог g60_0 greenred#0,0.5,1,1 >= 1.08
+Порог g80_0 greenred#0,0.5,1,1 >= 1.05
+Порог g80_0 p5#0,0.5,1,1 >= 35
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction -0.8,-0.1,-0.6
+Когда frames 1 --series tree --warmup 120
+Тогда-вид tree_0 the left tree from 25 m: a crown of leaves, no opaque dark or pale triangles larger than a leaf
+Когда run View "View mode: Virtual Geometry Clusters"
+Когда frames 1 --series treevg --warmup 60
+Тогда-вид treevg_0 the same tree, cluster colours: no cluster triangle larger than a leaf card
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Position -1000,300,1750
+Когда --subject viewport set Camera.Direction -0.8,0.05,-0.6
+Когда frames 1 --series treen --warmup 120
+Тогда-вид treen_0 the same tree from near, the reference of its crown
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда set 8180000000000002 VolumetricCloud.CastShadows true
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,780,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.3,-1
+Когда frames 1 --series pre --warmup 200
+Когда --subject viewport set Camera.Glide -242
+Когда frames 34 --series wk
+Тогда-вид wk_0 FXAA walk back 80 m, cloud shadows on, frame 0: no dark patch crossing the ground
+Тогда-вид wk_1 FXAA walk back 80 m, cloud shadows on, frame 1: no dark patch crossing the ground
+Тогда-вид wk_2 FXAA walk back 80 m, cloud shadows on, frame 2: no dark patch crossing the ground
+Тогда-вид wk_3 FXAA walk back 80 m, cloud shadows on, frame 3: no dark patch crossing the ground
+Тогда-вид wk_4 FXAA walk back 80 m, cloud shadows on, frame 4: no dark patch crossing the ground
+Тогда-вид wk_5 FXAA walk back 80 m, cloud shadows on, frame 5: no dark patch crossing the ground
+Тогда-вид wk_6 FXAA walk back 80 m, cloud shadows on, frame 6: no dark patch crossing the ground
+Тогда-вид wk_7 FXAA walk back 80 m, cloud shadows on, frame 7: no dark patch crossing the ground
+Тогда-вид wk_8 FXAA walk back 80 m, cloud shadows on, frame 8: no dark patch crossing the ground
+Тогда-вид wk_9 FXAA walk back 80 m, cloud shadows on, frame 9: no dark patch crossing the ground
+Тогда-вид wk_10 FXAA walk back 80 m, cloud shadows on, frame 10: no dark patch crossing the ground
+Тогда-вид wk_11 FXAA walk back 80 m, cloud shadows on, frame 11: no dark patch crossing the ground
+Тогда-вид wk_12 FXAA walk back 80 m, cloud shadows on, frame 12: no dark patch crossing the ground
+Тогда-вид wk_13 FXAA walk back 80 m, cloud shadows on, frame 13: no dark patch crossing the ground
+Тогда-вид wk_14 FXAA walk back 80 m, cloud shadows on, frame 14: no dark patch crossing the ground
+Тогда-вид wk_15 FXAA walk back 80 m, cloud shadows on, frame 15: no dark patch crossing the ground
+Тогда-вид wk_16 FXAA walk back 80 m, cloud shadows on, frame 16: no dark patch crossing the ground
+Тогда-вид wk_17 FXAA walk back 80 m, cloud shadows on, frame 17: no dark patch crossing the ground
+Тогда-вид wk_18 FXAA walk back 80 m, cloud shadows on, frame 18: no dark patch crossing the ground
+Тогда-вид wk_19 FXAA walk back 80 m, cloud shadows on, frame 19: no dark patch crossing the ground
+Тогда-вид wk_20 FXAA walk back 80 m, cloud shadows on, frame 20: no dark patch crossing the ground
+Тогда-вид wk_21 FXAA walk back 80 m, cloud shadows on, frame 21: no dark patch crossing the ground
+Тогда-вид wk_22 FXAA walk back 80 m, cloud shadows on, frame 22: no dark patch crossing the ground
+Тогда-вид wk_23 FXAA walk back 80 m, cloud shadows on, frame 23: no dark patch crossing the ground
+Тогда-вид wk_24 FXAA walk back 80 m, cloud shadows on, frame 24: no dark patch crossing the ground
+Тогда-вид wk_25 FXAA walk back 80 m, cloud shadows on, frame 25: no dark patch crossing the ground
+Тогда-вид wk_26 FXAA walk back 80 m, cloud shadows on, frame 26: no dark patch crossing the ground
+Тогда-вид wk_27 FXAA walk back 80 m, cloud shadows on, frame 27: no dark patch crossing the ground
+Тогда-вид wk_28 FXAA walk back 80 m, cloud shadows on, frame 28: no dark patch crossing the ground
+Тогда-вид wk_29 FXAA walk back 80 m, cloud shadows on, frame 29: no dark patch crossing the ground
+Тогда-вид wk_30 FXAA walk back 80 m, cloud shadows on, frame 30: no dark patch crossing the ground
+Тогда-вид wk_31 FXAA walk back 80 m, cloud shadows on, frame 31: no dark patch crossing the ground
+Тогда-вид wk_32 FXAA walk back 80 m, cloud shadows on, frame 32: no dark patch crossing the ground
+Тогда-вид wk_33 FXAA walk back 80 m, cloud shadows on, frame 33: no dark patch crossing the ground
+Когда set 8180000000000002 VolumetricCloud.CastShadows false
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,780,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.3,-1
+Когда frames 1 --series pre --warmup 200
+Когда --subject viewport set Camera.Glide -242
+Когда frames 34 --series wn
+Тогда-вид wn_0 FXAA walk back 80 m, cloud shadows off, frame 0: no dark patch crossing the ground
+Тогда-вид wn_1 FXAA walk back 80 m, cloud shadows off, frame 1: no dark patch crossing the ground
+Тогда-вид wn_2 FXAA walk back 80 m, cloud shadows off, frame 2: no dark patch crossing the ground
+Тогда-вид wn_3 FXAA walk back 80 m, cloud shadows off, frame 3: no dark patch crossing the ground
+Тогда-вид wn_4 FXAA walk back 80 m, cloud shadows off, frame 4: no dark patch crossing the ground
+Тогда-вид wn_5 FXAA walk back 80 m, cloud shadows off, frame 5: no dark patch crossing the ground
+Тогда-вид wn_6 FXAA walk back 80 m, cloud shadows off, frame 6: no dark patch crossing the ground
+Тогда-вид wn_7 FXAA walk back 80 m, cloud shadows off, frame 7: no dark patch crossing the ground
+Тогда-вид wn_8 FXAA walk back 80 m, cloud shadows off, frame 8: no dark patch crossing the ground
+Тогда-вид wn_9 FXAA walk back 80 m, cloud shadows off, frame 9: no dark patch crossing the ground
+Тогда-вид wn_10 FXAA walk back 80 m, cloud shadows off, frame 10: no dark patch crossing the ground
+Тогда-вид wn_11 FXAA walk back 80 m, cloud shadows off, frame 11: no dark patch crossing the ground
+Тогда-вид wn_12 FXAA walk back 80 m, cloud shadows off, frame 12: no dark patch crossing the ground
+Тогда-вид wn_13 FXAA walk back 80 m, cloud shadows off, frame 13: no dark patch crossing the ground
+Тогда-вид wn_14 FXAA walk back 80 m, cloud shadows off, frame 14: no dark patch crossing the ground
+Тогда-вид wn_15 FXAA walk back 80 m, cloud shadows off, frame 15: no dark patch crossing the ground
+Тогда-вид wn_16 FXAA walk back 80 m, cloud shadows off, frame 16: no dark patch crossing the ground
+Тогда-вид wn_17 FXAA walk back 80 m, cloud shadows off, frame 17: no dark patch crossing the ground
+Тогда-вид wn_18 FXAA walk back 80 m, cloud shadows off, frame 18: no dark patch crossing the ground
+Тогда-вид wn_19 FXAA walk back 80 m, cloud shadows off, frame 19: no dark patch crossing the ground
+Тогда-вид wn_20 FXAA walk back 80 m, cloud shadows off, frame 20: no dark patch crossing the ground
+Тогда-вид wn_21 FXAA walk back 80 m, cloud shadows off, frame 21: no dark patch crossing the ground
+Тогда-вид wn_22 FXAA walk back 80 m, cloud shadows off, frame 22: no dark patch crossing the ground
+Тогда-вид wn_23 FXAA walk back 80 m, cloud shadows off, frame 23: no dark patch crossing the ground
+Тогда-вид wn_24 FXAA walk back 80 m, cloud shadows off, frame 24: no dark patch crossing the ground
+Тогда-вид wn_25 FXAA walk back 80 m, cloud shadows off, frame 25: no dark patch crossing the ground
+Тогда-вид wn_26 FXAA walk back 80 m, cloud shadows off, frame 26: no dark patch crossing the ground
+Тогда-вид wn_27 FXAA walk back 80 m, cloud shadows off, frame 27: no dark patch crossing the ground
+Тогда-вид wn_28 FXAA walk back 80 m, cloud shadows off, frame 28: no dark patch crossing the ground
+Тогда-вид wn_29 FXAA walk back 80 m, cloud shadows off, frame 29: no dark patch crossing the ground
+Тогда-вид wn_30 FXAA walk back 80 m, cloud shadows off, frame 30: no dark patch crossing the ground
+Тогда-вид wn_31 FXAA walk back 80 m, cloud shadows off, frame 31: no dark patch crossing the ground
+Тогда-вид wn_32 FXAA walk back 80 m, cloud shadows off, frame 32: no dark patch crossing the ground
+Тогда-вид wn_33 FXAA walk back 80 m, cloud shadows off, frame 33: no dark patch crossing the ground
+Порог wk_33 flickerexcess:wk_0,wn <= 0.5
+Порог wk_33 p5#0,0.5,1,1 >= 30
+Когда --subject viewport set Camera.Glide 0
+Когда set 8180000000000002 VolumetricCloud.CastShadows true
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run Action "Play"
+Когда frames 300
+Тогда-вид play_0 the game view of Play at frame 300: the same exposure and saturation as the Runtime frame 300 of the same build

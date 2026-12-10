@@ -1,0 +1,17 @@
+# BISTRO-FP: first-person player walks the Bistro street (owner 11-29).
+# Bistro_FirstPerson.desce = GI_Bistro_Day migrated to SCNE 80; 939 street/building meshes carry Collider Mesh (3) + static RigidBody BlockAll (glass-only meshes skipped).
+# Player 4000 (CharacterController, IMC_Default, PlayerController.lua) spawns at (0, 150, 700) and falls onto the street; Camera 4003 is its child at +70 cm, no arm, no body.
+Проект S:/BistroFoliageProj/Desert.deproj --scene Content/Scenes/Bistro_FirstPerson.desce
+Дано run View "View mode: Lit"
+Когда run Action "Play"
+Когда advance 1.5
+Когда advance 1.0
+# Log: the capsule sole stands on the floor the ray finds under it (|sole - floor| <= 2 cm), not sunk through it.
+Когда lua "local function V(x,y,z) if type(vector)=='table' then return vector.create(x,y,z) end return vector(x,y,z) end local p=World.find('Player'):getPosition() local h=World.raycast(V(p.x,p.y,p.z),V(0,-1,0),3000) local sole=p.y-88 local floor=h and h.Location and h.Location.y or -1e9 log('BISTRO-FP sole',sole,'floor',floor,h and h.Entity and h.Entity:name() or 'nil','diff',sole-floor,math.abs(sole-floor)<=2 and 'OK' or 'SUNK')"
+Тогда-вид fp_0 eye-height (~160 cm) view down the Bistro street, no capsule body in the frame, the scene is loaded (buildings, street, not empty)
+Когда input keydown - - w
+Когда advance 1.0
+Когда advance 1.0
+Когда input keyup - - w
+Когда advance 0.5
+Тогда-вид fp_walk the view moved forward along the street versus fp_0 and is still at eye height on the pavement (did not fall through, not stuck in the air)

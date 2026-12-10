@@ -215,16 +215,36 @@ namespace Desert::Graphic
             BackfaceDiffuseIndirect, // rgb = irradiance / pi from -N, a = 1
             Guide,                   // xyz = world normal, w = frames accumulated (UE NumFramesAccumulated) plus
                    // the foliage flag (UE bHasBackfaceDiffuse; SPPackGuideW, ScreenProbeTemporal)
+            // THE REST CYCLE (ViewFrame.hpp RestCycle, Common/TemporalAntiFlicker.glslh THE CYCLE ACCUMULATOR):
+            // the open cycle of a pixel at rest and the bounds of its last closed one, in a view whose rest cycle
+            // is active (Cycle()). The rest scalar is the luminance of this frame's diffuse plus rough specular
+            // BEFORE the blend with the history. Length 0: 1x1 placeholders the shader never touches.
+            CycleDiffuse,  // rgb = the diffuse summed over the open cycle, a = the frames summed (-1 = the cycle
+                           // is broken, kAntiFlickerCycleBroken)
+            CycleSpecular, // rgb = the rough specular summed over the open cycle, a = the closed cycle's lower
+                           // bound
+            CycleBackface, // rgb = the backface diffuse summed over the open cycle, a = the closed cycle's upper
+                           // bound (lower > upper = no closed cycle)
+            CycleOpen,     // rg = the open cycle's lower and upper bounds
             TextureCount
         };
         using Refs = std::array<RDG::TextureRef, TextureCount>;
 
-        // One texture of the set at @p extent (the G-buffer's): kGIFinalGather, the guide kGIFinalGatherGuide.
-        [[nodiscard]] static RDG::TextureDesc Desc( Texture texture, ViewExtent extent );
+        // One texture of the set at @p extent (the G-buffer's): kGIFinalGather, the guide kGIFinalGatherGuide;
+        // the cycle textures RGBA16F (CycleOpen RG16F) at @p extent while @p cycle is active, 1x1 at Length 0.
+        [[nodiscard]] static RDG::TextureDesc Desc( Texture texture, ViewExtent extent, RestCycle cycle );
+
+        // The view's rest cycle of this frame (RestCycleOf, set by SceneViewState::BeginFrame before the graph is
+        // built): the shape of the cycle textures CreateCurrent makes and the cycle the temporal filter runs
+        // (ScreenProbeParamsPayload::Temporal.zw).
+        void                    SetRestCycle( RestCycle cycle );
+        [[nodiscard]] RestCycle Cycle() const;
 
         // Last frame's set at @p extent, registered into @p graph as "ScreenProbes.<name>.Previous"; every ref
         // invalid when there is none (first frame, Reset, a frame without the temporal pass or with it lost to a
-        // fault, another extent). At most one call per graph, before CreateCurrent.
+        // fault, another extent, or an active rest cycle whose length the last set was not made with - the cycle
+        // it carries is another view's: a change of the temporal method). At most one call per graph, before
+        // CreateCurrent.
         [[nodiscard]] Refs RegisterPrevious( RDG::Builder& graph, ViewExtent extent );
         // This frame's set: transients of @p graph ("ScreenProbes.<name>") extracted into the view for the next
         // frame. At most one call per graph.
@@ -302,6 +322,9 @@ namespace Desert::Graphic
         bool                                                          m_HasPrevious  = false;
         bool                                                          m_Created      = false;
         std::vector<uint32_t>                                         m_WriterPasses; // cleared each frame
+        RestCycle                                                     m_Cycle; // this frame's (SetRestCycle)
+        uint32_t m_CurrentCycleLength  = 0; // the rest cycle length CreateCurrent made this frame's set with
+        uint32_t m_PreviousCycleLength = 0; // ... and the previous set's
 
         // [slot][Reservoir]
         std::array<std::array<RDG::ExternalTexture, ReservoirCount>, 2> m_ReservoirSlots;

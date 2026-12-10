@@ -61,6 +61,10 @@ namespace Desert::Graphic::System
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryCountTexture );
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryMomentsTexture );
         DESERT_SHADER_PARAMETER( UniformBuffer, DenoiserViewUB );
+        DESERT_SHADER_PARAMETER( Texture, CycleSumHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleRangeHistory );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleSum );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleRange );
     };
 
     // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
@@ -131,15 +135,21 @@ namespace Desert::Graphic::System
         SkyVisibility = 1,
     };
 
-    // A denoiser's slots in one graph: the premultiplied accumulation, its sample count with its view depth, and its
-    // luminance moments (the Black texture for a signal that keeps none, ScreenSpaceDenoiser::KeepsMoments).
+    // A denoiser's slots in one graph: the premultiplied accumulation, its sample count with its view depth, and
+    // its luminance moments (the Black texture for a signal that keeps none, ScreenSpaceDenoiser::KeepsMoments).
     // Readable: the previous frame of this view wrote them at this size; otherwise all three are Black.
+    // CycleSum / CycleRange: the rest cycle's images (SSDTemporalAccumulation.shader 5); CycleReadable: the
+    // previous frame wrote them under this frame's rest cycle at the phase before this one (RestCycleOf);
+    // otherwise both are Black and the temporal pass reads neither.
     struct DenoiserHistory
     {
         RDG::TextureRef Accumulation;
         RDG::TextureRef SampleCount;
         RDG::TextureRef Moments;
-        bool            Readable = false;
+        RDG::TextureRef CycleSum;
+        RDG::TextureRef CycleRange;
+        bool            Readable      = false;
+        bool            CycleReadable = false;
     };
 
     // What a diffuse-indirect producer hands the denoiser (UE FDiffuseIndirectInputs): its full-resolution
@@ -194,12 +204,16 @@ namespace Desert::Graphic::System
     //     reconstruction of the producer's raw samples at full resolution, every tap weighed by the bilateral
     //     weight of its surface against the pixel's (depth plane, normal, specular lobe).
     //  2) TEMPORAL ACCUMULATION (SSDTemporalAccumulation): the history reprojected (reflections through the
-    //     reflected point) texel by texel off the same surface (view depth), rejected against the neighbourhood's variance, accumulated by sample count.
+    //     reflected point) texel by texel off the same surface (view depth), rejected against the neighbourhood's
+    //     variance, accumulated by sample count.
     //  3) HISTORY CONVOLUTION (SSDHistoryConvolution): a bilateral post filter whose radius shrinks with the
     //     pixel's sample count - the output.
     // The history (accumulation + sample count) is this object's, per view (each SceneRenderer's producer owns
     // one denoiser): two slots, one read and one written per frame, each a graph texture created once and
-    // extracted (UE: the view state's FScreenSpaceDenoiserHistory), re-created when the view resizes.
+    // extracted (UE: the view state's FScreenSpaceDenoiserHistory), re-created when the view resizes. In a view
+    // without a temporal method (View/ViewFrame.hpp RestCycleOf active) each slot also holds the rest cycle's sum
+    // and ranges, with which the temporal pass holds a still pixel's closed cycle mean; in every other view it
+    // holds none.
     class ScreenSpaceDenoiser
     {
     public:
@@ -274,12 +288,31 @@ namespace Desert::Graphic::System
             const bool readable = previous.Built && previous.Width == width && previous.Height == height &&
                                   previous.Stamp.ReadableIn( frame );
             if ( !readable )
-                return { .Accumulation = black, .SampleCount = black, .Moments = black };
+                return { .Accumulation = black,
+                         .SampleCount  = black,
+                         .Moments      = black,
+                         .CycleSum     = black,
+                         .CycleRange   = black };
             const SlotTextures slot = AcquireSlot( graph, previous, width, height, SlotName( m_Parity ) );
-            return { .Accumulation = slot.Accumulation,
-                     .SampleCount  = slot.SampleCount,
-                     .Moments      = KeepsMoments( m_Signal ) ? slot.Moments : black,
-                     .Readable     = true };
+            DenoiserHistory    history{ .Accumulation = slot.Accumulation,
+                                        .SampleCount  = slot.SampleCount,
+                                        .Moments      = KeepsMoments( m_Signal ) ? slot.Moments : black,
+                                        .CycleSum     = black,
+                                        .CycleRange   = black,
+                                        .Readable     = true };
+            // The cycle images hold the previous frame's cycle only when that frame kept this frame's cycle at the
+            // phase before this one: a cycle switched on or off, or a phase that stands (FrameDeterminism::
+            // FreezeSequences) or jumps, has none.
+            const RestCycle cycle = RestCycleOf( frame );
+            if ( cycle.Active() && previous.CycleBuilt && previous.Cycle.Length == cycle.Length &&
+                 ( previous.Cycle.Phase + 1u ) % cycle.Length == cycle.Phase )
+            {
+                const std::string name = SlotName( m_Parity );
+                history.CycleSum       = graph.RegisterExternal( previous.CycleSum, name + ".CycleSum" );
+                history.CycleRange     = graph.RegisterExternal( previous.CycleRange, name + ".CycleRange" );
+                history.CycleReadable  = true;
+            }
+            return history;
         }
 
         // UE IScreenSpaceDenoiser::DenoiseReflections. Adds the three passes to @p graph and returns the denoised
@@ -520,6 +553,10 @@ namespace Desert::Graphic::System
         static constexpr Core::Formats::ImageFormat kSignalFormat      = ViewTargetFormats::kDenoiserSignal;
         static constexpr Core::Formats::ImageFormat kSampleCountFormat = ViewTargetFormats::kDenoiserSampleCount;
         static constexpr Core::Formats::ImageFormat kMomentsFormat     = ViewTargetFormats::kDenoiserMoments;
+        // The rest cycle's images (SSDTemporalAccumulation.shader 5, rgba16f on the shader side): the sum of the
+        // signal in the signal's own format, the four luminance bounds of the closed and the open cycle beside it.
+        static constexpr Core::Formats::ImageFormat kCycleSumFormat   = ViewTargetFormats::kDenoiserSignal;
+        static constexpr Core::Formats::ImageFormat kCycleRangeFormat = ViewTargetFormats::kDenoiserSignal;
 
         // The bytes a denoiser that keeps no moments (a light's penumbra mask) keeps between frames at this size:
         // both slots of the signal's history and of its sample count. What a light's history costs the video memory
@@ -591,16 +628,22 @@ namespace Desert::Graphic::System
         }
 
         // One history slot: the premultiplied accumulation, its sample count with its view depth and, for a signal
-        // that KeepsMoments, its luminance moments - each a graph texture created once (CreateTexture + Extract) and
-        // registered every frame after (RegisterExternal).
+        // that KeepsMoments, its luminance moments - each a graph texture created once (CreateTexture + Extract)
+        // and registered every frame after (RegisterExternal). CycleSum / CycleRange: the rest cycle's images
+        // (SSDTemporalAccumulation.shader 5), held only while the view keeps a rest cycle (RestCycleOf active) -
+        // CycleBuilt; Cycle: the rest cycle of the frame that wrote the slot.
         struct HistorySlot
         {
             RDG::ExternalTexture Accumulation;
             RDG::ExternalTexture SampleCount;
             RDG::ExternalTexture Moments;
-            bool                 Built  = false;
-            uint32_t             Width  = 0;
-            uint32_t             Height = 0;
+            RDG::ExternalTexture CycleSum;
+            RDG::ExternalTexture CycleRange;
+            bool                 Built      = false;
+            bool                 CycleBuilt = false;
+            uint32_t             Width      = 0;
+            uint32_t             Height     = 0;
+            RestCycle            Cycle;
             PassHistoryStamp     Stamp; // which view frame wrote it
         };
 
@@ -645,6 +688,7 @@ namespace Desert::Graphic::System
             slot.Accumulation = {};
             slot.SampleCount  = {};
             slot.Moments      = {};
+            ReleaseCycle( slot );
             slot.Stamp.Invalidate();
             const RDG::TextureRef accumulation = graph.CreateTexture( Desc( width, height, kSignalFormat ), name );
             const RDG::TextureRef count =
@@ -665,6 +709,46 @@ namespace Desert::Graphic::System
         [[nodiscard]] std::string SlotName( const uint32_t slot ) const
         {
             return std::format( "{}.History{}", SignalName( m_Signal ), slot );
+        }
+
+        // The slot's rest cycle images are dropped: the view keeps no cycle, or the slot was re-created.
+        static void ReleaseCycle( HistorySlot& slot )
+        {
+            slot.CycleSum   = {};
+            slot.CycleRange = {};
+            slot.CycleBuilt = false;
+        }
+
+        // The rest cycle images the temporal pass writes into @p slot this frame (after AcquireSlot, which drops
+        // them with the slot's other images): registered when the slot holds them, created and extracted when it
+        // does not. With no cycle the slot holds none, and the pass writes 1x1 stand-ins it never touches
+        // (SSDTemporalAccumulation.shader StoreCycle).
+        struct CycleTextures
+        {
+            RDG::TextureRef Sum;
+            RDG::TextureRef Range;
+        };
+        CycleTextures AcquireCycle( RDG::Builder& graph, HistorySlot& slot, const RestCycle cycle,
+                                    const std::string& name )
+        {
+            slot.Cycle = cycle;
+            if ( !cycle.Active() )
+            {
+                ReleaseCycle( slot );
+                return { .Sum   = graph.CreateTexture( Desc( 1u, 1u, kCycleSumFormat ), "SSD.NoCycleSum" ),
+                         .Range = graph.CreateTexture( Desc( 1u, 1u, kCycleRangeFormat ), "SSD.NoCycleRange" ) };
+            }
+            if ( slot.CycleBuilt )
+                return { .Sum   = graph.RegisterExternal( slot.CycleSum, name + ".CycleSum" ),
+                         .Range = graph.RegisterExternal( slot.CycleRange, name + ".CycleRange" ) };
+            const RDG::TextureRef sum =
+                 graph.CreateTexture( Desc( slot.Width, slot.Height, kCycleSumFormat ), name + ".CycleSum" );
+            const RDG::TextureRef range =
+                 graph.CreateTexture( Desc( slot.Width, slot.Height, kCycleRangeFormat ), name + ".CycleRange" );
+            graph.Extract( sum, slot.CycleSum, RDG::Access::SampledCompute );
+            graph.Extract( range, slot.CycleRange, RDG::Access::SampledCompute );
+            slot.CycleBuilt = true;
+            return { .Sum = sum, .Range = range };
         }
 
         // @p trace / @p traceRay: the reflections' trace and hit points, from which the temporal pass
@@ -688,7 +772,11 @@ namespace Desert::Graphic::System
                  acquired ? *acquired : AcquireHistory( graph, frame, scene.Black, width, height );
             HistorySlot& next    = m_Slots[1u - m_Parity];
             SlotTextures written = AcquireSlot( graph, next, width, height, SlotName( 1u - m_Parity ) );
-            m_Parity             = 1u - m_Parity;
+            // THE REST CYCLE (View/ViewFrame.hpp RestCycleOf): in a view without a temporal method this pass is
+            // the last integrator of its signal and holds the closed cycle's mean at a pixel at rest.
+            const RestCycle     cycle        = RestCycleOf( frame );
+            const CycleTextures writtenCycle = AcquireCycle( graph, next, cycle, SlotName( 1u - m_Parity ) );
+            m_Parity                         = 1u - m_Parity;
             const bool keepsMoments = KeepsMoments( m_Signal );
             // The program declares the moments for every signal; one that keeps none never writes this texel.
             if ( !keepsMoments )
@@ -698,7 +786,9 @@ namespace Desert::Graphic::System
             const ShaderPush::SSDTemporalAccumulation temporalPush{
                  .Params  = glm::vec4( historyReadable, static_cast<float>( m_Signal ), MaxSampleCount( m_Signal ),
                                        minSampleCount ),
-                 .Params2 = glm::vec4( signalGate, keepsMoments ? 1.0f : 0.0f, 0.0f, 0.0f ) };
+                 .Params2 = glm::vec4( signalGate, keepsMoments ? 1.0f : 0.0f, 0.0f, 0.0f ),
+                 .Cycle   = glm::vec4( static_cast<float>( cycle.Length ), static_cast<float>( cycle.Phase ),
+                                     history.CycleReadable ? 1.0f : 0.0f, 0.0f ) };
             HistorySlot*    stamped = &next;
             graph.AddPass(
                  "Denoise: Temporal Accumulation", m_PassFlags,
@@ -720,7 +810,8 @@ namespace Desert::Graphic::System
                           .Texture( ScreenSpaceDenoiserTemporalShaderParameters::TraceRayTexture, traceRay,
                                     RDG::Access::SampledCompute, RDG::SubresourceRange::Mip( 0 ) )
                           .Texture( ScreenSpaceDenoiserTemporalShaderParameters::AccumulatedSignalTexture,
-                                    history.Accumulation, RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                                    history.Accumulation, RDG::Access::SampledCompute,
+                                    RDG::SubresourceRange::All() )
                           .Texture( ScreenSpaceDenoiserTemporalShaderParameters::HistoryCountTexture,
                                     history.SampleCount, RDG::Access::SampledCompute,
                                     RDG::SubresourceRange::All() )
@@ -734,6 +825,14 @@ namespace Desert::Graphic::System
                                     written.SampleCount, RDG::Access::StorageWrite )
                           .Storage( ScreenSpaceDenoiserTemporalShaderParameters::NewHistoryMomentsTexture,
                                     written.Moments, RDG::Access::StorageWrite )
+                          .Texture( ScreenSpaceDenoiserTemporalShaderParameters::CycleSumHistory, history.CycleSum,
+                                    RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                          .Texture( ScreenSpaceDenoiserTemporalShaderParameters::CycleRangeHistory,
+                                    history.CycleRange, RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
+                          .Storage( ScreenSpaceDenoiserTemporalShaderParameters::NewCycleSum, writtenCycle.Sum,
+                                    RDG::Access::StorageWrite )
+                          .Storage( ScreenSpaceDenoiserTemporalShaderParameters::NewCycleRange, writtenCycle.Range,
+                                    RDG::Access::StorageWrite )
                           .Uniform( ScreenSpaceDenoiserTemporalShaderParameters::DenoiserViewUB, uniforms )
                           .PushConstants<ShaderPush::SSDTemporalAccumulation>();
                  },
