@@ -263,11 +263,16 @@ Shader "DeferredLighting"
         // The cascaded shadow's two bindings, at slots free in THIS layout. The text that reads them is
         // one file for every shader in the engine that shades a surface with the sun —
         // Mesh/CascadedShadow.glslh, included right below because it names what is declared here.
+        // THE SUN'S SCREEN VISIBILITY (GRASS-AA-PAR, View/SunVisibilityResolve.hpp): the node's reconstruction of the
+        // sun's two screen estimators, at the render extent, read by texelFetch at this fragment. r = the sun's screen
+        // mask (read only under DESERT_SUN_SHADOW_SCREEN_MASK), g = the sun's contact shadow factor (every direct
+        // program: the march ran in "Shadows: Sun Contact Trace", not here). 1 = lit. Unnumbered: the program gives
+        // it the slot after its explicit ones (Core/ShaderCompiler/SharedSamplerBinding.hpp kAutoResourceBinding).
+        Uniform texture2D SunVisibilityTexture;
+        #define SunVisibilityTexture sampler2D(SunVisibilityTexture, PointClampSampler)
         // DESERT_SUN_SHADOW_SCREEN_MASK (DeferredLightingRenderer's second program, "Shadows: Ray Traced Sun"): the
-        // sun's visibility is the denoised screen mask, and the cascades are compiled out.
+        // sun's visibility is the screen mask (SunVisibilityTexture.r), and the cascades are compiled out.
         #ifdef DESERT_SUN_SHADOW_SCREEN_MASK
-        Uniform(5) texture2D ScreenShadowMaskTexture; // r = visibility, 1 = lit (render extent = this target's)
-        #define ScreenShadowMaskTexture sampler2D(ScreenShadowMaskTexture, PointClampSampler)
         // The other directional lights keep their cascades under the sun's mask (DeferredScreenShadowMask::Lights).
         Uniform(10) texture2DArray ShadowCascadesTexture;
         #define ShadowCascadesTexture sampler2DArray(ShadowCascadesTexture, LinearRepeatSampler)
@@ -288,10 +293,10 @@ Shader "DeferredLighting"
         // mask itself, as UE's ray-traced shadows feed the same mask to the subsurface transmission.
         #ifdef DESERT_SUN_SHADOW_SCREEN_MASK
         #include <Mesh/CascadedShadow.glslh>
-        #define DESERT_SUN_SHADOW(worldPos, N, L, cascade) texelFetch(ScreenShadowMaskTexture, ivec2(gl_FragCoord.xy), 0).r
+        #define DESERT_SUN_SHADOW(worldPos, N, L, cascade) texelFetch(SunVisibilityTexture, ivec2(gl_FragCoord.xy), 0).r
         // Atmosphere light 1 keeps its own cascades under the sun's screen mask (DeferredScreenShadowMask::Lights).
         #define DESERT_LIGHT1_SHADOW(worldPos, N, L, cascade) ShadowFactor(kShadowLightAtmosphere1, worldPos, N, L, cascade)
-        #define DESERT_SUN_TRANSMISSION_SHADOW(worldPos, cascade, density) texelFetch(ScreenShadowMaskTexture, ivec2(gl_FragCoord.xy), 0).r
+        #define DESERT_SUN_TRANSMISSION_SHADOW(worldPos, cascade, density) texelFetch(SunVisibilityTexture, ivec2(gl_FragCoord.xy), 0).r
         // The cascade DESERT_SUN_SHADOW reports when it is not run (FPS-LIGHT-COMPLEX): the mask picks none.
         #define DESERT_SUN_CASCADE(worldPos) (-1)
         #else
@@ -326,7 +331,9 @@ Shader "DeferredLighting"
 
         // THE CONTACT SHADOWS (UE ContactShadowLength): a short screen-space ray toward each light through
         // GBufferDepthTexture. Included after ShadowUB, which carries the march's view values; Mesh/LocalLightShadow.glslh
-        // below applies it to the point and spot lights, the sun's is applied in main().
+        // below applies it to the point and spot lights. The sun's is not marched here: "Shadows: Sun Contact Trace"
+        // marches it and SunVisibilityTexture.g carries it, reconstructed (View/SunVisibilityResolve.hpp); this
+        // include still brings ContactShadowSubsurfaceDensity, which the sun's transmission reads.
         #define CONTACT_SHADOW_DEPTH GBufferDepthTexture
         #define CONTACT_SHADOW_VP    JitteredWorldToClip
         #define CONTACT_SHADOW_INV_VP InverseJitteredViewProjection
@@ -546,11 +553,7 @@ Shader "DeferredLighting"
         	// The relief's own shadow (parallax occlusion, the word's SUN_SELF_SHADOW field): geometry, always applied.
         	const float selfShadow        = DesertSunSelfShadow(word);
         	// The cascades first, the subsurface transmission from the SAME cascade pick (`cascade`, FPS-DIRECT-TILES2),
-        	// then the contact march - the near-contact part of the same occlusion, a multiplier in [0, 1] on both.
-        	// FPS-FOLIAGE-SHADOW (UE: GetShadowTerms skips the contact trace once the shadow terms are already zero):
-        	// a texel the cascades (and its relief) already shadow fully and that transmits nothing (or is not a
-        	// subsurface model) has a product of 0 whatever the march returns, so the march is not run. The result
-        	// is the same value; only the work behind a zero is gone (the foliage under the barn and deep in the field).
+        	// then the contact factor - the near-contact part of the same occlusion, a multiplier in [0, 1] on both.
         	// SHADOW VIEWS (UE's CSM visualization in the lighting pass; ShadowDebugMode, DebugParams.z):
         	// 1 = Shadow Factor - the sun's geometry occlusion alone (cascades or screen mask, contact, relief; the
         	// cloud layer is a separate occluder and stays out), grey with no albedo, pre-exposed like every channel.
@@ -578,9 +581,10 @@ Shader "DeferredLighting"
         	const float cascadeTransmission =
         	     transmits ? DESERT_SUN_TRANSMISSION_SHADOW(worldPos, cascade, ContactShadowSubsurfaceDensity(subsurfaceOpacity))
         	               : 1.0;
-        	const bool  contactMatters = receivesSun && (cascadeShadow * selfShadow > 0.0 || (transmits && cascadeTransmission > 0.0));
-        	const float sunContact =
-        	     contactMatters ? ContactShadowFactor(worldPos, N, L, SunContactShadow, subsurfaceOpacity) : 1.0;
+        	// The sun's contact factor, reconstructed over the neighbours' sample sets (SunVisibilityTexture.g, 1 where
+        	// "Shadows: Sun Contact Trace" marched nothing: a texel that does not receive the sun, or that the mask
+        	// shadows fully and that transmits nothing).
+        	const float sunContact = texelFetch(SunVisibilityTexture, ivec2(gl_FragCoord.xy), 0).g;
         	float shadow   = receivesSun ? cascadeShadow * sunContact : 1.0;
         	shadow        *= selfShadow;
         	if (shadowView == 1) { oDirect = vec4(vec3(shadow) * CompositeView.y, kDeferredDirectShown); return; }

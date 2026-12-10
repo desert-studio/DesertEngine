@@ -99,13 +99,36 @@ namespace Desert::Libraries
         FUNCTION( ScriptCallable, ScriptMethod, ScriptName( "isSwimming" ) )
         static bool IsSwimming( ECS::Entity entity );
 
+        // The aim (UE AddControllerYawInput / AddControllerPitchInput): the pawn's control rotation
+        // (Gameplay/PawnControl.hpp), which the movement basis and a spring arm with Use Pawn Control Rotation
+        // follow; the body turns by its own movement (Orient Rotation To Movement), never by these.
         FUNCTION( ScriptCallable, ScriptMethod, ScriptName( "addYaw" ),
-                  Tooltip( "Turns the whole entity (radians)." ) )
+                  Tooltip( "Turns the control rotation (radians; positive turns left). The body is not turned." ) )
         static void AddYaw( ECS::Entity entity, float radians );
 
         FUNCTION( ScriptCallable, ScriptMethod, ScriptName( "addCameraPitch" ),
-                  Tooltip( "Tilts the child camera, clamped to +-85 degrees." ) )
+                  Tooltip( "Pitches the control rotation (radians; positive looks up), clamped to its limits." ) )
         static void AddCameraPitch( ECS::Entity entity, float radians );
+
+        FUNCTION( ScriptCallable, ScriptMethod, ScriptName( "controlYaw" ),
+                  Tooltip( "The control rotation's yaw (radians, 0 faces -Z); 0 without a character." ) )
+        static float ControlYaw( ECS::Entity entity );
+
+        FUNCTION( ScriptCallable, ScriptMethod, ScriptName( "addArmZoom" ),
+                  Tooltip( "Wheel zoom: changes the spring arm's target length by deltaCm (negative = closer), "
+                           "clamped to the arm's Min / Max Arm Length; the arm eases to it." ) )
+        static void AddArmZoom( ECS::Entity entity, float deltaCm );
+    };
+
+    /// The pawn acceptance probe (PawnProbe, Gameplay/PawnControl.hpp) for scenarios: the local pawn's numbers
+    /// since the last report, printed as the '[PawnProbe] <tag> ...' line frames_metric.py pawn:<key> reads.
+    struct PawnProbeLibrary
+    {
+        REFLECT( ScriptName( "PawnProbe" ) )
+
+        FUNCTION( ScriptCallable, ScriptName( "report" ),
+                  Tooltip( "Logs and returns the '[PawnProbe] <tag> key=value ...' line, then starts a new window." ) )
+        static std::string Report( const std::string& tag );
     };
 
     /// The verbs of a projectile entity (UE UProjectileMovementComponent's Velocity / SetVelocityInLocalSpace and

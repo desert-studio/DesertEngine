@@ -59,6 +59,7 @@
 #if !defined( _WIN32 )
 #include <cerrno>
 #include <csignal>
+#include <sys/select.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -148,6 +149,14 @@ namespace
              "                                <frame>_loading.png and <frame>.boot.txt (BootReport.hpp)\n"
              "                                (--travel: then the level travel, <frame>_travel_loading.png\n"
              "                                and <frame>_travel.png, the report with its travel timers)\n"
+             "  runtime-burst <series> <deproj> --frames <N> [--at <F>] [--scene <path>] [--aa <Method>]\n"
+             "                [--hold <key>,<F>] [--sway <pixels>,<frames>] [--step <seconds>]\n"
+             "                                no editor involved: Runtime plays N consecutive game frames from\n"
+             "                                frame F (default 90) into DESERT_SHOT_DIR/<series>_<i>.png, at the\n"
+             "                                anti-aliasing method's catalog name, with the key held from game\n"
+             "                                frame F, the view swayed up <pixels> a frame for <frames> frames\n"
+             "                                (Runtime --shot-sway) and a fixed world step; refused unless all\n"
+             "                                N are written\n"
              "                                into DESERT_SHOT_DIR; prints the report. Refused when it\n"
              "                                exits non-zero or has not exited after 600 s\n"
              "  nn-check                      run the NN layer's fused MLP on the GPU against its CPU\n"
@@ -179,6 +188,13 @@ namespace
              "                                dependency closure into another project; the target is\n"
              "                                absolute, else read against the engine directory, then\n"
              "                                its parent. Refused on any conflict, nothing written\n"
+             "  import-scene <source> <scene.desce> [<pawn.deprefab>]\n"
+             "                                import a whole scene file (.blend) into the open project:\n"
+             "                                unique meshes once, every placement instanced, suns, sky,\n"
+             "                                cameras, a PlayerStart; the scene and the pawn by their key\n"
+             "                                under the assets root (Content/... is the same key). An\n"
+             "                                unchanged source answers its stored report. The reply is\n"
+             "                                waited for at most an hour\n"
              "\n"
              "  --wait <seconds>  wait for the socket to appear before connecting; an editor\n"
              "                    takes a few seconds to boot, and a client that raced it used\n"
@@ -513,9 +529,48 @@ namespace
         return true;
     }
 
+    /// How waiting for a reply line ended.
+    enum class ReplyWait
+    {
+        Line,     ///< a whole line arrived
+        Closed,   ///< the editor closed the connection (or the socket failed) before a whole line
+        TimedOut, ///< the operation's reply limit passed with no whole line
+    };
+
+    /// True once @p fd has something to read (data, or the peer's close, which recv then reports), false when
+    /// @p deadline passes first. select, not poll: it is the readiness call AF_UNIX supports on both platforms.
+    bool ReadableBefore( Socket::Handle fd, const std::chrono::steady_clock::time_point deadline )
+    {
+        for ( ;; )
+        {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   deadline - std::chrono::steady_clock::now() )
+                                   .count();
+            if ( left <= 0 )
+                return false;
+            fd_set readable;
+            FD_ZERO( &readable );
+            FD_SET( Socket::Raw( fd ), &readable );
+            timeval wait{};
+            wait.tv_sec  = static_cast<decltype( wait.tv_sec )>( left / 1000 );
+            wait.tv_usec = static_cast<decltype( wait.tv_usec )>( ( left % 1000 ) * 1000 );
+            // nfds is ignored by Winsock and is the highest descriptor + 1 elsewhere.
+            const int ready =
+                 ::select( static_cast<int>( Socket::Raw( fd ) ) + 1, &readable, nullptr, nullptr, &wait );
+            if ( ready > 0 )
+                return true;
+            // A select that failed for any reason but a signal leaves the socket to recv, which names the
+            // failure as a closed connection rather than waiting on it.
+            if ( ready < 0 && !Socket::LastErrorIsInterrupted() )
+                return true;
+        }
+    }
+
     /// Read until the first newline. BLOCKING, and that is the point: the editor answers a command only
-    /// after a frame that already reflects it, so this wait IS the synchronisation the caller wanted.
-    bool ReadLine( Socket::Handle fd, std::string& out )
+    /// after a frame that already reflects it, so this wait IS the synchronisation the caller wanted. With a
+    /// @p deadline (an operation whose work runs inside the request, ReplyLimitSeconds) the wait ends there.
+    ReplyWait ReadLine( Socket::Handle fd, std::string& out,
+                        const std::optional<std::chrono::steady_clock::time_point> deadline )
     {
         char buffer[4096];
         for ( ;; )
@@ -524,8 +579,10 @@ namespace
             if ( newline != std::string::npos )
             {
                 out.erase( newline );
-                return true;
+                return ReplyWait::Line;
             }
+            if ( deadline && !ReadableBefore( fd, *deadline ) )
+                return ReplyWait::TimedOut;
 
             const auto received = static_cast<std::ptrdiff_t>(
                  ::recv( Socket::Raw( fd ), buffer, static_cast<int>( sizeof( buffer ) ), 0 ) );
@@ -539,8 +596,21 @@ namespace
 
             // Closed with a partial line, or closed with nothing. Either way there is no reply, and
             // saying so beats printing half of one.
-            return false;
+            return ReplyWait::Closed;
         }
+    }
+
+    /// The longest a reply is waited for, by operation; nullopt = until it comes (every other operation is
+    /// answered within frames, its editor side bounded by the frame gate). import-scene does the whole import
+    /// inside the request: a cold source runs Blender over every mesh and texture and the editor cooks each
+    /// asset; an hour is the bound past which it is a hang, not an import.
+    constexpr int kImportSceneReplyLimitSeconds = 3600;
+
+    std::optional<int> ReplyLimitSeconds( const std::string& operation )
+    {
+        if ( operation == "import-scene" )
+            return kImportSceneReplyLimitSeconds;
+        return std::nullopt;
     }
 } // namespace
 
@@ -555,7 +625,7 @@ namespace
         std::string reply;
         const bool  got =
              SendAll( fd, std::string( R"({"id":1,"op":"state","sections":["quiescence"]})" ) + "\n" ) &&
-             ReadLine( fd, reply );
+             ReadLine( fd, reply, std::nullopt ) == ReplyWait::Line;
         Socket::Close( fd );
         if ( !got )
         {
@@ -923,6 +993,147 @@ namespace
                   .c_str() );
         return kOk;
     }
+
+    /// The owner's play as a measured series (GRASS-AA-PAR D3): Runtime with --shot-count / --shot-aa /
+    /// --shot-hold / --shot-sway / --shot-step, its frames named the way a scenario's series metrics read them.
+    int RuntimeBurst( const std::vector<std::string>& rest )
+    {
+        // The flags after <deproj>, in any order, each once and with its value; the Runtime refuses a bad value.
+        const char* const kFlags[]   = { "--frames", "--at", "--scene", "--aa", "--hold", "--sway", "--step" };
+        constexpr size_t  kFlagCount = sizeof( kFlags ) / sizeof( kFlags[0] );
+        std::string       values[kFlagCount];
+        bool shaped = rest.size() >= 3 && ( rest.size() - 3 ) % 2 == 0 && !rest[1].empty() && !rest[2].empty() &&
+                      rest[1].find_first_of( "/\\" ) == std::string::npos;
+        for ( size_t i = 3; shaped && i + 1 < rest.size(); i += 2 )
+        {
+            size_t slot = 0;
+            while ( slot < kFlagCount && rest[i] != kFlags[slot] )
+                ++slot;
+            if ( slot == kFlagCount || rest[i + 1].empty() || !values[slot].empty() )
+                shaped = false;
+            else
+                values[slot] = rest[i + 1];
+        }
+        // --frames is the series' length, which is what this operation checks at the end: never a default.
+        uint32_t count = 0;
+        for ( const char c : shaped ? values[0] : std::string() )
+            count = ( c >= '0' && c <= '9' && count <= 100000 ) ? count * 10 + static_cast<uint32_t>( c - '0' )
+                                                                : 100001;
+        if ( !shaped || count == 0 || count > 100000 )
+        {
+            std::fprintf( stderr,
+                          "desertctl: runtime-burst needs <series> <deproj> --frames <1..100000> [--at <F>] "
+                          "[--scene <path>] [--aa <Method>] [--hold <key>,<F>] [--sway <pixels>,<frames>] "
+                          "[--step <seconds>].\n" );
+            return kNoEditor;
+        }
+        const char* shotDir = std::getenv( "DESERT_SHOT_DIR" );
+        if ( !shotDir || !*shotDir )
+        {
+            std::fprintf( stderr,
+                          "desertctl: runtime-burst writes its frames into DESERT_SHOT_DIR, which is not set.\n" );
+            return kNoEditor;
+        }
+        const std::filesystem::path out( shotDir );
+        const std::filesystem::path toolDir  = Common::Utils::FileSystem::ExecutablePath().parent_path();
+        const std::filesystem::path tree     = toolDir.parent_path().parent_path().parent_path();
+        const auto                  fromTree = [&tree]( const std::string& text )
+        {
+            const std::filesystem::path path( text );
+            return path.is_relative() ? tree / path : path;
+        };
+        const std::filesystem::path runtime = toolDir / ( std::string( "Runtime" ) + kExecutableSuffix );
+        const std::filesystem::path project = fromTree( rest[2] );
+        std::error_code             error;
+        if ( !std::filesystem::is_regular_file( runtime, error ) )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: no Runtime beside this tool: %s\n",
+                          runtime.string().c_str() );
+            return kRefused;
+        }
+        if ( !std::filesystem::is_regular_file( project, error ) )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: no project %s\n", project.string().c_str() );
+            return kRefused;
+        }
+
+        // An earlier run's frames of this series must not pass for this one's: <series>_<digits>.png go first.
+        const std::string& series = rest[1];
+        std::vector<std::filesystem::path> stale;
+        for ( std::filesystem::directory_iterator it( out, error ), end; !error && it != end; it.increment( error ) )
+        {
+            const std::string name = it->path().filename().string();
+            const size_t      head = series.size() + 1;
+            if ( name.size() > head + 4 && name.starts_with( series + "_" ) && name.ends_with( ".png" ) &&
+                 name.substr( head, name.size() - head - 4 ).find_first_not_of( "0123456789" ) == std::string::npos )
+                stale.push_back( it->path() );
+        }
+        for ( const std::filesystem::path& file : stale )
+            std::filesystem::remove( file, error );
+        const std::filesystem::path userDir = out / "runtime-burst-user";
+        if ( std::filesystem::create_directories( userDir, error ); error )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: could not create %s: %s\n", userDir.string().c_str(),
+                          error.message().c_str() );
+            return kRefused;
+        }
+
+        std::vector<std::filesystem::path> args{ "--project", project };
+        if ( !values[2].empty() )
+        {
+            args.emplace_back( "--scene" );
+            args.push_back( fromTree( values[2] ) );
+        }
+        for ( auto&& arg : std::initializer_list<std::filesystem::path>{ "--shot", out / ( series + ".png" ),
+                                                                         "--shot-count", values[0] } )
+            args.push_back( arg );
+        const char* const kRuntimeFlags[] = {
+             "", "--shot-frames", "", "--shot-aa", "--shot-hold", "--shot-sway", "--shot-step" };
+        static_assert( sizeof( kRuntimeFlags ) / sizeof( kRuntimeFlags[0] ) == kFlagCount );
+        for ( size_t slot = 1; slot < kFlagCount; ++slot )
+            if ( *kRuntimeFlags[slot] != '\0' && !values[slot].empty() )
+            {
+                args.emplace_back( kRuntimeFlags[slot] );
+                args.emplace_back( values[slot] );
+            }
+
+        std::printf( "%s\n", std::format( "desertctl: runtime-burst: {} x{} on {} (user directory {})", series,
+                                          count, project.string(), userDir.string() )
+                                  .c_str() );
+        std::fflush( stdout );
+        const ChildRun run = RunChild( runtime, args, toolDir, userDir, kRuntimeBootLimitSeconds );
+        if ( !run.Error.empty() )
+        {
+            std::fprintf( stderr, "desertctl: runtime-burst: %s\n", run.Error.c_str() );
+            return kRefused;
+        }
+        if ( run.TimedOut )
+        {
+            std::fprintf( stderr, "%s\n",
+                          std::format( "runtime-burst: Runtime did not finish the series in {} s",
+                                       kRuntimeBootLimitSeconds )
+                               .c_str() );
+            return kRefused;
+        }
+        if ( run.ExitCode != 0 )
+        {
+            std::fprintf( stderr, "runtime-burst: Runtime exited with code %d (its log says why)\n", run.ExitCode );
+            return kRefused;
+        }
+        // The series is whole or it is refused: a metric over a gap would compare frames that are not neighbours.
+        for ( uint32_t index = 0; index < count; ++index )
+        {
+            const std::filesystem::path frame = out / std::format( "{}_{}.png", series, index );
+            if ( !std::filesystem::is_regular_file( frame, error ) )
+            {
+                std::fprintf( stderr, "runtime-burst: Runtime exited 0 and did not write %s\n",
+                              frame.string().c_str() );
+                return kRefused;
+            }
+        }
+        std::printf( "%s\n", std::format( "desertctl: runtime-burst: {} x{} written", series, count ).c_str() );
+        return kOk;
+    }
 } // namespace
 
 static int RunTool( int argc, char** argv )
@@ -969,6 +1180,8 @@ static int RunTool( int argc, char** argv )
     // A client operation with no editor at all: needs no socket.
     if ( !rest.empty() && rest[0] == "runtime-boot" )
         return RuntimeBoot( rest );
+    if ( !rest.empty() && rest[0] == "runtime-burst" )
+        return RuntimeBurst( rest );
 
     if ( socketPath.empty() || rest.empty() )
     {
@@ -1021,6 +1234,19 @@ static int RunTool( int argc, char** argv )
         }
         request = R"({"id":1,"op":"migrate","asset":")" + Escape( rest[1] ) + R"(","target":")" +
                   Escape( rest[2] ) + R"("})";
+    }
+    else if ( operation == "import-scene" )
+    {
+        if ( rest.size() != 3 && rest.size() != 4 )
+        {
+            std::fprintf( stderr, "desertctl: import-scene needs <source> <scene.desce> [<pawn.deprefab>].\n" );
+            return kNoEditor;
+        }
+        request = R"({"id":1,"op":"import-scene","source":")" + Escape( rest[1] ) + R"(","scene":")" +
+                  Escape( rest[2] ) + R"(")";
+        if ( rest.size() == 4 )
+            request += R"(,"pawn":")" + Escape( rest[3] ) + R"(")";
+        request += "}";
     }
     else if ( operation == "add-component" )
     {
@@ -1259,11 +1485,22 @@ static int RunTool( int argc, char** argv )
         return kNoEditor;
     }
 
-    std::string reply;
-    const bool  got = ReadLine( fd, reply );
+    const std::optional<int>                             replyLimit = ReplyLimitSeconds( operation );
+    std::optional<std::chrono::steady_clock::time_point> deadline;
+    if ( replyLimit )
+        deadline = std::chrono::steady_clock::now() + std::chrono::seconds( *replyLimit );
+
+    std::string     reply;
+    const ReplyWait got = ReadLine( fd, reply, deadline );
     Socket::Close( fd );
 
-    if ( !got )
+    if ( got == ReplyWait::TimedOut )
+    {
+        std::fprintf( stderr, "desertctl: '%s' got no reply within %d s; the editor is still working on it, or hung.\n",
+                      operation.c_str(), *replyLimit );
+        return kNoEditor;
+    }
+    if ( got == ReplyWait::Closed )
     {
         std::fprintf( stderr,
                       "desertctl: the editor closed the connection without answering. It may have crashed, "

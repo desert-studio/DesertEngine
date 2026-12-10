@@ -1,0 +1,182 @@
+# GRASS-AA-ALL: the meadow of FIELD_Barn, no wind, 100 %: every method on the tilt poses of GRASS-STRATEGY (0.04 deg a frame), the history methods walking (5 cm a frame), TSR at the start and the stop of a turn (2 deg a frame) and at rest, each against the same poses held 32 frames under TAA
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series n100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид n100_15 None at 100 %, the tilt poses: the far meadow is calm, blades do not blink between poses, near blades stay sharp
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series a100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид a100_15 TAA, the same poses in motion: blades and seed heads keep their shape and brightness, as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series t100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид t100_15 TSR, the same poses in motion: the same calm blades as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series d100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид d100_15 DLSS (DLAA), the same poses in motion: the same calm blades as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series q100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид q100_15 FSR (Native AA), the same poses in motion: the blades of r100_15, measured and not gated here
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series r100 --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид r100_15 TAA, every pose held 32 frames: the reference without aliasing
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wt --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wt_15 TSR walking 5 cm a frame: single blades are told apart as in wr_15, no smear along the walk
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wa --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wa_15 TAA walking 5 cm a frame: single blades are told apart as in wr_15
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wd --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wd_15 DLSS walking 5 cm a frame: single blades are told apart as in wr_15
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wr --warmup 30 --hold 32
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wr_15 TAA, every walk pose held 32 frames: the reference of the walk
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series tspre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series ts --warmup 0
+Тогда-вид ts_0 TSR, the first frame of the turn: blades as sharp as tspre_1, no smear
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид ts_15 TSR, the last frame of a 2 deg a frame turn started from rest: blades as sharp as before the turn
+Когда frames 16 --series tsstop --warmup 0
+Тогда-вид tsstop_0 TSR, the first frame after the turn stopped: blades as sharp as tspre_1, no smear
+Тогда-вид tsstop_15 TSR, 16 frames after the turn stopped: blades as sharp as at rest
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series tr --warmup 30
+Тогда-вид tr_15 TSR at rest: the meadow stands still, no wobble with the jitter
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series qr --warmup 30
+Тогда-вид qr_15 FSR at rest: the meadow stands still, measured and not gated here
+# None: the footprint prefilter stays at the identity (GrassFieldLens.hpp, posepop 6182/9942 against the TAA reference); the gate holds today's 3.32 until a prefilter keeps the meadow's mean radiance
+Порог n100_15 flickermovedmatched:n100_0,r100 < 3.5
+Порог n100_15 posepop:n100,r100 < 5
+Порог n100_15 sharp > 55
+Порог a100_15 flickermovedmatched:a100_0,r100 < 1.0
+Порог a100_15 posepop:a100,r100 < 5
+Порог a100_15 sharp > 48
+Порог t100_15 flickermovedmatched:t100_0,r100 < 1.0
+Порог t100_15 posepop:t100,r100 < 5
+Порог d100_15 flickermovedmatched:d100_0,r100 < 1.0
+Порог d100_15 posepop:d100,r100 < 5
+Порог wt_15 sharp > 36.0
+Порог wd_15 sharp > 36.0
+Порог ts_0 sharp > 43.0
+Порог tsstop_0 sharp > 42.0
+Порог tr_15 flickermoved:tr_0 < 0.45
+Порог n100_15 shiftmean:n100_0 > 0.5
+Порог r100_15 shiftmean:r100_0 > 0.5

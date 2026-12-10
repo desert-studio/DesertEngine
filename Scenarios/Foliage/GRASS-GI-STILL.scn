@@ -1,0 +1,81 @@
+# GRASS-GI-STILL: at a still camera no meadow pixel changes colour in a view without jitter (None, FXAA, SMAA); 34-frame blocks span a whole 32-frame rest cycle (ViewFrame NoiseCycleLength), the slow turn and the look stay as today, TAA and DLSS stay at zero. Design: S:/aftmp/DESIGN-GRASS-GI-STILL.md. Acceptance: one Тогда-вид per «Тогда [кадр]» of the design's Приёмка; the burst steps write every frame of their series.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 34 --series nones --warmup 200
+Тогда-вид nones_33 None, camera still: the grain on the grass does not move.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 6 --series nonet --warmup 200
+Тогда-вид nonet_5 None, slow turn: as today.
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 34 --series fxaas --warmup 200
+Тогда-вид fxaas_33 FXAA, camera still: the same, the meadow stands.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 6 --series fxaat --warmup 200
+Тогда-вид fxaat_5 FXAA, slow turn: as today.
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 34 --series smaas --warmup 200
+Тогда-вид smaas_33 SMAA, camera still: the meadow stands, no blade edge blinks between frames; beside dlsss_5, the brightness and the pattern of the grass are as in the run before (До).
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда frames 6 --series smaat --warmup 200
+Тогда-вид smaat_5 SMAA, slow turn: the grass travels as today, no new ripple and no trails.
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series taas --warmup 200
+Тогда-вид taas_5 TAA stands as it stood.
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 6 --series dlsss --warmup 200
+Тогда-вид dlsss_5 DLSS stands as it stood (the reference).
+Порог nones_33 changed:nones_0,30 <= 0.01
+Порог nones_33 flickerblock:nones_0 < 0.10
+Порог nones_33 mean >= 87.12
+Порог nones_33 mean <= 88.88
+Порог nones_33 sharp >= 60.77
+Порог nonet_5 flickermoved:nonet_0 <= 38.21
+Порог fxaas_33 changed:fxaas_0,30 <= 0.01
+Порог fxaas_33 flickerblock:fxaas_0 < 0.10
+Порог fxaas_33 mean >= 87.06
+Порог fxaas_33 mean <= 88.82
+Порог fxaas_33 sharp >= 34.86
+Порог fxaat_5 flickermoved:fxaat_0 <= 28.91
+Порог smaas_33 changed:smaas_0,30 <= 0.01
+Порог smaas_33 flickerblock:smaas_0 < 0.10
+Порог smaas_33 mean >= 86.92
+Порог smaas_33 mean <= 88.68
+Порог smaas_33 sharp >= 46.81
+Порог smaat_5 flickermoved:smaat_0 <= 34.55
+Порог taas_5 changed:taas_0,30 <= 0.01
+Порог dlsss_5 changed:dlsss_0,30 <= 0.01

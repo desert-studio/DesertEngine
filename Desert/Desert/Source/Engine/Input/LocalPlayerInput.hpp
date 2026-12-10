@@ -35,7 +35,8 @@ namespace Desert::ECS
 namespace Desert::Input
 {
     /// One frame of device state for @p keys only (the keys the active mappings read), through the given
-    /// device readers — so the sampling is the same code in a test and in the game.
+    /// device readers — so the sampling is the same code in a test and in the game. The wheel and the gamepad
+    /// are not sampled per key: LocalPlayerInput::Tick puts the whole frame's reading of each into the frame.
     RawInputFrame SampleRawInput( const std::vector<InputKey>& keys, glm::vec2 mouseDelta,
                                   const std::function<bool( Common::KeyCode )>&     keyDown,
                                   const std::function<bool( Common::MouseButton )>& buttonDown );
@@ -62,7 +63,7 @@ namespace Desert::Input
         {
             return m_PawnContexts;
         }
-        /// UE EndPlay: every context removed and every action forgotten.
+        /// UE EndPlay: every context removed, every action forgotten, every key and gamepad input released.
         void EndPlay();
 
         /// UE UPlayerInput::InputKey: the viewport the player plays in (the focused one, which received the key
@@ -79,7 +80,13 @@ namespace Desert::Input
         /// release between two frames still counts once.
         [[nodiscard]] bool WasKeyPressed( const Input::InputKey& key ) const;
 
-        /// Latches the key events since the last frame and evaluates one frame of the mapped keys.
+        /// The viewport's owner hands in this frame's wheel notches and gamepad reading before Tick (as it hands
+        /// in the keys through InputKey and the cursor travel through Tick): nothing here reads a device. The
+        /// wheel is a per-frame delta, so the next Tick evaluates it once; the gamepad is a held state.
+        void SetFrameDevices( float wheelDelta, const GamepadState& gamepad );
+
+        /// Latches the key events since the last frame and evaluates one frame of the mapped keys, the cursor
+        /// travel @p mouseDelta and the devices SetFrameDevices handed in.
         void Tick( glm::vec2 mouseDelta, float deltaSeconds );
 
         /// The context named @p name (its file name without extension, or its content path) read through the
@@ -130,6 +137,8 @@ namespace Desert::Input
             bool PressedThisFrame = false; // latched by Tick: the frame scripts read now
         };
         std::unordered_map<uint32_t, KeyState> m_Keys;
+        float                                  m_FrameWheel = 0.0f; // notches since the last Tick
+        GamepadState                           m_Gamepad;
 
         // Subsystem, actions and contexts back to nothing; the key state is the viewport's, not the play's.
         void ResetPlay();

@@ -202,7 +202,8 @@ namespace Desert::Editor
     //
     // The scene's active camera, IF it is the editor's fly camera. Null in Play, where the view belongs to
     // the scene's own CameraComponent — and null is the honest answer there rather than a pinned override,
-    // because "the editor camera" is not what is being looked through.
+    // because "the editor camera" is not what is being looked through. The channel's camera commands read it;
+    // a frame burst does not (it cuts and settles every view of the active scene, Play's included).
     Desert::Core::EditorCamera* SceneWorkspace::ActiveEditorCamera() const
     {
         if ( !m_ActiveScene )
