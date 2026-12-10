@@ -15,7 +15,9 @@
 #include <Engine/Core/Formats/SamplerState.hpp>
 #include <Engine/Geometry/MikkTangents.hpp>
 
+#include <cmath>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -33,7 +35,7 @@ namespace Desert::Editor
     namespace
     {
         // The manifest BlendSceneExport.py writes; FORMAT_VERSION there.
-        constexpr int kManifestVersion = 1;
+        constexpr int kManifestVersion = 2;
 
         // Version: bump when the entry's layout or meaning changes for the same .blend and script.
         constexpr Common::DDC::Deriver kSourceSceneDeriver{ "SourceScene", "", { 0x534F5552'43455343ull, 1 } };
@@ -92,9 +94,19 @@ namespace Desert::Editor
 
         struct ManifestSky
         {
-            std::string Panorama;
-            float       RotationDegrees = 0.0f;
-            float       Intensity       = 1.0f;
+            std::string          Panorama;
+            float                RotationDegrees = 0.0f;
+            float                Intensity       = 1.0f;
+            std::optional<float> LightingScale; ///< required: absent is refused by name
+        };
+
+        // The source's display transform and exposure; every field required, an absent one refused by name.
+        struct ManifestView
+        {
+            std::optional<std::string> Transform;
+            std::optional<float>       ExposureEV;
+            std::optional<float>       FilmExposure;
+            std::optional<float>       LumensPerWatt; ///< the script's photometric constant, its one home
         };
 
         struct ManifestCamera
@@ -133,6 +145,7 @@ namespace Desert::Editor
             std::vector<std::string>      Sources;
             std::vector<ManifestSun>      Suns;
             std::optional<ManifestSky>    Sky;
+            std::optional<ManifestView>   View;
             std::vector<ManifestCamera>   Cameras;
             std::vector<float>            PlayerStart;
             float                         PlayerStartYawDegrees = 0.0f;
@@ -393,6 +406,43 @@ namespace Desert::Editor
             return Common::MakeSuccess( std::move( mesh ) );
         }
 
+        // The source's view as the engine's: AgX and Filmic have an operator of their own; any other transform is
+        // drawn with Filmic and noted. The luminance mapped to 1.0 is LumensPerWatt * 2^-ExposureEV / FilmExposure
+        // (Blender scales scene radiance by 2^Exposure, Cycles film by Film Exposure, before the transform).
+        Common::ResultStr<SourceSceneView> ReadView( const std::optional<ManifestView>& row, const std::string& subject,
+                                                     std::vector<SourceSceneNote>& approximated )
+        {
+            using Result = SourceSceneView;
+            if ( !row )
+                return Common::MakeError<Result>( "the manifest has no View" );
+            if ( !row->Transform )
+                return Common::MakeError<Result>( "the manifest's View has no Transform" );
+            if ( !row->ExposureEV )
+                return Common::MakeError<Result>( "the manifest's View has no ExposureEV" );
+            if ( !row->FilmExposure )
+                return Common::MakeError<Result>( "the manifest's View has no FilmExposure" );
+            if ( !row->LumensPerWatt )
+                return Common::MakeError<Result>( "the manifest's View has no LumensPerWatt" );
+            if ( !( *row->FilmExposure > 0.0f ) || !( *row->LumensPerWatt > 0.0f ) )
+                return Common::MakeFormattedError<Result>(
+                     "the manifest's View has FilmExposure {} and LumensPerWatt {}; both must be positive",
+                     *row->FilmExposure, *row->LumensPerWatt );
+            SourceSceneView view;
+            if ( *row->Transform == "AgX" )
+                view.Tonemapper = ::Desert::Core::TonemapOperator::AgX;
+            else if ( *row->Transform == "Filmic" )
+                view.Tonemapper = ::Desert::Core::TonemapOperator::Filmic;
+            else
+            {
+                view.Tonemapper = ::Desert::Core::TonemapOperator::Filmic;
+                approximated.push_back( { subject, std::format( "view transform '{}': the engine has no such "
+                                                                "operator; Filmic is used",
+                                                                *row->Transform ) } );
+            }
+            view.DisplayOneLuminance = *row->LumensPerWatt * std::exp2( -*row->ExposureEV ) / *row->FilmExposure;
+            return Common::MakeSuccess( view );
+        }
+
         Common::ResultStr<SourceScene> ReadEntry( const std::filesystem::path& source,
                                                   const std::filesystem::path& entry )
         {
@@ -472,8 +522,16 @@ namespace Desert::Editor
                      { row.Name, *direction, *color, row.IlluminanceLux, row.AngularDiameterDegrees } );
             }
             if ( manifest.Sky )
-                scene.Sky = SourceSceneSky{ InEntry( entry, manifest.Sky->Panorama ),
-                                            manifest.Sky->RotationDegrees, manifest.Sky->Intensity };
+            {
+                if ( !manifest.Sky->LightingScale )
+                    return Common::MakeError<SourceScene>( "the manifest's Sky has no LightingScale" );
+                scene.Sky = SourceSceneSky{ InEntry( entry, manifest.Sky->Panorama ), manifest.Sky->RotationDegrees,
+                                            manifest.Sky->Intensity, *manifest.Sky->LightingScale };
+            }
+            auto view = ReadView( manifest.View, scene.Name, scene.Approximated );
+            if ( !view )
+                return Common::MakeError<SourceScene>( view.GetError() );
+            scene.View = view.GetValue();
             for ( const ManifestCamera& row : manifest.Cameras )
             {
                 const auto position = Vec3( row.Position );

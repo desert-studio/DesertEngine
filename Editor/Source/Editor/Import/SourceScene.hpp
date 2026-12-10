@@ -3,6 +3,7 @@
 #include <Common/Content/AssetEnvelope.hpp>
 #include <Common/Core/ResultStr.hpp>
 #include <Editor/Import/ImportResult.hpp>
+#include <Engine/Core/PostProcessSettings.hpp>
 #include <Engine/Assets/Serialization/Mesh.hpp>
 
 #include <cstdint>
@@ -102,9 +103,19 @@ namespace Desert::Editor
         /// cd/m2 (the source's W/m2/sr times 683).
         std::filesystem::path Panorama;
         float                 RotationDegrees = 0.0f; ///< about world up, SkyboxComponent::Rotation
-        /// SkyboxComponent::Intensity: the factor that makes Panorama's upward irradiance equal the upward
-        /// irradiance of the source's LIGHTING environment without the lobes moved into SourceScene::Suns.
+        /// SkyboxComponent::Intensity: the visible panorama as the source shows it (1 for a Blender scene).
         float Intensity = 1.0f;
+        /// SkyboxComponent::LightingScale: the factor that makes Panorama's upward irradiance equal the upward
+        /// irradiance of the source's LIGHTING environment without the lobes moved into SourceScene::Suns.
+        float LightingScale = 1.0f;
+    };
+
+    /// How the source shows its picture: the display transform as the engine's operator and the scene
+    /// luminance its exposure maps to 1.0 before the curve (Blender: LumensPerWatt * 2^-Exposure / Film Exposure cd/m2).
+    struct SourceSceneView
+    {
+        ::Desert::Core::TonemapOperator Tonemapper          = ::Desert::Core::TonemapOperator::Filmic;
+        float                           DisplayOneLuminance = 0.0f; ///< cd/m2, > 0 once read
     };
 
     struct SourceSceneCamera
@@ -152,6 +163,7 @@ namespace Desert::Editor
         std::vector<ImportedMaterial>  Materials; ///< Guid minted by the reader; Source holds the keys above
         std::vector<SourceSceneSun>    Suns;
         std::optional<SourceSceneSky>  Sky;
+        SourceSceneView                View;
         std::vector<SourceSceneCamera> Cameras; ///< the source's active camera first
         /// Where a player stands: on the ground under the first camera (the reader ray-casts the source's own
         /// geometry downwards from it), facing along it. Engine space, cm.
