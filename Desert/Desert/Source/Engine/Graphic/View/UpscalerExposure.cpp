@@ -1,5 +1,6 @@
 #include <Engine/Graphic/View/UpscalerExposure.hpp>
 
+#include <Engine/Generated/ShaderPushConstants.gen.hpp>
 #include <Engine/Graphic/Pipeline.hpp>
 #include <Engine/Graphic/RDG/RDGBindingDecl.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
@@ -19,7 +20,7 @@ namespace Desert::Graphic
         // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
         struct UpscalerExposureShaderParameters
         {
-            DESERT_SHADER_PARAMETER( Texture, AdaptedLuminanceTexture );
+            DESERT_SHADER_PARAMETER( Texture, LuminanceTexture );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
             DESERT_SHADER_PARAMETER( StorageTexture, ExposureTexture );
         };
@@ -31,10 +32,12 @@ namespace Desert::Graphic
         using Kind = RDG::ShaderResourceKind;
         static const std::shared_ptr<const RDG::ShaderBindingLayout> layout =
              RDG::MakeIndexedLayout(
-                  RDG::ShaderBindingLayout{ .ShaderName = kExposureShaderName,
-                                            .Slots      = { { "AdaptedLuminanceTexture", Kind::Texture },
-                                                            { "PointClampSampler", Kind::Sampler },
-                                                            { "ExposureTexture", Kind::StorageTexture } } } );
+                  RDG::ShaderBindingLayout{
+                       .ShaderName        = kExposureShaderName,
+                       .Slots             = { { "LuminanceTexture", Kind::Texture },
+                                              { "PointClampSampler", Kind::Sampler },
+                                              { "ExposureTexture", Kind::StorageTexture } },
+                       .PushConstantBytes = ShaderPush::BlockSize::Of<ShaderPush::UpscalerExposure>().Bytes() } );
         return layout;
     }
 
@@ -74,37 +77,46 @@ namespace Desert::Graphic
 
     UpscalerExposure::~UpscalerExposure() = default;
 
-    Common::ResultStr<RDG::TextureRef> UpscalerExposure::AddPass( RDG::Builder&         graph,
-                                                                  const RDG::TextureRef adaptedLuminance ) const
+    Common::ResultStr<RDG::TextureRef> UpscalerExposure::AddPass( RDG::Builder& graph, const RDG::TextureRef luminance,
+                                                                  const float scale ) const
     {
-        if ( !adaptedLuminance.IsValid() )
+        if ( !luminance.IsValid() )
             return Common::MakeFormattedError<RDG::TextureRef>(
-                 "{}", "UpscalerExposure: the adapted luminance is not a texture of this graph" );
+                 "{}", "UpscalerExposure: the luminance is not a texture of this graph" );
+        // The composite's scale over the luminance (middle grey, or the manual multiplier): never above zero means
+        // the caller named no exposure for this frame - refused, never replaced.
+        if ( !( scale > 0.0f ) )
+            return Common::MakeFormattedError<RDG::TextureRef>(
+                 "UpscalerExposure: the exposure scale is {}, not above zero (TemporalUpscalerInputs::ExposureScale)",
+                 scale );
 
         RDG::TextureDesc desc;
         desc.Size                      = { 1, 1, 1 };
         desc.Format                    = Core::Formats::ImageFormat::R32F;
         const RDG::TextureRef exposure = graph.CreateTexture( desc, kExposureShaderName );
-        PipelineHolder*       holder   = m_Pipeline.get();
+        const ShaderPush::UpscalerExposure push{ .ExposureScale = scale };
+        PipelineHolder*                    holder = m_Pipeline.get();
         graph.AddPass(
              kExposureShaderName, RDG::PassFlags::Compute,
              [&]( RDG::PassBuilder& pass )
              {
                  pass.Bindings( UpscalerExposureLayout(), RDG::NoOtherRouteFill() )
-                      .Texture( UpscalerExposureShaderParameters::AdaptedLuminanceTexture, adaptedLuminance,
+                      .Texture( UpscalerExposureShaderParameters::LuminanceTexture, luminance,
                                 RDG::Access::SampledCompute, RDG::SubresourceRange::All() )
                       .Sampler( UpscalerExposureShaderParameters::PointClampSampler,
                                 RDG::SamplerDesc::PointClamp() )
                       .Storage( UpscalerExposureShaderParameters::ExposureTexture, exposure,
-                                RDG::Access::StorageWrite, 0 );
+                                RDG::Access::StorageWrite, 0 )
+                      .PushConstants<ShaderPush::UpscalerExposure>();
              },
-             [holder]( RDG::PassContext& context ) -> Common::BoolResultStr
+             [holder, push]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
                  std::string                            error;
                  const std::shared_ptr<ComputePipeline> pipeline = holder->Get( error );
                  if ( !pipeline )
                      return Common::MakeError( error );
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
+                 bindings.PushConstants( push );
                  return Renderer::GetInstance().DispatchCompute( bindings, *pipeline, 1, 1, 1 );
              } );
         return Common::MakeSuccess( exposure );

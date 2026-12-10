@@ -545,6 +545,12 @@ namespace Desert::Graphic
                  "{}: {} histories given, HistoryDescs declares none", DebugName(), inputs.History.size() );
         if ( !inputs.Exposure.IsValid() )
             return missing( "Exposure" );
+        // The composite's scale over Exposure.g (TemporalUpscalerInputs::ExposureScale): Streamline is handed the
+        // multiplier this frame is tonemapped with, so a frame without one is refused, never given a stand-in.
+        if ( !( inputs.ExposureScale > 0.0f ) )
+            return Common::MakeFormattedError<TemporalUpscalerOutputs>(
+                 "{}: the exposure scale is {}, not above zero (TemporalUpscalerInputs::ExposureScale)", DebugName(),
+                 inputs.ExposureScale );
         if ( inputs.Quality == nullptr )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}: no resolved quality was given (the preset of each DLSS mode is a Scalability row)",
@@ -572,7 +578,8 @@ namespace Desert::Graphic
             return Common::MakeFormattedError<TemporalUpscalerOutputs>( "{}: {}", DebugName(),
                                                                         applied.GetError() );
 
-        const Common::ResultStr<RDG::TextureRef> exposure = m_Exposure.AddPass( graph, inputs.Exposure );
+        const Common::ResultStr<RDG::TextureRef> exposure =
+             m_Exposure.AddPass( graph, inputs.Exposure, inputs.ExposureScale );
         if ( !exposure )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>( "{}: {}", DebugName(),
                                                                         exposure.GetError() );
