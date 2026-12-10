@@ -12,6 +12,10 @@ namespace Desert::Graphic
     public:
         explicit MaterialTonemap();
 
+        // SceneComposite's TonemapOperator for a display-referred buffer view (Params::VisualizeBuffer): below every
+        // Core::TonemapOperator (0 ACES .. 3 AgX, all >= 0), so no operator a scene authors can be read as it.
+        static constexpr float kVisualizeBufferOperator = -1.0f;
+
         struct Params
         {
             // The scene's tonemapping curve, carried as the ENUM and not as an int: the shader reads it
@@ -36,7 +40,7 @@ namespace Desert::Graphic
             glm::vec4 LocalExposureSlice{ 0.0f };                       // log middle grey, slice log min, 1/EV, mode
             float     LocalExposureMethod = 0.0f; // 1: Fusion (ExposureFusionTexture), 0: Bilateral
             // A display-referred buffer view (Graphic::IsDisplayReferredView): the scene colour, un-pre-exposed,
-            // is the picture - SceneComposite's operator 2 skips exposure, the effects and the curve.
+            // is the picture - SceneComposite's kVisualizeBufferOperator skips exposure, the effects and the curve.
             bool VisualizeBuffer = false;
             // The lens stage (LENS-POST, TonemapRenderer::FillMaterial); all zero = off, the picture untouched.
             glm::vec4 LensFringeVignette{ 0.0f }; // aberration scale R, scale G, start offset; vignette intensity
@@ -54,7 +58,8 @@ namespace Desert::Graphic
         MPROPERTY( float, MiddleGrey,          "MiddleGrey",          kExposureMiddleGrey )
         MPROPERTY( float, AutoExposureEnabled, "AutoExposureEnabled", 0.0f )
         MPROPERTY( float, ChromaticBloom,      "ChromaticBloom",      0.0f )
-        // Core::TonemapOperator's numbering (0 ACES, 1 Reinhard, 2 Filmic), 3 = the buffer visualization.
+        // Core::TonemapOperator's numbering (0 ACES, 1 Reinhard, 2 Filmic, 3 AgX); kVisualizeBufferOperator = the buffer
+        // visualization.
         MPROPERTY( float, TonemapOperator, "TonemapOperator", 0.0f )
         MPROPERTY( float, InvPreExposure, "InversePreExposure", 1.0f )
         // rgb = tint, a = intensity: one vec4 slot, and the two cannot disagree about being on.

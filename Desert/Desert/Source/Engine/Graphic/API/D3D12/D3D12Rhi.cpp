@@ -989,6 +989,7 @@ namespace Desert::Graphic::API::D3D12
         caps.StorageBufferAlignment       = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
         caps.SupportsWideLines            = false;
         caps.MaxLineWidth                 = 1.0f;
+        caps.StandardSampleLocations      = true;
         caps.SupportsAnisotropy           = true;
         caps.SupportsNonSolidFill         = true;
         caps.MaxTexture2DSize             = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;

@@ -29,6 +29,13 @@
 // depth convention changes; the old one is destroyed through VulkanAllocator::RT_DestroyLater, after the frames
 // that recorded with it. FSR's history is internal: HistoryDescs is empty and ViewFrame::HistoryReset is the
 // dispatch's `reset`.
+//
+// ACCUMULATION: FSR's five configure keys (FVELOCITYFACTOR, FREACTIVENESSSCALE, FSHADINGCHANGESCALE,
+// FACCUMULATIONADDEDPERFRAME, FMINDISOCCLUSIONACCUMULATION) are the quality rows AntiAliasing.FSR.* (thousandths,
+// by default the SDK's documented values: 0.333 / -0.333 stand for its 1/3 / -1/3), read from
+// TemporalUpscalerInputs::Quality. The context receives every key before
+// its first dispatch and each changed key before the dispatch that follows the change; a refused key fails the
+// pass.
 namespace Desert::Graphic
 {
     class Fsr3Upscaler final : public ITemporalUpscaler
@@ -53,8 +60,10 @@ namespace Desert::Graphic
         HistoryDescs( const ResolutionSplit&                      split,
                       const Common::Scalability::ResolvedQuality& quality ) const override;
 
-        // ffxFsr3UpscalerGetJitterPhaseCount( Render.Width, Output.Width ): ceil( 8 * ratio^2 ).
-        [[nodiscard]] uint32_t JitterSequenceLength( const ResolutionSplit& split ) const override;
+        // ffxFsr3UpscalerGetJitterPhaseCount( Render.Width, Output.Width ): ceil( 8 * ratio^2 ), times
+        // AntiAliasing.FSR.JitterPhasePercent / 100 (never below 1).
+        [[nodiscard]] uint32_t JitterSequenceLength( const ResolutionSplit&                      split,
+                                                     const Common::Scalability::ResolvedQuality& quality ) const override;
         // ffxFsr3UpscalerGetJitterOffset, y negated into the engine's NDC orientation (header comment).
         [[nodiscard]] glm::vec2 JitterPixels( uint32_t index, uint32_t length ) const override;
         // AMD's rule for FSR (super-resolution-upscaler.md "Mipmap biasing", applied by UE's FSR3 plugin):

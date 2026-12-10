@@ -28,13 +28,10 @@ namespace Desert::Graphic
     // AddFrameForwardDepthPrepass) draws into it before the base pass, which then tests CloserOrEqual and writes
     // none.
     // THE DISPLAY OVERLAY (UE: the editor primitives composited over the tonemapped image, depth-tested against
-    // the scene): the final image (every AA mode's output has the tonemap's format) with the OUTPUT-extent scene
-    // depth, read-only. DebugDrawRenderer's lines and points draw here.
+    // the scene): the final image (the tonemap's under every AA mode: FXAA and SMAA run before it, on the scene
+    // colour) with the OUTPUT-extent scene depth, read-only. DebugDrawRenderer's lines and points draw here.
     inline RenderTargetLayout DisplayOverlayLayout()
     {
-        static_assert( ViewTargetFormats::kFXAA == ViewTargetFormats::kTonemap &&
-                            ViewTargetFormats::kSMAABlend == ViewTargetFormats::kTonemap,
-                       "the display overlay's pipelines are built against one final-image format" );
         return RenderTargetLayout{ { ViewTargetFormats::kTonemap }, ViewTargetFormats::kSceneDepth, 1 };
     }
 
@@ -50,21 +47,6 @@ namespace Desert::Graphic
                                      ViewTargetFormats::kVelocity, ViewTargetFormats::kThinGeometryCoverage },
                                    ViewTargetFormats::kGBufferDepth,
                                    1 };
-    }
-
-    // GRASS-FLICKER-FINAL: the targets of BOTH grass visibility resolves ("Grass: Visibility Resolve", the
-    // blades', and "Grass: Mesh Visibility Resolve", the mesh grass cards'; SceneRenderer::
-    // AddFrameGrassVisibilityResolve): the G-buffer's slots and, after the last of them, the grass edge
-    // ("Grass.BladeEdge") - output location 6 of the (GrassBlade x VisibilityResolve) and (Instanced x
-    // VisibilityResolve) cells (Shaders Mesh/Surface/GBufferOutputs.glslh oBladeEdge: a blade's hull, a masked
-    // card's clip line). Built FROM GBufferLayout, as the frame appends the target to the G-buffer's own: a slot
-    // added to the G-buffer moves both. The virtual geometry resolve and every G-buffer fill stay on
-    // GBufferLayout - their cells declare no such output.
-    inline RenderTargetLayout GrassBladeResolveLayout()
-    {
-        RenderTargetLayout layout = GBufferLayout();
-        layout.ColorFormats.emplace_back( ViewTargetFormats::kBladeEdge );
-        return layout;
     }
 
     // The G-buffer's depth ALONE: the deferred view's early-Z pass ("Deferred: Masked Depth Prepass", "Deferred:

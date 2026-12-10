@@ -127,12 +127,17 @@ namespace Desert::ECS
                 toggled        = true; // GLFW recenters on lock → skip this frame's delta to avoid a jump
             }
 
-            const auto      mp = Input::Mouse::Get().GetMousePosition();
-            const glm::vec2 mouseNow( mp.first, mp.second );
-            const glm::vec2 delta = ( wantLock && !toggled ) ? ( mouseNow - m_LastMouse ) : glm::vec2( 0.0f );
-            m_LastMouse           = mouseNow;
+            // The pointer travel and wheel the window's EVENTS carried since the last frame (a control channel's
+            // replayed cursor events included), drained every played frame so nothing carries over; they turn
+            // the view only while the cursor is captured, and not on the frame the capture toggled.
+            const Input::PointerMotion motion   = Input::Mouse::Get().TakeMotion();
+            const bool                 captured = wantLock && !toggled;
             // The gameplay input frame (Input.wasPressed edges, Input.mouseDelta) — before any script runs.
-            Libraries::InputLibrary::NewFrame( delta );
+            Libraries::InputLibrary::NewFrame( captured ? motion.Delta : glm::vec2( 0.0f ) );
+            // The wheel as the cursor, and the gamepad while the world is possessed (a stepped paused frame is
+            // driven from the editor's toolbar, not by the player).
+            m_Engine.PlayerInput().SetFrameDevices( captured ? motion.Wheel : 0.0f,
+                                                    possessed ? Input::Gamepad::Sample() : Input::GamepadState{} );
 
             // The local player's Enhanced Input evaluates THIS frame before any script reads it (UE: the
             // player input is processed before the pawn ticks).
@@ -479,7 +484,6 @@ namespace Desert::ECS
         Scripting::ScriptEngine m_Engine;
         entt::registry*         m_HookedRegistry = nullptr; // registry our on_destroy listener is wired to
 
-        glm::vec2 m_LastMouse{ 0.0f, 0.0f };
         bool      m_CursorLocked  = false;
         bool      m_LookSuspended = false;
         bool      m_AltPrev       = false;

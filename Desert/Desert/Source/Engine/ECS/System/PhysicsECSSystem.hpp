@@ -2,6 +2,7 @@
 
 #include <Engine/ECS/System/System.hpp>
 #include <Engine/ECS/System/CharacterMovement.hpp>
+#include <Engine/Gameplay/PawnControl.hpp>
 #include <Engine/Input/LocalPawnInput.hpp>
 #include <Engine/ECS/System/ProjectileMovement.hpp>
 #include <Engine/ECS/System/SpringArm.hpp>
@@ -36,6 +37,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <memory>
 #include <optional>
@@ -193,23 +195,6 @@ namespace Desert::ECS
             for ( const auto& feature : m_Features )
                 feature->BeginFrame();
 
-            // Movement basis from the active camera (flattened to the ground plane). The script's MoveInput is
-            // in local forward/right axes; resolving it here keeps "forward" following wherever the camera looks.
-            glm::vec3 camFwd( 0.0f, 0.0f, -1.0f );
-            glm::vec3 camRight( 1.0f, 0.0f, 0.0f );
-            if ( auto cam = m_Scene->GetMainCamera().lock() )
-            {
-                const glm::mat4 c2w = glm::inverse( cam->GetViewMatrix() );
-                camFwd              = -glm::vec3( c2w[2] );
-                camRight            = glm::vec3( c2w[0] );
-            }
-            camFwd.y   = 0.0f;
-            camRight.y = 0.0f;
-            if ( glm::length( camFwd ) > 1e-4f )
-                camFwd = glm::normalize( camFwd );
-            if ( glm::length( camRight ) > 1e-4f )
-                camRight = glm::normalize( camRight );
-
             // THE FEATURES' CLOCKS AT THE STEPS' START (Water: the one water clock, UE UWaterSubsystem::
             // GetWaterTimeSeconds = the world's time): the scene's game time, the very clock the renderer draws the
             // waves at. The game clock has already ticked to this frame's end, so the steps start at its start and
@@ -222,17 +207,18 @@ namespace Desert::ECS
             }
 
             // ---- Character controllers: the controller SCRIPT (e.g. player_controller.lua) sets the move
-            // INTENT each frame; the engine resolves it against the camera and moves the capsule on every FIXED
-            // step, so a character moves at the world's rate whatever the frame rate. Cursor capture, mouse
-            // delta and the WASD/sprint/look POLICY live in the script (via ScriptSystem) — engine = mechanism,
-            // script = behavior. Unsubscribed after Step: the callback holds this frame's registry. ----
+            // INTENT each frame; the engine resolves it against the pawn's control yaw (Gameplay/PawnControl.hpp)
+            // and moves the capsule on every FIXED step, so a character moves at the world's rate whatever the
+            // frame rate. Cursor capture, mouse delta and the WASD/sprint/look POLICY live in the script (via
+            // ScriptSystem) — engine = mechanism, script = behavior. Unsubscribed after Step: the callback holds
+            // this frame's registry. ----
             m_World->SetPreStepCallback(
                  [&]( float dt )
                  {
                      // The features' fixed-step clocks (Water: the wave time), once per substep.
                      for ( const auto& feature : m_Features )
                          feature->PreStep( dt );
-                     StepCharacters( registry, camFwd, camRight, dt );
+                     StepCharacters( registry, dt );
                      // Cloth worn by modular characters (IModularCharacter::ApplyLeaderPose), at this fixed step.
                      ModularCharacter::StepAll( registry, dt, m_World->GetGravity() );
                  } );
@@ -253,8 +239,9 @@ namespace Desert::ECS
                  &MeshSkeletonOf );
             m_World->Step( ts.GetSeconds() );
             m_World->SetPreStepCallback( {} );
-            // This frame's root motion has been stepped (the velocity); its turn goes onto the character here, the
-            // one place a character's transform is written from movement. The next frame's animation states both
+            // This frame's root motion has been stepped (the velocity, and the step skipped its own turn, UE
+            // PhysicsRotation under anim root motion); its turn about world up goes onto the body's facing here -
+            // the movement state's Yaw, which PlaceDrawnCharacter draws. The next frame's animation states both
             // again (or not).
             auto characters = registry.view<TransformComponent, CharacterControllerComponent>();
             for ( auto entity : characters )
@@ -262,10 +249,8 @@ namespace Desert::ECS
                 auto& cc = characters.get<CharacterControllerComponent>( entity );
                 if ( cc.HasRootMotion )
                 {
-                    const auto& transform = characters.get<TransformComponent>( entity );
-                    SetLocalRotation( registry, entity,
-                                      glm::eulerAngles( glm::normalize( cc.RootMotionRotation *
-                                                                        glm::quat( transform.GetRotation() ) ) ) );
+                    const glm::vec3 turned = cc.RootMotionRotation * glm::vec3( 0.0f, 0.0f, -1.0f );
+                    cc.Yaw = std::remainder( cc.Yaw + std::atan2( -turned.x, -turned.z ), 6.2831853f );
                 }
                 cc.HasRootMotion      = false;
                 cc.RootMotionRotation = glm::quat( 1.0f, 0.0f, 0.0f, 0.0f );
@@ -316,7 +301,9 @@ namespace Desert::ECS
 
             // Spring arms after the characters moved (and after the scripts pitched them, ScriptSystem runs
             // first): the camera is placed against this frame's pawn and this frame's world.
-            SpringArm::UpdateAll( registry, m_World.get(), ts.GetSeconds() );
+            SpringArm::UpdateAll( registry, m_World.get(), ts.GetSeconds(), m_Scene->GetViewTarget() );
+            // The local pawn's acceptance numbers against the camera this frame placed (PawnProbe.report reads them).
+            PawnProbe::Sample( registry, *m_World, ts.GetSeconds() );
         }
 
         // nullopt = the asset is still loading; an error = there is nothing to build from. Public: the editor's
@@ -394,20 +381,12 @@ namespace Desert::ECS
                         const auto surface = slot->Get();
                         if ( !surface )
                             return Common::MakeSuccess( Result{} );
-                        // The surface's indices are submesh-local (VertexOffset); the collider reads one list.
-                        std::vector<Index> global;
-                        global.reserve( surface->Indices.size() );
-                        for ( const Submesh& sm : surface->Submeshes )
-                            for ( uint32_t t = 0; t < sm.IndexCount / 3; ++t )
-                            {
-                                const Index& tri = surface->Indices[sm.IndexOffset / 3 + t];
-                                global.push_back( { tri.V1 + sm.VertexOffset, tri.V2 + sm.VertexOffset,
-                                                    tri.V3 + sm.VertexOffset } );
-                            }
-                        return Common::MakeSuccess( Result( BuildColliderMesh( surface->Vertices, global, scale ) ) );
+                        return Common::MakeSuccess( Result(
+                             BuildSubmeshColliderMesh( surface->Vertices, surface->Indices, surface->Submeshes, scale ) ) );
                     }
                     return Common::MakeSuccess( Result(
-                         BuildColliderMesh( staticAsset->GetVertices(), staticAsset->GetIndices(), scale ) ) );
+                         BuildSubmeshColliderMesh( staticAsset->GetVertices(), staticAsset->GetIndices(),
+                                                   staticAsset->GetSubmeshes(), scale ) ) );
                 }
                 case ColliderMeshSource::None:
                     break;
@@ -578,6 +557,8 @@ namespace Desert::ECS
                                created.GetError() );
                     continue;
                 }
+                // The body faces where the entity was placed (the movement state's Yaw from here on).
+                cc.Yaw = CharacterMovement::FacingYaw( transform.GetRotation() );
                 // A character is its inner body to the others (PhysicsWorld::GetCharacterBody): the pawn that
                 // walks into a trigger is named by its entity.
                 m_Lifetime->Track( m_World->GetCharacterBody( cc.RuntimeCharacter ), entity );
@@ -659,25 +640,30 @@ namespace Desert::ECS
             LogVolumeOverlaps( registry, queue.Events );
         }
 
-        // One fixed step of every character controller: the script's intent resolved against the camera basis and
-        // the pawn's declared actions made into the step's input (Input/LocalPawnInput), the ONE movement step
-        // (Gameplay::StepPawnMove - the server's and the prediction's) run over @p dt (the fixed step).
-        void StepCharacters( entt::registry& registry, const glm::vec3& camFwd, const glm::vec3& camRight,
-                             float dt )
+        // One fixed step of every character controller: the script's intent resolved against the pawn's control
+        // yaw and the pawn's declared actions made into the step's input (Input/LocalPawnInput), the ONE movement
+        // step (Gameplay::StepPawnMove - the server's and the prediction's) run over @p dt (the fixed step).
+        void StepCharacters( entt::registry& registry, float dt )
         {
             auto characters = registry.view<TransformComponent, CharacterControllerComponent>();
             for ( auto entity : characters )
             {
                 auto& cc = characters.get<CharacterControllerComponent>( entity );
+                // Every character's root owns its control rotation (Gameplay/PawnControl.hpp), a replicated one too
+                // (its script still aims); seeded from the entity's facing the first time.
+                const Gameplay::ControlRotationComponent& control =
+                     CharacterMovement::ControlRotationOf( registry, entity );
                 // A replicated pawn moves on the server (UE: a client's simulated / autonomous proxy without
                 // prediction); its body follows the network's transform instead (NET-4 predicts the own one here).
                 if ( cc.RuntimeCharacter == Physics::kInvalidCharacter || registry.has<NetRoleComponent>( entity ) )
                     continue;
 
-                // World move intent from the script's camera-relative one (y = forward, x = right); the model
-                // (walking / falling / crouch / swimming / root motion, UE CharacterMovementComponent) is
+                // World move intent from the script's control-relative one (y = forward, x = right; UE: the
+                // control rotation's yaw, never the camera's view, which degenerates at the pitch limits); the
+                // model (walking / falling / crouch / swimming / root motion, UE CharacterMovementComponent) is
                 // Gameplay::StepPawnMove through CharacterMovement::Step, run on every FIXED step.
-                const glm::vec3 wish = camFwd * cc.MoveInput.y + camRight * cc.MoveInput.x;
+                const glm::vec3 wish = Gameplay::ControlForwardFlat( control ) * cc.MoveInput.y +
+                                       Gameplay::ControlRightFlat( control ) * cc.MoveInput.x;
                 Input::StepSceneCharacter( *m_Scene, entity, cc, *m_World, wish, dt, m_PawnLogClock );
 
                 // NOTE: physics only PRODUCES state (cc.Velocity / cc.OnGround). Mapping that state to a

@@ -246,11 +246,18 @@ namespace Desert::Runtime
             /// pool fit left it (larger = the pool took levels back). The frame loop's, as the two above.
             uint32_t WantedFirstMip = Graphic::Texture2D::kStreamingTail;
             uint32_t FitFirstMip    = Graphic::Texture2D::kStreamingTail;
+            /// The finest level this source can be made resident at (NAMAQ-PROJECT D8): a raise to level N that
+            /// failed (a level larger than the upload ring, a read the cook refused) sets it to N + 1, so no later
+            /// step asks for N again - a refusal is final, as a failed first read is (Failed). It only rises; a
+            /// new source (Register) starts it at 0 again. Written by FinishCook's exclusive commit, read by
+            /// FirstMipFor.
+            uint32_t ReachableFirstMip = 0;
         };
 
         /// The first level a draw @p asked pixels across needs (UE FStreamingRenderAsset::GetWantedMips): the
-        /// smallest that still gives the screen the texels it covers; the tail for 0. The one rule UpdateStreaming
-        /// and WarmthFor both apply.
+        /// smallest that still gives the screen the texels it covers; the tail for 0; never finer than the row's
+        /// ReachableFirstMip. The one rule UpdateStreaming and WarmthFor both apply, so a warmup never waits for a
+        /// level the streamer will not ask for again.
         static uint32_t FirstMipFor( const Entry& entry, float asked, const TextureStreamingSettings& settings );
         /// The tail: the first level no larger than TailSize on its longer side.
         static uint32_t TailMipOf( const Entry& entry, const TextureStreamingSettings& settings );

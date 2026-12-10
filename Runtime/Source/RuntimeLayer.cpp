@@ -52,6 +52,8 @@
 // does not need the declaration either.
 #if DESERT_DEV_INSTRUMENTS
 #include <stb_image/stb_image_write.h>
+#include <Engine/Core/Glfw.hpp>
+#include <rflcpp/rfl/enums.hpp>
 #endif
 
 #include <Common/Utilities/FileSystem.hpp>
@@ -89,8 +91,7 @@
 #include <Engine/Core/LoadingPresenter.hpp>
 #include <Engine/Core/RenderTask.hpp>
 #include <Engine/Core/StartupProgress.hpp>
-#include <Engine/Reflection/ReflectionRegistry.hpp>
-#include <Engine/Reflection/ReflectionSerializer.hpp>
+#include <Engine/Core/SceneLoadingScreenRead.hpp>
 #include <Common/Json/Document.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Common/Core/JobSystem.hpp>
@@ -265,32 +266,27 @@ namespace
         return Desert::Core::BootStep{ std::move( label ), std::string(), std::move( body ), {} };
     }
 
-    [[nodiscard]] double MsSince( const Desert::Core::StartupClock::time_point start )
-    {
-        return std::chrono::duration<double, std::milli>( Desert::Core::StartupClock::now() - start ).count();
-    }
-
     // THE PRESENT'S PROGRAMS (the blit and Render2D's four), the ones the ShaderBoot adopts first: once they resolve
     // the loading screen moves from the application's boot cover to this host's own Render2D.
     constexpr std::string_view kPresentPrograms[] = { "SwapchainBlit", "UI2D", "UIText", "UIGlass", "UIRetainer" };
 
-    /// THE LEVEL'S LOADING SCREEN: its scene settings' override (SceneSettings::LoadingScreen, read through the
-    /// reflection like every other scene setting), else @p projectDefault (GameSettings::LoadingScreen).
+    /// THE LEVEL'S LOADING SCREEN: its scene's override, else @p projectDefault (GameSettings::LoadingScreen).
+    /// Only Settings.LoadingScreen is read (Core::ReadLoadingScreenOverride, the boot cover's read): the rest of
+    /// SceneSettings is the real load's, which has the asset resolver (NAMAQ-PROJECT D10).
     [[nodiscard]] Desert::Project::LoadingScreenSettings
     SceneLoadingScreen( const std::optional<Common::Json::Value>&   settingsJson,
                         const Desert::Project::LoadingScreenSettings& projectDefault )
     {
-        Desert::Core::SceneSettings settings;
+        Desert::Project::LoadingScreenOverride sceneOverride;
         if ( settingsJson.has_value() )
-            if ( const auto* type = Desert::Reflection::ReflectionRegistry::Get().Find( "SceneSettings" ) )
-            {
-                Common::Json::Issues issues;
-                Desert::Reflection::DeserializeReflected(
-                     *type, &settings, Common::Json::Root( *settingsJson, Common::Json::Path().Key( "Settings" ) ),
-                     issues );
-                Common::Json::ReportIssues( issues, "scene settings (loading screen)" );
-            }
-        return Desert::Project::ResolveLoadingScreen( settings.LoadingScreen, projectDefault );
+        {
+            std::vector<std::string> errors;
+            sceneOverride = Desert::Core::ReadLoadingScreenOverride(
+                 Common::Json::Root( *settingsJson, Common::Json::Path().Key( "Settings" ) ), errors );
+            for ( const std::string& error : errors )
+                LOG_ERROR( "[Runtime] the scene's loading screen: {}", error );
+        }
+        return Desert::Project::ResolveLoadingScreen( sceneOverride, projectDefault );
     }
 
     /// The first level's screen, ON A WORKER at attach: the same file choice as the boot's (a cooked world's
@@ -369,10 +365,17 @@ namespace Desert::Player
         Desert::Runtime::ResourceRegistry::BindOnDemandAssets( m_AssetManager );
         // The machine's quality, from this player's own directory (per PRODUCT: two games are two budgets), BEFORE
         // the renderer: SceneRenderer::Init bakes the MSAA sample count into its pipelines.
+        // A capture is an UNATTENDED run (QualityBoot::Persistence::ThisProcess): its --shot-aa changes this process
+        // only, and the player's machine.json is byte-for-byte what it was before the run.
+        auto persistence = Graphic::QualityBoot::Persistence::MachineFile;
+#if DESERT_DEV_INSTRUMENTS
+        if ( RuntimeShot::Get().Active() )
+            persistence = Graphic::QualityBoot::Persistence::ThisProcess;
+#endif
         m_QualityStart = Graphic::QualityBoot::Start(
              Common::Settings::GameUserDirectory( Desert::Project::ProjectContext::Current().Name ) /
                   "machine.json",
-             Graphic::QualityBoot::Persistence::MachineFile );
+             persistence );
         // The game's view IS the window, so here — and only here — the window's size is the view's, at the
         // extent the first present asks for (GameViewExtent). Built at the window's full pixels and resized on
         // that present, a Retina game allocated the whole native-resolution target set once and left it owed
@@ -391,6 +394,9 @@ namespace Desert::Player
         if ( !m_QualityStart )
             return m_QualityStart;
 #if DESERT_DEV_INSTRUMENTS
+        // After the player's settings were applied (Main.cpp OnCreate), so their group levels cannot drop it.
+        if ( const auto applied = ApplyShotAntiAliasing(); !applied )
+            return applied;
         // The movie's own target first: it needs no content, and every frame of the boot composes into it.
         if ( m_Movie.has_value() )
             if ( const auto made = InitMovieTarget(); !made )
@@ -655,7 +661,7 @@ namespace Desert::Player
         for ( const std::string& movie : game.StartupMovies )
             settings.Movies.push_back( project / movie );
 
-        if ( Audio::AudioEngine::Get().GetNativeEngine() != nullptr )
+        if ( Audio::AudioEngine::Get().HasDevice() )
             m_StartupSound = std::make_unique<Media::MediaAudioOutput>();
         else
             LOG_WARN( "[StartupMovies] no audio device on this machine: the movies play their picture only" );
@@ -1286,276 +1292,6 @@ namespace Desert::Player
         m_PictureTaken = false;
     }
 
-#if DESERT_DEV_INSTRUMENTS
-    namespace
-    {
-        // A shot's folder exists before anything writes into it.
-        [[nodiscard]] Common::BoolResultStr MakeShotFolder( const std::filesystem::path& file )
-        {
-            if ( !file.has_parent_path() || file.parent_path().empty() )
-                return BOOLSUCCESS;
-            std::error_code ec;
-            std::filesystem::create_directories( file.parent_path(), ec );
-            if ( ec && !std::filesystem::exists( file.parent_path() ) )
-                return Common::MakeFormattedError<bool>( "could not create '{}': {}", file.parent_path().string(),
-                                                         ec.message() );
-            return BOOLSUCCESS;
-        }
-
-        // How long a run's end waits for the presenter's capture in flight: one present, its read-back and the PNG
-        // write of a 4K frame fit in it many times; past it the capture is lost and the run fails, saying so.
-        constexpr std::chrono::milliseconds kLoadingCaptureWait{ 10000 };
-    } // namespace
-
-    void RuntimeLayer::RecordShotIfDue()
-    {
-        const auto& shot = RuntimeShot::Get();
-        // THE GAME'S SHOT (--shot): counted in GAME frames from 1 (m_GameFrames already counts this one), so a
-        // slower boot photographs the same moment of play rather than a loading screen.
-        const bool gameDue = shot.Active() && !m_ShotRecorded && m_FrameShowsGame && m_GameFrames == shot.Frames;
-        // THE MEASURED TRAVEL'S GAME FRAME (--travel): the travelled level's first.
-        const bool travelDue = m_TravelArrived && m_TravelShot == BootShotState::Waiting && m_FrameShowsGame;
-        if ( !gameDue && !travelDue )
-            return;
-        // Decided either way: OnFramePresented collects it, and a capture that was refused fails the collect.
-        if ( gameDue )
-            m_ShotRecorded = true;
-        else
-            m_TravelShot = BootShotState::Recorded;
-
-        const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
-        if ( !swapChain )
-        {
-            LOG_ERROR( "[Shot] there is no swapchain to capture the presented frame from." );
-            return;
-        }
-        if ( const auto recorded = swapChain->RecordFrameCapture(); !recorded )
-            LOG_ERROR( "[Shot] {}", recorded.GetError() );
-    }
-
-    void RuntimeLayer::RequestLoadingShotIfDue()
-    {
-        // THE LOADING SCREEN IS THE PRESENTER'S: its shot is the presenter's next present, read back and written
-        // on a worker. Asked two present periods after the screen's first picture was handed over, so the present
-        // it reads carries that picture and not the one before it; one capture at a time.
-        if ( !m_PictureTaken || m_Presenter->CapturePending() ||
-             MsSince( m_PictureHandedAt ) < 2.0 * Core::kLoadingPresentPeriodMs )
-            return;
-        const auto& shot = RuntimeShot::Get();
-        // --boot-shot: the boot's authored screen. --travel: the travel's first loading screen.
-        const bool bootDue   = !shot.BootShot.empty() && m_BootShot == BootShotState::Waiting;
-        const bool travelDue = !bootDue && m_TravelStart.has_value() && m_SceneSwitch &&
-                               m_TravelLoadingShot == BootShotState::Waiting;
-        if ( !bootDue && !travelDue )
-            return;
-        BootShotState&                                state = bootDue ? m_BootShot : m_TravelLoadingShot;
-        std::shared_ptr<const Common::BoolResultStr>& write = bootDue ? m_BootShotWrite : m_TravelLoadingShotWrite;
-        const std::filesystem::path                   file( bootDue ? shot.BootShot : m_Travel.LoadingShot() );
-        state = BootShotState::Recorded;
-        if ( const auto folder = MakeShotFolder( file ); !folder )
-        {
-            LOG_ERROR( "[Shot] the loading screen: {}", folder.GetError() );
-            state          = BootShotState::Collected;
-            m_ShotExitCode = 1;
-            return;
-        }
-        write = m_Presenter->CaptureNextPresent( file );
-        if ( !write )
-        {
-            LOG_ERROR( "[Shot] the loading presenter refused the capture of '{}'", file.string() );
-            state          = BootShotState::Collected;
-            m_ShotExitCode = 1;
-        }
-    }
-
-    void RuntimeLayer::CollectLoadingShots()
-    {
-        if ( m_Presenter->CapturePending() )
-            return; // the one capture in flight is not written yet
-        const auto collect = [this]( BootShotState& state, std::shared_ptr<const Common::BoolResultStr>& write,
-                                     const std::string_view what )
-        {
-            if ( state != BootShotState::Recorded )
-                return;
-            state = BootShotState::Collected;
-            if ( !write || !*write )
-            {
-                LOG_ERROR( "[Shot] {}: {}", what,
-                           write ? write->GetError() : std::string( "no capture was taken" ) );
-                m_ShotExitCode = 1;
-            }
-            else
-                LOG_INFO( "[Shot] {} written by the loading presenter", what );
-            write.reset();
-        };
-        collect( m_BootShot, m_BootShotWrite, "the loading screen" );
-        collect( m_TravelLoadingShot, m_TravelLoadingShotWrite, "the travel's loading screen" );
-    }
-
-    bool RuntimeLayer::WaitLoadingCapture()
-    {
-        const auto until = std::chrono::steady_clock::now() + kLoadingCaptureWait;
-        while ( m_Presenter->CapturePending() )
-        {
-            if ( std::chrono::steady_clock::now() >= until )
-                return false;
-            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
-        }
-        return true;
-    }
-
-    void RuntimeLayer::FinishShotsAndClose()
-    {
-        // THE RUN ENDS ONCE EVERY SHOT IS ON DISK: the posted PNG writes, then the presenter's capture in flight.
-        for ( std::future<Common::BoolResultStr>& write : m_ShotWrites )
-            if ( const auto written = write.get(); !written )
-            {
-                LOG_ERROR( "[Shot] {}", written.GetError() );
-                m_ShotExitCode = 1;
-            }
-        m_ShotWrites.clear();
-        if ( !WaitLoadingCapture() )
-        {
-            LOG_ERROR( "[Shot] the loading presenter's capture was not written within {} ms",
-                       kLoadingCaptureWait.count() );
-            m_ShotExitCode = 1;
-        }
-        else
-            CollectLoadingShots();
-        m_Application->Close( m_ShotExitCode );
-    }
-
-    Common::BoolResultStr RuntimeLayer::WriteCapturedFrame( const std::string& file )
-    {
-        // The read-back (the device idle, the copy out of the staging buffer) is the measuring tool's time on this
-        // thread: the gap between presents restarts when it ends, on every return. The PNG's encode and write go
-        // to a worker; FinishShotsAndClose waits for them before the run closes.
-        struct RestartGap
-        {
-            Core::StartupClock::time_point& At;
-            ~RestartGap() { At = Core::StartupClock::now(); }
-        } restartGap{ m_LastPresentAt };
-        const auto swapChain = EngineContext::GetInstance().GetWindow()->GetWindowSwapChain();
-        if ( !swapChain )
-            return Common::MakeError( "the swapchain went away before the captured frame could be collected" );
-        if ( const auto folder = MakeShotFolder( std::filesystem::path( file ) ); !folder )
-            return Common::MakeError( folder.GetError() );
-        // The copy was submitted with this frame; waiting is what makes the staging buffer readable.
-        Graphic::Renderer::GetInstance().WaitDeviceIdle();
-        uint32_t width  = 0;
-        uint32_t height = 0;
-        auto     pixels = swapChain->TakeCapturedFrameRGBA8( width, height );
-        if ( !pixels )
-            return Common::MakeError( pixels.GetError() );
-        stbi_flip_vertically_on_write( 0 ); // stb's one global, set on this thread and never by a worker
-        m_ShotWrites.push_back( Common::JobSystem::Get().Async(
-             [file, width, height, frame = m_PresentedFrames,
-              rgba = pixels.ExtractValue()]() noexcept -> Common::BoolResultStr
-             {
-                 if ( stbi_write_png( file.c_str(), static_cast<int>( width ), static_cast<int>( height ), 4,
-                                      rgba.data(), static_cast<int>( width ) * 4 ) == 0 )
-                     return Common::MakeFormattedError<bool>( "stb_image_write refused to write '{}'", file );
-                 LOG_INFO( "[Shot] wrote presented frame {} -> {} ({}x{})", frame, file, width, height );
-                 return BOOLSUCCESS;
-             } ) );
-        return BOOLSUCCESS;
-    }
-
-    void RuntimeLayer::WriteBootReportIfAsked()
-    {
-        const auto& shot = RuntimeShot::Get();
-        if ( shot.BootReport.empty() )
-            return;
-        Core::BootReport report;
-        // FIRST PAINT: the application's boot cover's first picture (it paints before any layer runs), else this
-        // host's first tick. FIRST LOADING: the authored picture's first time on screen, whichever showed it.
-        const double coverPicture = m_Cover != nullptr ? m_Cover->FirstPictureMs() : 0.0;
-        report.FirstPaintMs       = coverPicture > 0.0 ? coverPicture : m_CoverHandoffMs;
-        report.FirstLoadingMs     = coverPicture > 0.0 && ( m_FirstLoadingMs == 0.0 || coverPicture < m_FirstLoadingMs )
-                                         ? coverPicture
-                                         : m_FirstLoadingMs;
-        report.LoadingLagMs       = std::max( 0.0, report.FirstLoadingMs - report.FirstPaintMs );
-        report.CoverHandoffMs     = m_CoverHandoffMs;
-        report.FirstGameFrameMs   = m_FirstGameFrameMs;
-        // THE LONGEST GAP, one owner per phase: the cover's paints while it was held, the presenter's presents
-        // while it held the screen, then this host's presents from the hand-back on (the frame shot's read-back
-        // taken out, RestartGap). The largest, named by its owner ('cover:', 'presenter:' or 'host:' before the
-        // step label) - the BOOT's, frozen at the first write (the first game frame): a travel's rewrite reports
-        // its own gap apart.
-        if ( !m_BootGap )
-        {
-            m_BootGap.emplace( m_HostGapMs,
-                               "host:" + ( m_HostGapAt.empty() ? std::string( "none" ) : m_HostGapAt ) );
-            if ( m_BootPresenterGap && m_BootPresenterGap->first > m_BootGap->first )
-                m_BootGap.emplace( m_BootPresenterGap->first,
-                                   "presenter:" + ( m_BootPresenterGap->second.empty()
-                                                         ? std::string( "none" )
-                                                         : m_BootPresenterGap->second ) );
-            const double coverGap = m_Cover != nullptr ? m_Cover->LongestPaintGapMs() : 0.0;
-            if ( m_Cover != nullptr && coverGap >= m_BootGap->first )
-                m_BootGap.emplace( coverGap, "cover:" + m_Cover->LongestPaintGapAt() );
-        }
-        report.LongestGapMs = m_BootGap->first;
-        report.LongestGapAt = m_BootGap->second;
-        const Graphic::PipelineBuilds::CompileStats pipelines = Graphic::PipelineBuilds::ReadCompileStats();
-        report.SlowestPipelineMs = pipelines.SlowestMs;
-        report.SlowestPipeline   = pipelines.Slowest;
-        report.PipelinesCreated  = pipelines.Created;
-        report.PipelinesCacheHit = pipelines.CacheHit;
-        report.TravelLoadingMs   = m_TravelLoadingMs;
-        report.TravelGapMs       = m_TravelGapMs;
-        report.TravelFrameMs     = m_TravelFrameMs;
-        if ( const auto written = Core::WriteBootReport( shot.BootReport, report ); !written )
-        {
-            LOG_ERROR( "[Boot] the boot report: {}", written.GetError() );
-            m_ShotExitCode = 1;
-            return;
-        }
-        LOG_INFO( "[Boot] first paint {:.1f} ms, first loading screen {:.1f} ms, hand-off {:.1f} ms, first game frame "
-                  "{:.1f} ms, longest gap {:.1f} ms at '{}'; travel: screen {:.1f} ms, gap {:.1f} ms, frame {:.1f} ms "
-                  "-> {}",
-                  report.FirstPaintMs, report.FirstLoadingMs, report.CoverHandoffMs, report.FirstGameFrameMs,
-                  report.LongestGapMs, report.LongestGapAt, report.TravelLoadingMs, report.TravelGapMs,
-                  report.TravelFrameMs, shot.BootReport );
-    }
-
-    void RuntimeLayer::BeginMeasuredTravel()
-    {
-        // THE WORLD'S OWN TRAVEL, the call a UI button or a script makes: queued now, begun at the next tick.
-        if ( const auto opened = m_Scene->Travel().Open( m_Travel.Scene ); !opened )
-        {
-            LOG_ERROR( "[Travel] '{}': {}", m_Travel.Scene, opened.GetError() );
-            m_ShotExitCode = 1;
-            FinishShotsAndClose(); // the game shot's PNG is on disk before the run fails
-            return;
-        }
-        m_TravelStart = Core::StartupClock::now();
-        LOG_INFO( "[Travel] to '{}', timed from this frame", m_Travel.Scene );
-    }
-
-    // A game present of the measured travel: before the switch's screen is held, and from the hand-back on (the
-    // presenter's gaps over the hold are taken at the hand-back, ReleasePresenter).
-    void RuntimeLayer::MeasureTravelPresent( const double gapMs )
-    {
-        if ( !m_TravelStart.has_value() || m_TravelFrameMs > 0.0 )
-            return;
-        m_TravelGapMs      = std::max( m_TravelGapMs, gapMs );
-        const double since = MsSince( *m_TravelStart );
-        if ( gapMs > 100.0 )
-        {
-            using Graphic::PipelineRole;
-            const auto& builds = Graphic::PipelineBuilds::Get();
-            LOG_INFO( "[Travel] present gap {:.1f} ms at {:.1f} ms, step '{}', pipelines finished {} pending {}", gapMs,
-                      since, Core::MainThreadStep(),
-                      builds.Finished( PipelineRole::Engine ) + builds.Finished( PipelineRole::Material ),
-                      builds.Pending( PipelineRole::Engine ) + builds.Pending( PipelineRole::Material ) );
-        }
-        if ( m_TravelArrived && m_FrameShowsGame )
-            m_TravelFrameMs = since;
-    }
-
-#endif // DESERT_DEV_INSTRUMENTS
-
     void RuntimeLayer::OnFramePresented()
     {
         ++m_PresentedFrames;
@@ -1628,22 +1364,28 @@ namespace Desert::Player
             m_BootReportWritten = true;
             WriteBootReportIfAsked();
         }
-        if ( !shot.Active() || !m_ShotRecorded || m_ShotCollected )
+        if ( !shot.Active() || !m_ShotPending )
             return;
-        m_ShotCollected = true;
-
-        if ( const auto written = WriteCapturedFrame( shot.Output ); !written )
+        m_ShotPending        = false;
+        const uint32_t index = m_ShotNext++;
+        // A frame that could not be written fails the series at its close (exit 1); the rest are still taken, so
+        // the log names every missing one.
+        if ( const auto written = WriteCapturedFrame( shot.FramePath( index ) ); !written )
         {
-            LOG_ERROR( "[Shot] {}", written.GetError() );
+            LOG_ERROR( "[Shot] frame {} of {}: {}", index, shot.Count, written.GetError() );
             m_ShotExitCode = 1;
         }
         else
         {
-            LOG_INFO( "[Shot] that was game frame {}; the world was {} at that frame.", shot.Frames,
+            LOG_INFO( "[Shot] that was game frame {}; the world was {} at that frame.", shot.Frames + index,
                       m_Content.Loading() ? "still loading" : "complete" );
             // HDR-OUTPUT p4: on an HDR output the PNG is the SDR rendition; the HDR one's peak goes to the log.
             m_SceneRenderer->LogHdrRenditionPeak();
         }
+        if ( m_ShotNext < shot.Count )
+            return; // the series goes on
+        if ( m_HoldPressed )
+            SendHeldKey( false ); // released after the series' last frame, as a player lets the key go
         if ( m_ShotExitCode == 0 && m_Travel.Active() )
         {
             BeginMeasuredTravel(); // the run now ends on the travelled level's frame; the shot's PNG writes
@@ -1844,8 +1586,15 @@ namespace Desert::Player
         // far.
         {
             const auto& shot = RuntimeShot::Get();
-            Graphic::SetSdrCaptureRendition( shot.Active() && !m_ShotRecorded && !m_ScreenCovers &&
-                                             m_ScreenAlpha <= 0.0f && m_GameFrames + 1 == shot.Frames );
+            Graphic::SetSdrCaptureRendition( shot.Active() && m_ShotNext < shot.Count && !m_ScreenCovers &&
+                                             m_ScreenAlpha <= 0.0f && ShotClockRuns() &&
+                                             ShotFrames() + 1 == shot.Frames + m_ShotNext );
+            // --shot-hold: the key goes down before the world steps on its game frame, and stays down.
+            if ( shot.HoldKey != 0 && !m_HoldPressed && m_ShotNext < shot.Count && ShotClockRuns() &&
+                 ShotFrames() + 1 >= shot.HoldFromFrame )
+                SendHeldKey( true );
+            if ( shot.SwayPixels > 0.0f && m_ShotNext < shot.Count && ShotClockRuns() )
+                SendSway();
         }
 #endif
 
@@ -2056,6 +1805,9 @@ namespace Desert::Player
                     {
                         ++m_GameFrames;
                         m_FrameShowsGame = true;
+#if DESERT_DEV_INSTRUMENTS
+                        AdvanceShotClock();
+#endif
                     }
                     glm::mat4        vp( 1.0f );
                     const glm::mat4* vpPtr = nullptr;

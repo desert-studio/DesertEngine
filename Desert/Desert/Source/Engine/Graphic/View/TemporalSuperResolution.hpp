@@ -203,8 +203,10 @@ namespace Desert::Graphic
     [[nodiscard]] RDG::Extent3D TsrHistoryExtent( const ResolutionSplit& split, const TsrQuality& quality );
 
     // UE TSRSpatialAntiAliasing.usf CONFIG_ITERATIONS of r.TSR.RejectionAntiAliasingQuality (DIM_QUALITY_PRESET
-    // 1 -> 3, 2 -> 8); 0 at quality 0 (the pass writes the zero offset).
-    [[nodiscard]] int TsrSpatialAntiAliasingIterations( const TsrQuality& quality );
+    // 1 -> 3, 2 -> 8) where the view upscales; 0 at quality 0 and wherever @p split renders at the output's extent
+    // (Render == Output: the frame is already at the output's resolution, nothing for the rejected history to
+    // reconstruct). At 0 the pass writes the zero offset.
+    [[nodiscard]] int TsrSpatialAntiAliasingIterations( const TsrQuality& quality, const ResolutionSplit& split );
 
     // One recorded persistent frame (UE FTSRHistory::ViewMatrices / SceneColorPreExposures per slice).
     struct TsrPersistentFrame
