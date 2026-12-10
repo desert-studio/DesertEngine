@@ -265,7 +265,7 @@ namespace Desert::Graphic::System
         std::unique_ptr<MaterialTonemap> m_MaterialTonemapHdr;
         bool                             m_HdrRendition = false; // this frame (FillMaterial's SDR transform)
 
-        Core::TonemapOperator m_TonemapOperator = Core::PostProcessSettings{}.Tonemapper; // the settings' default
+        Core::TonemapOperator m_TonemapOperator = Core::TonemapOperator::ACES;
         float                 m_Exposure        = 1.0f;
         float                 m_PreExposure     = 1.0f;
 
