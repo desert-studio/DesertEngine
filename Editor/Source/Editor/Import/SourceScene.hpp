@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -55,17 +56,44 @@ namespace Desert::Editor
         /// 1 when the material does not cull back faces (MaterialData::TwoSided, FillFromTemplate reads
         /// `<format>.doubleSided`).
         inline constexpr const char* kDoubleSided = "blender.doubleSided";
+
+        /// The SECOND layer of a Mix Shader of two Principled BSDFs (SourceMaterialKey::kLayered): the same reading
+        /// as the keys above, under "blender.layer."; LayeredSurface.shader's Import rows take them.
+        inline constexpr const char* kLayerBaseColor      = "blender.layer.BaseColor";
+        inline constexpr const char* kLayerMetallic       = "blender.layer.Metallic";
+        inline constexpr const char* kLayerRoughness      = "blender.layer.Roughness";
+        inline constexpr const char* kLayerNormal         = "blender.layer.Normal";
+        inline constexpr const char* kLayerNormalStrength = "blender.layer.NormalStrength";
+        inline constexpr const char* kLayerUVScale        = "blender.layer.uvScale";
+        inline constexpr const char* kLayerUVOffset       = "blender.layer.uvOffset";
+        /// The mix factor baked by Blender into the mesh's render UV layer: the second layer's weight in R.
+        inline constexpr const char* kLayerMask = "blender.layerMask";
     } // namespace BlenderMaterialKey
 
     /// Format-neutral facts every adapter states the same way (as "source.alphaMask" already is,
     /// StandardSurfaceMasked.shader). FoliageSurface requires kFoliage and kTwoSided; the Assimp adapter emits both
     /// where it emitted "fbx.doubleSided" together with "fbx.alphaMask", the Blender reader for a material whose
-    /// surface holds a Translucent BSDF.
+    /// surface holds a Translucent BSDF; LayeredSurface requires kLayered, which the Blender reader states for a Mix
+    /// Shader of two Principled BSDFs blended by a linked factor.
+    ///
+    /// The "source." space holds SELECTOR FACTS only: a key there carries no data a template copies into a property,
+    /// it only says which template fits (the template's `Requires`). The data itself travels under the format's own
+    /// keys (the alpha mask's texture and channel under "blender.alphaMask"), so a selector fact no template row reads
+    /// is not an unimported value (FillFromTemplate's census skips it).
     namespace SourceMaterialKey
     {
+        inline constexpr std::string_view kSelectorPrefix = "source.";
+
         inline constexpr const char* kAlphaMask = "source.alphaMask";
         inline constexpr const char* kFoliage   = "source.foliage";
         inline constexpr const char* kTwoSided  = "source.twoSided";
+        inline constexpr const char* kLayered   = "source.layered";
+
+        /// True for a key of the selector-fact space: consumed by a template's `Requires`, never by an Import row.
+        [[nodiscard]] constexpr bool IsSelectorFact( std::string_view key ) noexcept
+        {
+            return key.starts_with( kSelectorPrefix );
+        }
     } // namespace SourceMaterialKey
 
     /// One unique mesh of the source and every place it stands.
