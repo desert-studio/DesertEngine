@@ -1,0 +1,116 @@
+# GRASS-AA-ALL-KO4: the TSR dip at the start and the stop of a turn, one TSR row knocked out a series, FIELD_Barn, no wind
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.Resurrection 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series v1pre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series v1 --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид v1_15 TSR v1
+Когда frames 16 --series v1stop --warmup 0
+Тогда-вид v1stop_15 TSR after the turn stopped
+Когда run Quality "Quality: AntiAliasing.TSR.Resurrection Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.ReprojectionField 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series v2pre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series v2 --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид v2_15 TSR v2
+Когда frames 16 --series v2stop --warmup 0
+Тогда-вид v2stop_15 TSR after the turn stopped
+Когда run Quality "Quality: AntiAliasing.TSR.ReprojectionField Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series v3pre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series v3 --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид v3_15 TSR v3
+Когда frames 16 --series v3stop --warmup 0
+Тогда-вид v3stop_15 TSR after the turn stopped
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series v4pre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series v4 --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид v4_15 TSR v4
+Когда frames 16 --series v4stop --warmup 0
+Тогда-вид v4stop_15 TSR after the turn stopped
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series v5pre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series v5 --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид v5_15 TSR v5
+Когда frames 16 --series v5stop --warmup 0
+Тогда-вид v5stop_15 TSR after the turn stopped
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 3"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series v6pre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series v6 --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид v6_15 TSR v6
+Когда frames 16 --series v6stop --warmup 0
+Тогда-вид v6stop_15 TSR after the turn stopped
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality Level"

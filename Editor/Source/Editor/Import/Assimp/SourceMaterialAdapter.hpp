@@ -24,6 +24,12 @@ namespace Desert::Editor
     // and the extensions no shipped template reads (clearcoat, transmission, sheen, specular, ior, volume) so the
     // importer can say they were lost. FBX keys are preliminary (MAT1b-3): DiffuseColor, NormalMap,
     // EmissiveColor, TransparentColor, alphaCutoff.
+    //
+    // Beside its own dictionary the adapter states the three FORMAT-NEUTRAL keys (SourceMaterialKey,
+    // SourceScene.hpp) the Blender reader states the same way, so a template requires a fact and never one
+    // format's spelling of it: `source.alphaMask` (the material cuts out: StandardSurfaceMasked requires it), and
+    // `source.foliage` + `source.twoSided` (a two-sided cut-out card: an FBX carrying both `fbx.doubleSided` and
+    // `fbx.alphaMask`; FoliageSurface requires the pair).
     struct SourceMaterialRead
     {
         SourceMaterial Material;

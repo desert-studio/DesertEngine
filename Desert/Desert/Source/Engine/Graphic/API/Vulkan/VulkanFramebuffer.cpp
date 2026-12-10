@@ -190,7 +190,10 @@ namespace Desert::Graphic::API::Vulkan
                  .Mips       = 1,
                  .Samples    = samples,
                  .Usage      = Core::Formats::Image2DUsage::Attachment,
-                 .Properties = Core::Formats::Sample };
+                 .Properties = attachment.Storage && samples == 1
+                                    ? static_cast<Core::Formats::ImageProperties>( Core::Formats::Sample |
+                                                                                   Core::Formats::Storage )
+                                    : Core::Formats::Sample };
 
             auto       image     = std::make_shared<VulkanImage2D>( imageSpec );
             const auto allocated = image->RT_Invalidate();

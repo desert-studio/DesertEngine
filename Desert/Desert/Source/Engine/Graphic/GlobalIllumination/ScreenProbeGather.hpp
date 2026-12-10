@@ -73,6 +73,15 @@
 //              converges in a few frames. A camera cut, a teleport or a resize is the view's HistoryReset: no tap
 //              is kept. Run by the integrate itself (FPS-SP-INTEGRATE: each pixel's blend in the thread that
 //              integrated it, the uncovered pass's pixels read back from its outputs), not as its own pass.
+//              THE REST CYCLE (GRASS-GI-STILL): in a view without jitter nothing after the gather integrates
+//              what the running blend leaves over, so the filter is the last integrator of its signal and holds
+//              the view's rest cycle (ViewFrame.hpp RestCycleOf, handed over by the view's history set,
+//              ScreenProbeGatherHistory::Cycle, into ScreenProbeParamsPayload::Temporal.zw): a pixel at rest sums
+//              one whole cycle of noise phases, writes their exact mean into its history at the cycle's close and
+//              keeps that texel unchanged until the next close (Common/TemporalAntiFlicker.glslh THE CYCLE
+//              ACCUMULATOR, the rule the temporal chain keeps for jittered views). The cycle's sums and bounds are
+//              four more textures of the view's set; a view with a temporal method has no rest cycle (its chain
+//              holds the rest), and its cycle textures are 1x1 placeholders the filter never reads.
 // THE DENOISER (Disocclusion, SpatialFilter, Temporal) runs unless ScreenProbeGatherInputs::Denoise is false: a
 // temporal method that denoises the raw signals itself (DLSS Ray Reconstruction) takes the integrate's output.
 // The deferred composite reads the two results per pixel (one fetch each) in place of the sky's diffuse

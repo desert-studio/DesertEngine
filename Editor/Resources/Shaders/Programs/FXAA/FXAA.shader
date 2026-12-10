@@ -3,16 +3,18 @@ Shader "FXAA"
 {
     Fragment
     {
-        // FXAA (Fast Approximate Anti-Aliasing), the classic compact luma-based variant. Runs on the LDR,
-        // gamma-encoded tonemapped image. Texel size is derived from textureSize() — no UB needed. This is a
-        // deferred-friendly, post-process-only technique (no MSAA, no motion vectors).
+        // FXAA (Fast Approximate Anti-Aliasing), the classic compact luma-based variant. Runs on the pre-exposed
+        // HDR scene colour at the render extent, before any upscale (GRASS-COVERAGE D9, SceneRenderer::
+        // AddFrameTemporal): every tap is encoded by PostAAEncode, the result decoded by PostAADecode
+        // (Programs/FXAA/PostAAEncoding.glslh). Texel size is derived from textureSize() - no UB needed. A
+        // post-process-only technique (no MSAA, no motion vectors).
+        #include <Programs/FXAA/PostAAEncoding.glslh>
 
         In(0)  vec2 v_TexCoord;
-        // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
-        // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
-        Uniform(0) sampler LinearRepeatSampler;
-        Uniform(2) texture2D LdrSceneColorTexture;
-        #define LdrSceneColorTexture sampler2D(LdrSceneColorTexture, LinearRepeatSampler)
+        // Shared sampler states (UE's shared samplers): the input below is a separate texture read through this
+        // one, bound by the pass; clamped, so a tap past the frame's border reads the border, not the far side.
+        Uniform(0) sampler LinearClampSampler;
+        Uniform(2) texture2D SceneColorTexture;
         Out(0) vec4 oColor;
 
         #define FXAA_SPAN_MAX   8.0
@@ -24,15 +26,22 @@ Shader "FXAA"
             return dot( c, vec3( 0.299, 0.587, 0.114 ) );
         }
 
+        // One encoded tap at @p uv.
+        vec3 Tap( vec2 uv )
+        {
+            return PostAAEncode( texture( sampler2D( SceneColorTexture, LinearClampSampler ), uv ).rgb );
+        }
+
         void main()
         {
-            vec2 inverseVP = 1.0 / vec2( textureSize( LdrSceneColorTexture, 0 ) );
+            vec2 inverseVP = 1.0 / vec2( textureSize( sampler2D( SceneColorTexture, LinearClampSampler ), 0 ) );
 
-            vec3 rgbM  = texture( LdrSceneColorTexture, v_TexCoord ).rgb;
-            vec3 rgbNW = textureOffset( LdrSceneColorTexture, v_TexCoord, ivec2( -1, -1 ) ).rgb;
-            vec3 rgbNE = textureOffset( LdrSceneColorTexture, v_TexCoord, ivec2(  1, -1 ) ).rgb;
-            vec3 rgbSW = textureOffset( LdrSceneColorTexture, v_TexCoord, ivec2( -1,  1 ) ).rgb;
-            vec3 rgbSE = textureOffset( LdrSceneColorTexture, v_TexCoord, ivec2(  1,  1 ) ).rgb;
+            const vec4 centre = texture( sampler2D( SceneColorTexture, LinearClampSampler ), v_TexCoord );
+            vec3 rgbM  = PostAAEncode( centre.rgb );
+            vec3 rgbNW = Tap( v_TexCoord + vec2( -1.0, -1.0 ) * inverseVP );
+            vec3 rgbNE = Tap( v_TexCoord + vec2(  1.0, -1.0 ) * inverseVP );
+            vec3 rgbSW = Tap( v_TexCoord + vec2( -1.0,  1.0 ) * inverseVP );
+            vec3 rgbSE = Tap( v_TexCoord + vec2(  1.0,  1.0 ) * inverseVP );
 
             float lumaNW = luma( rgbNW );
             float lumaNE = luma( rgbNE );
@@ -52,16 +61,16 @@ Shader "FXAA"
             float rcpDirMin = 1.0 / ( min( abs( dir.x ), abs( dir.y ) ) + dirReduce );
             dir = clamp( dir * rcpDirMin, vec2( -FXAA_SPAN_MAX ), vec2( FXAA_SPAN_MAX ) ) * inverseVP;
 
-            vec3 rgbA = 0.5 * ( texture( LdrSceneColorTexture, v_TexCoord + dir * ( 1.0 / 3.0 - 0.5 ) ).rgb +
-                                texture( LdrSceneColorTexture, v_TexCoord + dir * ( 2.0 / 3.0 - 0.5 ) ).rgb );
-            vec3 rgbB = rgbA * 0.5 + 0.25 * ( texture( LdrSceneColorTexture, v_TexCoord + dir * -0.5 ).rgb +
-                                              texture( LdrSceneColorTexture, v_TexCoord + dir *  0.5 ).rgb );
+            vec3 rgbA = 0.5 * ( Tap( v_TexCoord + dir * ( 1.0 / 3.0 - 0.5 ) ) +
+                                Tap( v_TexCoord + dir * ( 2.0 / 3.0 - 0.5 ) ) );
+            vec3 rgbB = rgbA * 0.5 + 0.25 * ( Tap( v_TexCoord + dir * -0.5 ) + Tap( v_TexCoord + dir * 0.5 ) );
 
             float lumaB = luma( rgbB );
+            // The scene colour's alpha passes through: FXAA filters the colour only.
             if ( lumaB < lumaMin || lumaB > lumaMax )
-                oColor = vec4( rgbA, 1.0 );
+                oColor = vec4( PostAADecode( rgbA ), centre.a );
             else
-                oColor = vec4( rgbB, 1.0 );
+                oColor = vec4( PostAADecode( rgbB ), centre.a );
         }
     }
 

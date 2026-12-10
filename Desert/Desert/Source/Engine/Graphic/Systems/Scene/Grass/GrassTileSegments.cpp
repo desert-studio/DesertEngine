@@ -42,6 +42,8 @@
 #include <unordered_set>
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassRendererDetail.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassDistanceLaw.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassRowBudget.hpp>
 
 namespace Desert::Graphic::System
 {
@@ -57,7 +59,8 @@ namespace Desert::Graphic::System
 
     uint64_t GrassRenderer::TilePoolCap() const
     {
-        return TilePoolCeilingRecords( m_Quality ) * kGrassTileRecordBytes;
+        // Keyed by the rows the view holds (RowBudgetQuality, LOOK-1208 D3), never by the reach a setting asks.
+        return TilePoolCeilingRecords( RowBudgetQuality( m_Quality ) ) * kGrassTileRecordBytes;
     }
 
     void GrassRenderer::DeclareTilePoolBudget()
@@ -299,9 +302,10 @@ namespace Desert::Graphic::System
     {
         const float side = static_cast<float>( kGrassTileCells ) * cell;
         // The tiles any of whose instances can lie within the radius (and the band of one tile past it a tile is
-        // kept in) fit a square of `span` tiles around the eye's: the pool's slots.
-        const int32_t  reach = static_cast<int32_t>( std::ceil( ( radius + stray ) / side ) ) + 1;
-        const auto     span  = static_cast<uint32_t>( 2 * reach + 1 );
+        // kept in) fit a square of `span` tiles around the eye's: the pool's slots (GrassTileSpan, whose count the
+        // view's slot budget bounds: AssignRowBudgets).
+        const uint32_t span  = GrassTileSpan( radius, stray, side );
+        const auto     reach = static_cast<int32_t>( ( span - 1u ) / 2u );
         const uint32_t slots = span * span;
         // The nearest an instance of tile (x, z) can lie to the eye on the ground (its 3D distance is at least
         // that).
@@ -345,7 +349,8 @@ namespace Desert::Graphic::System
         }
         // THE POOL'S SIZE (GRASS-TILE-2): the most the resident tiles hold. A tile built for the nearest b keeps
         // the cells whose fade draw beats the field's share there (GrassFieldShare.glslh GrassFieldShareAt: (S /
-        // b)^2 past StartCullDistance S, UE's fade to nothing at EndCullDistance, the screen-width floor): a
+        // b)^2 past StartCullDistance S, UE's fade to nothing over the last 15 % of EndCullDistance E, the
+        // screen-width floor): a
         // binomial count over its cells, bounded by its mean and three deviations at full layer weight; the pool
         // holds it in whole segments (THE POOL'S GROWTH below). TURN-CPU-SETUP-1: the bound and the walk below
         // read only the walk's inputs (VarietyGpu::TileWalkKey); the same inputs give the same bound, and - after
@@ -364,6 +369,10 @@ namespace Desert::Graphic::System
             const float startCull  = std::bit_cast<float>( thin[0] );
             const float endCull    = std::bit_cast<float>( thin[1] );
             const float floorReach = std::bit_cast<float>( thin[2] );
+            // The fade's reach: the last kGrassFieldFadeReach (GrassFieldShare.glslh, 0.15) of EndCullDistance,
+            // the generator's GrassFieldFade - this bound counts what that fade keeps, so the two shares agree.
+            constexpr float kFieldFadeReach = 0.15f;
+            const float     fadeReach       = kFieldFadeReach * endCull;
             const auto  thinShare  = []( const float distance, const float from )
             { return from > 0.0f ? std::min( 1.0f, from * from / std::max( distance * distance, 1.0f ) ) : 1.0f; };
             constexpr auto cells = static_cast<float>( kGrassTileCells * kGrassTileCells );
@@ -375,7 +384,8 @@ namespace Desert::Graphic::System
                     if ( nearest > radius + side )
                         continue;
                     const float built = builtFor( nearest );
-                    const float faded = std::clamp( ( built - startCull ) / std::max( endCull - startCull, 1.0f ), 0.0f, 1.0f );
+                    const float faded = std::clamp(
+                         ( built - ( endCull - fadeReach ) ) / std::max( fadeReach, 1.0f ), 0.0f, 1.0f );
                     const float share =
                          std::min( thinShare( built, startCull ) * ( 1.0f - faded ), thinShare( built, floorReach ) );
                     const float mean = cells * share;

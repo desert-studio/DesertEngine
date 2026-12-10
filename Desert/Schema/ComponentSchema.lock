@@ -41,6 +41,8 @@ MaxStepHeight: float
 MaxWalkSpeedCrouched: float
 CrouchedHeight: float
 MaxSwimSpeed: float
+OrientRotationToMovement: bool
+RotationRateDeg: float
 JumpAction: string
 SprintAction: string
 CrouchAction: string
@@ -239,7 +241,7 @@ Settings.SSRMaxDistance: float
 Settings.ShadowsMethod: enum ShadowMethod {CascadedMaps=0, VirtualMaps=1, HardwareTraced=2, Stochastic=3}
 Settings.ContactShadows: bool
 Settings.DistanceFieldShadows: bool
-Settings.Tonemapper: enum TonemapOperator {ACES=0, Reinhard=1, Filmic=2}
+Settings.Tonemapper: enum TonemapOperator {ACES=0, Reinhard=1, Filmic=2, AgX=3}
 Settings.FilmSlope: float
 Settings.FilmToe: float
 Settings.FilmShoulder: float
@@ -479,6 +481,7 @@ AerialPerspectiveDistance: float
 [Skybox] Version 1
 SkyboxHandle: AssetHandle
 Intensity: float
+LightingScale: float
 Rotation: float
 Tint: vec3
 
@@ -513,8 +516,14 @@ LightFunctionScale: vec3
 [SpringArm] Version 1
 TargetArmLength: float
 SocketOffset: vec3
+UsePawnControlRotation: bool
+MinArmLength: float
+MaxArmLength: float
+ZoomInterpSpeed: float
 DoCollisionTest: bool
 ProbeSize: float
+ProbeChannel: string
+ReleaseInterpSpeed: float
 EnableCameraLag: bool
 CameraLagSpeed: float
 

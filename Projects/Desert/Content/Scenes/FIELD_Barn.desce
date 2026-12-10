@@ -308,6 +308,14 @@
                 "Radius": 1000.0,
                 "Gustiness": 0.5,
                 "GustSize": 2000.0
+            },
+            "Script": {
+                "Scripts": [
+                    {
+                        "ScriptKey": "assets:Scripts/World/WindToggle.lua",
+                        "Props": []
+                    }
+                ]
             }
         },
         {
@@ -360,6 +368,21 @@
             "Translation": [1800.0, 560.1993408203125, -3500.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
+            "Collider": {
+                "Shape": 3,
+                "HalfExtents": [50.0, 50.0, 50.0],
+                "Radius": 50.0,
+                "HalfHeight": 50.0,
+                "Axis": 1,
+                "Center": [0.0, 0.0, 0.0]
+            },
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "BlockAll"
+            },
             "StaticMesh": {
                 "MeshHandle": {
                     "Guid": "6831a5786cc03c9521fd4e6f326f9e3c",
@@ -1387,6 +1410,13 @@
             "Translation": [0.0, 0.0, 0.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "BlockAll"
+            },
             "InstancedStaticMesh": {
                 "MeshPath": "assets:Environments/FieldBarn/Meshes/boulder_01/boulder_01.stmesh",
                 "MeshGuid": "0d8e27be1e6cbdd2bd4cdb498911c6bb",
@@ -1667,7 +1697,7 @@
             "id": 9200314146209650001,
             "siblingIndex": 47,
             "Tag": "PlayerStart",
-            "Translation": [-600.0, 600.0, 1800.0],
+            "Translation": [-600.0, 192.0, 1800.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
             "PlayerStart": {
