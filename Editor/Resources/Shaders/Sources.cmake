@@ -50,6 +50,7 @@ set(DESERT_SOURCES
     "Common/GpuScene.glslh"
     "Common/GrassCoverage.glslh"
     "Common/GrassFieldShare.glslh"
+    "Common/GrassFootprint.glslh"
     "Common/GrassTileRecord.glslh"
     "Common/GrassVarietyRows.glslh"
     "Common/HZBTrace.glslh"

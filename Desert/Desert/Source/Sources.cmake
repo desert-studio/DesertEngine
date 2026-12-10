@@ -1562,6 +1562,7 @@ set(DESERT_SOURCES
     "Engine/Graphic/Systems/Scene/Mesh/MeshRendererInternal.hpp"
     "Engine/Graphic/Systems/Scene/Mesh/MeshRendererLocalShadow.cpp"
     "Engine/Graphic/Systems/Scene/Mesh/MeshRendererMorph.cpp"
+    "Engine/Graphic/Systems/Scene/Mesh/MeshRendererProgramVariants.cpp"
     "Engine/Graphic/Systems/Scene/Mesh/MeshRendererRainOcclusion.cpp"
     "Engine/Graphic/Systems/Scene/Mesh/MeshRendererShadow.cpp"
     "Engine/Graphic/Systems/Scene/Mesh/MeshRendererVirtualShadow.cpp"
