@@ -1,7 +1,6 @@
 #include "GrassCoverage.hpp"
 
 #include <Engine/Core/ShaderCompiler/ShaderVariant.hpp>
-#include <Engine/Generated/ShaderPushConstants.gen.hpp>
 #include <Engine/Graphic/RDG/RDGBindingDecl.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 #include <Engine/Graphic/RDG/RDGPassBindings.hpp>
@@ -514,17 +513,11 @@ namespace Desert::Graphic
     }
 
     Common::BoolResultStr GrassCoverage::AddMerge( RDG::Builder& graph, const GrassCoverageTargets& targets,
-                                                   const GrassCoverageGBuffer& gbuffer, const float normalTurn ) const
+                                                   const GrassCoverageGBuffer& gbuffer ) const
     {
         const auto extent = CheckCoverageTargets( graph, kMergePassName, targets );
         if ( !extent )
             return Common::MakeError( extent.GetError() );
-        // The footprint turn is a fraction (Common/GrassFootprint.glslh GrassFootprintNormal); a value outside it
-        // is a lens the merge cannot shade, refused by name rather than clamped.
-        if ( !( normalTurn >= 0.0f && normalTurn <= 1.0f ) )
-            return Common::MakeFormattedError( "{}: the view's grass normal turn {} is not a fraction 0..1 "
-                                               "(GrassFieldLens::NormalTurn)",
-                                               kMergePassName, normalTurn );
         // The grass's surface and the G-buffer, slot by slot: GrassSurfaceLayout's formats, one sample, the
         // coverage's extent.
         const RenderTargetLayout             surface = GrassSurfaceLayout();
@@ -582,14 +575,11 @@ namespace Desert::Graphic
                       .Storage( Parameters::GBufferShadingWord, gbuffer.ShadingWord, RDG::Access::StorageWrite, 0 )
                       .Storage( Parameters::GBufferEmissive, gbuffer.Emissive, RDG::Access::StorageWrite, 0 )
                       .Storage( Parameters::GBufferVelocity, gbuffer.Velocity, RDG::Access::StorageWrite, 0 )
-                      .Storage( Parameters::GBufferThin, gbuffer.Thin, RDG::Access::StorageWrite, 0 )
-                      .PushConstants<ShaderPush::GrassCoverageMerge>();
+                      .Storage( Parameters::GBufferThin, gbuffer.Thin, RDG::Access::StorageWrite, 0 );
              },
-             [pipeline = built.Compute, size, push = ShaderPush::GrassCoverageMerge{ .NormalTurn = normalTurn }](
-                  RDG::PassContext& context ) -> Common::BoolResultStr
+             [pipeline = built.Compute, size]( RDG::PassContext& context ) -> Common::BoolResultStr
              {
                  RDG::PassBindings bindings( context, context.GetBindingBlock( 0 ) );
-                 bindings.PushConstants( push );
                  return Renderer::DispatchCompute( bindings, *pipeline, CoverageGroups( size.Width ),
                                                    CoverageGroups( size.Height ), 1 );
              } );

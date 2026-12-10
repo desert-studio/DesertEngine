@@ -15,11 +15,14 @@
 namespace Desert::Graphic::System::GrassDetail
 {
     /// The Foliage quality whose rows the view holds: @p asked with its CullDistanceScale at most 1 (the asset as
-    /// authored, GrassQuality). Below 1 (the Low and Medium tiers) the rows shrink with the reach, as they did.
+    /// authored, GrassQuality) and its dense radius whole (DenseShare 1: the budget pays for the asked law; a
+    /// frame's shorter dense radius is what the budget buys, GrassRenderer::AssignRowBudgets). Below 1 (the Low
+    /// and Medium tiers) the rows shrink with the reach, as they did.
     [[nodiscard]] inline GrassQuality RowBudgetQuality( const GrassQuality& asked ) noexcept
     {
         GrassQuality paid      = asked;
         paid.CullDistanceScale = std::min( paid.CullDistanceScale, 1.0f );
+        paid.DenseShare        = 1.0f;
         return paid;
     }
 } // namespace Desert::Graphic::System::GrassDetail

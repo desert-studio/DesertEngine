@@ -332,12 +332,15 @@ namespace Desert::Graphic::System
 
         // The variety's placement under the view's Foliage quality (UE: grass.DensityScale x GrassDensity before
         // FGrassBuilderBase sizes its grid, grass.CullDistanceScale x the Start / End cull distances): fewer, larger
-        // cells, and the thinning and the end pulled in by the same factor.
+        // cells. The one place the distance law's two scales become centimetres (GRASS-AA-FINISH D1,
+        // GrassDistanceLaw.hpp GrassReach): the reach (EndCullDistance) x CullDistanceScale, the dense radius
+        // (StartCullDistance) x CullDistanceScale x DenseShare - a frame whose rows do not pay for the asked dense
+        // radius thins from nearer the eye and still stands out to its reach (GrassRenderer::AssignRowBudgets).
         inline GrassPlacement ScaledPlacement( const GrassPlacement& authored, const GrassQuality& quality )
         {
             GrassPlacement placement = authored;
             placement.Density *= quality.DensityScale;
-            placement.StartCullDistance *= quality.CullDistanceScale;
+            placement.StartCullDistance *= quality.CullDistanceScale * quality.DenseShare;
             placement.EndCullDistance *= quality.CullDistanceScale;
             return placement;
         }

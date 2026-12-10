@@ -1000,8 +1000,7 @@ namespace Desert::Graphic
                                                     .Emissive    = targets->Colors[3],
                                                     .Velocity    = targets->Colors[4],
                                                     .Thin        = targets->Colors[5] };
-                const Common::BoolResultStr merged = m_GrassCoverage.AddMerge(
-                     graph, coverage, gbuffer, System::UnpackGrassFieldLens( GetViewFrame()->GrassLens ).NormalTurn );
+                const Common::BoolResultStr merged = m_GrassCoverage.AddMerge( graph, coverage, gbuffer );
                 if ( !merged )
                     LOG_ERROR( "[SceneRenderer] the grass is not merged into the G-buffer: {}", merged.GetError() );
                 const Common::BoolResultStr depth =

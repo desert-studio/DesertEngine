@@ -59,9 +59,8 @@
     /* light views only: the shadow wind rule's measure (ViewFrame::CasterWindOrigin) */                          \
     X( glm::vec4, CasterWindOrigin, "CasterWindOrigin", {} ) /* offset 480 */                                     \
     /* scene views only: the view's grass field lens (ViewFrame::GrassLens, x DistanceScale, y */                 \
-    /* PixelsPerUnit, z FarLodScale, w NormalTurn); read by the blades' thin-geometry floor alone (its y, */      \
-    /* Mesh/Surface/GrassBladeHull.glslh BladeFloorWidth); w reaches the grass coverage merge as its push */      \
-    /* constant (GrassCoverage::AddMerge). The ground under grass never reads it (GRASS-DOME) */                  \
+    /* PixelsPerUnit, z FarLodScale, w free: 0); read by the blades' thin-geometry floor alone (its y, */         \
+    /* Mesh/Surface/GrassBladeHull.glslh BladeFloorWidth). The ground under grass never reads it (GRASS-DOME) */  \
     X( glm::vec4, GrassLens, "GrassLens", {} ) /* offset 496 */                                                   \
     /* light views only: the shadow wind rule's caster ring (ViewFrame::CasterWindRing, x the inner distance; */  \
     /* y, z, w unused) */                                                                                         \
