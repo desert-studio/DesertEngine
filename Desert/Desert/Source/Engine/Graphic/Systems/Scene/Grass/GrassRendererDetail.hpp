@@ -102,7 +102,7 @@ namespace Desert::Graphic::System
             return ( pages + kGrassTileSegmentPages - 1u ) / kGrassTileSegmentPages * kGrassTileSegmentPages;
         }
 
-        // CPU-GRASS-POOL-2: tile (x, z)'s cell of a ring grid @p side cells wide (VarietyGpu::TileRing).
+        // CPU-GRASS-POOL-2: tile (x, z)'s cell of a ring grid @p side cells wide (VarietyGpu::TileRings).
         inline uint32_t RingCell( const int32_t x, const int32_t z, const uint32_t side )
         {
             const auto wrap = [side]( const int32_t v )
