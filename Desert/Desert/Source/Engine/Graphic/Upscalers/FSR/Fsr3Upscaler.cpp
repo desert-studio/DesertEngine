@@ -317,14 +317,6 @@ namespace Desert::Graphic
         return { x, -y };
     }
 
-    float Fsr3Upscaler::MaterialMipBias( const ResolutionSplit& split ) const
-    {
-        if ( split.Render.Width == 0 || split.Output.Width == 0 )
-            return 0.0f;
-        return std::log2( static_cast<float>( split.Render.Width ) / static_cast<float>( split.Output.Width ) ) -
-               1.0f;
-    }
-
     Common::ResultStr<TemporalUpscalerOutputs>
     Fsr3Upscaler::AddPasses( RDG::Builder& graph, const ViewFrame& frame,
                              const TemporalUpscalerInputs& inputs ) const
@@ -342,6 +334,11 @@ namespace Desert::Graphic
                  "exposure {})",
                  inputs.SceneColor.IsValid(), inputs.SceneDepth.IsValid(), inputs.Velocity.IsValid(),
                  inputs.ResponsiveAA.IsValid(), inputs.Exposure.IsValid() );
+        if ( !( inputs.ExposureScale > 0.0f ) )
+            return Common::MakeFormattedError<TemporalUpscalerOutputs>(
+                 "FSR3: the exposure scale is {}; the composite's multiplier ExposureScale / Exposure.g needs a "
+                 "positive ExposureScale (TemporalUpscalerInputs)",
+                 inputs.ExposureScale );
         if ( !inputs.History.empty() )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "FSR3: {} history textures passed; FSR declares none (its history is in its context)",
@@ -366,7 +363,8 @@ namespace Desert::Graphic
         }
         const std::shared_ptr<Fsr3State> state = static_cast<const Fsr3History*>( history.get() )->State();
 
-        const Common::ResultStr<RDG::TextureRef> exposure = m_Exposure.AddPass( graph, inputs.Exposure );
+        const Common::ResultStr<RDG::TextureRef> exposure =
+             m_Exposure.AddPass( graph, inputs.Exposure, inputs.ExposureScale );
         if ( !exposure )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>( "FSR3: {}", exposure.GetError() );
         // FSR reprojects every pixel by the vectors it is given: the view's velocity carries the camera's motion on

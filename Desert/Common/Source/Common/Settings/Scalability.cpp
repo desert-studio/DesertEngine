@@ -287,11 +287,15 @@ namespace Common::Scalability
              { P::TsrResurrection, G::AntiAliasing, "AntiAliasing.TSR.Resurrection", 0, 1, CL::None,
                "TemporalSuperResolution::HistoryDescs (persistent frames) + TSR.RejectShading resurrection", 1,
                Vis::Advanced },
-             // FSR 3.1.4's configure keys in thousandths; Default = the SDK's documented value
-             // (ffx_fsr3upscaler.h:178-182; 333 / -333 stand for its 1/3 / -1/3), the Max of the two unbounded
-             // scales a 4x ceiling for a dose.
+             // FSR 3.1.4's configure keys in thousandths; the Max of the two unbounded scales is a 4x ceiling for
+             // a dose. VelocityFactor defaults to 0, the value the SDK names stable (ffx_upscale.h:172 "Value of
+             // 0.0f can improve temporal stability"): any non-zero dose cuts the history weight to 0.15 once the
+             // motion passes 0.5 / VelocityFactor px@4K a frame (ffx_fsr3upscaler_accumulate.h:99), and the meadow
+             // flickers between poses (dose 1000 / 128 / 32 / 0 -> 1.818 / 0.856 / 0.448 / 0.408, S:/aftmp/gfi/
+             // fsr-root-ko-metrics.txt). The other four keys default to the SDK's documented values
+             // (ffx_fsr3upscaler.h:178-182; 333 / -333 stand for its 1/3 / -1/3).
              { P::FsrVelocityFactor, G::AntiAliasing, "AntiAliasing.FSR.VelocityFactor", 0, 1000, CL::None,
-               "Fsr3Upscaler (ffxFsr3UpscalerSetConstant FVELOCITYFACTOR)", 1000, Vis::Advanced },
+               "Fsr3Upscaler (ffxFsr3UpscalerSetConstant FVELOCITYFACTOR)", 0, Vis::Advanced },
              { P::FsrReactivenessScale, G::AntiAliasing, "AntiAliasing.FSR.ReactivenessScale", 0, 4000, CL::None,
                "Fsr3Upscaler (ffxFsr3UpscalerSetConstant FREACTIVENESSSCALE)", 1000, Vis::Advanced },
              { P::FsrShadingChangeScale, G::AntiAliasing, "AntiAliasing.FSR.ShadingChangeScale", 0, 4000, CL::None,

@@ -16,7 +16,10 @@
 //     unjittered (Velocity.hpp). FSR wants
 //     previous minus current in render pixels, y down: motionVectorScale = (-Width / 2, +Height / 2) (the engine's
 //     NDC is y-up under its negative-height viewport, Common/FullscreenTriangle.glslh);
-//   * exposure — UpscalerExposure's 1x1 multiplier (1 / adapted luminance, the engine TAA's own definition);
+//   * exposure — UpscalerExposure's 1x1 multiplier: the one the composite tonemaps this frame with,
+//     ExposureScale / Exposure.g (TemporalUpscalerInputs, TemporalUpscaler.hpp) — the SDK's rule that the exposure
+//     "should match that which the application uses during any subsequent tonemapping passes"
+//     (super-resolution-upscaler.md:205); an ExposureScale that is not positive fails the pass;
 //   * reactive — TemporalUpscalerInputs::ResponsiveAA, the responsive-translucency coverage (R8, 0..1);
 //   * jitter — FSR's OWN sequence (ffxFsr3UpscalerGetJitterPhaseCount / GetJitterOffset) through
 //     JitterSequenceLength / JitterPixels, which SceneViewState writes into ViewFrame. FSR's offset (x, y) is
@@ -30,9 +33,16 @@
 // that recorded with it. FSR's history is internal: HistoryDescs is empty and ViewFrame::HistoryReset is the
 // dispatch's `reset`.
 //
+// MIP BIAS: the interface's law (ITemporalUpscaler::MaterialMipBias: 0 at Native, log2 of the ratio at Upscale), not
+// the SDK's log2( ratio ) - 1 (super-resolution-upscaler.md:302-305). That rule's own proviso (:305, adjust the bias
+// for high-frequency content that shows temporal aliasing) is what the meadow measured: a texel an octave finer
+// than the pixel lands each jitter phase on other texels, and FSR's rectification follows the current frame — the
+// ground at rest flickered 0.7127 at -1 and 0.2236 at +0.28 (Scenarios/Foliage/GRASS-FSR-ROOT-KO.scn).
+//
 // ACCUMULATION: FSR's five configure keys (FVELOCITYFACTOR, FREACTIVENESSSCALE, FSHADINGCHANGESCALE,
 // FACCUMULATIONADDEDPERFRAME, FMINDISOCCLUSIONACCUMULATION) are the quality rows AntiAliasing.FSR.* (thousandths,
-// by default the SDK's documented values: 0.333 / -0.333 stand for its 1/3 / -1/3), read from
+// by default the SDK's documented values: 0.333 / -0.333 stand for its 1/3 / -1/3 — except FVELOCITYFACTOR, 0 by
+// default, the value the SDK names stable, ffx_upscale.h:172; Scalability.cpp says why), read from
 // TemporalUpscalerInputs::Quality. The context receives every key before
 // its first dispatch and each changed key before the dispatch that follows the change; a refused key fails the
 // pass.
@@ -66,14 +76,10 @@ namespace Desert::Graphic
                                                      const Common::Scalability::ResolvedQuality& quality ) const override;
         // ffxFsr3UpscalerGetJitterOffset, y negated into the engine's NDC orientation (header comment).
         [[nodiscard]] glm::vec2 JitterPixels( uint32_t index, uint32_t length ) const override;
-        // AMD's rule for FSR (super-resolution-upscaler.md "Mipmap biasing", applied by UE's FSR3 plugin):
-        // log2( Render.Width / Output.Width ) - 1, at Native AA too (-1 there).
-        [[nodiscard]] float MaterialMipBias( const ResolutionSplit& split ) const override;
-
         // Two compute nodes: "UpscalerExposure" and "FSR3.Upscale" (the FidelityFX dispatch,
-        // writing the returned OutputExtent RGBA16F transient "FSR3.Output"). Errors: a missing input, a
-        // supersample split, the FSR context failing to create (the FfxErrorCode named), a device that is not
-        // Vulkan.
+        // writing the returned OutputExtent RGBA16F transient "FSR3.Output"). Errors: a missing input, an
+        // ExposureScale that is not positive, a supersample split, the FSR context failing to create (the
+        // FfxErrorCode named), a device that is not Vulkan.
         [[nodiscard]] Common::ResultStr<TemporalUpscalerOutputs>
         AddPasses( RDG::Builder& graph, const ViewFrame& frame,
                    const TemporalUpscalerInputs& inputs ) const override;
