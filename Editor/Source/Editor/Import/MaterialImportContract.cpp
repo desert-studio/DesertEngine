@@ -1,5 +1,6 @@
 #include <Editor/Import/MaterialImportContract.hpp>
 
+#include <Editor/Import/SourceScene.hpp>
 #include <Engine/Core/ShaderCompiler/DShader/DShaderParser.hpp>
 
 #include <algorithm>
@@ -145,7 +146,8 @@ namespace Desert::Editor
         static constexpr std::string_view kColourKeys[] = { "gltf.baseColorTexture", "gltf.emissiveTexture",
                                                             "fbx.DiffuseColor", "fbx.EmissiveColor",
                                                             "blender.BaseColor", "blender.Emission",
-                                                            "blender.SubsurfaceColor" };
+                                                            "blender.SubsurfaceColor",
+                                                            BlenderMaterialKey::kLayerBaseColor };
         return std::ranges::find( kColourKeys, sourceKey ) != std::end( kColourKeys )
                     ? ::Desert::Core::Formats::TextureColorSpace::SRGB
                     : ::Desert::Core::Formats::TextureColorSpace::Linear;
@@ -206,8 +208,11 @@ namespace Desert::Editor
                 read.insert( key );
                 fill.TwoSided = entry.Value.has_value() && ( *entry.Value ).x != 0.0f;
             }
+        // A key of the selector-fact space ("source.foliage", "source.alphaMask") carries no data: the chosen
+        // template's Requires consumed it or it did not take part in the choice, and its data travels under the
+        // format's own keys, which this census still names when no row reads them.
         for ( const auto& [key, entry] : material.Entries )
-            if ( !read.contains( key ) )
+            if ( !read.contains( key ) && !SourceMaterialKey::IsSelectorFact( key ) )
                 fill.UnreadKeys.push_back( key );
         return fill;
     }

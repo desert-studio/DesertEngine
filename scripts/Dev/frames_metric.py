@@ -7,10 +7,11 @@ the printed number itself. METRIC is one of:
   max                         the brightest channel value of FRAME.png, 0-255
   p5                          the 5th percentile of FRAME.png's Rec.709 luma (0.2126 R + 0.7152 G + 0.0722 B of the
                               stored 0-255 values): the dark tail of a view (a sunlit meadow photo reads 33-43)
+  luma                        the mean Rec.709 luma (as p5, 0-255) of FRAME.png: a sky band against its reference
   below:<v>                   the percentage of FRAME.png's pixels whose luma (as p5) is under <v>
   sat                         the mean over pixels of (max - min) / max of the R, G, B values, 0 where max is 0
   greenred                    the mean G over the mean R, each mean decoded from sRGB to linear: the hue, over 1 greener
-                              p5, below:, sat and greenred take the region suffix `#x0,y0,x1,y1` of the hdr- metrics,
+                              p5, luma, below:, sat and greenred take the region suffix `#x0,y0,x1,y1` of the hdr- metrics,
                               e.g. below:50#0,0.45,1,1 or sat#0,0.45,1,1 (the lower 55 % of the frame)
   ref:<path>                  mean |delta| (0-255) against a reference frame: a PNG, or a directory holding FRAME.png
   refmax:<path>               max |delta| against the same reference
@@ -1521,7 +1522,7 @@ def measure(run, frame, metric, k, root):
         return image_metric(run, frame, kind, arg, root)
     if kind in ("hdr-ref", "hdr-flicker", "hdr-flickerblock"):
         return hdr_metric(run, frame, kind, arg, root)
-    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, changed:, "
+    raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, luma, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, changed:, "
                   "flickerexcess:, shiftcv:, shiftratio:, shiftmean:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
                   "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, posepop:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
