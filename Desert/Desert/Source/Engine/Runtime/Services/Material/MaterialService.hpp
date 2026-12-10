@@ -170,6 +170,9 @@ namespace Desert::Runtime
         // Null when the engine has no shader for the requested cell, or when @p built is not service-owned
         // — ask Owns() first if the two need telling apart, because they need different handling and a
         // caller that treats them alike either drops geometry or draws it with the wrong textures.
+        //
+        // A @p built retired by Invalidate / Register is answered with the sibling of its asset's current build
+        // (VariantMiss below): null never means "this pointer was rebuilt a moment ago".
         Graphic::DataDrivenMaterial* GetVariant( const Graphic::Material* built, Graphic::MeshVertexPath path,
                                                  Graphic::MeshPass pass ) const;
 
@@ -197,15 +200,38 @@ namespace Desert::Runtime
                                                      const Core::ShaderVariant& permutation,
                                                      const void*                owner ) const;
 
-        // GetViewVariant with WHY it is null, decided under the same lock as the lookup: Pending = the asset's
-        // read is in flight (the sibling comes on a later frame), otherwise the cell was refused (and named by
-        // CreateSurfaceMaterial) or @p built is not a live service material (retired by Invalidate/Register). A
-        // separate IsPending after a null answer races the read's completion on a worker and reports a material
-        // that merely finished loading in between as refused.
+        // WHY a variant is null, decided under the same lock as the lookup - a separate IsPending after a null
+        // answer races the read's completion on a worker and reports a material that merely finished loading in
+        // between as refused.
+        //   None     - Material is the sibling to draw.
+        //   Pending  - the asset's read (or its parent's) is in flight: the sibling comes on a later frame. The
+        //              caller skips the draw THIS frame and does not keep a cached result that lacks it.
+        //   Retired  - @p built is parked in the graveyard and its asset is gone (Release): the draw belongs to a
+        //              frame already planned, its owner drops it on the next tick. Skipped, never logged.
+        //   NotOwned - @p built is neither a live nor a retired service material: a renderer's own dedicated
+        //              material has no `.demat`, so it has no sibling.
+        //   Refused  - the engine has no shader for the cell, or the cell's program does not compile: a
+        //              `[Materials]` line already named the material, the cell and the branch.
+        // There is no silent null: every branch of Get / GetVariant / SiblingOf that answers null is one of these.
+        //
+        // A @p built that Invalidate or Register RETIRED (a texture handed off, a shader swap, a live edit) is not
+        // a miss: for the frames that still draw the parked pointer the answer is the sibling of its asset's
+        // CURRENT build - same `.demat`, same parameters, the textures that just landed. Never a sibling of the
+        // parked material itself (its descriptors die with the graveyard). GetVariant and GetViewVariant answer
+        // on the same terms; they return the pointer alone, ResolveViewVariant returns it with the reason.
+        enum class VariantMiss : uint8_t
+        {
+            None,
+            Pending,
+            Retired,
+            NotOwned,
+            Refused
+        };
+        [[nodiscard]] static const char* VariantMissName( VariantMiss miss ) noexcept;
         struct ViewVariantAnswer
         {
             Graphic::DataDrivenMaterial* Material = nullptr;
-            bool                         Pending  = false;
+            VariantMiss                  Miss     = VariantMiss::NotOwned;
         };
         [[nodiscard]] ViewVariantAnswer ResolveViewVariant( const Graphic::Material* built,
                                                             Graphic::MeshVertexPath path, Graphic::MeshPass pass,
@@ -562,6 +588,46 @@ namespace Desert::Runtime
         // The built materials of the displaced slots (VariantSlot(.., true)): GetVariant answers their siblings
         // from the displaced slots too. Erased with m_BuiltToAsset.
         mutable std::unordered_set<const Graphic::Material*> m_DisplacedBuilt;
+
+        // A built material Invalidate / Register parked in the graveyard: the asset it was a build of and whether
+        // it was a displaced slot's. The frame being recorded (and the mesh system until its next tick,
+        // GetInvalidationVersion) still asks for siblings of that pointer, and the asset is still the same `.demat`,
+        // so the question has an answer: the sibling of the asset's CURRENT build. This index is what carries the
+        // pointer to its asset after m_BuiltToAsset dropped it. When the asset itself is no longer registered
+        // (Release) the pointer is still known and has no successor: VariantMiss::Retired.
+        //
+        // Written in every statement that parks a built material in m_Graveyard, beside the erase from
+        // m_BuiltToAsset. `Alive` watches the parked object: OriginOf ignores an entry whose material is gone and
+        // CollectGarbage prunes those right after m_Graveyard.Collect, under the same lock (Clear drops all) - so
+        // an entry never outlives its material, and an address the allocator hands out again is never found here.
+        struct RetiredBuild
+        {
+            Assets::AssetHandle                  Asset;
+            bool                                 Displaced = false;
+            std::weak_ptr<const Graphic::Material> Alive;
+        };
+        mutable std::unordered_map<const Graphic::Material*, RetiredBuild> m_Retired;
+
+        // The asset behind @p built, live (m_BuiltToAsset, m_DisplacedBuilt) or retired (m_Retired): the ONE lookup
+        // GetVariant (both), FindSibling, SiblingOf, ResolveViewVariant and IsPending( built ) start from - none of
+        // them reads m_BuiltToAsset directly. Known = false: not a service material (VariantMiss::NotOwned).
+        // Retired = true: parked in the graveyard; when its Asset is no longer registered the miss is
+        // VariantMiss::Retired. The caller holds the lock (shared is enough: OriginOf writes nothing).
+        struct BuiltOrigin
+        {
+            Assets::AssetHandle Asset;
+            bool                Displaced = false;
+            bool                Retired   = false;
+            bool                Known     = false;
+        };
+        BuiltOrigin OriginOf( const Graphic::Material* built ) const;
+
+        // Why the cell of @p origin's asset has no material, for a caller that already got null from Get /
+        // SiblingOf under the same exclusive lock: Pending while the asset's (or its parent's) read is in
+        // m_Requests, Retired for a retired origin whose asset is gone, Refused otherwise - and Refused is only past a
+        // `[Materials]` line of CreateSurfaceMaterial or of this function, which names the material, the cell and
+        // the branch (asset not registered, parent chain broken). No null leaves the service without one of them.
+        VariantMiss MissOf( const BuiltOrigin& origin, Graphic::MeshVertexPath path, Graphic::MeshPass pass ) const;
 
         // Invalidated materials awaiting safe destruction (see Invalidate/CollectGarbage).
         Assets::FrameRetireQueue<std::shared_ptr<Graphic::Material>> m_Graveyard;
