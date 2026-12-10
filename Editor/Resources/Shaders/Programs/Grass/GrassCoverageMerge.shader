@@ -4,7 +4,9 @@
 // Anti-Aliasing", I3D 2015). A, B (the normal renormalised) and emissive mix by share; the shading word,
 // velocity and thin mark are the grass's where it owns half of the samples or more. A pixel with no grass sample
 // is not touched. A pixel with no surface under the grass (the G-buffer's cleared normal) has nothing to mix
-// with: the grass replaces it where it owns the pixel, else it stays as it is.
+// with: the grass replaces it where it owns the pixel, else it stays as it is. The grass normal is the view's
+// footprint normal (GRASS-AA-ALL D5, Common/GrassFootprint.glslh): turned to the field's up by NormalTurn in a view
+// without history, the blade's own in a view with one (NormalTurn 0).
 Shader "GrassCoverageMerge"
 {
     Compute
@@ -19,6 +21,7 @@ Shader "GrassCoverageMerge"
         #include <Common/GrassCoverage.glslh>
         #include <Common/GBufferOcclusion.glslh>
         #include <ShadingModels/ShadingModelContract.glslh> // DesertMarkContactShadowCast
+        #include <Common/GrassFootprint.glslh>                // GrassFootprintNormal
 
         Uniform(0) sampler PointClampSampler;
         Uniform(1) utexture2D CoverageRecordTexture;
@@ -43,6 +46,13 @@ Shader "GrassCoverageMerge"
         layout(binding = 11, rgba16f) restrict uniform image2D GBufferEmissive;
         layout(binding = 12, rgba16f) restrict writeonly uniform image2D GBufferVelocity;
         layout(binding = 13, r8) restrict writeonly uniform image2D GBufferThin;
+
+        // The C++ side is ShaderPush::GrassCoverageMerge (View/GrassCoverage.cpp AddMerge).
+        PushConstant PushConstants
+        {
+            // The view's GrassFieldLens::NormalTurn (GrassFieldLens.hpp): 0 = the blade's own normal.
+            float NormalTurn;
+        };
 
         // The slots that are one surface's or the other's, never a mix: the grass's where it owns the pixel. A
         // grass texel casts no contact shadow (GRASS-FLICKER-INDEP: the sun contact trace reads one depth a pixel and a
@@ -72,7 +82,9 @@ Shader "GrassCoverageMerge"
             const bool owns = GrassCoverageOwnsPixel(record);
 
             const vec4 grassA        = texelFetch(GrassSurfaceATexture, pixel, 0);
-            const vec4 grassB        = texelFetch(GrassSurfaceBTexture, pixel, 0);
+            const vec4 grassSurfaceB = texelFetch(GrassSurfaceBTexture, pixel, 0);
+            // The footprint's normal, for both writes below (the replace and the mix); roughness stays the blade's.
+            const vec4 grassB = vec4(GrassFootprintNormal(grassSurfaceB.xyz, NormalTurn), grassSurfaceB.w);
             const vec4 grassEmissive = texelFetch(GrassSurfaceEmissiveTexture, pixel, 0);
             const vec4 backB         = imageLoad(GBufferB, pixel);
 

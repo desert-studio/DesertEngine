@@ -153,10 +153,12 @@ namespace Desert::Graphic
         // "Grass: Coverage Merge": a compute node, the G-buffer's six slots read and written in place as storage
         // images. Per pixel with a grass sample, share = grass samples / Samples: A, B, emissive mix by share (the
         // normal renormalised); shading word, velocity and thin mark are replaced when share >= 0.5. A pixel with
-        // no grass sample is not touched. Error (named) on a ref of another graph, an extent or a format that is
-        // not the G-buffer's.
+        // no grass sample is not touched. The grass normal is the view's footprint normal: turned to the field's
+        // up by @p normalTurn, the view's GrassFieldLens::NormalTurn (GRASS-AA-ALL D5, Common/GrassFootprint.glslh;
+        // 0 = the blade's own normal, a view with history). Error (named) on a ref of another graph, an extent or a
+        // format that is not the G-buffer's, or @p normalTurn outside 0..1.
         [[nodiscard]] Common::BoolResultStr AddMerge( RDG::Builder& graph, const GrassCoverageTargets& targets,
-                                                      const GrassCoverageGBuffer& gbuffer ) const;
+                                                      const GrassCoverageGBuffer& gbuffer, float normalTurn ) const;
 
     private:
         struct Programs;
