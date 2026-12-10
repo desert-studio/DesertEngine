@@ -83,7 +83,7 @@ namespace Desert::Graphic
         if ( !luminance.IsValid() )
             return Common::MakeFormattedError<RDG::TextureRef>(
                  "{}", "UpscalerExposure: the luminance is not a texture of this graph" );
-        // The composite's scale over the luminance (middle grey, or the manual multiplier): never above zero means
+        // The composite's scale over the luminance (1 in auto mode, or the manual multiplier): never above zero means
         // the caller named no exposure for this frame - refused, never replaced.
         if ( !( scale > 0.0f ) )
             return Common::MakeFormattedError<RDG::TextureRef>(

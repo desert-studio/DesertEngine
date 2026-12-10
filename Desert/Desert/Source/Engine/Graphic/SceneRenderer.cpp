@@ -5629,11 +5629,15 @@ namespace Desert::Graphic
         // and the SSAA downsample have no history.
         const std::vector<HistoryRefs> histories =
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
-        // The composite's multiplier as two operands (TemporalUpscalerInputs::ExposureScale); the tonemap owns its mode
+        // The upscaler's exposure as two operands (TemporalUpscalerInputs::ExposureScale); the tonemap owns its mode
         // and manual scale. The AutoExposure node runs in manual mode too, but only auto mode tonemaps by it.
+        // Auto mode hands scale 1 (the adapted luminance maps to 1.0), not the composite's middle grey: at middle grey
+        // the vendor resolves see a 5.5x darker frame and flash single blade pixels against the converged pose
+        // (GRASS-AA-FINISH posepop d100 36 / q100 52.5 at middle grey, 1 / 10.5 at scale 1, scn-1210-173427 vs 175249);
+        // the FSR motion flicker does not depend on it (GRASS-FSR-ROOT-KO2).
         const System::TonemapRenderer& tonemap  = *m_Systems.Tonemap;
         const bool                     fromNode = tonemap.IsAutoExposureEnabled() && exposure.IsValid();
-        const float exposureScale = fromNode ? kExposureMiddleGrey
+        const float exposureScale = fromNode ? 1.0f
                                   : tonemap.IsAutoExposureEnabled() && m_LastExposure > 0.0f ? m_LastExposure
                                                                                               : tonemap.GetExposure();
         TemporalUpscalerInputs inputs{

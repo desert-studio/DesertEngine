@@ -6,7 +6,7 @@ Shader "UpscalerExposure"
         // The exposure image a vendor temporal upscaler takes (Graphic::UpscalerExposure, UpscalerExposure.hpp): 1x1,
         // THE MULTIPLIER THE COMPOSITE TONEMAPS THIS FRAME WITH, by the composite's own law
         // (SceneComposite.shader): ExposureScale / LuminanceTexture.g. Auto exposure hands AutoExposure's 1x1 (.g =
-        // the adapted luminance x 2^-compensation, AEAverage.shader) and middle grey; manual exposure hands unit
+        // the adapted luminance x 2^-compensation, AEAverage.shader) and scale 1 (SceneRenderer.cpp says why); manual exposure hands unit
         // luminance and the manual multiplier (TemporalUpscalerInputs::Exposure / ExposureScale). The pass has no
         // number of its own (FidelityFX-SDK super-resolution-upscaler.md: "The exposure value should match that
         // which the application uses during any subsequent tonemapping passes").
@@ -26,7 +26,7 @@ Shader "UpscalerExposure"
         // The C++ side is ShaderPush::UpscalerExposure (generated), filled by Graphic::UpscalerExposure::AddPass.
         PushConstant PushConstants
         {
-            float ExposureScale; // the composite's scale over the luminance: middle grey or the manual multiplier
+            float ExposureScale; // the composite's scale over the luminance: 1 (auto) or the manual multiplier
         };
 
         void main()

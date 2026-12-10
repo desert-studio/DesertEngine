@@ -74,7 +74,7 @@ namespace Desert::Graphic
         // uses during any subsequent tonemapping passes"):
         //   * auto exposure   - Exposure = last frame's AutoExposure 1x1 (AutoExposure.Previous; .g = the adapted
         //                       luminance x 2^-compensation, the number the composite divides middle grey by) and
-        //                       ExposureScale = kExposureMiddleGrey (AutoExposureRules.hpp);
+        //                       ExposureScale = 1, not middle grey (measured, SceneRenderer AddFrameTemporal);
         //   * manual exposure - Exposure = unit luminance (System.White) and ExposureScale = the manual multiplier
         //                       of the composite (ManualExposureScale x 2^AutoExposureBias).
         // ExposureScale > 0 on every frame a vendor upscaler runs; 0 is refused by name, never replaced. The

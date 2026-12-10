@@ -1,4 +1,4 @@
-# GRASS-FSR-PHASE: the dose of FSR's jitter sequence length (AntiAliasing.FSR.JitterPhasePercent 100/200/400/800 of the SDK's phase count, GRASS-AA-FINISH D4/D5): the tilt poses against r100 and the rest; a red run names the remainder of D4 by the numbers of the doses.
+# GRASS-FSR-PHASE: the dose of FSR's jitter sequence length (AntiAliasing.FSR.JitterPhasePercent 100/256/512/800 (the values the Quality palette offers: Min, Max, powers of two) of the SDK's phase count, GRASS-AA-FINISH D4/D5): the tilt poses against r100 and the rest; a red run names the remainder of D4 by the numbers of the doses.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано run Quality "Quality: Textures High"
@@ -44,28 +44,28 @@
 Тогда-вид p100_15 FSR, AntiAliasing.FSR.JitterPhasePercent 100, the tilt poses: the blades of r100_15, no blink between poses
 Когда run Anti-Aliasing "Anti-Aliasing: FSR"
 Когда run View "View mode: Lit"
-Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 200"
+Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 256"
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
 Когда --subject viewport set Camera.Tilt 0.04
-Когда frames 16 --series p200 --warmup 30
+Когда frames 16 --series p256 --warmup 30
 Когда --subject viewport set Camera.Tilt 0
-Тогда-вид p200_15 FSR, AntiAliasing.FSR.JitterPhasePercent 200, the tilt poses: the blades of r100_15, no blink between poses
+Тогда-вид p256_15 FSR, AntiAliasing.FSR.JitterPhasePercent 256, the tilt poses: the blades of r100_15, no blink between poses
 Когда run Anti-Aliasing "Anti-Aliasing: FSR"
 Когда run View "View mode: Lit"
-Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 400"
+Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 512"
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
 Когда --subject viewport set Camera.Tilt 0.04
-Когда frames 16 --series p400 --warmup 30
+Когда frames 16 --series p512 --warmup 30
 Когда --subject viewport set Camera.Tilt 0
-Тогда-вид p400_15 FSR, AntiAliasing.FSR.JitterPhasePercent 400, the tilt poses: the blades of r100_15, no blink between poses
+Тогда-вид p512_15 FSR, AntiAliasing.FSR.JitterPhasePercent 512, the tilt poses: the blades of r100_15, no blink between poses
 Когда run Anti-Aliasing "Anti-Aliasing: FSR"
 Когда run View "View mode: Lit"
 Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 800"
@@ -90,14 +90,14 @@
 Тогда-вид pr100_15 FSR, AntiAliasing.FSR.JitterPhasePercent 100, at rest: the meadow stands still, no shimmer with the jitter
 Когда run Anti-Aliasing "Anti-Aliasing: FSR"
 Когда run View "View mode: Lit"
-Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 400"
+Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent 512"
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,250,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
-Когда frames 16 --series pr400 --warmup 30
-Тогда-вид pr400_15 FSR, AntiAliasing.FSR.JitterPhasePercent 400, at rest: the meadow stands still, no shimmer with the jitter
+Когда frames 16 --series pr512 --warmup 30
+Тогда-вид pr512_15 FSR, AntiAliasing.FSR.JitterPhasePercent 512, at rest: the meadow stands still, no shimmer with the jitter
 Когда run Quality "Quality: AntiAliasing.FSR.JitterPhasePercent Level"
-Порог p400_15 flickermovedmatched:p400_0,r100 < 1.0
-Порог pr400_15 flickermoved:pr400_0 < 0.45
+Порог p512_15 flickermovedmatched:p512_0,r100 < 1.0
+Порог pr512_15 flickermoved:pr512_0 < 0.45
