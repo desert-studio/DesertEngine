@@ -2,6 +2,7 @@
 #include <Editor/Import/Scene/SourceSceneCollision.hpp>
 #include <Editor/Import/SourceScene.hpp>
 
+#include <Common/Content/AssetEnvelope.hpp>
 #include <Common/Content/AssetMigrate.hpp>
 #include <Common/Core/Constants.hpp>
 #include <Engine/Assets/AssetManager.hpp>
@@ -34,6 +35,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define GLM_ENABLE_EXPERIMENTAL
@@ -111,11 +113,23 @@ namespace Desert::Editor
                 for ( const Common::Content::PlannedFile& row : plan.GetValue().Files )
                     if ( row.Action == Common::Content::MigrationAction::Refuse )
                         missing.push_back( std::format( "{}: {}", row.Key, row.Reason ) );
+            // Both classes the audio table names must be class assets of the project, as SoundClassRegistry::Load
+            // asks at Play.
             if ( const auto audio = Audio::ReadProjectAudioSettings(); !audio )
                 missing.push_back( audio.GetError() );
-            else if ( const auto soundClass = Audio::ProjectSoundClass( Audio::ProjectClassRole::Default );
-                      !soundClass )
-                missing.push_back( soundClass.GetError() );
+            else
+                for ( const auto [role, field] : { std::pair{ Audio::ProjectClassRole::Default, "Default" },
+                                                   std::pair{ Audio::ProjectClassRole::Media, "Media" } } )
+                {
+                    const auto soundClass = Audio::ProjectSoundClass( role );
+                    if ( !soundClass )
+                        missing.push_back( soundClass.GetError() );
+                    else if ( Assets::ContentRegistry::KeyForHandle( static_cast<uint64_t>(
+                                   Common::Content::HandleForGuid( soundClass.GetValue() ) ) )
+                                   .empty() )
+                        missing.push_back( std::format( "the {} sound class {} is no asset of the project", field,
+                                                        Common::Content::AssetGuidToText( soundClass.GetValue() ) ) );
+                }
             const auto profiles = Physics::CollisionProfiles::Read( Common::Constants::Path::PROJECT_CONFIG_PATH /
                                                                     Physics::kCollisionProfilesFileName );
             if ( !profiles )
