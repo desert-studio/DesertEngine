@@ -83,6 +83,12 @@ namespace Desert::Core
 
 namespace Desert::Player
 {
+    // Milliseconds since a startup-clock instant (RuntimeLayer.cpp, RuntimeLayerShots.cpp).
+    [[nodiscard]] inline double MsSince( const Core::StartupClock::time_point start )
+    {
+        return std::chrono::duration<double, std::milli>( Core::StartupClock::now() - start ).count();
+    }
+
     // THE START OF THE PROCESS, owned by the application (RuntimeApp) and read by the layer: the progress the
     // application's constructor and the layer's boot steps report into, and the history that weighs it.
     struct RuntimeStartup

@@ -266,11 +266,6 @@ namespace
         return Desert::Core::BootStep{ std::move( label ), std::string(), std::move( body ), {} };
     }
 
-    [[nodiscard]] double MsSince( const Desert::Core::StartupClock::time_point start )
-    {
-        return std::chrono::duration<double, std::milli>( Desert::Core::StartupClock::now() - start ).count();
-    }
-
     // THE PRESENT'S PROGRAMS (the blit and Render2D's four), the ones the ShaderBoot adopts first: once they resolve
     // the loading screen moves from the application's boot cover to this host's own Render2D.
     constexpr std::string_view kPresentPrograms[] = { "SwapchainBlit", "UI2D", "UIText", "UIGlass", "UIRetainer" };
