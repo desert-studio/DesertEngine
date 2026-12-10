@@ -1,0 +1,38 @@
+# GRASS-REACH: the meadow of FIELD_Barn out to its authored EndCullDistance (24000 cm) through the 70-degree lens (x1.428 reach) at Foliage High inside the 512 MB tile-slot budget: no reach shortening, no unbuilt tile, Foliage under its ceiling. Design S:/aftmp/DESIGN-GRASS-REACH-SLOTS.md (distance-level tiles); red run: Scenarios/Foliage/GRASS-AA-FINISH.scn scn-1210-145955 (reach_15 log-count 3, 555886 slots asked of 223882).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.06,-1
+Мерило
+Когда frames 16 --series far --warmup 200
+Тогда-вид far_15 TAA at rest, looking along the meadow: grass stands out to the far edge of the field (240 m), thinning into the ground; no bare band, no tile-shaped hole
+Когда profile-dump
+Когда frames 16 --series reach --warmup 200
+Тогда-вид reach_15 TAA at rest, the same view measured: the same meadow as far_15, grass to the far edge
+Когда --subject viewport set Camera.Direction -0.15,-0.06,1
+Когда frames 4 --series back --warmup 2
+Тогда-вид back_3 TAA two frames after a half turn: the meadow behind stands whole, no tile popping in
+Порог reach_15 log-count:(Foliage.GrassCullDistanceScalePercent) < 1
+Порог reach_15 log-count:unbuilt < 1
+Порог reach_15 profile:gpu-system:Foliage < 3.77
