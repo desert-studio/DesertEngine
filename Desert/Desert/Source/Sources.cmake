@@ -427,6 +427,8 @@ set(DESERT_SOURCES
     "Engine/Core/SceneEntityIndex.hpp"
     "Engine/Core/SceneGeneration.cpp"
     "Engine/Core/SceneGeneration.hpp"
+    "Engine/Core/SceneLoadingScreenRead.cpp"
+    "Engine/Core/SceneLoadingScreenRead.hpp"
     "Engine/Core/SceneRenderState.hpp"
     "Engine/Core/SceneSettings.hpp"
     "Engine/Core/SceneUpgrade/SceneUpgrade.cpp"
