@@ -240,6 +240,18 @@ namespace Common::Scalability
         TsrRejectionAntiAliasing,      // r.TSR.RejectionAntiAliasingQuality: spatial AA of rejected pixels. 0..2
         TsrReprojectionField,          // r.TSR.ReprojectionField: depth-anti-aliased reprojection + jacobian. 0/1
         TsrResurrection,               // r.TSR.Resurrection: resurrect disoccluded history from a kept frame. 0/1
+        // FSR (Graphic::Fsr3Upscaler): the five accumulation keys of FidelityFX FSR 3.1.4
+        // (ffx_fsr3upscaler.h FfxFsr3UpscalerConfigureKey), in thousandths (1000 = 1.0); the defaults are the
+        // SDK's documented values (333 / -333 for its 1/3 / -1/3). Handed to ffxFsr3UpscalerSetConstant when the
+        // view's context is created and when a value changes.
+        // Read only while FSR runs.
+        FsrVelocityFactor,            // FVELOCITYFACTOR: how much motion lowers accumulation. 0..1000
+        FsrReactivenessScale,         // FREACTIVENESSSCALE: the reactive mask's weight. 0..4000
+        FsrShadingChangeScale,        // FSHADINGCHANGESCALE: the reactiveness of FSR's own shading change. 0..4000
+        FsrAccumulationAddedPerFrame, // FACCUMULATIONADDEDPERFRAME: accumulation added per frame after a
+                                      // disocclusion or under the reactive mask. 0..1000
+        FsrMinDisocclusionAccumulation, // FMINDISOCCLUSIONACCUMULATION: the accumulation a disoccluded pixel
+                                        // starts from (negative: it adds from frame N+2). -1000..1000
         TextureMipBias,          // Textures: material texture LOD bias, 1/100 mip (UE r.Streaming.MipBias): added
                                  // to the view's MaterialMipBias and taken out of the streamed mip. 0..400
         TextureStreamingPoolMiB, // Textures: mip streaming pool budget (r.Streaming.PoolSize),
