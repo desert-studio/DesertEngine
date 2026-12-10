@@ -507,8 +507,11 @@ namespace Desert::Runtime
              m_Materials[handle][VariantSlot( Graphic::MeshVertexPath::Static, Graphic::MeshPass::Forward )];
         // Parked, not destroyed: the register takes no render fence, so a frame in flight may still be recording
         // with the cell it replaces (Invalidate's rule).
+        // The parked pointer keeps its asset in m_Retired: the frame still drawing it asks for its siblings, and
+        // the answer is the sibling of the build that replaces it (OriginOf).
         if ( cell )
         {
+            m_Retired[cell.get()] = RetiredBuild{ handle, m_DisplacedBuilt.contains( cell.get() ), cell };
             m_BuiltToAsset.erase( cell.get() );
             m_DisplacedBuilt.erase( cell.get() );
             m_Graveyard.Park( std::move( cell ), Engine::FrameManager::GetInstance().GetAbsoluteFrameCount() );
@@ -917,7 +920,8 @@ namespace Desert::Runtime
                 // material rather than the base it overrides. NOT READ HERE (AL1-4): Get runs in a frame,
                 // so an unread shell starts its read and answers Pending (nullptr) until it lands.
                 if ( !RequestIfUnread( ait->second ) )
-                    return nullptr;
+                    return nullptr; // VariantMiss::Pending (read in m_Requests), or Refused by the read's BROKEN
+                                    // line
                 auto*      surf = dynamic_cast<Assets::SurfaceMaterialAsset*>( ait->second.get() );
                 const auto parentId =
                      ( surf != nullptr ) ? surf->Data().InstanceParentId() : std::optional<Common::UUID>{};
@@ -925,7 +929,7 @@ namespace Desert::Runtime
                 {
                     const auto parent = GetAssetHandleByExternal( *parentId );
                     if ( parent.IsNull() || parent == current )
-                        return nullptr;
+                        return nullptr; // VariantMiss::Refused: the parent chain is broken (MissOf names it)
                     current = parent;
                     continue;
                 }
@@ -946,11 +950,11 @@ namespace Desert::Runtime
             // the shader's default parameters and no textures -- a white surface where a green one was,
             // with nothing in the log. See MaterialService::EnsureLoaded.
             if ( !RequestIfUnread( ait->second ) )
-                return nullptr;
+                return nullptr; // VariantMiss::Pending (read in m_Requests), or Refused by the read's BROKEN line
 
             auto material = CreateSurfaceMaterial( ait->second.get(), path, pass, {}, displaced );
             if ( !material )
-                return nullptr; // CreateSurfaceMaterial named the material and the cell it refused
+                return nullptr; // VariantMiss::Refused: CreateSurfaceMaterial named the material and the cell
             auto* raw           = material.get();
             m_BuiltToAsset[raw] = current;
             if ( displaced )
@@ -959,7 +963,7 @@ namespace Desert::Runtime
             m_Materials[current][slot] = std::move( material );
             return raw;
         }
-        return nullptr;
+        return nullptr; // VariantMiss::Refused: FindOrDiscover named the handle the registry has no row for
     }
 
     Graphic::DataDrivenMaterial* MaterialService::GetVariant( const Graphic::Material* built,
@@ -967,7 +971,7 @@ namespace Desert::Runtime
                                                               Graphic::MeshPass        pass ) const
     {
         if ( !built )
-            return nullptr;
+            return nullptr; // VariantMiss::NotOwned: no material at all
 
         // Both axes come from the caller, because both are the caller's: a render pass owns the pass, and
         // the renderer owns whether this draw is instanced. What is NOT the caller's is the asset, and
@@ -975,22 +979,122 @@ namespace Desert::Runtime
         // the same parameters and the same textures by construction.
         //
         // The render workers ask this per draw: a built sibling is answered under the shared lock (R10).
+        //
+        // A pointer Invalidate / Register retired answers from its asset's CURRENT build (OriginOf): the frame
+        // still drawing it gets the cell of the same `.demat` with the textures that just landed.
         {
             const ReadGuard read;
-            const auto      it = m_BuiltToAsset.find( built );
-            if ( it == m_BuiltToAsset.end() )
-                return nullptr; // not service-owned: a renderer's own dedicated material has no `.demat`
-            const bool displaced = m_DisplacedBuilt.contains( built );
-            if ( const auto found = FindCell( it->second, path, pass, displaced );
+            const auto      origin = OriginOf( built );
+            if ( !origin.Known )
+                return nullptr; // VariantMiss::NotOwned: a renderer's own dedicated material has no `.demat`
+            if ( origin.Retired && !m_MaterialAssets.contains( origin.Asset ) )
+                return nullptr; // VariantMiss::Retired: its asset was released, there is no next build
+            if ( const auto found = FindCell( origin.Asset, path, pass, origin.Displaced );
                  found.Material || found.Settled )
-                return AsSurface( found.Material, path, pass );
+                return AsSurface( found.Material, path, pass ); // a settled null: MissOf tells which
         }
         const WriteGuard write( Fence::JoinRender );
-        const auto       it = m_BuiltToAsset.find( built );
-        if ( it == m_BuiltToAsset.end() )
-            return nullptr; // invalidated between the two locks
-        const bool displaced = m_DisplacedBuilt.contains( built );
-        return AsSurface( Get( it->second, path, pass, displaced ), path, pass );
+        const auto       origin = OriginOf( built );
+        if ( !origin.Known )
+            return nullptr; // VariantMiss::NotOwned: the parked object was collected between the two locks
+        if ( origin.Retired && !m_MaterialAssets.contains( origin.Asset ) )
+            return nullptr; // VariantMiss::Retired: released between the two locks; never rediscovered from here
+        return AsSurface( Get( origin.Asset, path, pass, origin.Displaced ), path, pass );
+    }
+
+    MaterialService::BuiltOrigin MaterialService::OriginOf( const Graphic::Material* built ) const
+    {
+        if ( built == nullptr )
+            return BuiltOrigin{};
+        if ( const auto it = m_BuiltToAsset.find( built ); it != m_BuiltToAsset.end() )
+            return BuiltOrigin{ it->second, m_DisplacedBuilt.contains( built ), false, true };
+        // A row whose material is already gone is not an answer: its address may belong to anything now.
+        if ( const auto it = m_Retired.find( built ); it != m_Retired.end() && !it->second.Alive.expired() )
+            return BuiltOrigin{ it->second.Asset, it->second.Displaced, true, true };
+        return BuiltOrigin{};
+    }
+
+    const char* MaterialService::VariantMissName( const VariantMiss miss ) noexcept
+    {
+        switch ( miss )
+        {
+            case VariantMiss::None:
+                return "None";
+            case VariantMiss::Pending:
+                return "Pending";
+            case VariantMiss::Retired:
+                return "Retired";
+            case VariantMiss::NotOwned:
+                return "NotOwned";
+            case VariantMiss::Refused:
+                return "Refused";
+        }
+        return "Unknown";
+    }
+
+    MaterialService::VariantMiss MaterialService::MissOf( const BuiltOrigin& origin, Graphic::MeshVertexPath path,
+                                                          Graphic::MeshPass pass ) const
+    {
+        if ( !origin.Known )
+            return VariantMiss::NotOwned;
+        // Get's walk, step for step, under the caller's exclusive lock: the first link that stops it is the
+        // reason.
+        Assets::AssetHandle current = origin.Asset;
+        for ( int depth = 0; depth < 8; ++depth )
+        {
+            if ( m_Requests.contains( current ) )
+                return VariantMiss::Pending;
+            const auto ait = m_MaterialAssets.find( current );
+            if ( ait == m_MaterialAssets.end() )
+            {
+                if ( origin.Retired && current == origin.Asset )
+                    return VariantMiss::Retired;
+                if ( IsKnownMissing( current ) )
+                    return VariantMiss::Refused; // FindOrDiscover named the handle the registry has no row for
+                LOG_ERROR( "[Materials] '{}' ({} x {}): the material asset is not registered and no registry row "
+                           "was read for it, so the cell has no material.",
+                           static_cast<uint64_t>( current ), Graphic::MeshVertexPathName( path ),
+                           Graphic::MeshPassName( pass ) );
+                return VariantMiss::Refused;
+            }
+            const auto& shell = ait->second;
+            const auto  name  = shell->GetMetadata().Filepath.generic_string();
+            if ( shell->IsBroken() )
+                return VariantMiss::Refused; // the read's completion named it BROKEN
+            if ( !shell->IsReadyForUse() )
+            {
+                LOG_ERROR( "[Materials] '{}' ({} x {}): the material is unread and no read of it is in flight, so "
+                           "the cell has no material.",
+                           name, Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ) );
+                return VariantMiss::Refused;
+            }
+            const auto* surf = dynamic_cast<const Assets::SurfaceMaterialAsset*>( shell.get() );
+            const auto  parentId =
+                 ( surf != nullptr ) ? surf->Data().InstanceParentId() : std::optional<Common::UUID>{};
+            if ( !parentId.has_value() )
+                break;
+            const auto parent = FindHandleByExternal( *parentId );
+            if ( parent.IsNull() )
+            {
+                if ( IsKnownMissing( Assets::AssetHandle{ *parentId } ) )
+                    return VariantMiss::Refused; // FindOrDiscover named the parent the registry has no row for
+                LOG_ERROR( "[Materials] '{}' ({} x {}): its instance parent {} is not registered, so the cell has "
+                           "no material.",
+                           name, Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ),
+                           static_cast<uint64_t>( Assets::AssetHandle{ *parentId } ) );
+                return VariantMiss::Refused;
+            }
+            if ( parent == current )
+            {
+                LOG_ERROR( "[Materials] '{}' ({} x {}): the material names itself as its instance parent, so the "
+                           "cell has no material.",
+                           name, Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ) );
+                return VariantMiss::Refused;
+            }
+            current = parent;
+        }
+        // Every link resolved: the cell itself was refused, and CreateSurfaceMaterial (or AsSurface) named it.
+        return VariantMiss::Refused;
     }
 
     Graphic::DataDrivenMaterial* MaterialService::GetViewVariant( const Graphic::Material* built,
@@ -1019,19 +1123,14 @@ namespace Desert::Runtime
         {
             const ReadGuard read;
             if ( auto* copy = FindSibling( built, path, pass, view, Core::ShaderVariant{}, nullptr ) )
-                return ViewVariantAnswer{ copy, false };
+                return ViewVariantAnswer{ copy, VariantMiss::None };
         }
         // A miss decides under ONE exclusive hold: the read SiblingOf starts completes on a worker under this same
         // lock, so "pending" cannot turn into "loaded" between the lookup and the answer.
-        const WriteGuard  serviceLock( Fence::LockOnly );
-        ViewVariantAnswer answer;
-        answer.Material = SiblingOf( built, path, pass, view, Core::ShaderVariant{}, nullptr );
-        if ( answer.Material == nullptr )
-        {
-            const auto it  = m_BuiltToAsset.find( built );
-            answer.Pending = it != m_BuiltToAsset.end() && m_Requests.contains( it->second );
-        }
-        return answer;
+        const WriteGuard serviceLock( Fence::LockOnly );
+        if ( auto* copy = SiblingOf( built, path, pass, view, Core::ShaderVariant{}, nullptr ) )
+            return ViewVariantAnswer{ copy, VariantMiss::None };
+        return ViewVariantAnswer{ nullptr, MissOf( OriginOf( built ), path, pass ) };
     }
 
     void MaterialService::ReleaseViewVariants( const void* owner )
@@ -1071,29 +1170,41 @@ namespace Desert::Runtime
         // view variant exists only where the plain one does.
         const auto* sibling = GetVariant( built, path, pass );
         if ( sibling == nullptr )
-            return nullptr;
-        const auto owner = m_BuiltToAsset.find( sibling );
-        if ( owner == m_BuiltToAsset.end() )
-            return nullptr;
+            return nullptr; // GetVariant's miss: NotOwned, Retired, Pending or Refused - MissOf tells which
+        // The sibling is the asset's live build (Get answered it from m_Materials under this lock), so its origin
+        // is in m_BuiltToAsset by the index's own rule; a sibling without one is that rule broken, named here.
+        const auto owner = OriginOf( sibling );
+        if ( !owner.Known || owner.Retired )
+        {
+            LOG_ERROR( "[Materials] the ({} x {}) sibling '{}' is not in the built-material index; refused.",
+                       Graphic::MeshVertexPathName( path ), Graphic::MeshPassName( pass ),
+                       sibling->GetShaderName() );
+            return nullptr; // VariantMiss::Refused, named above
+        }
 
         // A displaced built material's siblings are displaced too: one source (the section draws displaced
         // geometry) decides the base cell in EVERY view - a masked cascade caster or a card capture of a displaced
         // section that marched the `.Parallax` cell would put the relief on twice.
-        const bool   displaced = m_DisplacedBuilt.contains( built );
+        const bool   displaced = OriginOf( built ).Displaced;
         const size_t slot      = VariantSlot( path, pass, displaced );
-        auto&        views     = m_ViewMaterials[owner->second];
+        auto&        views     = m_ViewMaterials[owner.Asset];
         for ( const auto& v : views )
             if ( v.Slot == slot && v.View == view && v.Owner == asker && v.Defines == permutation.Defines )
                 return v.Material.get();
 
-        const auto ait = m_MaterialAssets.find( owner->second );
+        const auto ait = m_MaterialAssets.find( owner.Asset );
         if ( ait == m_MaterialAssets.end() )
-            return nullptr;
+        {
+            LOG_ERROR( "[Materials] '{}' ({} x {}): the asset of a live build is no longer registered; refused.",
+                       static_cast<uint64_t>( owner.Asset ), Graphic::MeshVertexPathName( path ),
+                       Graphic::MeshPassName( pass ) );
+            return nullptr; // VariantMiss::Refused, named above
+        }
         auto material = CreateSurfaceMaterial( ait->second.get(), path, pass, permutation, displaced );
         if ( !material )
-            return nullptr; // CreateSurfaceMaterial named the material and the cell it refused
+            return nullptr; // VariantMiss::Refused: CreateSurfaceMaterial named the material and the cell
         auto* raw = material.get();
-        raw->ClaimOwnership( Graphic::ResourceOwner::AssetService, owner->second );
+        raw->ClaimOwnership( Graphic::ResourceOwner::AssetService, owner.Asset );
         views.push_back( ViewVariant{ slot, view, permutation.Defines, asker, std::move( material ) } );
         return raw;
     }
@@ -1105,24 +1216,25 @@ namespace Desert::Runtime
                                                                const void*                asker ) const
     {
         // SiblingOf's lookup, step for step, with nothing inserted (m_ViewMaterials is found, never indexed).
-        const auto it = built != nullptr ? m_BuiltToAsset.find( built ) : m_BuiltToAsset.end();
-        if ( it == m_BuiltToAsset.end() )
-            return nullptr;
-        const bool displaced = m_DisplacedBuilt.contains( built );
-        const auto found     = FindCell( it->second, path, pass, displaced );
+        // Every null here is "not built yet, or a miss": never an answer - the caller re-asks SiblingOf under the
+        // exclusive lock, which builds the copy or ends in a VariantMiss (MissOf).
+        const auto origin = OriginOf( built );
+        if ( !origin.Known || ( origin.Retired && !m_MaterialAssets.contains( origin.Asset ) ) )
+            return nullptr; // NotOwned / Retired: SiblingOf decides it again under the exclusive lock
+        const auto found = FindCell( origin.Asset, path, pass, origin.Displaced );
         if ( found.Material == nullptr )
-            return nullptr;
-        const auto owner = m_BuiltToAsset.find( found.Material );
-        if ( owner == m_BuiltToAsset.end() )
-            return nullptr;
-        const auto views = m_ViewMaterials.find( owner->second );
+            return nullptr; // the cell is unbuilt or a miss: SiblingOf builds it or MissOf names it
+        const auto owner = OriginOf( found.Material );
+        if ( !owner.Known )
+            return nullptr; // SiblingOf names the broken index under the exclusive lock
+        const auto views = m_ViewMaterials.find( owner.Asset );
         if ( views == m_ViewMaterials.end() )
-            return nullptr;
-        const size_t slot = VariantSlot( path, pass, displaced );
+            return nullptr; // no copy built yet: SiblingOf builds it
+        const size_t slot = VariantSlot( path, pass, origin.Displaced );
         for ( const auto& v : views->second )
             if ( v.Slot == slot && v.View == view && v.Owner == asker && v.Defines == permutation.Defines )
                 return v.Material.get();
-        return nullptr;
+        return nullptr; // no copy built yet: SiblingOf builds it
     }
 
     bool MaterialService::Owns( const Graphic::Material* material ) const
@@ -1395,6 +1507,7 @@ namespace Desert::Runtime
         ++m_InvalidationVersion; // every consumer holding a raw Material* or a view copy (GpuInstancedDrawRecord) lets go
         m_BuiltToAsset.clear();
         m_DisplacedBuilt.clear();
+        m_Retired.clear(); // its objects die with the graveyard below
         m_MaterialAssets.clear();
         m_Requests.clear();
         m_ReportedMissing.clear();
@@ -1421,9 +1534,15 @@ namespace Desert::Runtime
         // alive (frames in flight reference its pools) but it is no longer THE material for this asset,
         // and GetVariant answering from it would hand a render pass a sibling of a material that is
         // about to be destroyed.
+        //
+        // The pointer is not forgotten, though: m_Retired keeps its asset for exactly as long as the parked object
+        // lives, so the frames still drawing it are answered with the sibling of the asset's NEXT build (a texture
+        // handed off retires every cell here, and its casters must not drop out for that frame).
         for ( auto& variant : it->second )
             if ( variant )
             {
+                m_Retired[variant.get()] =
+                     RetiredBuild{ handle, m_DisplacedBuilt.contains( variant.get() ), variant };
                 m_BuiltToAsset.erase( variant.get() );
                 m_DisplacedBuilt.erase( variant.get() );
                 m_Graveyard.Park( std::move( variant ),
@@ -1498,6 +1617,9 @@ namespace Desert::Runtime
                  // collection.
                  const auto& frames = Engine::FrameManager::GetInstance();
                  m_Graveyard.Collect( frames.GetAbsoluteFrameCount(), frames.GetMaxFramesInFlight() );
+                 // An index row never outlives its material: the address the allocator hands out next is not
+                 // found in m_Retired.
+                 std::erase_if( m_Retired, []( const auto& row ) { return row.second.Alive.expired(); } );
              } );
     }
 
@@ -1566,8 +1688,8 @@ namespace Desert::Runtime
     bool MaterialService::IsPending( const Graphic::Material* built ) const
     {
         const ReadGuard serviceLock;
-        const auto      it = m_BuiltToAsset.find( built );
-        return it != m_BuiltToAsset.end() && m_Requests.contains( it->second );
+        const auto      origin = OriginOf( built );
+        return origin.Known && m_Requests.contains( origin.Asset );
     }
 
     std::size_t MaterialService::GraveyardCount() const noexcept

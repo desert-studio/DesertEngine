@@ -8,7 +8,9 @@
 #include <unordered_set>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <string_view>
 
 #include <Engine/Graphic/Systems/RenderSystem.hpp>
@@ -3095,12 +3097,11 @@ namespace Desert::Graphic::System
         // set by each forward Declare from its SceneViewInputs.Vsm before it builds its draws.
         bool m_ForwardVirtualLocal = false;
         std::shared_ptr<GraphicsPipeline> DefaultSurfacePipeline();
-        // A caster whose material is Masked draws through its OWN template's (path x ShadowDepth) cell
-        // (ShadowCasterCellFor), on a per-cascade copy of that material (MaterialService::GetViewVariant) —
-        // its mask texture and clip threshold with it. The cascade material of the draw, or null when the
-        // caster takes the shared program (opaque, or no batched-path material).
+        // A Masked caster's own per-cascade (path x ShadowDepth) cell, or null; Pending/Retired set @p awaited.
         DataDrivenMaterial* MaskedCasterMaterial( const DataDrivenMaterial* material, MeshVertexPath path,
-                                                  uint32_t cascade ) const;
+                                                  uint32_t cascade, std::atomic<bool>& awaited ) const;
+        mutable std::mutex  m_NamedCasterMissesLock; // refused cells named once: "template|path|pass"
+        mutable std::unordered_set<std::string> m_NamedCasterMisses;
         // The shared caster pipelines of shadow view @p view, by path, and the cell pass they draw: ShadowDepth
         // for a cascade or local view (a sun cascade's pancaked, SetupShadowPass), VirtualShadowDepth for a
         // virtual shadow map level. Null where that caster is off.

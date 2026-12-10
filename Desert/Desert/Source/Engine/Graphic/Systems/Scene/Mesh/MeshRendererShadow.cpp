@@ -2316,28 +2316,51 @@ namespace Desert::Graphic::System
     }
 
     DataDrivenMaterial* MeshRenderer::MaskedCasterMaterial( const DataDrivenMaterial* material,
-                                                            MeshVertexPath path, uint32_t cascade ) const
+                                                            MeshVertexPath path, uint32_t cascade,
+                                                            std::atomic<bool>& awaited ) const
     {
+        using Miss = Runtime::MaterialService::VariantMiss;
         const MeshPass pass =
              IsVirtualShadowView( cascade ) ? MeshPass::VirtualShadowDepth : MeshPass::ShadowDepth;
         const auto answer =
              Runtime::ResourceRegistry::GetMaterialService()->ResolveViewVariant( material, path, pass, cascade );
-        auto* caster = answer.Material;
-        if ( caster == nullptr )
+        // Not drawn through the shared program instead: that is the square shadow this route exists to end.
+        // The reason comes from the same locked lookup as the answer - a separate IsPending raced the read's
+        // completion and named a loading material refused.
+        switch ( answer.Miss )
         {
-            // Not drawn through the shared program instead: that is the square shadow this route exists to end.
-            // A read in flight is not a refusal: the next frames ask again. Pending comes from the same locked
-            // lookup - a separate IsPending raced the read's completion and named a loading material refused.
-            if ( answer.Pending )
+            case Miss::None:
+                return answer.Material;
+            case Miss::Pending:
+            case Miss::Retired:
+                // Awaited, not refused: the caster comes on a later frame (the read lands, the owner drops the
+                // retired draw), so the static layer drawn without it is not kept.
+                awaited.store( true, std::memory_order_relaxed );
                 return nullptr;
-            static std::unordered_set<const DataDrivenMaterial*> s_Refused;
-            if ( s_Refused.insert( material ).second )
-                LOG_ERROR(
-                     "[Shadows] a Masked material ('{}') has no ({} x {}) caster of its own; its objects cast "
-                     "NO shadow on that path (MaterialService named the cell it refused).",
-                     material->GetShaderName(), MeshVertexPathName( path ), MeshPassName( pass ) );
+            case Miss::NotOwned:
+            case Miss::Refused:
+                break;
         }
-        return caster;
+        // One line per cell: a rebuilt material is a new pointer, the cell (template, path, pass) is the same.
+        const std::string cell  = std::format( "{}|{}|{}", material->GetShaderName(), MeshVertexPathName( path ),
+                                               MeshPassName( pass ) );
+        bool              first = false;
+        {
+            const std::lock_guard named( m_NamedCasterMissesLock );
+            first = m_NamedCasterMisses.insert( cell ).second;
+        }
+        if ( first && answer.Miss == Miss::NotOwned )
+            LOG_ERROR(
+                 "[Shadows] a Masked material ('{}') is not a MaterialService material, so it has no ({} x {}) "
+                 "caster of its own; its objects cast NO shadow on that path (MaterialService: {}).",
+                 material->GetShaderName(), MeshVertexPathName( path ), MeshPassName( pass ),
+                 Runtime::MaterialService::VariantMissName( answer.Miss ) );
+        else if ( first )
+            LOG_ERROR( "[Shadows] a Masked material ('{}') has no ({} x {}) caster of its own; its objects cast "
+                       "NO shadow on that path (MaterialService: {}, it named the cell it refused).",
+                       material->GetShaderName(), MeshVertexPathName( path ), MeshPassName( pass ),
+                       Runtime::MaterialService::VariantMissName( answer.Miss ) );
+        return nullptr;
     }
 
     GraphicsPipeline* MeshRenderer::CellPipeline( GraphicsPipeline* passState, const DataDrivenMaterial& cell )
@@ -2632,6 +2655,9 @@ namespace Desert::Graphic::System
         // The pipelines of the view's caster cells: the cascades' and local views' depth attachment, or the
         // virtual shadow map's attachment-less pool raster (IsVirtualShadowView).
         const CasterPipelines casters = CasterPipelinesOf( c );
+        // Set by MaskedCasterMaterial when a masked caster is awaited this frame (read in flight, retired draw):
+        // the static layer drawn without it is not kept (the cache-key reset after the masked draws).
+        std::atomic<bool> casterAwaited{ false };
 
         // Shadow casters are MATERIAL-INDEPENDENT (depth only), so batch purely by Mesh*: any
         // group of >= 2 identical meshes collapses into ONE instanced draw per cascade. This is
@@ -2967,10 +2993,10 @@ namespace Desert::Graphic::System
             const Geometry::LODMask fade = ShadowStaticFadeLod( static_cast<uint32_t>( i ) );
             if ( ShadowCasterFades( fade, layer ) ? !drawMovable : !drawStatic )
                 return;
-            auto* masked = MaskedCasterMaterial( mat, MeshVertexPath::Static, c );
+            auto* masked = MaskedCasterMaterial( mat, MeshVertexPath::Static, c, casterAwaited );
             if ( masked == nullptr )
             {
-                return; // refused by name, once
+                return; // awaited (the static layer is not kept) or refused by name, once per cell
             }
             // The caster's row is the lit draw's, from the scene material table (SyncGpuScene: the receiving
             // row; a caster never reads ReceiveSunShadows).
@@ -3195,10 +3221,10 @@ namespace Desert::Graphic::System
                                 caster = idCaster;
                         }
                         if ( !byId )
-                            caster = MaskedCasterMaterial( ismMat, MeshVertexPath::Instanced, c );
+                            caster = MaskedCasterMaterial( ismMat, MeshVertexPath::Instanced, c, casterAwaited );
                         if ( caster == nullptr )
                         {
-                            continue; // refused by name, once
+                            continue; // awaited (the static layer is not kept) or refused by name, once per cell
                         }
                         const std::optional<uint32_t> row = FindMaterialRow( ismMat, ismInst );
                         if ( !row )
@@ -3381,10 +3407,10 @@ namespace Desert::Graphic::System
                         continue;
                     }
                     // Hair cards, cloth fringes: the (Skinned x ShadowDepth) cell of ITS template.
-                    auto* caster = MaskedCasterMaterial( section.Material, MeshVertexPath::Skinned, c );
+                    auto* caster = MaskedCasterMaterial( section.Material, MeshVertexPath::Skinned, c, casterAwaited );
                     if ( caster == nullptr )
                     {
-                        continue; // refused by name, once
+                        continue; // awaited (the static layer is not kept) or refused by name, once per cell
                     }
                     const std::optional<uint32_t> row = FindMaterialRow( section.Material, section.Instance );
                     if ( !row )
@@ -3557,7 +3583,9 @@ namespace Desert::Graphic::System
                 }
             }
         }
-        bool maskedPending = false;
+        // A caster still awaited (MaskedCasterMaterial: its material's read in flight, or a retired draw) stales the
+        // cache as a compiling pipeline does.
+        bool maskedPending = casterAwaited.load( std::memory_order_relaxed );
         for ( const MaskedCasterDraw& draw : m_ScratchMaskedDraws )
         {
             DataDrivenMaterial* material  = draw.Set->Caster;
