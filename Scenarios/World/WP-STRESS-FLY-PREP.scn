@@ -1,0 +1,18 @@
+# WP-STRESS-FLY-PREP: the field foliage the stress recipe (CityGame/WorldStress.json) names lives in Projects/Desert;
+# it reaches ../CityGame through the engine's own Migrate (ASSET-MIGRATE), closure and GUIDs kept, before WorldGen
+# --preset stress64 can write the world. Opens the light WP_Protocol scene (FIELD_Barn exceeds the editor memory cap).
+# Run once per CityGame tree; a re-run writes 0 (identical) and still passes.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/WP_Protocol.desce
+Когда frames 60
+Когда migrate Foliage/FieldBarn/FB_PathEdge.defoliage ../CityGame/CityGame.deproj
+Когда migrate Foliage/FieldBarn/FB_ShrubA.defoliage ../CityGame/CityGame.deproj
+Когда migrate Foliage/FieldBarn/FB_TreeA.defoliage ../CityGame/CityGame.deproj
+Когда migrate Foliage/FieldBarn/FB_TreeB.defoliage ../CityGame/CityGame.deproj
+Когда migrate Foliage/FieldBarn/FB_TreeShrub.defoliage ../CityGame/CityGame.deproj
+Тогда-вид 1_done Desert: WP_Protocol после переноса — редактор жив, сцена на месте
+Порог 1_done migrate:missing:1 == 0
+Порог 1_done migrate:missing:2 == 0
+Порог 1_done migrate:missing:3 == 0
+Порог 1_done migrate:missing:4 == 0
+Порог 1_done migrate:missing:5 == 0
+Порог 1_done migrate:guid-mismatch:5 == 0
