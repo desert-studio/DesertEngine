@@ -306,6 +306,10 @@ def gpu_holder():
                 pid = int(f.read().strip() or 0)
         except (OSError, ValueError):
             pid = -1  # the lock is being written this instant: held
+    if pid > 0:
+        from guard_shell import process_names
+        if pid not in process_names():
+            pid = 0  # play_scenario's own rule: a lock whose pid is dead (a BSOD mid-run, 12-15) holds nothing
     programs = gpu_programs_running()
     return None if not pid and not programs else {"lock_pid": pid, "programs": programs}
 
