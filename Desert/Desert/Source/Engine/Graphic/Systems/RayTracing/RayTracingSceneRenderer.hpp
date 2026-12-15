@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // THE VIEW'S TLAS (UE FRayTracingScene::Create + its build pass). Every frame whose resolved methods trace rays
@@ -804,5 +805,28 @@ namespace Desert::Graphic::RayTracing
         std::vector<const RayTracingGeometryResource*> m_TracedGeometry;
         bool                                           m_TracedGeometryValid = false;
         uint64_t                                       m_TracedGpuRowsKey    = 0;
+
+        // THE ADDRESS VERSIONS THE ROWS CARRY (MEM-BUDGET5 D6): each distinct BLAS of the CPU rows with the
+        // GetAddressVersion read before its rows were encoded, sorted by geometry, made with the instance list
+        // (FollowAddressVersions). A frame finding a version moved re-encodes every
+        // CPU row of that BLAS (PatchRayTracingSceneRow) before the TLAS reads them; the GPU-written rows read
+        // each address every frame and key it (RayTracingGpuInstanceRows::Prepare), so their TLAS is built anyway.
+        std::vector<std::pair<const RayTracingGeometryResource*, uint64_t>> m_RowAddressVersions;
+        std::vector<const RayTracingGeometryResource*> m_AddressMoved; // CPU scratch: this frame's moved BLASes
+        // THE BLAS COMPACTION PUMP (MEM-BUDGET5 D5): each frame the BLASes of m_RowAddressVersions and of the
+        // GPU-instanced sources (m_Gather.GpuInstanced: their level and pressed primitives) whose compacted
+        // size came back (RayTracingGeometryResource::IsCompactionDue) are copied into storage of exactly that
+        // size. A source waits on the frame-retire deletion queue for the frames in flight, so a frame takes at
+        // most kCompactionSourceBytesInFlight / frames in flight of sources (at least one BLAS): the sources
+        // waiting never pile up into a transition peak. The totals feed the [RT] BLAS compaction line.
+        static constexpr uint64_t kCompactionSourceBytesInFlight = 32ull << 20u;
+        uint64_t                  m_CompactedGeometries          = 0;
+        uint64_t                  m_CompactionSourceBytes        = 0;
+        uint64_t                  m_CompactionCompactBytes       = 0;
+        // After a relist, before its rows are encoded: m_RowAddressVersions from m_Instances.
+        void FollowAddressVersions();
+        // Each frame after the instance rows: the compaction pump, then the rows of every BLAS whose address
+        // version moved (this view's compaction or another's) re-encoded. An error: a compaction copy failed.
+        [[nodiscard]] Common::BoolResultStr CompactAndFollowAddresses();
     };
 } // namespace Desert::Graphic::RayTracing

@@ -1,11 +1,13 @@
 #pragma once
 
+#include <Common/Core/ResultStr.hpp>
 #include <Engine/Geometry/MeshTypes.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
 #include <Engine/Graphic/Systems/RayTracing/RayTracingLayout.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -270,6 +272,14 @@ namespace Desert::Graphic::RayTracing
         return layout;
     }
 
+    // What one compaction step of a BLAS did (MEM-BUDGET5 D5): the device bytes of its storage before the step
+    // (the build's, sized by the driver's estimate) and after it (the compacted copy's).
+    struct RayTracingCompaction
+    {
+        uint64_t SourceBytes  = 0;
+        uint64_t CompactBytes = 0;
+    };
+
     // A built BLAS as the renderer sees it: the address a TLAS instance row points at. The API object behind it
     // (VulkanRayTracingGeometry) owns the acceleration structure and its storage and releases them on the
     // frame-retire rule when the last mesh reference drops.
@@ -279,12 +289,58 @@ namespace Desert::Graphic::RayTracing
         virtual ~RayTracingGeometryResource() = default;
 
         // VkAccelerationStructureInstanceKHR::accelerationStructureReference. Never 0 for a built resource.
+        // Read it again whenever GetAddressVersion moved: the resource may replace its storage.
         [[nodiscard]] virtual uint64_t GetDeviceAddress() const = 0;
+
+        // THE VERSION OF GetDeviceAddress (MEM-BUDGET5 D6): raised each time the resource replaces the storage the
+        // address names (a static BLAS's compacted copy). A TLAS row encoded at an older version names a structure
+        // that is already queued for release, so its owner re-encodes it in the frame that sees the new version.
+        // A resource whose rows are encoded anew every frame it is rebuilt (the dynamic targets, built with
+        // ALLOW_UPDATE and never compacted) never raises it. Not virtual: every frame reads it once per distinct
+        // BLAS a view traces.
+        [[nodiscard]] uint64_t GetAddressVersion() const
+        {
+            return m_AddressVersion.load( std::memory_order_acquire );
+        }
+        // True from the moment the build that sized a compacted copy has finished on the GPU until the renderer
+        // that traces the resource takes the step (RT_Compact). Only a static BLAS (built with ALLOW_COMPACTION)
+        // ever sets it. Not virtual, for the same reason as the version.
+        [[nodiscard]] bool IsCompactionDue() const
+        {
+            return m_CompactionDue.load( std::memory_order_acquire );
+        }
+        // THE COMPACTION STEP (MEM-BUDGET5 D5), on the render thread, once IsCompactionDue: the structure is
+        // copied COMPACT into storage of its exact size, the address moves under a new version, and the build's
+        // storage goes to the frame-retire queue (frames in flight still trace it). What the structure answers to
+        // a ray is unchanged, so the step is const (the storage members are the relocatable representation). The
+        // step is taken once: IsCompactionDue is false after it whatever it answered. An error: the copy could not
+        // be made; the resource keeps tracing its build storage.
+        [[nodiscard]] virtual Common::ResultStr<RayTracingCompaction> RT_Compact() const
+        {
+            return Common::MakeError<RayTracingCompaction>(
+                 "RT_Compact on a BLAS that is never compacted (only a static BLAS sets IsCompactionDue)" );
+        }
         // Bytes of the acceleration-structure storage this resource owns (the RT scene stats overlay; the
         // ledger row of the same allocation is the census).
         [[nodiscard]] virtual uint64_t GetMemoryBytes() const = 0;
         // The buffers and segments this BLAS was built from (the metadata's geometry records). Valid while the
         // resource holds its build; a resource with no build answers no segments.
         [[nodiscard]] virtual RayTracingGeometryLayout GetMetadataLayout() const = 0;
+
+    protected:
+        // The storage the address names was replaced (RT_Compact): rows encoded before now are stale.
+        void RaiseAddressVersion() const
+        {
+            m_AddressVersion.fetch_add( 1u, std::memory_order_acq_rel );
+        }
+        // Set by the build's completion (any thread that collects finished submissions), cleared by RT_Compact.
+        void SetCompactionDue( const bool due ) const
+        {
+            m_CompactionDue.store( due, std::memory_order_release );
+        }
+
+    private:
+        mutable std::atomic<uint64_t> m_AddressVersion{ 0 };
+        mutable std::atomic<bool>     m_CompactionDue{ false };
     };
 } // namespace Desert::Graphic::RayTracing

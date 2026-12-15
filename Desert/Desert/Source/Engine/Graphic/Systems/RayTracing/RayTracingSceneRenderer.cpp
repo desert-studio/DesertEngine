@@ -547,6 +547,104 @@ namespace Desert::Graphic::RayTracing
         return true;
     }
 
+    void RayTracingSceneRenderer::FollowAddressVersions()
+    {
+        m_RowAddressVersions.clear();
+        for ( const RayTracingInstance& instance : m_Instances.Instances )
+            m_RowAddressVersions.emplace_back( static_cast<const RayTracingGeometryResource*>( instance.Geometry ),
+                                               0u );
+        // By geometry (std::ranges::less: a total order over pointers), one row each.
+        const auto geometryOf = []( const std::pair<const RayTracingGeometryResource*, uint64_t>& row )
+        { return row.first; };
+        std::ranges::sort( m_RowAddressVersions, {}, geometryOf );
+        const auto repeated = std::ranges::unique( m_RowAddressVersions, {}, geometryOf );
+        m_RowAddressVersions.erase( repeated.begin(), repeated.end() );
+        // The version first, the address when the rows are encoded after it: a storage replaced in between moves
+        // the version past the one kept, and the next frame re-encodes.
+        for ( auto& [geometry, version] : m_RowAddressVersions )
+            version = geometry->GetAddressVersion();
+    }
+
+    Common::BoolResultStr RayTracingSceneRenderer::CompactAndFollowAddresses()
+    {
+        DESERT_PROFILE_SCOPE( "RayTracingScene: BlasCompaction" );
+        uint64_t   sourceBytes  = 0;
+        uint64_t   compactBytes = 0;
+        uint32_t   compacted    = 0;
+        // The sources retire after the frames in flight: this frame's share of the in-flight budget.
+        const uint64_t frameBudget =
+             kCompactionSourceBytesInFlight /
+             std::max( 1u, Engine::FrameManager::GetInstance().GetMaxFramesInFlight() );
+        // A refused copy stops the pump for this frame, but the rows of the BLASes already moved are still
+        // re-encoded below before the refusal is answered.
+        std::string refused;
+        const auto  compact = [&]( const void* const resource )
+        {
+            const auto* const geometry = static_cast<const RayTracingGeometryResource*>( resource );
+            if ( !refused.empty() || geometry == nullptr || !geometry->IsCompactionDue() )
+                return;
+            // At least one a frame, so a source past the budget alone is still compacted.
+            if ( compacted != 0 && sourceBytes + geometry->GetMemoryBytes() > frameBudget )
+                return;
+            const Common::ResultStr<RayTracingCompaction> done = geometry->RT_Compact();
+            if ( !done )
+            {
+                refused = done.GetError();
+                return;
+            }
+            sourceBytes += done.GetValue().SourceBytes;
+            compactBytes += done.GetValue().CompactBytes;
+            ++compacted;
+        };
+        for ( const auto& row : m_RowAddressVersions )
+            compact( row.first );
+        // The GPU-written rows' BLASes (the landscape grass's levels and their pressed steps): read live each
+        // frame.
+        for ( const RayTracingGpuInstanceSource& source : m_Gather.GpuInstanced )
+        {
+            if ( source.Primitive < m_Gather.Primitives.size() )
+                compact( m_Gather.Primitives[source.Primitive].Geometry );
+            if ( source.PressedPrimitive == kNoPressedPrimitive ||
+                 static_cast<std::size_t>( source.PressedPrimitive ) + kRayTracingBladePressSteps >
+                      m_Gather.Primitives.size() )
+                continue;
+            for ( uint32_t k = 0; k < kRayTracingBladePressSteps; ++k )
+                compact( m_Gather.Primitives[source.PressedPrimitive + k].Geometry );
+        }
+        if ( compacted != 0 )
+        {
+            m_CompactedGeometries += compacted;
+            m_CompactionSourceBytes += sourceBytes;
+            m_CompactionCompactBytes += compactBytes;
+            LOG_INFO( "[RT] BLAS compaction: {} geometries, {:.1f} MiB -> {:.1f} MiB", m_CompactedGeometries,
+                      static_cast<double>( m_CompactionSourceBytes ) / ( 1024.0 * 1024.0 ),
+                      static_cast<double>( m_CompactionCompactBytes ) / ( 1024.0 * 1024.0 ) );
+        }
+
+        // The CPU rows of every BLAS whose storage moved since they were encoded (this view's compaction above or
+        // another view's): re-encoded like a moved row, so the TLAS reads the new address this frame.
+        m_AddressMoved.clear();
+        for ( auto& [geometry, version] : m_RowAddressVersions )
+            if ( const uint64_t now = geometry->GetAddressVersion(); now != version )
+            {
+                version = now;
+                m_AddressMoved.push_back( geometry );
+            }
+        // m_AddressMoved is in m_RowAddressVersions' order: sorted by geometry.
+        for ( std::size_t instance = 0; !m_AddressMoved.empty() && instance < m_Instances.Instances.size();
+              ++instance )
+        {
+            const RayTracingInstance& row = m_Instances.Instances[instance];
+            if ( std::ranges::binary_search( m_AddressMoved,
+                                             static_cast<const RayTracingGeometryResource*>( row.Geometry ) ) &&
+                 PatchRayTracingSceneRow( m_SceneRows, static_cast<uint32_t>( instance ), row ) )
+                ++m_TlasMovedRows;
+        }
+        if ( !refused.empty() )
+            return Common::MakeFormattedError<bool>( "RayTracingScene: BLAS compaction: {}", refused );
+        return BOOLSUCCESS;
+    }
+
     Common::BoolResultStr RayTracingSceneRenderer::AddPasses(
          RDG::Builder& graph, bool required, const System::MeshRenderer& meshes, RayTracingSceneCache& cache,
          const glm::vec3& viewOrigin, const float drawDistanceScale, const RayTracingExternalPrimitives& external,
@@ -750,6 +848,7 @@ namespace Desert::Graphic::RayTracing
                 m_Instances.Skipped[reason] += m_Gather.Skipped[reason];
             m_ListSkipped         = m_Instances.Skipped;
             m_ListInstancesByKind = m_Instances.InstancesByKind;
+            FollowAddressVersions();
             m_SceneRows           = EncodeRayTracingSceneRows( m_Instances );
             m_ListValid           = true;
             m_TracedGeometryValid = false;
@@ -775,6 +874,10 @@ namespace Desert::Graphic::RayTracing
                          ++m_TlasMovedRows;
                  } );
         }
+        // Compacted BLASes (a new storage address) before any row reads an address: the CPU rows of a moved one
+        // here, the GPU-written ones in their Prepare below.
+        if ( const Common::BoolResultStr addresses = CompactAndFollowAddresses(); !addresses )
+            return addresses;
         // The GPU-instanced primitives' rows (the landscape grass), after the CPU rows: their BLAS is final now
         // (variants, procedural builds above).
         if ( !m_GpuInstanceRows && !m_Gather.GpuInstanced.empty() )
