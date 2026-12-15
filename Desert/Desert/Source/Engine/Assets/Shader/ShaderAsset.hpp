@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 
 #include <Engine/Assets/AssetGuidRef.hpp>
@@ -9,12 +10,18 @@
 
 #include <string_view>
 
+namespace Desert::Core::Formats
+{
+    struct ShaderProgramMeta;
+}
+
 namespace Desert::Assets
 {
     class ShaderAsset final : public AssetBase
     {
     public:
         ShaderAsset( const Common::Filepath& filepath );
+        ~ShaderAsset() override;
 
         Common::BoolResultStr LoadFromFile() override;
         Common::BoolResultStr Unload() override;
@@ -49,12 +56,24 @@ namespace Desert::Assets
             return m_TwoSided;
         }
 
+        // THE PROGRAM META OF THIS SOURCE (default program, no pass): the one parse of the text, owned here. It
+        // is computed on the first call (std::call_once, safe from any thread) and kept, value or refusal, until
+        // LoadFromFile or Unload replaces the text - they replace the answer with it. A reader that needs the
+        // template's Params asks this; it never parses GetShaderContent() itself (LOAD-ROOT D2: a parse per
+        // material-chain resolve was 75 % of the world's settle).
+        [[nodiscard]] const Common::ResultStr<Core::Formats::ShaderProgramMeta>& ProgramMeta() const;
+
     private:
+        // The answer and its once-flag are replaced as a pair (a once_flag cannot be reset), so one heap cell;
+        // defined in the .cpp so the includers of this header do not compile the meta type or <mutex>.
+        struct ProgramMetaAnswer;
+
         bool        m_ReadyForUse = false;
         std::string m_ShaderContent;
         std::string m_Role;
         bool        m_DefaultSurface = false;
         bool        m_TwoSided       = false;
+        std::unique_ptr<ProgramMetaAnswer> m_ProgramMeta;
     };
 
     class AssetManager;

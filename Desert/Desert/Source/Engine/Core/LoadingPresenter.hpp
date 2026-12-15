@@ -1,18 +1,24 @@
 #pragma once
 
-// LOADING-GAP-3 contract, extended by LOAD-POPIN (the movie). Committed before any package starts; edited by none.
+// LOADING-GAP-3 contract, extended by LOAD-POPIN (the movie) and LOAD-ROOT (the accent, the slot wait). Committed
+// before any package starts; edited by none.
 //
 // THE LOADING PRESENTER (C++ pattern: active object owning one resource on its own thread; the UE MoviePlayer
 // loading-thread role). Once the swap chain exists the Application hands the screen from the platform cover
 // (BootCover) to this presenter. While it is held, it alone acquires and presents swap chain images, every
 // kLoadingPresentPeriodMs, from its own thread: it uploads the newest picture, draws the motion (bar, spinner,
-// stage) and runs the one display-encode program. The main thread may stall for seconds; the screen does not.
+// stage) and encodes for the display with the blit itself. It owns no shader program and no pipeline: it presents
+// before the first program of the boot exists. The main thread may stall for seconds; the screen does not.
 //
 // LOAD-POPIN: THE MOVIE IS THE PRESENTER'S. A movie set with SetMovie is asked for its picture every present
 // (LoadingMovie::Beat) and drawn letterboxed on black, without the bar and the stage line, until it is Finished();
 // from then on the presenter shows the loading picture with its motion again. The movie plays only while the
 // presenter is held: a Release() with a movie still playing ends it (LoadingMovie::RequestSkip is not called;
 // the host decides the reveal, see RuntimeLayer). A world frame never draws a movie.
+//
+// LOAD-ROOT: THE ACCENT IS THE HOST'S TO POST. The motion's colour is content (Project::LoadingScreenSettings::
+// Accent); the host that posts the picture posts the accent with it. Until an accent is posted the bar fill and the
+// spinner are not drawn and the first beat that needed it logs an error once.
 //
 // RULES
 // - While held, no other code acquires or presents a swap chain image. A world frame recorded under
@@ -28,6 +34,8 @@
 #include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
 #include <Common/Core/ResultStr.hpp>
+
+#include <glm/vec4.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -63,6 +71,9 @@ namespace Desert::Core
         virtual void SetPicture( std::shared_ptr<const UI::LoadingScreenPicture> picture ) = 0;
         /// The bar fraction and the stage line the motion is drawn from (any thread).
         virtual void SetProgress( float fraction, std::string stage ) = 0;
+        /// The motion's colour, linear sRGB, as Project::LoadingScreenSettings::Accent (any thread); the presenter
+        /// takes the newest on its next present. Posted by the host together with its first picture.
+        virtual void SetAccent( const glm::vec4& linearAccent ) = 0;
 
         /// Main thread: the movie to play while held, from the next present on; null removes it. The presenter
         /// holds a reference until the movie is Finished() or removed.
@@ -81,7 +92,11 @@ namespace Desert::Core
         /// shown when it ended ("movie" while the movie was on screen). Any thread.
         [[nodiscard]] virtual double      LongestPresentGapMs() const = 0;
         [[nodiscard]] virtual std::string LongestPresentGapAt() const = 0;
-        /// Main thread: starts a new gap window (a travel starts one).
+        /// The longest single wait of the presenter thread for its own frame slot (the fence of the present it
+        /// submitted before) since the last ResetGap. Any thread. A present gap that is a slot wait was spent in
+        /// the GPU or its queue, not on the presenter thread: the two numbers are read side by side.
+        [[nodiscard]] virtual double LongestSlotWaitMs() const = 0;
+        /// Main thread: starts a new gap window, for the present gap and the slot wait (a travel starts one).
         virtual void ResetGap() = 0;
 
         /// Any thread: the next completed present is read back and written to @p path as PNG on a JobSystem
