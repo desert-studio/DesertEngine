@@ -278,7 +278,7 @@
 Когда --subject viewport set Camera.Glide 2.5
 Когда frames 32 --series w25tsrprobe --warmup 30
 Когда --subject viewport set Camera.Glide 0
-Тогда-вид w25tsrprobe_31 TSR Probe on the 2.5 cm/frame walk: the dense grass red (rebuilt from the frame), the ground green (the history holds), almost no blue
+Тогда-вид w25tsrprobe_31 TSR Probe on the 2.5 cm/frame walk: the dense grass green-yellow (the history held under the drift budget, part rebuilt), red on the near blade edges where the vector error passes the budget, the ground green, almost no blue
 Когда run View "View mode: Lit"
 Мерило
 # the AntiAliasing GPU row: a profile-dump fills the per-system GPU table only under «Мерило»; TSR converged at rest
