@@ -8,5 +8,6 @@ page, the lead and the agents, one job queue on the machine's GPU.
   job_proc.py  one job as its own process: the server may die without losing it
   readers.py   what the page shows, read from the files the tools write (read only)
 
-The client is scripts/Dev/panel.py.
+The modules import each other flat (`import api`): each puts this folder on sys.path, as readers.py and selftest.py
+do. The client is scripts/Dev/panel.py; a test server on a temporary home is server.make_server(home, port).
 """

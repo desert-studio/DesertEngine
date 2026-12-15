@@ -12,7 +12,10 @@ import os
 import re
 import subprocess
 
-from . import api
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the panel's modules import each other flat
+import api  # noqa: E402
 
 SETTINGS = api.REPO + "/.claude/settings.json"
 HOOK_TIMEOUT_S = 60  # Claude Code's own default for a command hook without a `timeout`

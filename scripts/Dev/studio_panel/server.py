@@ -19,14 +19,17 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import api, jobs, readers
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # the panel's modules import each other flat (`import api`), as readers.py and selftest.py do
+import api  # noqa: E402
+import jobs  # noqa: E402
+import readers  # noqa: E402
 import limits  # noqa: E402  (api.py put .claude/tools on sys.path)
 
 KEEPALIVE_S = 15       # api.py: `: keepalive` every 15 s on /api/events
 SUBSCRIBER_MAX = 1000  # events a client may fall behind before its stream is closed (EventSource reconnects)
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web").replace("\\", "/")
-PID_FILE = limits.PANEL_HOME + "/server.pid"
-SEEN = limits.PANEL_HOME + "/seen.json"
+WEB = os.path.join(HERE, "web").replace("\\", "/")
+PID_FILE = limits.PANEL_HOME + "/server.pid"  # the machine's server only (serve); a make_server for a test writes none
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
           ".css": "text/css; charset=utf-8", ".json": "application/json", ".txt": "text/plain; charset=utf-8",
           ".log": "text/plain; charset=utf-8", ".scn": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
@@ -89,18 +92,32 @@ class ExclusiveServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def shutdown(self):
+        """Stops the watcher, the open event streams and serve_forever (called from another thread than it)."""
+        self.panel.stop.set()
+        super().shutdown()
+
 
 class Panel:
-    def __init__(self, port):
+    """The server's state on one home: its queue (home/jobs.jsonl, home/jobs/), seen.json, the event hub."""
+
+    def __init__(self, home, port):
+        self.home = home
+        self.seen_path = f"{home}/seen.json"
+        self.stop = threading.Event()
+        self._errors = set()
+        self.hub = Hub()
+        self.seen_lock = threading.Lock()
         # bound first: a second server fails here, before its Queue folds and rewrites the live server's journal
         self.httpd = ExclusiveServer(("127.0.0.1", port), Handler)
         self.httpd.panel = self
         self.port = self.httpd.server_address[1]
-        self.hub = Hub()
-        self.seen_lock = threading.Lock()
-        self.queue = jobs.Queue(self._job_changed)
-        self.stop = threading.Event()
-        self._errors = set()
+        try:
+            self.queue = jobs.Queue(self._job_changed, home)
+        except OSError:
+            self.httpd.server_close()
+            raise
+        self.watcher = threading.Thread(target=self.watch, name="panel-watcher", daemon=True)
 
     def _job_changed(self, job):
         readers.note_job(job)
@@ -133,7 +150,7 @@ class Panel:
     def seen(self, kind, key):
         with self.seen_lock:
             try:
-                with open(SEEN, encoding="utf-8") as f:
+                with open(self.seen_path, encoding="utf-8") as f:
                     seen = json.load(f)
             except FileNotFoundError:
                 seen = {"report": [], "feed": 0.0}
@@ -142,7 +159,7 @@ class Panel:
                     seen["report"].append(key)
             else:
                 seen["feed"] = float(key)
-            write_json_atomic(SEEN, seen)
+            write_json_atomic(self.seen_path, seen)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -329,6 +346,17 @@ def running_server():
     return info if ping.get("pid") == info.get("pid") else None
 
 
+def make_server(home, port):
+    """A server on `home` (its PANEL_HOME) and 127.0.0.1:`port` (0 = a free one, read server_address[1]) with its
+    watcher and scheduler running; the caller runs serve_forever() and stops it with shutdown(), then server_close().
+    OSError when the port is taken or the home is not writable. serve() is this on limits.PANEL_HOME plus the pid file;
+    selftest.py uses it on a temporary home."""
+    os.makedirs(home, exist_ok=True)
+    panel = Panel(home.replace("\\", "/"), port)
+    panel.watcher.start()
+    return panel.httpd
+
+
 def serve(port=limits.PANEL_PORT):
     """Runs the server until interrupted. Returns the exit code; a refusal prints its reason."""
     os.makedirs(limits.PANEL_HOME, exist_ok=True)
@@ -338,22 +366,21 @@ def serve(port=limits.PANEL_PORT):
               file=sys.stderr, flush=True)
         return 2
     try:
-        panel = Panel(port)
+        httpd = make_server(limits.PANEL_HOME, port)
     except OSError as e:
         # the bind (another server holds the port) or the journal under limits.PANEL_HOME: the error names which
         print(f"[panel] refused: cannot start on 127.0.0.1:{port}: {e}", file=sys.stderr, flush=True)
         return 2
+    panel = httpd.panel
     write_json_atomic(PID_FILE, {"pid": os.getpid(), "port": panel.port, "boot": panel.queue.boot})
-    watcher = threading.Thread(target=panel.watch, name="panel-watcher", daemon=True)
-    watcher.start()
     print(f"[panel] serving http://127.0.0.1:{panel.port}/ pid {os.getpid()} home {limits.PANEL_HOME}", flush=True)
     try:
-        panel.httpd.serve_forever(poll_interval=limits.PANEL_POLL_S)
+        httpd.serve_forever(poll_interval=limits.PANEL_POLL_S)
     except KeyboardInterrupt:
         pass
     finally:
         panel.stop.set()
-        panel.httpd.server_close()
+        httpd.server_close()
         try:
             with open(PID_FILE, encoding="utf-8") as f:
                 mine = json.load(f).get("pid") == os.getpid()

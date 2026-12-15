@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """studio_panel.jobs - the panel's job queue (design STUDIO-PANEL, D3 and D4).
 
-Event sourcing: limits.PANEL_HOME/jobs.jsonl is an append-only journal - `{"op": "submit", "job": Job}` and
+Event sourcing: <home>/jobs.jsonl (home = limits.PANEL_HOME for the machine's server) is an append-only journal - `{"op": "submit", "job": Job}` and
 `{"op": "state", "id": ..., "set": {fields}}`, each line fsynced before anybody hears of the change - and the queue is
 the fold of that journal at the server's start (a WAL). At the start a `running` job of another boot epoch, or whose
 process is gone without an rc file, is `lost`; a `queued` / `waiting` one is `held` until somebody resumes it (three
@@ -23,7 +23,10 @@ import sys
 import threading
 import time
 
-from . import api, hooks, job_proc
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the panel's modules import each other flat
+import api  # noqa: E402
+import hooks  # noqa: E402
+import job_proc  # noqa: E402
 import limits  # noqa: E402  (api.py put .claude/tools on sys.path)
 
 JOURNAL = "jobs.jsonl"
@@ -205,8 +208,8 @@ class Journal:
 class Queue:
     """The one queue of the machine. `notify(job)` hears every change after it is in the journal."""
 
-    def __init__(self, notify):
-        self.home = limits.PANEL_HOME
+    def __init__(self, notify, home):
+        self.home = home
         os.makedirs(f"{self.home}/jobs", exist_ok=True)
         self.journal = Journal(f"{self.home}/{JOURNAL}")
         self.boot = boot_epoch()

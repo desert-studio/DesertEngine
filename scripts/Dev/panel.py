@@ -30,8 +30,9 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-from studio_panel import api, server  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "studio_panel"))  # the panel's modules import each other flat (`import api`)
+import api  # noqa: E402
+import server  # noqa: E402
 import limits  # noqa: E402  (api.py put .claude/tools on sys.path)
 
 SERVER_LOG = limits.PANEL_HOME + "/server.log"
