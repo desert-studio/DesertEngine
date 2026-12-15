@@ -877,10 +877,10 @@ namespace Desert::Graphic::API::Vulkan
         }
         else
         {
-            // THE FULL PATH: the ring has no room now (or the chain is larger than the ring). The pixels stay with
-            // the image, in CPU memory, and every RecordUploadStep stages only the levels it records, into a slice
-            // of their size: a texture larger than the ring goes by levels over several frames, and a full ring
-            // costs a frame's wait, never a stall.
+            // THE FULL PATH: the live slices are at their ceiling now (or the chain is larger than the ceiling).
+            // The pixels stay with the image, in CPU memory, and every RecordUploadStep stages only the levels it
+            // records, into a slice of their size: a texture larger than the ceiling goes by levels over several
+            // frames, and a full ceiling costs a frame's wait, never a stall.
             pending.Pixels       = std::move( m_Specification.Data );
             m_Specification.Data = Core::Formats::ImagePixelData{};
         }
@@ -948,8 +948,8 @@ namespace Desert::Graphic::API::Vulkan
                 const auto* const full = std::get_if<VulkanUploadRing::Full>( &reservation );
                 if ( full == nullptr || full->NeverFits )
                     return Common::MakeFormattedError<RecordedUploadStep>(
-                         "image '{}': level {} ({} bytes) cannot be staged: it is larger than the {} MB upload "
-                         "ring, or the ring was not made",
+                         "image '{}': level {} ({} bytes) cannot be staged: it is larger than the {} MB ceiling "
+                         "of the upload slices, or its slice could not be made",
                          m_Specification.Tag, first, bytes, VulkanUploadRing::kCapacity / ( 1024ull * 1024ull ) );
                 return Common::MakeSuccess( RecordedUploadStep{ 0, false } ); // full now: the next frame retries
             }
