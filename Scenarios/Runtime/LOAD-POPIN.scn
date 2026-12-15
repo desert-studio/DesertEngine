@@ -1,0 +1,14 @@
+# LOAD-POPIN: FIELD_Barn boots behind ONE wait - the startup movie from the presenter's first beat with the whole load (shaders, scene content, world frames, the start view's mips) running under it - and is shown once, fully resident: for 5 s after the reveal no texture mip is read, no asset is read and nothing loads inside a frame
+# barn_loading is the presenter's present (LoadingPresenter::CaptureNextPresent): a movie frame while the movie runs, the barn-dusk screen only when the work outlasted the movie. barn is the first game frame. The boot report is written BootReport::kWatchAfterRevealMs after that frame.
+Когда runtime-boot barn Projects/Desert/Desert.deproj --scene Projects/Desert/Content/Scenes/FIELD_Barn.desce
+Тогда barn_loading the cover before the reveal: a DesertStudio movie frame (letterboxed, no loading bar) - or the barn-dusk loading screen if the load outlasted the movie; never the world
+Тогда barn the first game frame of FIELD_Barn: barn planks, corrugated roof, trees, terrain path and grass at full texture detail (no mip-4 blur), grass and clouds present
+Порог barn boot:mip-raises-after-reveal == 0
+Порог barn boot:reads-after-reveal == 0
+Порог barn boot:sync-loads-after-reveal == 0
+Порог barn boot:material-pipelines-after-reveal == 0
+Порог barn boot:world-frames-under-movie >= 60
+Порог barn boot:movie-start-lag-ms <= 500
+Порог barn boot:longest-gap-ms <= 100
+Порог barn boot:first-game-frame-ms <= 30000
+Порог barn mean >= 0.12
