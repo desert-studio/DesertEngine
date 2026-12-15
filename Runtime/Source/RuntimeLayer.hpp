@@ -9,6 +9,7 @@
 #include <Engine/Assets/ContentGate.hpp>
 #include <Engine/Assets/ContentWork.hpp>
 #include <Engine/Core/BootSequence.hpp>
+#include <Engine/Core/LoadingMovie.hpp>
 #include <Engine/Core/StartupProgress.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Core/WorldStreamer.hpp>
@@ -31,6 +32,7 @@
 #endif
 
 #include <Common/Core/Entt.hpp>
+#include <Common/Core/JobSystem.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -72,7 +74,6 @@ namespace Desert::Assets
 namespace Desert::Core
 {
     class BootCover;
-    class LoadingMovie;
     class LoadingPresenter;
     struct LoadableScene;
 } // namespace Desert::Core
@@ -445,6 +446,13 @@ namespace Desert::Player
         double   m_MovieStartMs          = 0.0;
         double   m_MovieEndMs            = 0.0;
         uint64_t m_WorldFramesUnderMovie = 0;
+        // LOAD-ROOT: the movie's pictures and sound once it is over; the moment the world began (the boot step that
+        // set m_WorldBegun, from the process start); the world frames run while the presenter held the screen; and
+        // the presenter's longest wait for its own frame slot over the boot's holds, kept at each hand-back.
+        Core::LoadingMovieStats m_MovieStats;
+        double                  m_WorldOpenMs           = 0.0;
+        uint64_t                m_WorldFramesUnderCover = 0;
+        double                  m_BootSlotWaitMs        = 0.0;
         // THE WATCH AFTER THE REVEAL (BootReport::kWatchAfterRevealMs): the counters at the first game frame, and
         // what they grew by over the window, taken once when it ends.
         Assets::ContentCounters m_RevealCounters;
@@ -481,6 +489,10 @@ namespace Desert::Player
         // This layer only opens it, tells it the world is resident, passes the player's press, and reveals the
         // world once the gate is open AND the movie is over. Kept until this layer sees it finished.
         std::shared_ptr<Core::LoadingMovie> m_StartupMovie;
+        // THE JOB WORKERS YIELD TO THE MOVIE while it plays (LOAD-ROOT D5): BelowNormal from the movie's open to the
+        // tick this layer sees it finished, or to the close. The movie's decoder threads are Normal; the boot's
+        // shader and read jobs that share the cores with them wait instead of the picture and the sound.
+        std::optional<Common::WorkerPriorityScope> m_JobsYieldToMovie;
         bool m_RevealFromMovie = false; // the gate opened under the movie: the reveal cuts from it, with no fade
         void OpenStartupMovie();
         /// Once the movie is over: its times kept for the report, the reference dropped.

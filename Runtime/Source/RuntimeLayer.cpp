@@ -614,6 +614,9 @@ namespace Desert::Player
                                 // reveal (NoteBootRevealed), not here.
                                 m_Content.BeginWorld( Assets::ContentWorkNow( m_Scene.get() ).Started );
                                 m_WorldBegun = true;
+#if DESERT_DEV_INSTRUMENTS
+                                m_WorldOpenMs = MsSince( m_Startup.ProcessStart );
+#endif
                                 return BOOLSUCCESS;
                             } ) );
         // THE LAST STEP IS THE GATE: the start is over when the world is complete (ContentGate opens), so the
@@ -681,6 +684,9 @@ namespace Desert::Player
             return;
         }
         m_StartupMovie = movie.ExtractValue();
+        // From its first picture the movie's decoders are Normal and the boot's jobs below them, until it is over
+        // (ObserveStartupMovie) or the layer closes (OnDetach).
+        m_JobsYieldToMovie.emplace( Common::JobSystem::Get(), Common::ThreadPriority::BelowNormal );
         m_Presenter->SetMovie( m_StartupMovie );
     }
 
@@ -688,9 +694,13 @@ namespace Desert::Player
     {
         if ( !m_StartupMovie || !m_StartupMovie->Finished() )
             return;
-        LOG_INFO( "[StartupMovies] over: {} picture(s) presented, {} dropped; the world is {}",
-                  m_StartupMovie->PresentedPictures(), m_StartupMovie->DroppedPictures(),
-                  m_Content.Loading() ? "still loading" : "complete" );
+        // The movie no longer needs the cores: the boot's jobs run at the pool's own priority again.
+        m_JobsYieldToMovie.reset();
+        const Core::LoadingMovieStats stats = m_StartupMovie->Stats();
+        LOG_INFO( "[StartupMovies] over: {} picture(s) decoded, {} presented, {} dropped; {:.1f} ms played, {} audio "
+                  "underrun(s), {:.1f} ms of silence; the world is {}",
+                  stats.DecodedPictures, stats.PresentedPictures, stats.DroppedPictures, stats.PlayedMs,
+                  stats.AudioUnderruns, stats.AudioSilenceMs, m_Content.Loading() ? "still loading" : "complete" );
 #if DESERT_DEV_INSTRUMENTS
         // The report's movie times, from the process start; a sequence that never showed a picture has none.
         const auto sinceStart = [this]( const Core::StartupClock::time_point at )
@@ -701,6 +711,7 @@ namespace Desert::Player
         };
         m_MovieStartMs = sinceStart( m_StartupMovie->FirstPresentedAt() );
         m_MovieEndMs   = m_MovieStartMs > 0.0 ? sinceStart( m_StartupMovie->FinishedAt() ) : 0.0;
+        m_MovieStats   = stats;
 #endif
         // The presenter dropped its reference at the end; this one goes too, and the feed's pictures with it.
         m_StartupMovie.reset();
@@ -713,7 +724,7 @@ namespace Desert::Player
         if ( !m_StartupMovie || m_StartupMovie->FirstPresentedAt() == Core::StartupClock::time_point{} )
             return;
         LOG_INFO( "[StartupMovies] {} after {} presented picture(s): skip asked", press,
-                  m_StartupMovie->PresentedPictures() );
+                  m_StartupMovie->Stats().PresentedPictures );
         m_StartupMovie->RequestSkip();
     }
 
@@ -814,6 +825,7 @@ namespace Desert::Player
             m_Presenter->SetMovie( nullptr );
             m_Presenter->Release();
         }
+        m_JobsYieldToMovie.reset(); // a movie closed while it played: the workers drain at the pool's priority
 #if DESERT_DEV_INSTRUMENTS
         for ( std::future<Common::BoolResultStr>& write : m_ShotWrites )
             write.wait(); // a posted PNG write owns its pixels and its path; it finishes before the process goes
@@ -1217,6 +1229,9 @@ namespace Desert::Player
             m_Presenter->SetProgress( m_LoadingFraction, state.Stage );
             if ( auto picture = m_LoadingComposer->Poll() )
             {
+                // The accent of the settings this picture was composed with (the bar fill and the spinner the
+                // presenter draws over it), posted before the picture so no present shows one without the other.
+                m_Presenter->SetAccent( settings.Accent );
                 m_Presenter->SetPicture( picture );
                 m_Picture = std::move( picture );
                 if ( !m_PictureTaken )
@@ -1502,8 +1517,12 @@ namespace Desert::Player
             m_TravelGapMs = std::max( m_TravelGapMs, gapMs );
             LOG_INFO( "[Travel] presenter gap {:.1f} ms at '{}'", gapMs, m_Presenter->LongestPresentGapAt() );
         }
-        else if ( !m_BootGap && ( !m_BootPresenterGap || gapMs > m_BootPresenterGap->first ) )
-            m_BootPresenterGap.emplace( gapMs, m_Presenter->LongestPresentGapAt() );
+        else if ( !m_BootGap )
+        {
+            if ( !m_BootPresenterGap || gapMs > m_BootPresenterGap->first )
+                m_BootPresenterGap.emplace( gapMs, m_Presenter->LongestPresentGapAt() );
+            m_BootSlotWaitMs = std::max( m_BootSlotWaitMs, m_Presenter->LongestSlotWaitMs() );
+        }
         m_LastPresentAt = now; // this host's gaps count from the hand-back
 #endif
         if ( m_FadeStart )
@@ -1654,6 +1673,8 @@ namespace Desert::Player
 #if DESERT_DEV_INSTRUMENTS
         if ( moviePlaying )
             ++m_WorldFramesUnderMovie;
+        if ( m_Presenter->IsHeld() )
+            ++m_WorldFramesUnderCover;
 #endif
 
         return BOOLSUCCESS;
