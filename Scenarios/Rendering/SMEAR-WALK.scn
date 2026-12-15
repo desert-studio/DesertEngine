@@ -274,11 +274,14 @@
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,180,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+# rest on the w25 start pose, the jitter running: the history cut, 95 frames of warm-up and one pose that does not
+# move (Glide 0) - a frame the walk's burst cannot give, its pose 0 is already the first 2.5 cm step
+Когда frames 1 --series r25tsrprobe --warmup 95
+Тогда-вид r25tsrprobe_0 TSR Probe at rest with the jitter running, 96 frames after the history cut: the frame green; red places are the answer to D4
 Когда --subject viewport set Camera.Glide 2.5
 Когда frames 32 --series w25tsrprobe --warmup 30
 Когда --subject viewport set Camera.Glide 0
 Тогда-вид w25tsrprobe_31 TSR Probe on the 2.5 cm/frame walk: the dense grass red (rebuilt from the frame), the ground green (the history holds), almost no blue
-Тогда-вид w25tsrprobe_0 TSR Probe at rest with the jitter running (the first pose after 30 warm-up frames): the frame green; red places are the answer to D4
 Когда run View "View mode: Lit"
 Мерило
 # the inputs of scripts/Dev/reprojection_check.py <run> w25: frames k-1 and k of the 2.5 cm/frame walk without a
