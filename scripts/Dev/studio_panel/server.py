@@ -11,6 +11,7 @@ import json
 import mimetypes
 import os
 import queue
+import socket
 import sys
 import threading
 import time
@@ -77,15 +78,27 @@ class Hub:
                     q.put_nowait(None)
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    """The port is the one-server-per-machine lock: no address reuse, and on Windows SO_EXCLUSIVEADDRUSE (there
+    SO_REUSEADDR, ThreadingHTTPServer's default, lets a second server bind the same port and run a second queue)."""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Panel:
     def __init__(self, port):
+        # bound first: a second server fails here, before its Queue folds and rewrites the live server's journal
+        self.httpd = ExclusiveServer(("127.0.0.1", port), Handler)
+        self.httpd.panel = self
+        self.port = self.httpd.server_address[1]
         self.hub = Hub()
         self.seen_lock = threading.Lock()
         self.queue = jobs.Queue(self._job_changed)
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.httpd.daemon_threads = True
-        self.httpd.panel = self
-        self.port = self.httpd.server_address[1]
         self.stop = threading.Event()
         self._errors = set()
 
@@ -327,7 +340,8 @@ def serve(port=limits.PANEL_PORT):
     try:
         panel = Panel(port)
     except OSError as e:
-        print(f"[panel] refused: cannot listen on 127.0.0.1:{port}: {e}", file=sys.stderr, flush=True)
+        # the bind (another server holds the port) or the journal under limits.PANEL_HOME: the error names which
+        print(f"[panel] refused: cannot start on 127.0.0.1:{port}: {e}", file=sys.stderr, flush=True)
         return 2
     write_json_atomic(PID_FILE, {"pid": os.getpid(), "port": panel.port, "boot": panel.queue.boot})
     watcher = threading.Thread(target=panel.watch, name="panel-watcher", daemon=True)

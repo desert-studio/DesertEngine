@@ -31,10 +31,9 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from studio_panel import api  # noqa: E402
+from studio_panel import api, server  # noqa: E402
 import limits  # noqa: E402  (api.py put .claude/tools on sys.path)
 
-PID_FILE = limits.PANEL_HOME + "/server.pid"  # studio_panel.server writes it; read here without importing the server
 SERVER_LOG = limits.PANEL_HOME + "/server.log"
 STEP_S = 0.2  # how often a server this client started is asked whether it answers, within limits.PANEL_START_S
 
@@ -53,7 +52,7 @@ def norm(path):
 # ---- the server -----------------------------------------------------------------------------------------------------
 def server_port():
     try:
-        with open(PID_FILE, encoding="utf-8") as f:
+        with open(server.PID_FILE, encoding="utf-8") as f:
             return int(json.load(f)["port"])
     except (OSError, ValueError, KeyError):
         return limits.PANEL_PORT
@@ -156,8 +155,7 @@ def submit(args, kind, params):
 def open_events(port):
     """/api/events opened: when this returns, the server has subscribed this client (it subscribes before answering).
     A read raises OSError when the stream stays silent past two keepalives."""
-    from studio_panel.server import KEEPALIVE_S
-    return urllib.request.urlopen(f"http://127.0.0.1:{port}/api/events", timeout=2 * KEEPALIVE_S)
+    return urllib.request.urlopen(f"http://127.0.0.1:{port}/api/events", timeout=2 * server.KEEPALIVE_S)
 
 
 def events(stream):
@@ -246,7 +244,6 @@ def main():
     args = ap.parse_args()
 
     if args.cmd == "serve":
-        from studio_panel import server
         return server.serve(args.port)
     try:
         if args.cmd == "run":

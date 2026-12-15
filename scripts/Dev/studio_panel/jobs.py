@@ -238,6 +238,13 @@ class Queue:
                               f"{time.strftime('%m-%d %H:%M', time.localtime(self.boot))})")
                 else:
                     self._watch(job)
+            elif job["state"] in ("queued", "waiting") and os.path.exists(f"{job['dir']}/{job_proc.ARGV}"):
+                # launched, but the server stopped before its `running` line: the job's own process tells what became
+                # of it - never held, or `resume` would run it a second time
+                started = os.path.getmtime(f"{job['dir']}/{job_proc.ARGV}")  # written just before the launch
+                self._set(job, state="running", wait="", pid=job_proc.read_pid(job["dir"]), t_start=started,
+                          boot=self.boot)
+                self._watch(job)
             elif job["state"] in ("queued", "waiting"):
                 self._set(job, state="held", wait="",
                           reason="was queued when the panel server stopped; resume puts it back in line")

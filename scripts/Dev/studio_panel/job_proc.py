@@ -15,6 +15,7 @@ import sys
 ARGV = "argv.json"
 LOG = "out.log"
 RC = "rc"
+PID = "pid"  # this process's pid, written first: the server finds a job it launched but did not journal as running
 NO_START_RC = 127  # the shell's own code for "the command could not be started"
 
 
@@ -31,6 +32,15 @@ def launch(job_dir):
     return subprocess.Popen(argv, start_new_session=True, **quiet).pid
 
 
+def read_pid(job_dir):
+    """The pid a job process wrote at its start, 0 when it wrote none."""
+    try:
+        with open(os.path.join(job_dir, PID), encoding="utf-8") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+
+
 def write_rc(job_dir, rc):
     tmp = os.path.join(job_dir, RC + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -44,6 +54,8 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: job_proc.py <job dir>")
     job_dir = sys.argv[1]
+    with open(os.path.join(job_dir, PID), "w", encoding="utf-8") as f:
+        f.write(f"{os.getpid()}\n")
     with open(os.path.join(job_dir, ARGV), encoding="utf-8") as f:
         spec = json.load(f)
     log_path = os.path.join(job_dir, LOG)
