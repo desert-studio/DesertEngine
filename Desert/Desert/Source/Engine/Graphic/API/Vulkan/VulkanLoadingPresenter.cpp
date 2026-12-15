@@ -257,6 +257,18 @@ namespace Desert::Graphic::API::Vulkan
         m_Accent = linearAccent;
     }
 
+    void VulkanLoadingPresenter::SetMovie( std::shared_ptr<Core::LoadingMovie> movie )
+    {
+        const std::scoped_lock lock( m_StateMutex );
+        m_Movie = std::move( movie );
+    }
+
+    bool VulkanLoadingPresenter::MoviePlaying() const
+    {
+        const std::scoped_lock lock( m_StateMutex );
+        return m_Movie != nullptr && !m_Movie->Finished();
+    }
+
     // ── HOLD / RELEASE ──────────────────────────────────────────────────────────────────────────────────────────
 
     void VulkanLoadingPresenter::Hold( const Core::LoadingHoldMode mode )
@@ -297,6 +309,13 @@ namespace Desert::Graphic::API::Vulkan
             m_Control.wait( lock, [this]() { return !m_Holding; } );
         }
         m_Held.store( false, std::memory_order_release );
+        // A movie still playing ends with the hold (the contract): the reference here goes, and with the host's
+        // its player and its sound.
+        std::shared_ptr<Core::LoadingMovie> movie;
+        {
+            const std::scoped_lock lock( m_StateMutex );
+            movie.swap( m_Movie );
+        }
     }
 
     bool VulkanLoadingPresenter::IsHeld() const
@@ -715,12 +734,40 @@ namespace Desert::Graphic::API::Vulkan
         float                                           fraction = 0.0f;
         std::string                                     stage;
         std::optional<glm::vec4>                        accent;
+        std::shared_ptr<Core::LoadingMovie>             movie;
         {
             const std::scoped_lock lock( m_StateMutex );
             picture  = m_Picture;
             fraction = m_Fraction;
             stage    = m_Stage;
             accent   = m_Accent;
+            movie    = m_Movie;
+        }
+
+        // The movie, while it plays, is this thread's to advance; its picture replaces the loading picture. Before
+        // its first picture is converted the loading picture stays up; once it is Finished it is let go here and
+        // the loading picture (with its motion) is back on this very beat.
+        std::shared_ptr<const UI::LoadingScreenPicture> moviePicture;
+        if ( movie )
+        {
+            if ( !movie->Finished() )
+                moviePicture = movie->Beat();
+            if ( movie->Finished() )
+            {
+                moviePicture.reset();
+                {
+                    const std::scoped_lock lock( m_StateMutex );
+                    if ( m_Movie == movie )
+                        m_Movie.reset();
+                }
+                movie.reset();
+            }
+        }
+        const bool movieBeat = moviePicture != nullptr && moviePicture->Width > 0 && moviePicture->Height > 0;
+        if ( movieBeat )
+        {
+            picture = std::move( moviePicture );
+            stage   = "movie";
         }
         if ( !picture || picture->Width == 0 || picture->Height == 0 )
             return; // nothing posted yet: the gap since the hold keeps growing and says so
@@ -740,13 +787,13 @@ namespace Desert::Graphic::API::Vulkan
             for ( int c = 0; c < 3; ++c )
                 accentTexel[c] = static_cast<uint8_t>( std::lround( srgb[c] * 255.0f ) );
         }
-        else
+        else if ( !movieBeat )
             LogOnce( kLogAccent,
                      "no accent posted (Core::LoadingPresenter carries none): the bar fill and the spinner "
                      "are not drawn" );
 
         const bool upload = m_Images.Revision != picture->Revision || m_Images.Revision == 0 ||
-                            m_Images.AccentTexel != std::optional( accentTexel );
+                            m_Images.Movie != movieBeat || m_Images.AccentTexel != std::optional( accentTexel );
         if ( upload )
         {
             WaitSlots(); // the other slot's beat may still be reading the staging copy
@@ -758,9 +805,9 @@ namespace Desert::Graphic::API::Vulkan
         }
 
         // The motion in window pixels (the picture's), from the progress style the layout carries: Bar is empty
-        // unless the style is Bar, Spinner unless it is Spinner.
+        // unless the style is Bar, Spinner unless it is Spinner. The movie has none.
         std::vector<UI::LoadingRect> motion;
-        if ( accent )
+        if ( accent && !movieBeat )
         {
             Project::LoadingScreenSettings style;
             style.Accent    = *accent;
@@ -850,7 +897,7 @@ namespace Desert::Graphic::API::Vulkan
                                            .pCommandBuffers      = &slot.Commands,
                                            .signalSemaphoreCount = 1,
                                            .pSignalSemaphores    = &m_RenderComplete[imageIndex] };
-        const auto recorded = RecordBeat( slot, imageIndex, *picture, upload, motion, captureBuffer );
+        const auto recorded = RecordBeat( slot, imageIndex, *picture, upload, movieBeat, motion, captureBuffer );
         VkResult   submitted = VK_ERROR_INITIALIZATION_FAILED;
         if ( !recorded.IsSuccess() )
             LogOnce( kLogSubmit, std::format( "recording the beat failed: {}", recorded.GetError() ) );
@@ -878,6 +925,7 @@ namespace Desert::Graphic::API::Vulkan
         if ( upload )
         {
             m_Images.Revision    = picture->Revision;
+            m_Images.Movie       = movieBeat;
             m_Images.AccentTexel = accentTexel;
             m_Images.Initialized = true;
         }
@@ -886,15 +934,21 @@ namespace Desert::Graphic::API::Vulkan
              !presented.IsSuccess() )
             LogOnce( kLogPresent, presented.GetError() );
         else
+        {
             NotePresent( Clock::now(), stage );
+            if ( movieBeat )
+                movie->NotifyPresented(); // the picture its last Beat returned is on screen
+        }
 
         if ( captureBuffer != VK_NULL_HANDLE )
             PostCapture( captureBuffer, captureAllocation, std::move( captures ) );
     }
 
     Common::BoolResultStr VulkanLoadingPresenter::RecordBeat( const Slot& slot, const uint32_t imageIndex,
-                                             const UI::LoadingScreenPicture& picture, const bool upload,
-                                             const std::vector<UI::LoadingRect>& motion, VkBuffer captureBuffer )
+                                                              const UI::LoadingScreenPicture& picture,
+                                                              const bool upload, const bool letterbox,
+                                                              const std::vector<UI::LoadingRect>& motion,
+                                                              VkBuffer                            captureBuffer )
     {
         const VkCommandBuffer cmd = slot.Commands;
         if ( const VkResult res = vkResetCommandBuffer( cmd, 0 ); res != VK_SUCCESS )
@@ -941,9 +995,31 @@ namespace Desert::Graphic::API::Vulkan
 
         const int32_t targetW = static_cast<int32_t>( m_SwapChain->GetWidth() );
         const int32_t targetH = static_cast<int32_t>( m_SwapChain->GetHeight() );
-        const bool    scaled  = static_cast<uint32_t>( targetW ) != picture.Width ||
-                            static_cast<uint32_t>( targetH ) != picture.Height;
-        const VkImageBlit full = FullBlit( picture.Width, picture.Height, { 0, 0, 0 }, { targetW, targetH, 1 } );
+
+        // Where the picture lands: the whole image, or (the movie) the largest rect of its aspect, centred, on
+        // black - fit to the extent of this beat, so a rebuilt swap chain letterboxes the same picture anew.
+        VkOffset3D dst0{ 0, 0, 0 };
+        VkOffset3D dst1{ targetW, targetH, 1 };
+        if ( letterbox )
+        {
+            const double  fit = std::min( static_cast<double>( targetW ) / picture.Width,
+                                          static_cast<double>( targetH ) / picture.Height );
+            const int32_t w = std::clamp( static_cast<int32_t>( std::lround( picture.Width * fit ) ), 1, targetW );
+            const int32_t h = std::clamp( static_cast<int32_t>( std::lround( picture.Height * fit ) ), 1, targetH );
+            dst0            = { ( targetW - w ) / 2, ( targetH - h ) / 2, 0 };
+            dst1            = { dst0.x + w, dst0.y + h, 1 };
+
+            const VkClearColorValue black{ .float32 = { 0.0f, 0.0f, 0.0f, 1.0f } };
+            vkCmdClearColorImage( cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &kColorRange );
+            // The picture lands on the cleared pixels: write after write on the same image.
+            Utils::InsertImageMemoryBarrier( cmd, target, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                             VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                             VK_PIPELINE_STAGE_TRANSFER_BIT, kColorRange );
+        }
+        const bool scaled = static_cast<uint32_t>( dst1.x - dst0.x ) != picture.Width ||
+                            static_cast<uint32_t>( dst1.y - dst0.y ) != picture.Height;
+        const VkImageBlit full = FullBlit( picture.Width, picture.Height, dst0, dst1 );
         vkCmdBlitImage( cmd, m_Images.Picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target,
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &full,
                         scaled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST );
