@@ -87,7 +87,11 @@ the printed number itself. METRIC is one of:
                               sharper resolve is not read as a less stable one; a block softer than <s> is refused
   sharp                       mean |4 L - up - down - left - right| of FRAME.png's luminance (0.299, 0.587, 0.114; 8-bit
                               levels) over the centre half (rows H/4..3H/4, columns W/4..3W/4): the picture's sharpness
-  sharpband:<r0>,<r1>         the same over rows r0 H..r1 H, columns W/8..7W/8 (crawl.py's far 0.02,0.30, near 0.55,0.95)
+  sharp:<frame>               the same Laplacian over the WHOLE of FRAME.png over the same of <frame>.png of the run:
+                              a moving series' sharpness against the same method converged on the same pose from a
+                              fresh history (SMEAR-WALK: w50tsr_31 against w50tsrtruth_31); 1 = as sharp as the
+                              truth. <frame> equal to FRAME (always 1) and a <frame> with no detail (0) are refused
+  sharpband:<r0>,<r1>         sharp over rows r0 H..r1 H, columns W/8..7W/8 (crawl.py's far 0.02,0.30, near 0.55,0.95)
   sharpband:<x0>,<y0>,<x1>,<y1>
                               the same over the box x0 W..x1 W, y0 H..y1 H (fractions of the width and height from the
                               top-left; the path of FIELD_Barn's ring_s is 0.70,0.20,0.95,0.95)
@@ -1002,14 +1006,34 @@ def sharp_of(rgb, box=None):
     return laplacian(part)
 
 
+SHARP_WHOLE = (0.0, 0.0, 1.0, 1.0)  # `sharp:<frame>`'s region: the whole frame (the edge row and column excluded)
+
+
+def sharp_ratio(run, frame, truth):
+    """`sharp:<truth>`: the whole-frame Laplacian of FRAME.png over that of <truth>.png of the same run."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from frames_triage import load
+    if truth == frame:
+        raise Refused(f"metric «sharp:{truth}» names the measured frame itself: the ratio is always 1")
+    values = []
+    for name in (frame, truth):
+        path = os.path.join(run, name + ".png")
+        if not os.path.isfile(path):
+            raise Refused(f"{path} does not exist")
+        values.append(sharp_of(load(path), SHARP_WHOLE))
+    if values[1] <= 0.0:
+        raise Refused(f"{truth}.png has no detail (sharp 0): nothing to measure {frame} against")
+    return values[0] / values[1]
+
+
 def sharp_metric(run, frame, kind, arg):
-    """sharp / sharpband:<r0>,<r1> / sharpband:<x0>,<y0>,<x1>,<y1> of FRAME.png."""
+    """sharp / sharp:<frame> / sharpband:<r0>,<r1> / sharpband:<x0>,<y0>,<x1>,<y1> of FRAME.png."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from frames_triage import load
     box = None
     if kind == "sharp":
         if arg:
-            raise Refused("metric «sharp» takes no argument")
+            return sharp_ratio(run, frame, arg)
     else:
         try:
             values = tuple(float(v) for v in arg.split(","))
@@ -1525,7 +1549,7 @@ def measure(run, frame, metric, k, root):
     raise Refused(f"unknown metric «{kind}» (mean, max, stripes, p5, luma, below:, sat, greenred, ref:, refmax:, flicker:, flickermax:, flickerblock:, flickerblockmin:, changed:, "
                   "flickerexcess:, shiftcv:, shiftratio:, shiftmean:, flickermoved:, flickermovedexcess:, flickermovedmatched:, flickermovedrigid:, flickermovedlag:, "
                   "flickermovedlagexcess:, flickermovedlagexcessband:, flickerblockat:, flickermovedat:, "
-                  "sharp, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, posepop:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
+                  "sharp, sharp:, sharpband:, bandstep:, hueband:, halo:, sparkle:, sparkleexcess:, posepop:, hdr-ref:, hdr-flicker:, hdr-flickerblock:, profile:, peak-mb, log-count:, "
                   "migrate:, boot:, pawn:, fly:, lwc:, settle:after-cut)")
 
 
