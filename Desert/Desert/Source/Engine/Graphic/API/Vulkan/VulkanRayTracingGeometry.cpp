@@ -113,6 +113,7 @@ namespace Desert::Graphic::API::Vulkan
                                          input.IndexByteOffset,
                                     segmentMicromaps );
         VkAccelerationStructureBuildGeometryInfoKHR build = MakeBlasBuildInfo( buildInput );
+        build.flags                                       = kStaticBlasBuildFlags;
 
         VkAccelerationStructureBuildSizesInfoKHR sizes{
              VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
@@ -132,8 +133,9 @@ namespace Desert::Graphic::API::Vulkan
         if ( !storage.IsSuccess() )
             return Common::MakeFormattedError<std::shared_ptr<VulkanRayTracingGeometry>>( "BLAS storage: {}",
                                                                                           storage.GetError() );
-        geometry->m_StorageMemory = storage.GetValue();
-        geometry->m_Ledger        = RayTracing::RecordAccelerationStructureMemory(
+        geometry->m_StorageMemory  = storage.GetValue();
+        geometry->m_StructureBytes = sizes.accelerationStructureSize;
+        geometry->m_Ledger         = RayTracing::RecordAccelerationStructureMemory(
              RayTracing::AccelerationStructureLevel::Bottom,
              VulkanAllocator::AllocationSize( storage.GetValue() ) );
 
@@ -180,6 +182,24 @@ namespace Desert::Graphic::API::Vulkan
         build.dstAccelerationStructure  = geometry->m_Handle;
         build.scratchData.deviceAddress = AlignScratchAddress( functions.BufferAddress( device, scratch ) );
 
+        // THE COMPACTED SIZE (MEM-BUDGET5 D5): one query, written after the build in the same command buffer. The
+        // geometry owns the pool from here (its destructor queues it behind the build on the frame ring); the
+        // build's completion only says the size is known, and RT_Compact reads it on the render thread.
+        VkQueryPoolCreateInfo queryInfo{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+        queryInfo.queryType  = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
+        queryInfo.queryCount = 1;
+        if ( const VkResult pooled =
+                  vkCreateQueryPool( device, &queryInfo, nullptr, &geometry->m_CompactedSizeQuery );
+             pooled != VK_SUCCESS )
+        {
+            geometry->m_CompactedSizeQuery = VK_NULL_HANDLE;
+            allocator->RT_DestroyBuffer( scratch, scratchMemory.GetValue() );
+            if ( micromapScratch != VK_NULL_HANDLE )
+                allocator->RT_DestroyBuffer( micromapScratch, micromapScratchMemory.GetValue() );
+            return Common::MakeFormattedError<std::shared_ptr<VulkanRayTracingGeometry>>(
+                 "vkCreateQueryPool (BLAS compacted size) failed: {}", static_cast<int>( pooled ) );
+        }
+
         auto command = CommandBufferAllocator::GetInstance().RT_AllocateCommandBufferGraphic( true );
         if ( !command.IsSuccess() )
         {
@@ -198,6 +218,7 @@ namespace Desert::Graphic::API::Vulkan
         //    and every ray query, all submitted after this on the same queue.
         // The scratch buffer is released once the fence is seen signalled (CollectFinished, every frame).
         const VkCommandBuffer cmd = command.GetValue();
+        vkCmdResetQueryPool( cmd, geometry->m_CompactedSizeQuery, 0, 1 );
         const VkMemoryBarrier inputsReady{ .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                                            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
                                            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT |
@@ -240,17 +261,27 @@ namespace Desert::Graphic::API::Vulkan
                                                       VK_ACCESS_SHADER_READ_BIT };
         vkCmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &built, 0, nullptr, 0, nullptr );
+        // After `built`, whose destination stages hold the acceleration-structure build stage the property write
+        // runs in: the size of the finished tree.
+        functions.CmdWriteAccelerationStructuresProperties(
+             cmd, 1, &geometry->m_Handle, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
+             geometry->m_CompactedSizeQuery, 0 );
         const VmaAllocation scratchAllocation = scratchMemory.GetValue();
         const auto          submitted         = CommandBufferAllocator::GetInstance().RT_SubmitGraphicThenRelease(
              cmd,
              [alloc = allocator.get(), scratch, scratchAllocation, micromapScratch,
-              micromapScratchAllocation = micromapScratchMemory.GetValue(), sources = input.Micromaps]
+              micromapScratchAllocation = micromapScratchMemory.GetValue(), sources = input.Micromaps,
+              sized = std::weak_ptr<VulkanRayTracingGeometry>( geometry )]
              {
                  // sources: the bake's buffers, held until the micromap build that read them has finished.
                  alloc->RT_ReleaseStaging( scratch, scratchAllocation, Common::MakeSuccess( VK_SUCCESS ) );
                  if ( micromapScratch != VK_NULL_HANDLE )
                      alloc->RT_ReleaseStaging( micromapScratch, micromapScratchAllocation,
                                                Common::MakeSuccess( VK_SUCCESS ) );
+                 // The fence is signalled: the query is available. A refused submit runs this at once too, but
+                 // BuildStatic then answers the refusal and drops the geometry, so nothing reads the query.
+                 if ( const std::shared_ptr<VulkanRayTracingGeometry> owner = sized.lock() )
+                     owner->SetCompactionDue( true );
              } );
         if ( !submitted.IsSuccess() )
             return Common::MakeFormattedError<std::shared_ptr<VulkanRayTracingGeometry>>( "BLAS build submit: {}",
@@ -342,6 +373,129 @@ namespace Desert::Graphic::API::Vulkan
         return Common::MakeSuccess( std::move( result ) );
     }
 
+    Common::ResultStr<RayTracing::RayTracingCompaction> VulkanRayTracingGeometry::RT_Compact() const
+    {
+        using Result = RayTracing::RayTracingCompaction;
+        if ( !IsCompactionDue() )
+            return Common::MakeError<Result>( "BLAS compaction: no compacted size is known for this BLAS yet" );
+        // One step, whatever it answers: a refused copy is not tried again every frame.
+        SetCompactionDue( false );
+        const auto logical = SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() );
+        if ( !logical )
+            return Common::MakeError<Result>( "BLAS compaction: no Vulkan device" );
+        const RayTracingDeviceFunctions& functions = logical->GetRayTracingFunctions();
+        const VkDevice                   device    = logical->GetVulkanLogicalDevice();
+
+        // The build's fence was seen signalled (IsCompactionDue), so the query is available and is read without
+        // waiting; the pool is done with and goes at once.
+        VkDeviceSize   compactBytes = 0;
+        const VkResult read =
+             vkGetQueryPoolResults( device, m_CompactedSizeQuery, 0, 1, sizeof( compactBytes ), &compactBytes,
+                                    sizeof( compactBytes ), VK_QUERY_RESULT_64_BIT );
+        vkDestroyQueryPool( device, m_CompactedSizeQuery, nullptr );
+        m_CompactedSizeQuery = VK_NULL_HANDLE;
+        if ( read != VK_SUCCESS || compactBytes == 0 )
+            return Common::MakeFormattedError<Result>(
+                 "BLAS compaction: the compacted-size query answered {} ({} B); the BLAS keeps its build storage",
+                 static_cast<int>( read ), compactBytes );
+        const uint64_t sourceBytes = m_Ledger.GetBytes();
+        // The driver's estimate already is the tree's size: there is nothing to give back.
+        if ( compactBytes >= m_StructureBytes )
+            return Common::MakeSuccess( Result{ .SourceBytes = sourceBytes, .CompactBytes = sourceBytes } );
+
+        const auto& allocator =
+             SP_CAST( VulkanContext, EngineContext::GetInstance().GetRendererContext() )->GetVulkanAllocator();
+
+        VkBuffer   storage       = VK_NULL_HANDLE;
+        const auto storageMemory = allocator->RT_AllocateBuffer(
+             "BLAS",
+             DeviceAddressBufferInfo( compactBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR ),
+             VMA_MEMORY_USAGE_GPU_ONLY, storage );
+        if ( !storageMemory.IsSuccess() )
+            return Common::MakeFormattedError<Result>( "BLAS compaction storage ({} B): {}", compactBytes,
+                                                       storageMemory.GetError() );
+        // Every refusal below releases what it made on the frame ring: nothing recorded reads it yet.
+        VkAccelerationStructureKHR handle  = VK_NULL_HANDLE;
+        const auto                 release = [&]
+        {
+            if ( handle != VK_NULL_HANDLE )
+                allocator->RT_DestroyAccelerationStructure( handle, m_Destroy );
+            allocator->RT_DestroyBuffer( storage, storageMemory.GetValue() );
+        };
+        VkAccelerationStructureCreateInfoKHR create{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+        create.buffer = storage;
+        create.size   = compactBytes;
+        create.type   = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        if ( const VkResult created = functions.CreateAccelerationStructure( device, &create, nullptr, &handle );
+             created != VK_SUCCESS )
+        {
+            handle = VK_NULL_HANDLE;
+            release();
+            return Common::MakeFormattedError<Result>(
+                 "vkCreateAccelerationStructureKHR (compacted BLAS) failed: {}", static_cast<int>( created ) );
+        }
+        VkAccelerationStructureDeviceAddressInfoKHR addressInfo{
+             VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
+        addressInfo.accelerationStructure = handle;
+        const VkDeviceAddress address = functions.GetAccelerationStructureDeviceAddress( device, &addressInfo );
+        if ( address == 0 )
+        {
+            release();
+            return Common::MakeError<Result>(
+                 "vkGetAccelerationStructureDeviceAddressKHR answered 0 for a compacted "
+                 "BLAS" );
+        }
+
+        auto command = CommandBufferAllocator::GetInstance().RT_AllocateCommandBufferGraphic( true );
+        if ( !command.IsSuccess() )
+        {
+            release();
+            return Common::MakeError<Result>( command.GetError() );
+        }
+        // On the one graphics queue, like the build: the build's own `built` barrier made the source visible to
+        // every later submission, and the barrier after the copy makes the compacted tree visible to the frame's
+        // TLAS build and every ray query submitted after it.
+        const VkCommandBuffer              cmd = command.GetValue();
+        VkCopyAccelerationStructureInfoKHR copy{ VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR };
+        copy.src  = m_Handle;
+        copy.dst  = handle;
+        copy.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
+        functions.CmdCopyAccelerationStructure( cmd, &copy );
+        const VkMemoryBarrier copied{ .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                      .srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                                      .dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+                                                       VK_ACCESS_SHADER_READ_BIT };
+        vkCmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &copied, 0, nullptr, 0, nullptr );
+        // Nothing to release after the GPU: the source goes to the frame ring below, which drains it only after
+        // every frame submitted from now on (all behind this copy on the queue) has finished.
+        if ( const Common::BoolResultStr submitted =
+                  CommandBufferAllocator::GetInstance().RT_SubmitGraphicThenRelease( cmd, {} );
+             !submitted.IsSuccess() )
+        {
+            release();
+            return Common::MakeFormattedError<Result>( "BLAS compaction submit: {}", submitted.GetError() );
+        }
+
+        // THE RELOCATION: the frames in flight still trace the build's structure, so it and its storage go to the
+        // frame ring (the structure first, as the destructor queues them); from now on the address is the copy's.
+        allocator->RT_DestroyAccelerationStructure( m_Handle, m_Destroy );
+        allocator->RT_DestroyBuffer( m_Storage, m_StorageMemory );
+        ResourceOwnership ledger = RayTracing::RecordAccelerationStructureMemory(
+             RayTracing::AccelerationStructureLevel::Bottom,
+             VulkanAllocator::AllocationSize( storageMemory.GetValue() ) );
+        // The row stays where the build's was (the mesh service's claim, or the scope the build ran in).
+        ledger.Claim( m_Ledger.GetOwner(), m_Ledger.GetAsset(), m_Ledger.GetInstance() );
+        m_Ledger         = std::move( ledger );
+        m_Handle         = handle;
+        m_Storage        = storage;
+        m_StorageMemory  = storageMemory.GetValue();
+        m_DeviceAddress  = address;
+        m_StructureBytes = compactBytes;
+        RaiseAddressVersion();
+        return Common::MakeSuccess( Result{ .SourceBytes = sourceBytes, .CompactBytes = m_Ledger.GetBytes() } );
+    }
+
     VulkanRayTracingGeometry::~VulkanRayTracingGeometry()
     {
         // Both on the frame ring: a frame in flight may still trace this BLAS through a TLAS instance.
@@ -362,5 +516,12 @@ namespace Desert::Graphic::API::Vulkan
                          destroy( device, handle, nullptr );
                      alloc->RT_DestroyBuffer( storage, memory );
                  } );
+        // The compacted-size query of a BLAS never compacted (dropped before RT_Compact, or its build refused):
+        // on the frame ring too, which drains it only after the build that writes it has finished.
+        if ( m_CompactedSizeQuery != VK_NULL_HANDLE )
+            allocator->RT_DestroyLater(
+                 [query  = m_CompactedSizeQuery,
+                  device = SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() )
+                                ->GetVulkanLogicalDevice()] { vkDestroyQueryPool( device, query, nullptr ); } );
     }
 } // namespace Desert::Graphic::API::Vulkan

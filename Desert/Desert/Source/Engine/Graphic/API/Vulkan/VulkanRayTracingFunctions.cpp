@@ -6,7 +6,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         return CreateAccelerationStructure != nullptr && DestroyAccelerationStructure != nullptr &&
                GetAccelerationStructureBuildSizes != nullptr && CmdBuildAccelerationStructures != nullptr &&
-               GetAccelerationStructureDeviceAddress != nullptr && GetBufferDeviceAddress != nullptr;
+               GetAccelerationStructureDeviceAddress != nullptr && CmdWriteAccelerationStructuresProperties != nullptr &&
+               CmdCopyAccelerationStructure != nullptr && GetBufferDeviceAddress != nullptr;
     }
 
     bool RayTracingDeviceFunctions::MicromapsComplete() const
@@ -43,6 +44,11 @@ namespace Desert::Graphic::API::Vulkan
         functions.GetAccelerationStructureDeviceAddress =
              reinterpret_cast<PFN_vkGetAccelerationStructureDeviceAddressKHR>(
                   resolve( "vkGetAccelerationStructureDeviceAddressKHR" ) );
+        functions.CmdWriteAccelerationStructuresProperties =
+             reinterpret_cast<PFN_vkCmdWriteAccelerationStructuresPropertiesKHR>(
+                  resolve( "vkCmdWriteAccelerationStructuresPropertiesKHR" ) );
+        functions.CmdCopyAccelerationStructure = reinterpret_cast<PFN_vkCmdCopyAccelerationStructureKHR>(
+             resolve( "vkCmdCopyAccelerationStructureKHR" ) );
         if ( !caps.Has( Capability::OpacityMicromap ) )
             return functions;
         functions.CreateMicromap =

@@ -144,8 +144,18 @@ namespace Desert::Graphic::API::Vulkan
         return input;
     }
 
-    // The build (and the build-sizes query) of a static BLAS: built once at upload, traced for its lifetime, so
-    // PREFER_FAST_TRACE (compaction comes with the memory piece). Points into @p input.
+    // THE FLAGS OF A STATIC BLAS (VulkanRayTracingGeometry::BuildStatic): built once at upload and traced for its
+    // lifetime, so PREFER_FAST_TRACE, and ALLOW_COMPACTION (MEM-BUDGET5 D5): the driver sizes a build's storage by
+    // an estimate, the compacted copy holds what the built tree needs (160.3 MiB of FIELD_Barn's 31 static
+    // geometries at the estimate). A BLAS built with ALLOW_UPDATE (skinned, procedural, dynamic mesh) sets its own
+    // flags and is never compacted: a refit needs the build's own storage.
+    inline constexpr VkBuildAccelerationStructureFlagsKHR kStaticBlasBuildFlags =
+         VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+         VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+
+    // The build (and the build-sizes query) of a BLAS over @p input, PREFER_FAST_TRACE; its owner sets its own
+    // flags on top (a static BLAS kStaticBlasBuildFlags, a refitted one ALLOW_UPDATE). The flags of the size
+    // query and of the build are the same value. Points into @p input.
     [[nodiscard]] inline VkAccelerationStructureBuildGeometryInfoKHR
     MakeBlasBuildInfo( const VulkanBlasBuildInput& input )
     {

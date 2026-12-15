@@ -21,6 +21,10 @@ namespace Desert::Graphic::API::Vulkan
         PFN_vkGetAccelerationStructureBuildSizesKHR    GetAccelerationStructureBuildSizes    = nullptr;
         PFN_vkCmdBuildAccelerationStructuresKHR        CmdBuildAccelerationStructures        = nullptr;
         PFN_vkGetAccelerationStructureDeviceAddressKHR GetAccelerationStructureDeviceAddress = nullptr;
+        // BLAS compaction (MEM-BUDGET5 D5): the build writes its compacted size into a query
+        // (ACCELERATION_STRUCTURE_COMPACTED_SIZE), and the copy COMPACT moves it into storage of that size.
+        PFN_vkCmdWriteAccelerationStructuresPropertiesKHR CmdWriteAccelerationStructuresProperties = nullptr;
+        PFN_vkCmdCopyAccelerationStructureKHR             CmdCopyAccelerationStructure             = nullptr;
         // Core 1.2 (bufferDeviceAddress); loaded through the device like the rest so one table answers. Present
         // without the AS entries on a device without ray tracing: callers that only need an address test this
         // pointer, never Complete().
