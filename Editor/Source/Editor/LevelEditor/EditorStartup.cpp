@@ -747,6 +747,9 @@ namespace Desert::Editor
 
     void EditorStartup::UpdateContentSettling()
     {
+        // An open gate ticks to nothing (ContentGate::Tick): the census of the texture table is not taken for it.
+        if ( !m_Content.Loading() )
+            return;
         const auto& loader  = Assets::AsyncAssetLoader::Get();
         const auto  work    = WorldContentWork();
         const bool  settled = m_Content.Tick( work.Outstanding, work.Started );
