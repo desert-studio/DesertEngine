@@ -1,14 +1,16 @@
 #pragma once
 
-// RUNTIME-BOOT-SHOW contract, extended by LOADING-SCREEN. Committed before any package starts; edited by none.
+// RUNTIME-BOOT-SHOW contract, extended by LOADING-SCREEN and LOAD-POPIN. Committed before any package starts;
+// edited by none.
 //
 // WHAT ONE BOOT COST, as one file a scenario reads. Runtime.exe `--boot-report <file>` (development instruments
-// only, like --shot) writes it once the first GAME frame is presented (and, with --travel, once the travelled
-// scene's first frame is presented), then the --shot run ends as before. DesertCtl `runtime-boot` passes the path,
-// scripts/Dev/frames_metric.py `boot:<field>` reads one field.
+// only, like --shot) writes it kWatchAfterRevealMs after the first GAME frame was presented (the after-reveal
+// keys count that window; and, with --travel, once the travelled scene's first frame is presented), then the
+// --shot run ends as before. DesertCtl `runtime-boot` passes the path, scripts/Dev/frames_metric.py `boot:<field>`
+// reads one field (it parses kBootReportKeys from this header).
 //
-// Format: one `key=value` per line, keys exactly the kBootReportKeys below, values a decimal number (ms) or a
-// single-word name. All times are milliseconds from the process start (StartupProgress' processStart).
+// Format: one `key=value` per line, keys exactly the kBootReportKeys below, values a decimal number (ms or a
+// count) or a single-word name. All times are milliseconds from the process start (StartupProgress' processStart).
 
 #include <Common/Core/ResultStr.hpp>
 
@@ -20,6 +22,9 @@
 
 namespace Desert::Core
 {
+    /// How long after the first game frame the report watches for streaming and loads before it is written.
+    inline constexpr double kWatchAfterRevealMs = 5000.0;
+
     struct BootReport
     {
         double      FirstPaintMs      = 0.0; ///< the first platform paint of the window (BootCover, any content)
@@ -27,8 +32,8 @@ namespace Desert::Core
         double      LoadingLagMs      = 0.0; ///< FirstLoadingMs - FirstPaintMs: 0 when the first paint is already authored
         double      CoverHandoffMs    = 0.0; ///< the first Vulkan present (the cover is released in that tick)
         double      FirstGameFrameMs  = 0.0; ///< the first present after the content gate opened
-        double      LongestGapMs      = 0.0; ///< BootCover::LongestPaintGapMs: paints, not main-thread beats
-        std::string LongestGapAt;            ///< its step label, spaces as '_'
+        double      LongestGapMs      = 0.0; ///< the longest present gap, cover, presenter (movie included) or host
+        std::string LongestGapAt;            ///< its owner and step label, spaces as '_'
         double      SlowestPipelineMs = 0.0; ///< the longest single vkCreate*Pipelines (creation feedback)
         std::string SlowestPipeline;         ///< its debug name, spaces as '_'
         uint32_t    PipelinesCreated  = 0;
@@ -36,12 +41,26 @@ namespace Desert::Core
         double      TravelLoadingMs   = 0.0; ///< --travel: travel start -> first loading-screen present (0 = no travel)
         double      TravelGapMs       = 0.0; ///< --travel: the longest present gap from travel start to its first frame
         double      TravelFrameMs     = 0.0; ///< --travel: travel start -> the travelled scene's first game frame
+        // LOAD-POPIN
+        double   MovieStartMs                 = 0.0; ///< LoadingMovie::FirstPresentedAt (0 = no movie)
+        double   MovieStartLagMs              = 0.0; ///< MovieStartMs - CoverHandoffMs (0 = no movie)
+        double   MovieEndMs                   = 0.0; ///< LoadingMovie::FinishedAt (0 = no movie)
+        uint64_t WorldFramesUnderMovie        = 0;   ///< world frames submitted while the movie was on screen
+        uint64_t MipRaisesAfterReveal         = 0;   ///< ContentCounters::MipRaises over [first game frame, +watch]
+        uint64_t ReadsAfterReveal             = 0;   ///< ContentCounters::AssetReads over the same window
+        uint64_t SyncLoadsAfterReveal         = 0;   ///< ContentCounters::InFrameSyncLoads over the same window
+        uint64_t MaterialPipelinesAfterReveal = 0;   ///< ContentCounters::MaterialPipelines over the same window
     };
 
-    inline constexpr std::array<std::string_view, 14> kBootReportKeys = {
-        "first-paint-ms",      "first-loading-ms",  "loading-lag-ms", "cover-handoff-ms",  "first-game-frame-ms", "longest-gap-ms",
-        "longest-gap-at",      "slowest-pipeline-ms", "slowest-pipeline", "pipelines-created",  "pipelines-cache-hit",
-        "travel-loading-ms",   "travel-gap-ms",     "travel-frame-ms" };
+    inline constexpr std::array<std::string_view, 22> kBootReportKeys = {
+        "first-paint-ms",          "first-loading-ms",        "loading-lag-ms",
+        "cover-handoff-ms",        "first-game-frame-ms",     "longest-gap-ms",
+        "longest-gap-at",          "slowest-pipeline-ms",     "slowest-pipeline",
+        "pipelines-created",       "pipelines-cache-hit",     "travel-loading-ms",
+        "travel-gap-ms",           "travel-frame-ms",         "movie-start-ms",
+        "movie-start-lag-ms",      "movie-end-ms",            "world-frames-under-movie",
+        "mip-raises-after-reveal", "reads-after-reveal",      "sync-loads-after-reveal",
+        "material-pipelines-after-reveal" };
 
     /// Writes @p report to @p file (temporary file, then rename). The error names the path and the reason.
     [[nodiscard]] Common::BoolResultStr WriteBootReport( const std::filesystem::path& file, const BootReport& report );

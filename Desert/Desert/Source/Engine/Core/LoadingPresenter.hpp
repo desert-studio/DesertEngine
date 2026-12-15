@@ -1,6 +1,6 @@
 #pragma once
 
-// LOADING-GAP-3 contract. Committed before any package starts; edited by none.
+// LOADING-GAP-3 contract, extended by LOAD-POPIN (the movie). Committed before any package starts; edited by none.
 //
 // THE LOADING PRESENTER (C++ pattern: active object owning one resource on its own thread; the UE MoviePlayer
 // loading-thread role). Once the swap chain exists the Application hands the screen from the platform cover
@@ -8,15 +8,23 @@
 // kLoadingPresentPeriodMs, from its own thread: it uploads the newest picture, draws the motion (bar, spinner,
 // stage) and runs the one display-encode program. The main thread may stall for seconds; the screen does not.
 //
+// LOAD-POPIN: THE MOVIE IS THE PRESENTER'S. A movie set with SetMovie is asked for its picture every present
+// (LoadingMovie::Beat) and drawn letterboxed on black, without the bar and the stage line, until it is Finished();
+// from then on the presenter shows the loading picture with its motion again. The movie plays only while the
+// presenter is held: a Release() with a movie still playing ends it (LoadingMovie::RequestSkip is not called;
+// the host decides the reveal, see RuntimeLayer). A world frame never draws a movie.
+//
 // RULES
 // - While held, no other code acquires or presents a swap chain image. A world frame recorded under
 //   HoldMode::WorldFrames is submitted without an image (VulkanRenderer submits a frame that holds none).
 // - Under HoldMode::SkipFrames Application::Run skips the frame and calls Layer::OnCoverTick (the BootCover rule).
-// - A swap chain rebuild requested while held is applied by the presenter thread, never by the frame loop.
+// - A swap chain rebuild requested while held is applied by the presenter thread, never by the frame loop; the
+//   movie's picture is fit to the new extent by the presenter's blit (the movie is not re-created).
 // - Queue access goes through VulkanDevice::LockQueues(), as for every submit and present.
 // - Release() returns after the presenter's last present completed and its images are back; the caller's next
 //   acquire is the first one of the game.
 
+#include <Engine/Core/LoadingMovie.hpp>
 #include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
 #include <Common/Core/ResultStr.hpp>
@@ -56,6 +64,12 @@ namespace Desert::Core
         /// The bar fraction and the stage line the motion is drawn from (any thread).
         virtual void SetProgress( float fraction, std::string stage ) = 0;
 
+        /// Main thread: the movie to play while held, from the next present on; null removes it. The presenter
+        /// holds a reference until the movie is Finished() or removed.
+        virtual void SetMovie( std::shared_ptr<LoadingMovie> movie ) = 0;
+        /// Any thread: true while a set movie is not Finished() (what is on screen is the movie).
+        [[nodiscard]] virtual bool MoviePlaying() const = 0;
+
         /// Main thread: starts presenting (or changes the mode of a running hold). Idempotent per mode.
         virtual void Hold( LoadingHoldMode mode ) = 0;
         /// Main thread: stops presenting; returns once the last present completed. Idempotent.
@@ -64,7 +78,7 @@ namespace Desert::Core
         [[nodiscard]] virtual LoadingHoldMode Mode() const   = 0;
 
         /// The longest interval between two completed presents since the last ResetGap, and the stage line
-        /// shown when it ended. Any thread.
+        /// shown when it ended ("movie" while the movie was on screen). Any thread.
         [[nodiscard]] virtual double      LongestPresentGapMs() const = 0;
         [[nodiscard]] virtual std::string LongestPresentGapAt() const = 0;
         /// Main thread: starts a new gap window (a travel starts one).
