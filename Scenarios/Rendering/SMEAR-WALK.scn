@@ -278,6 +278,7 @@
 Когда --subject viewport set Camera.Glide 2.5
 Когда frames 32 --series w25tsrprobe --warmup 30
 Когда --subject viewport set Camera.Glide 0
+Тогда-вид w25tsrprobe_0 TSR Probe, first frame of the 2.5 cm/frame walk after 30 warm-up frames (SMEAR-ROOT's D4 frame; the rest probe is r25tsrprobe_0): green and yellow, red only on the near blade edges, almost no blue
 Тогда-вид w25tsrprobe_31 TSR Probe on the 2.5 cm/frame walk: the dense grass green-yellow (the history held under the drift budget, part rebuilt), red on the near blade edges where the vector error passes the budget, the ground green, almost no blue
 Когда run View "View mode: Lit"
 Мерило
