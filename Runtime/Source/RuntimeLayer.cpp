@@ -808,6 +808,8 @@ namespace Desert::Player
 
     Common::BoolResultStr RuntimeLayer::OnDetach()
     {
+        // A movie closed while it played: the jobs waited for below drain at the pool's own priority.
+        m_JobsYieldToMovie.reset();
         // A CLOSE DURING THE BOOT (the window is pumped while it runs): the sequence waits for its worker step,
         // whose body writes this layer's members, and the shader boot for its jobs, before anything they touch
         // is torn down below.
@@ -825,7 +827,6 @@ namespace Desert::Player
             m_Presenter->SetMovie( nullptr );
             m_Presenter->Release();
         }
-        m_JobsYieldToMovie.reset(); // a movie closed while it played: the workers drain at the pool's priority
 #if DESERT_DEV_INSTRUMENTS
         for ( std::future<Common::BoolResultStr>& write : m_ShotWrites )
             write.wait(); // a posted PNG write owns its pixels and its path; it finishes before the process goes
