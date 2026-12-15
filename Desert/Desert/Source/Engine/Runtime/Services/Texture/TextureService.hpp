@@ -208,6 +208,18 @@ namespace Desert::Runtime
         /// textures still drew the white slot default.
         std::size_t InFlight() const;
 
+        /// THE STREAMER'S PART OF "THE WORLD IS RESIDENT" (LOAD-POPIN D6; UE
+        /// IStreamingManager::BlockTillAllRequestsFinished before the movie player's LoadingIsDone): InFlight()
+        /// plus the raises the last UpdateStreaming scan listed under the pool's fit (WantedFirstMip above
+        /// ResidentFirstMip) and did not commit (a row the commit found moved, left for the next scan). A raise
+        /// committed is a cook, so it is in InFlight() until its levels are resident. Main thread: the count is
+        /// the frame loop's own, written by UpdateStreaming.
+        [[nodiscard]] std::size_t PendingMoves() const;
+
+        /// Monotonic: every raise UpdateStreaming began ("[TextureStreaming] '...' reads mip a -> b from its
+        /// asset"). ContentWork's Started and the boot report's mip-raises-after-reveal count it. Main thread.
+        [[nodiscard]] uint64_t RaisesBegun() const;
+
         void Clear();
 
     private:
@@ -345,6 +357,10 @@ namespace Desert::Runtime
         /// The streaming clock, in view frames: the takes of the demand in which a view opened a frame
         /// (TextureDemandFrame::ViewDrew). UpdateStreaming steps it, and every window above is measured on it.
         uint64_t m_StreamingFrame = 0;
+        /// PendingMoves' second part: the raises the last scan listed and its commit did not begin. Main thread.
+        std::size_t m_RaisesUncommitted = 0;
+        /// RaisesBegun: every raise a commit began, never lowered (Clear keeps it: a counter, not a table row).
+        uint64_t m_RaisesBegun = 0;
         // The pool's share of the video memory. Weighs twice a view's shadow histories: a texture below its size
         // blurs the whole picture, a light past its history reads its shadow map.
         Graphic::GpuMemoryBudget::Client m_PoolBudget{ "Texture streaming", 2.0f };
