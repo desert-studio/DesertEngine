@@ -125,6 +125,11 @@ namespace Desert::Graphic
         }
 
         [[nodiscard]] bool Supports( const ResolutionSplit& split ) const override;
+        // The chain publishes TSR.Probe (TemporalUpscalerInputs::Probe) under every method it answers as.
+        [[nodiscard]] bool HasProbe() const override
+        {
+            return true;
+        }
         [[nodiscard]] std::vector<HistoryTextureDesc>
         HistoryDescs( const ResolutionSplit&                      split,
                       const Common::Scalability::ResolvedQuality& quality ) const override;
@@ -260,10 +265,13 @@ namespace Desert::Graphic
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>&
     TsrRejectShadingLayout( bool thinGeometry );
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrSpatialAntiAliasingLayout();
-    // @p writesOutput: the TSR_WRITE_OUTPUT=1 variant (History == Output) also binds OutputTexture.
+    // @p writesOutput: the TSR_WRITE_OUTPUT=1 variant (History == Output) also binds OutputTexture; @p probe: the
+    // TSR_PROBE=1 variant also binds ProbeOutTexture (Common/TSRRebuild.glslh TSR_PROBE_BINDING).
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>&
-    TsrUpdateHistoryLayout( bool writesOutput );
+    TsrUpdateHistoryLayout( bool writesOutput, bool probe );
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryLayout();
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrResolveHistoryVerticalLayout();
     [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrRecordPersistentFrameLayout();
+    // TSR.ProbeView (Programs/Debug/TSRProbeView.shader): TSR.Probe in, the chain's output in the probe view out.
+    [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrProbeViewLayout();
 } // namespace Desert::Graphic

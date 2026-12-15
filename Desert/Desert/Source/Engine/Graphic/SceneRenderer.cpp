@@ -5586,16 +5586,17 @@ namespace Desert::Graphic
         const bool spatial     = IsSpatialUpscale( frame );
         const bool supersample = frame.Split.Mode == Common::Scalability::ScaleMode::Supersample;
         const bool temporal    = frame.Method != TemporalMethod::None && m_TemporalUpscaler != nullptr;
+        const bool probe       = TsrProbeRuns( temporal ); // DeferredDebugMode::TSRProbe: no sharpen, DOF, blur
         // MR2: motion blur runs on the resolved colour at the end of this function (View/MotionBlur.hpp WHERE IT
         // RUNS), so a frame with motion blur and no resolve still comes here and builds the overlay target set:
         // the overlays draw onto the blurred colour, never under it. A multisampled scene target has no
         // single-sample overlay set (the refusal below), so MSAA frames have no motion blur - a rule of the
         // combination, not a fault: they never enter this function for it.
-        const bool motionBlur = MotionBlurRuns( m_MotionBlurSettings, frame ) && m_TargetFramebuffer &&
+        const bool motionBlur = !probe && MotionBlurRuns( m_MotionBlurSettings, frame ) && m_TargetFramebuffer &&
                                 m_TargetFramebuffer->GetSpecification().Samples == 1;
         // MR3: depth of field (View/DepthOfField.hpp) runs here too, on the resolved colour before motion blur
         // (UE: TAA -> DOF -> MotionBlur), under the same single-sample rule.
-        const bool depthOfField = DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
+        const bool depthOfField = !probe && DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
                                   m_TargetFramebuffer->GetSpecification().Samples == 1;
         // FXAA / SMAA filter the scene colour at the render extent, before any upscale or downsample (GRASS-COVERAGE
         // D9; FSR 1 guide, UE PrimaryUpscale). A temporal method's post AA is None (BeginScene).
@@ -5652,7 +5653,7 @@ namespace Desert::Graphic
              .PathGuides    = textures.Transients.PathGuides,
              .History              = histories,
              .PrevHistory          = temporal ? m_ViewState.UpscalerHistory() : nullptr,
-             .Quality              = &m_Quality };
+             .Quality              = &m_Quality, .Probe = probe };
         if ( postAA )
         {
             // The colour the upscale, the downsample or the post chain starts from.
@@ -5699,7 +5700,7 @@ namespace Desert::Graphic
         }
         // The post sharpen (Resolution.Sharpness) on the resolved colour, outside the history.
         const int sharpness = m_Quality.As<int>( Common::Scalability::Parameter::UpscalerSharpness );
-        if ( SharpenRuns( frame, sharpness ) )
+        if ( !probe && SharpenRuns( frame, sharpness ) )
         {
             const Common::ResultStr<RDG::TextureRef> sharpened =
                  m_Sharpen.AddPasses( graph, frame, resolvedColor, sharpness );
