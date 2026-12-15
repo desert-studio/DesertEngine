@@ -515,15 +515,16 @@ TEST( ShotRecordGate, TexturesInFlightHoldTheStartButNotTheMiddle )
     EXPECT_TRUE( gate.Admit( streaming ) ) << "a texture landing mid-capture is part of what is recorded";
 }
 
-// The window is not handed over while a texture the drawn scene asked for is still arriving.
-TEST( ShotRecordGate, TexturesInFlightHoldTheReveal )
+// The window is not handed over while any of the world's content (a texture move, a pipeline, the captures'
+// first fill - Assets::ContentWorkNow) is still arriving.
+TEST( ShotRecordGate, ContentOutstandingHoldsTheReveal )
 {
     Splash::RevealState state;
-    state.HasSplash         = true;
-    state.RealFrameDrawn    = true;
-    state.TexturesStreaming = true;
+    state.HasSplash          = true;
+    state.RealFrameDrawn     = true;
+    state.ContentOutstanding = 1;
     EXPECT_FALSE( Splash::MayReveal( state ) );
-    state.TexturesStreaming = false;
+    state.ContentOutstanding = 0;
     EXPECT_TRUE( Splash::MayReveal( state ) );
 }
 
