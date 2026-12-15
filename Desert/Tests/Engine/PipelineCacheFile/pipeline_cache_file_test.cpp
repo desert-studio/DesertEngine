@@ -192,8 +192,9 @@ TEST( PipelineBuilds, WaitIdleReturnsOnlyAfterTheLastCompileFinished )
     worker.join();
 }
 
-// The editor's splash and the runtime's loading screen: the gate is fed loader + ENGINE pipelines
-// (ContentWorkNow), so a system pass still in the driver keeps the world Loading exactly like an asset read would.
+// The editor's splash and the runtime's loading screen: the gate is fed loader + pipelines of both roles + texture
+// moves + the captures' first fill (ContentWorkNow), so a system pass still in the driver keeps the world Loading
+// exactly like an asset read would.
 TEST( PipelineBuilds, ContentGateWaitsForAnEnginePipelineStillInTheDriver )
 {
     using Desert::Assets::ContentGate;
@@ -219,15 +220,17 @@ TEST( PipelineBuilds, ContentGateWaitsForAnEnginePipelineStillInTheDriver )
     EXPECT_TRUE( opened );
 }
 
-// AL1-12: the gate is NOT held by a material pipeline — its meshes draw the default surface meanwhile.
-TEST( PipelineBuilds, ContentWorkCountsOnlyEnginePipelines )
+// LOAD-POPIN D7 (AL1-12 reversed): the gate IS held by a material pipeline - a mesh drawn with the default surface,
+// or a `.VirtualGeometry` cell still compiling, is a world not yet shown as authored; the cover hides the compile.
+TEST( PipelineBuilds, ContentWorkCountsEngineAndMaterialPipelines )
 {
-    const std::string work = ReadSource( "Desert/Desert/Source/Engine/Assets/ContentWork.hpp" );
+    const std::string work = ReadSource( "Desert/Desert/Source/Engine/Assets/ContentWork.cpp" );
     ASSERT_FALSE( work.empty() ) << "run from the repository root or below it";
     EXPECT_NE( work.find( "pipelines.Pending( Graphic::PipelineRole::Engine )" ), std::string::npos );
     EXPECT_NE( work.find( "pipelines.Started( Graphic::PipelineRole::Engine )" ), std::string::npos );
-    EXPECT_EQ( work.find( "PipelineRole::Material" ), std::string::npos )
-         << "the reveal would wait seconds for material pipelines on a cold cache again";
+    EXPECT_NE( work.find( "pipelines.Pending( Graphic::PipelineRole::Material )" ), std::string::npos )
+         << "the reveal would show meshes drawn with the default surface while their pipelines compile";
+    EXPECT_NE( work.find( "pipelines.Started( Graphic::PipelineRole::Material )" ), std::string::npos );
 }
 
 // Census: no startup stage compiles a material pipeline. The only caller of the material path is the mesh

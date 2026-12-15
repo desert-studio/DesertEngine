@@ -325,7 +325,7 @@ namespace Desert::Editor
             {
                 ++snapshot.Scenes;
                 // A scene made without renderer state (no SceneRenderState maker ran for it) owns no GI pool;
-                // it is named, not dereferenced, as EditorStartup::ReflectionCapturesFilling checks the same.
+                // it is named, not dereferenced, as ContentWorkNow counts the same.
                 if ( scene->GetRenderState() == nullptr )
                 {
                     LOG_ERROR( "[Control] scene '{}' has no renderer state - its GI pools are not counted",

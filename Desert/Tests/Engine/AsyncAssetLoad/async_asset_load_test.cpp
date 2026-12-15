@@ -737,7 +737,7 @@ TEST_F( AsyncAssetLoad, TheLoadingCountClimbsToItsTotalAndEqualsTheReadsThatRan 
 
     // One read is held inside the worker: the count cannot have reached its total, and the line names a read.
     WaitUntilInsideRead( *assets[0] );
-    auto held = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), before, 0 );
+    auto held = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), before, {} );
     EXPECT_EQ( held.Total, static_cast<size_t>( kAssets ) );
     EXPECT_LT( held.Done, held.Total ) << "the count reached its total while a read was still inside a worker";
     EXPECT_FALSE( held.Item.empty() ) << "a read is running and the loading line names nothing";
@@ -748,7 +748,7 @@ TEST_F( AsyncAssetLoad, TheLoadingCountClimbsToItsTotalAndEqualsTheReadsThatRan 
     while ( AsyncAssetLoader::Get().Outstanding() > 0 && std::chrono::steady_clock::now() < deadline )
     {
         AsyncAssetLoader::Get().Pump();
-        const auto line = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), before, 0 );
+        const auto line = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), before, {} );
         EXPECT_GE( line.Done, shown ) << "the loading count went backwards";
         EXPECT_LE( line.Done, line.Total );
         shown = line.Done;
@@ -756,7 +756,7 @@ TEST_F( AsyncAssetLoad, TheLoadingCountClimbsToItsTotalAndEqualsTheReadsThatRan 
     }
     ASSERT_EQ( AsyncAssetLoader::Get().Outstanding(), 0u );
 
-    const auto done  = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), before, 0 );
+    const auto done  = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), before, {} );
     int        reads = 0;
     for ( const auto& asset : assets )
         reads += asset->Reads.load();
@@ -808,15 +808,28 @@ TEST_F( AsyncAssetLoad, AWaitReportsEveryReadThatLandsExactlyOnceAndEndsAtTheTot
     EXPECT_EQ( heard.size(), static_cast<size_t>( kAssets ) ) << "a feedback outlived its scope";
 }
 
-TEST_F( AsyncAssetLoad, TheLoadingLineSaysPipelinesOnceTheReadsAreDoneAndIsEmptyAtZero )
+TEST_F( AsyncAssetLoad, TheLoadingLineNamesTheWorkLeftOnceTheReadsAreDoneAndIsEmptyAtZero )
 {
-    const auto none = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), 0, 0 );
+    const auto none = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), 0, {} );
     EXPECT_EQ( none.Done, 0u );
     EXPECT_EQ( none.Total, 0u );
     EXPECT_TRUE( none.Item.empty() ) << "nothing was read and the loading line names something";
 
-    const auto pipelines = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), 0, 3 );
+    Desert::Assets::ContentWork engine;
+    engine.EnginePipelines = 3;
+    const auto pipelines   = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), 0, engine );
     EXPECT_NE( pipelines.Item.find( '3' ), std::string::npos ) << pipelines.Item;
+
+    // LOAD-POPIN D6/D7: the parts the reveal now waits for are named too, not a frozen last file.
+    Desert::Assets::ContentWork textures;
+    textures.TextureMoves = 48;
+    const auto mips       = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), 0, textures );
+    EXPECT_NE( mips.Item.find( "48" ), std::string::npos ) << mips.Item;
+
+    Desert::Assets::ContentWork materials;
+    materials.MaterialPipelines = 12;
+    const auto shaders = Desert::Assets::ContentProgressSince( AsyncAssetLoader::Get().Progress(), 0, materials );
+    EXPECT_NE( shaders.Item.find( "12" ), std::string::npos ) << shaders.Item;
 }
 
 namespace
