@@ -177,8 +177,6 @@ namespace
     };
     using Desert::Core::PhaseCountKind;
     constexpr RuntimeBootPhase kRuntimeBootPhases[] = {
-         { "runtime.registry", "Reading the cooked asset registry", 1.9, PhaseCountKind::Timed },
-         { "runtime.sound", "Loading sound classes", 0.05, PhaseCountKind::Timed },
          { "shaders.load", "Loading shaders", 0.1, PhaseCountKind::Planned },
          { "shaders.maps", "Building program shader maps", 4.0, PhaseCountKind::Planned },
          { "shaders.passes", "Building pass shader maps", 4.0, PhaseCountKind::Planned },
@@ -309,6 +307,57 @@ namespace
 
 namespace Desert::Player
 {
+    std::future<Common::ResultStr<RegistryRead>>
+    StartRegistryRead( const Core::StartupClock::time_point processStart )
+    {
+        LOG_INFO( "[Runtime/Startup] the asset registry read starts on a worker ({:.1f} ms into the boot)",
+                  MsSince( processStart ) );
+        return Common::JobSystem::Get().Async(
+             [processStart]() noexcept -> Common::ResultStr<RegistryRead>
+             {
+                 // ONE file read publishes every row's identity into `Common::AssetPathIndex` before a single
+                 // asset exists. REFUSED, not stepped over: a cooked game whose registry will not parse has no
+                 // content it can find.
+                 const auto began = Core::StartupClock::now();
+                 const auto registry =
+                      Common::Utils::FileSystem::Exists( Common::Utils::AssetRegistry::DefaultPath() )
+                           ? Assets::ContentRegistry::LoadCooked()
+                           : Assets::ContentRegistry::Gather();
+                 if ( !registry )
+                     return Common::MakeError<RegistryRead>( registry.GetError() );
+                 RegistryRead read{ registry.GetValue(), MsSince( began ), MsSince( processStart ) };
+                 LOG_INFO( "[ContentRegistry] {} row(s), {} handle(s) bound before anything was loaded",
+                           Assets::ContentRegistry::Get().Count(), read.Handles );
+                 LOG_INFO( "[Runtime/Startup] the asset registry read took {:.1f} ms on a worker ({:.1f} ms into "
+                           "the boot)",
+                           read.ReadMs, read.DoneAtMs );
+                 return Common::MakeSuccess( read );
+             } );
+    }
+
+    Common::BoolResultStr RuntimeLayer::LoadRegistryAndClasses()
+    {
+        if ( !m_Startup.Registry.valid() )
+            return Common::MakeError( "[Runtime] the asset registry read was not started before the application "
+                                      "(Main.cpp StartRegistryRead): no content can be found" );
+        const auto   waitBegan = Core::StartupClock::now();
+        auto         read      = m_Startup.Registry.get();
+        const double waitedMs  = MsSince( waitBegan );
+        if ( !read )
+            return Common::MakeError( std::format( "[Runtime] the asset registry: {}", read.GetError() ) );
+        LOG_INFO( "[Runtime/Startup] the attach waited {:.1f} ms for the asset registry (read {:.1f} ms, done "
+                  "{:.1f} ms into the boot)",
+                  waitedMs, read.GetValue().ReadMs, read.GetValue().DoneAtMs );
+        // The class set before anything can play, the startup movie first: a sound names its class asset, the
+        // mix must hold it when the sound is created (a later set rebuilds the groups under the voice).
+        const auto classesBegan = Core::StartupClock::now();
+        if ( const auto classes = Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager ); !classes )
+            return classes;
+        LOG_INFO( "[Runtime/Startup] the sound classes loaded in {:.1f} ms ({:.1f} ms into the boot)",
+                  MsSince( classesBegan ), MsSince( m_Startup.ProcessStart ) );
+        return BOOLSUCCESS;
+    }
+
     std::vector<Core::StartupPhaseSpec> RuntimeLayer::StartupPhases()
     {
         std::vector<Core::StartupPhaseSpec> plan;
@@ -390,9 +439,10 @@ namespace Desert::Player
             LOG_WARN( "[Runtime] No scene to load ('{}') — starting empty. Set DefaultScene in the "
                       ".deproj or pass --scene <path>.",
                       m_ScenePath );
-        // NOTHING LOADS HERE. The attach runs before the application's loop, so a boot inside it is a window
-        // nobody pumps (D1); it only lays the steps out, and OnUpdate advances them a slice per tick while the
-        // loading screen is presented between the slices.
+        // THE BOOT DOES NOT RUN HERE. The attach runs before the application's loop, so a boot inside it is a
+        // window nobody pumps (D1); it only lays the steps out, and OnUpdate advances them a slice per tick while
+        // the loading screen is presented between the slices. The one wait here is the registry's, below, which
+        // began at the process start and is normally finished by now (the attach logs what it waited).
         BuildBootSequence();
 
         // THE SCREEN. The application's loading presenter shows it (it exists whenever the swap chain does, and
@@ -403,6 +453,11 @@ namespace Desert::Player
             return Common::MakeError( "[Runtime] the application has no loading presenter: nothing can show the "
                                       "loading screen (it is created with the swap chain)" );
         m_Cover           = Core::ApplicationBootCover();
+        // THE REGISTRY, THEN THE CLASSES, THEN THE MOVIE: the read began at the process start and ran beside the
+        // device's creation, so it is normally done here; the movie's sound is created against a mix that holds
+        // its class. A refusal of either is the attach's.
+        if ( const auto loaded = LoadRegistryAndClasses(); !loaded )
+            return loaded;
         // THE STARTUP MOVIE, from the presenter's next present: the whole boot below runs under it.
         OpenStartupMovie();
         m_LoadingSince    = m_Startup.ProcessStart;
@@ -424,31 +479,10 @@ namespace Desert::Player
         m_BootSequence = std::make_unique<Core::BootSequence>( "Runtime", m_Startup.Progress.get() );
         Core::BootSequence& boot = *m_BootSequence;
 
-        // The runtime does NOT cook: it plays what the editor cooked. EVERY PRELOAD IS A NAMED, TIMED STEP, labelled
-        // as the editor's stages where the work is the same, so two logs can be put side by side.
-        // FIRST, AND THE STEP EVERY OTHER ONE DEPENDS ON: one file read publishes every row's identity into
-        // `Common::AssetPathIndex` before a single asset exists. ON A WORKER (D6): the read is the disk's, not the
-        // frame's. REFUSED, not stepped over: a cooked game whose registry will not parse has no content it can find.
-        boot.Add( WorkerStep( "runtime.registry",
-                              []() -> Common::BoolResultStr
-                              {
-                                  // A packaged game carries the registry its packager cooked; a loose run (a
-                                  // development checkout) has no cooked registry and gathers one like the editor.
-                                  const auto registry =
-                                       Common::Utils::FileSystem::Exists( Common::Utils::AssetRegistry::DefaultPath() )
-                                            ? Assets::ContentRegistry::LoadCooked()
-                                            : Assets::ContentRegistry::Gather();
-                                  if ( !registry )
-                                      return Common::MakeError( registry.GetError() );
-                                  LOG_INFO( "[ContentRegistry] {} row(s), {} handle(s) bound before anything was "
-                                            "loaded",
-                                            Assets::ContentRegistry::Get().Count(), registry.GetValue() );
-                                  return BOOLSUCCESS;
-                              } ) );
-
-        // The class set before anything can play: a sound names its class asset, the mix must hold it.
-        boot.Add( OnceStep( "runtime.sound",
-                            [this] { return Assets::LoadSoundClasses( m_SoundClasses, *m_AssetManager ); } ) );
+        // The runtime does NOT cook: it plays what the editor cooked. EVERY PRELOAD IS A NAMED, TIMED STEP,
+        // labelled as the editor's stages where the work is the same, so two logs can be put side by side. The
+        // registry and the sound classes are not steps: the attach holds both before it lays these out
+        // (StartRegistryRead, LoadRegistryAndClasses).
 
         // THE SHADERS, SLICED (D9): Assets::ShaderBoot builds the maps on workers and publishes under the deadline,
         // reporting its own four phases. When it is done the present's shaders exist, and the loading screen moves
