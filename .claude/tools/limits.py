@@ -52,6 +52,7 @@ DEFECT_KINDS = {
     "сборка": r"\.(log|txt)$",                      # build log
     "пиксель": r"\.(ngfx-capture|rdc)$|passdiff[\w.-]*\.txt$",  # wrong pixels in one frame: capture, pixel history
     "время": r"passdiff[\w.-]*\.txt$",             # flicker/sparkle/ghosting/popping: passdiff of consecutive frames
+    "размытие": r"result\.txt$|\.pfm$",            # smear in motion vs the converged truth at the same pose (12-15): passdiff of a still capture cannot show it
     "цена": r"\.ngfx-gputrace$|result\.txt$|profile[\w.-]*\.(txt|json|csv)$|presentmon[\w.-]*\.csv$",
     "зависание": r"hang-stacks[\w.-]*\.txt$",
     "падение": r"crash[\w.-]*\.txt$|\.dmp$|\.nv-gpudmp$",

@@ -67,7 +67,7 @@ def unbuilt_refusal(s, code):
     except (OSError, ValueError):
         pass
     runs = [r for r in s["runs"].values() if r.get("t1", 0) > since and base_code(r.get("code")) == base_code(code)
-            and r.get("type") not in READ_ONLY_AGENTS]
+            and r.get("type") not in READ_ONLY_AGENTS and r.get("outcome") != "refused"]  # a refusal left no code to build
     if len(runs) < limits.RUNS_BEFORE_BUILD:
         return None
     return (f"{base_code(code)}: сдано {len(runs)} захода после последней сборки (limits.RUNS_BEFORE_BUILD) — следующий только "

@@ -280,6 +280,10 @@ def main():
             print("passdiff needs --region X0 Y0 X1 Y1 (fractions): name the part of the frame where the defect is seen")
             return 2
         frac = [float(v) for v in sys.argv[sys.argv.index("--region") + 1:][:4]]
+        if not all(0.0 <= v <= 1.0 for v in frac) or frac[0] >= frac[2] or frac[1] >= frac[3]:
+            # 12-15: pixels given here made every read out of bounds, and Nsight answered "unsupported" 83 times.
+            print(f"passdiff --region takes fractions of the image, 0..1, X0 < X1, Y0 < Y1; got {frac}")
+            return 2
         grep = sys.argv[sys.argv.index("--grep") + 1].lower() if "--grep" in sys.argv else None
         out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
         dump = sys.argv[sys.argv.index("--dump") + 1] if "--dump" in sys.argv else None

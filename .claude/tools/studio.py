@@ -147,7 +147,8 @@ def handin_refusal(code):
         elif line.startswith("+") and HANDIN_CODE.match(path):
             errs += [f"{path}: {why}: {line[1:].strip()[:80]}" for rx, why in HANDIN if rx.search(line[1:])]
     for name in P.git(tree, "diff", "--name-only", base, "HEAD")[1].split():
-        if name.startswith("ThirdParty/") or name == ".gitmodules":
+        # The license notice is the record a new dependency must leave, not a ThirdParty change.
+        if (name.startswith("ThirdParty/") and name != "ThirdParty/THIRD_PARTY_LICENSES.md") or name == ".gitmodules":
             errs.append(f"{name}: ThirdParty и .gitmodules в сдаче не меняются (CLAUDE.md «Hard rules»)")
     census = os.path.join(tree, "scripts", "Dev", "arch_census.py")
     if os.path.isfile(census):
