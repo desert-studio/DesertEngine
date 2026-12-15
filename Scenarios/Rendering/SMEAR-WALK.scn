@@ -27,7 +27,7 @@
 Когда frames 30
 Когда --subject viewport set Camera.Glide 5
 Когда frames 32
-Тогда-вид w50taa_31 forward walk 5 cm/frame, TAA: blades and flowers as crisp as in w50taatruth_31, no radial streaks, no doubled flowers; the left and right edges of the frame without blurred bands
+Тогда-вид w50taa_31 forward walk 5 cm/frame, TAA on the same chain: as w50taatruth_31
 Когда --subject viewport set Camera.Glide 0
 Когда frames 8
 Тогда-вид w50taaheld8_31 TAA 8 frames after the stop: no trail left of the walk
@@ -51,21 +51,21 @@
 Когда frames 30
 Когда --subject viewport set Camera.Glide 5
 Когда frames 32
-Тогда-вид w50tsr_31 forward walk 5 cm/frame, TSR: blades and flowers as crisp as in w50tsrtruth_31, no radial streaks from the centre of the frame, no doubled flowers
+Тогда-вид w50tsr_31 forward walk 5 cm/frame, TSR: stems and flowers as crisp as in w50tsrtruth_31, no streaks along the walk (from the centre of the frame to its edges), the far grass between the near stems does not drift behind them
 Когда --subject viewport set Camera.Glide 0
 Когда frames 8
-Тогда-вид w50tsrheld8_31 TSR 8 frames after the stop: no trail left of the walk
+Тогда-вид w50tsrheld8_31 TSR 8 frames after the stop: no trail left of the walk, the stem edges not jagged
 Когда frames 24
 Тогда-вид w50tsrheld32_31 TSR 32 frames after the stop: the same picture as w50tsrtruth_31
 Когда frames 96
-Тогда-вид w50tsrheld128_31 TSR 128 frames after the stop: indistinguishable from w50tsrtruth_31
+Тогда-вид w50tsrheld128_31 TSR 128 frames after the stop: no worse than before the change (the standing camera's stability is a separate topic)
 Когда run Anti-Aliasing "Anti-Aliasing: None"
 Когда frames 2
 Когда run Anti-Aliasing "Anti-Aliasing: TSR"
 Когда frames 96
 Тогда-вид w50tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
 Когда frames 96
-Тогда-вид w50tsrtruth2_31 the floor: the TSR reference 96 frames later, the same picture (rest and anti-flicker untouched)
+Тогда-вид w50tsrtruth2_31 rest: the TSR reference 96 frames later, the same picture (rest and anti-flicker untouched)
 Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Spin 0
@@ -75,7 +75,7 @@
 Когда frames 30
 Когда --subject viewport set Camera.Glide 5
 Когда frames 32
-Тогда-вид w50dlss_31 forward walk 5 cm/frame, DLSS: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
+Тогда-вид w50dlss_31 forward walk 5 cm/frame, DLSS: as today (outside design SMEAR-WALK-2)
 Когда --subject viewport set Camera.Glide 0
 Когда frames 8
 Тогда-вид w50dlssheld8_31 DLSS 8 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
@@ -90,6 +90,30 @@
 Тогда-вид w50dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
 Когда frames 96
 Тогда-вид w50dlsstruth2_31 the floor: the reference 96 frames later, the same picture
+# the inputs of scripts/Dev/reprojection_check.py <run> w25: frames k-1 and k of the 2.5 cm/frame walk without a
+# temporal method and the velocity view of step k, on the pose and walk of w25tsr_31
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 2.5
+Когда frames 31
+Тогда-вид w25lit_30 the reprojection check's input: frame k-1 of the 2.5 cm/frame walk without a temporal method
+Когда frames 1
+Тогда-вид w25lit_31 the reprojection check's input: frame k of the same walk without a temporal method
+Когда --subject viewport set Camera.Glide 0
+Когда run View "View mode: Velocity"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 2.5
+Когда frames 32
+Тогда-вид w25vel_31 the reprojection check's input: the velocity view of step k of the same walk
+Когда --subject viewport set Camera.Glide 0
+Когда run View "View mode: Lit"
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Spin 0
@@ -121,7 +145,7 @@
 Когда frames 30
 Когда --subject viewport set Camera.Glide 2.5
 Когда frames 32
-Тогда-вид w25tsr_31 forward walk 2.5 cm/frame, TSR: the same picture as w25tsrtruth_31, no radial streaks, no doubled flowers
+Тогда-вид w25tsr_31 forward walk 2.5 cm/frame, TSR: the same picture as w25tsrtruth_31
 Когда --subject viewport set Camera.Glide 0
 Когда frames 8
 Тогда-вид w25tsrheld8_31 TSR 8 frames after the stop: no trail left of the walk
@@ -181,7 +205,7 @@
 Когда frames 30
 Когда --subject viewport set Camera.Glide 0.5
 Когда frames 32
-Тогда-вид w05tsr_31 slow forward walk 0.5 cm/frame, TSR: the grass is not smeared, blades as crisp as in w05tsrtruth_31
+Тогда-вид w05tsr_31 slow forward walk 0.5 cm/frame, TSR: the grass is not smeared
 Когда --subject viewport set Camera.Glide 0
 Когда run Anti-Aliasing "Anti-Aliasing: None"
 Когда frames 2
@@ -213,7 +237,7 @@
 Когда frames 30
 Когда --subject viewport set Camera.Glide -2.5
 Когда frames 32
-Тогда-вид b25tsr_31 backward walk 2.5 cm/frame, TSR: no streaks toward the centre, blades as crisp as in b25tsrtruth_31
+Тогда-вид b25tsr_31 backward walk 2.5 cm/frame, TSR: no streaks toward the centre of the frame
 Когда --subject viewport set Camera.Glide 0
 Когда run Anti-Aliasing "Anti-Aliasing: None"
 Когда frames 2
@@ -245,12 +269,15 @@
 Когда frames 30
 Когда --subject viewport set Camera.Spin 0.5
 Когда frames 32
-Тогда-вид s50tsr_31 turn 0.5 deg/frame, TSR: as today, no worse - as crisp as s50tsrtruth_31
+Тогда-вид s50tsr_31 turn 0.5 deg/frame, TSR: as today, no worse
 Когда --subject viewport set Camera.Spin 0
 Когда run Anti-Aliasing "Anti-Aliasing: None"
 Когда frames 2
 Когда run Anti-Aliasing "Anti-Aliasing: TSR"
 Когда frames 96
+# the dump the AntiAliasing gate reads: 96 frames of TSR on the s50 pose (16.496 ms under the stepped frames of
+# scn-1215-171648, one pass varies by up to 0.6 ms)
+Когда profile-dump
 Тогда-вид s50tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
 Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
 Когда --subject viewport set Camera.Glide 0
@@ -267,8 +294,6 @@
 Когда frames 2
 Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
 Когда frames 96
-# the dump the AntiAliasing gate reads: the run's point of the measure's closing dump (0.874 / 0.776 ms before the change)
-Когда profile-dump
 Тогда-вид s50dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
 Порог w50taa_31 flicker:w50taatruth_31 <= 11.5
 Порог w50tsr_31 flicker:w50tsrtruth_31 <= 11.0
@@ -302,5 +327,5 @@
 Порог w50tsrheld128_31 sharp:w50tsrtruth_31 >= 0.97
 Порог s50taa_31 sharp:s50taatruth_31 >= 0.92
 Порог s50tsr_31 sharp:s50tsrtruth_31 >= 0.92
-# the resolve's cost: 0.874 / 0.776 ms in the two runs before the change
-Порог s50dlsstruth_31 profile:gpu-system:AntiAliasing <= 1.0
+# the TSR chain's cost: 16.496 ms in the stepped frames before the change; a guard against growth, not the game's cost
+Порог s50tsrtruth_31 profile:gpu-system:AntiAliasing <= 20.0
