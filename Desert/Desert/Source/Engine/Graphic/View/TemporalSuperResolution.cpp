@@ -37,6 +37,10 @@ namespace Desert::Graphic
         constexpr const char* kRecordPersistent    = "TSRRecordPersistentFrame";
         constexpr const char* kDetectThinGeometry  = "TSRDetectThinGeometry";
         constexpr const char* kMeasureFlickeringLuma = "TSRMeasureFlickeringLuma";
+        // The "TSR Probe" view (TemporalUpscalerInputs::Probe; Common/TSRRebuild.glslh THE PROBE): the target the
+        // TSR_PROBE=1 variant of UpdateHistory stores per history texel, and the program that draws it.
+        constexpr const char* kProbeView   = "TSRProbeView";
+        constexpr const char* kProbeTarget = "TSR.Probe";
         // UE r.TSR.ThinGeometryDetection.Coverage.ShadingRange 3 (VaryingRange) and .MinKeepLineContrast 0.30,
         // their defaults; UE's other ranges (Foliage, FoliageAndHair, AllExceptUnlit) are its console's choices.
         constexpr bool  kThinGeometryShadingRangeIsVarying = true;
@@ -216,6 +220,15 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( StorageTexture, CycleTravelTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, HistoryOutTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, OutputTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, ProbeOutTexture );
+        };
+
+        // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
+        struct TSRProbeViewShaderParameters
+        {
+            DESERT_SHADER_PARAMETER( StorageBuffer, TSRParamsBuffer );
+            DESERT_SHADER_PARAMETER( Texture, ProbeTexture );
+            DESERT_SHADER_PARAMETER( StorageTexture, OutputTexture );
         };
 
         // The slot names this pass binds, spelled once (RDGShaderParameters.hpp).
@@ -392,9 +405,10 @@ namespace Desert::Graphic
         return layout;
     }
 
-    const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrUpdateHistoryLayout( const bool writesOutput )
+    const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrUpdateHistoryLayout( const bool writesOutput,
+                                                                                   const bool probe )
     {
-        const auto slots = []( const bool withOutput )
+        const auto slots = []( const bool withOutput, const bool withProbe )
         {
             std::vector<RDG::ShaderSlot> list{ { "TSRParamsBuffer", Kind::StorageBuffer },
                                                { "SceneColorTexture", Kind::Texture },
@@ -418,10 +432,17 @@ namespace Desert::Graphic
                                                { "HistoryOutTexture", Kind::StorageTexture } };
             if ( withOutput )
                 list.push_back( { "OutputTexture", Kind::StorageTexture } );
+            // The TSR_PROBE=1 variant's TSR.Probe (Common/TSRRebuild.glslh TSR_PROBE_BINDING, shader binding 19).
+            if ( withProbe )
+                list.push_back( { "ProbeOutTexture", Kind::StorageTexture } );
             return list;
         };
-        static const auto withOutput  = MakeLayout( kUpdateHistory, slots( true ) );
-        static const auto historyOnly = MakeLayout( kUpdateHistory, slots( false ) );
+        static const auto withOutput       = MakeLayout( kUpdateHistory, slots( true, false ) );
+        static const auto historyOnly      = MakeLayout( kUpdateHistory, slots( false, false ) );
+        static const auto withOutputProbe  = MakeLayout( kUpdateHistory, slots( true, true ) );
+        static const auto historyOnlyProbe = MakeLayout( kUpdateHistory, slots( false, true ) );
+        if ( probe )
+            return writesOutput ? withOutputProbe : historyOnlyProbe;
         return writesOutput ? withOutput : historyOnly;
     }
 
@@ -453,6 +474,14 @@ namespace Desert::Graphic
         return layout;
     }
 
+    const std::shared_ptr<const RDG::ShaderBindingLayout>& TsrProbeViewLayout()
+    {
+        static const auto layout = MakeLayout( kProbeView, { { "TSRParamsBuffer", Kind::StorageBuffer },
+                                                             { "ProbeTexture", Kind::Texture },
+                                                             { "OutputTexture", Kind::StorageTexture } } );
+        return layout;
+    }
+
     int TsrSpatialAntiAliasingIterations( const TsrQuality& quality, const ResolutionSplit& split )
     {
         // GRASS-AA-ALL D1: at a render equal to the output the frame is already at the output's resolution, and
@@ -477,7 +506,7 @@ namespace Desert::Graphic
         };
 
         TsrPassDefines TsrPassDefinesFor( const TsrQuality& quality, const ResolutionSplit& split,
-                                          const bool historyIsOutput )
+                                          const bool historyIsOutput, const bool probe )
         {
             TsrPassDefines defines;
             defines.Decimate = std::format( "TSR_THIN_GEOMETRY={}", quality.ThinGeometryDetection ? 1 : 0 );
@@ -489,8 +518,10 @@ namespace Desert::Graphic
                                                 TsrThinGeometryIntensityLines( quality ) ? 1 : 0 );
             defines.Spatial =
                  std::format( "TSR_SPATIAL_AA_ITERATIONS={}", TsrSpatialAntiAliasingIterations( quality, split ) );
-            defines.Update = std::format( "TSR_UPDATE_QUALITY={};TSR_WRITE_OUTPUT={}", quality.HistoryUpdateQuality,
-                                          historyIsOutput ? 1 : 0 );
+            // TSR_PROBE (Common/TSRRebuild.glslh): 1 only while the "TSR Probe" view is on - the variant that also
+            // stores TSR.Probe; 0 has no probe image, no store and no cost.
+            defines.Update = std::format( "TSR_UPDATE_QUALITY={};TSR_WRITE_OUTPUT={};TSR_PROBE={}",
+                                          quality.HistoryUpdateQuality, historyIsOutput ? 1 : 0, probe ? 1 : 0 );
             return defines;
         }
 
@@ -498,7 +529,8 @@ namespace Desert::Graphic
         std::vector<std::pair<const char*, std::string>> TsrProgramsUsed( const TsrQuality&     quality,
                                                                           const TsrPassDefines& defines,
                                                                           const bool            historyIsOutput,
-                                                                          const bool            recordThisFrame )
+                                                                          const bool            recordThisFrame,
+                                                                          const bool            probe )
         {
             std::vector<std::pair<const char*, std::string>> used{ { kClearPrevTextures, "" },
                                                                    { kDilateVelocity, "" },
@@ -518,6 +550,8 @@ namespace Desert::Graphic
                 used.emplace_back( kRecordPersistent, "TSR_RECORD_GUIDE=0" );
                 used.emplace_back( kRecordPersistent, "TSR_RECORD_GUIDE=1" );
             }
+            if ( probe )
+                used.emplace_back( kProbeView, "" );
             return used;
         }
     } // namespace
@@ -929,6 +963,8 @@ namespace Desert::Graphic
                   ? inputs.History[kPersistentColorIndex + static_cast<std::size_t>( resurrectionSlot )].Previous
                   : inputs.Black;
         const RDG::TextureRef sceneColorOutput = texture( resolve, kColorFormat, "TSR.Output" );
+        // The "TSR Probe" view's target (Common/TSRRebuild.glslh TsrProbePack), only while the view is on.
+        const RDG::TextureRef probe = inputs.Probe ? texture( history, kColorFormat, kProbeTarget ) : RDG::TextureRef{};
         const bool            historyIsOutput  = history.Width == resolve.Width && history.Height == resolve.Height;
         const auto            point            = RDG::SamplerDesc::PointClamp();
         const auto            linear           = RDG::SamplerDesc::LinearClamp();
@@ -938,14 +974,15 @@ namespace Desert::Graphic
         // Every pipeline this frame's chain dispatches, made now: one that does not compile, or that the device
         // refuses (VulkanShader::Reflect: shared memory above maxComputeSharedMemorySize), refuses TSR for the frame
         // by name before a pass is added, instead of failing one pass at record time.
-        const TsrPassDefines passDefines         = TsrPassDefinesFor( quality, split, historyIsOutput );
+        const TsrPassDefines passDefines = TsrPassDefinesFor( quality, split, historyIsOutput, inputs.Probe );
         const std::string&   decimateDefines     = passDefines.Decimate;
         const std::string&   rejectDefines       = passDefines.Reject;
         const std::string&   thinGeometryDefines = passDefines.ThinGeometry;
         const std::string&   spatialDefines      = passDefines.Spatial;
         const std::string&   updateDefines       = passDefines.Update;
         {
-            const auto used = TsrProgramsUsed( quality, passDefines, historyIsOutput, recordThisFrame );
+            const auto used =
+                 TsrProgramsUsed( quality, passDefines, historyIsOutput, recordThisFrame, inputs.Probe );
             for ( const auto& [shader, defines] : used )
             {
                 std::string error;
@@ -1147,7 +1184,7 @@ namespace Desert::Graphic
              [&]( RDG::PassBuilder& pass )
              {
                  RDG::BindingBlockBuilder bindings =
-                      pass.Bindings( TsrUpdateHistoryLayout( historyIsOutput ), RDG::NoOtherRouteFill() );
+                      pass.Bindings( TsrUpdateHistoryLayout( historyIsOutput, inputs.Probe ), RDG::NoOtherRouteFill() );
                  bindings
                       .Storage( TSRUpdateHistoryShaderParameters::TSRParamsBuffer, buffer,
                                 RDG::Access::StorageRead )
@@ -1183,6 +1220,9 @@ namespace Desert::Graphic
                                 RDG::Access::StorageWrite, 0 );
                  if ( historyIsOutput )
                      bindings.Storage( TSRUpdateHistoryShaderParameters::OutputTexture, sceneColorOutput,
+                                       RDG::Access::StorageWrite, 0 );
+                 if ( inputs.Probe )
+                     bindings.Storage( TSRUpdateHistoryShaderParameters::ProbeOutTexture, probe,
                                        RDG::Access::StorageWrite, 0 );
              },
              dispatch( kUpdateHistory, updateDefines, history ) );
@@ -1254,6 +1294,27 @@ namespace Desert::Graphic
             records->NextSlot           = ( recordSlot + 1 ) % kTsrPersistentFrameCount;
         }
 
+        // THE PROBE VIEW (UE TSRVisualize.usf): TSR.Probe drawn as the chain's output, each output pixel the
+        // history texel under it (nearest, so one texel's verdict is one colour, never a blend of two). The
+        // history above and the persistent frames are written as in every other frame: the view shows what the
+        // chain does in Lit, and leaving it resumes from the same history.
+        if ( inputs.Probe )
+        {
+            const RDG::TextureRef probeView = texture( resolve, kColorFormat, "TSR.ProbeView" );
+            graph.AddPass(
+                 "TSR.ProbeView", RDG::PassFlags::Compute,
+                 [&]( RDG::PassBuilder& pass )
+                 {
+                     pass.Bindings( TsrProbeViewLayout(), RDG::NoOtherRouteFill() )
+                          .Storage( TSRProbeViewShaderParameters::TSRParamsBuffer, buffer, RDG::Access::StorageRead )
+                          .Texture( TSRProbeViewShaderParameters::ProbeTexture, probe, sampled, all )
+                          .Storage( TSRProbeViewShaderParameters::OutputTexture, probeView,
+                                    RDG::Access::StorageWrite, 0 );
+                 },
+                 dispatch( kProbeView, "", resolve ) );
+            return Common::MakeSuccess(
+                 TemporalUpscalerOutputs{ .SceneColor = probeView, .NewHistory = std::move( records ) } );
+        }
         return Common::MakeSuccess(
              TemporalUpscalerOutputs{ .SceneColor = sceneColorOutput, .NewHistory = std::move( records ) } );
     }
@@ -1334,9 +1395,10 @@ namespace Desert::Graphic
         // Every quality a level or the project can select: each row's range as its parameter spec states it (the
         // one statement the table loader and every selector check against), the project's thin-geometry detection
         // on and off, the render at and below the output (TsrSpatialAntiAliasingIterations), the history at and
-        // below the output, a recording frame. The TAA preset (ReadTaaQuality: TemporalAAQuality 0..2 inside the
-        // update range, every rejection row at 0) is a subset of these. The two splits stand for the two classes
-        // the chain's defines tell apart; their extents are not dispatched.
+        // below the output, a recording frame, the "TSR Probe" view (TSR_PROBE) off and on. The TAA preset
+        // (ReadTaaQuality: TemporalAAQuality 0..2 inside the update range, every rejection row at 0) is a subset of
+        // these. The two splits stand for the two classes the chain's defines tell apart; their extents are not
+        // dispatched.
         namespace Scalability      = ::Common::Scalability;
         const auto& flickeringSpec = Scalability::SpecOf( Scalability::Parameter::TsrShadingRejectionFlickering );
         const auto& antiAliasingSpec  = Scalability::SpecOf( Scalability::Parameter::TsrRejectionAntiAliasing );
@@ -1357,18 +1419,20 @@ namespace Desert::Graphic
                     for ( auto update = updateQualitySpec.Min; update <= updateQualitySpec.Max; ++update )
                         for ( const ResolutionSplit* split : { &native, &upscale } )
                             for ( const bool historyIsOutput : { false, true } )
-                            {
-                                TsrQuality quality;
-                                quality.ThinGeometryDetection      = thinGeometry;
-                                quality.ShadingRejectionFlickering = flickering != 0;
-                                quality.RejectionAntiAliasing      = antiAliasing;
-                                quality.HistoryUpdateQuality       = update;
-                                const TsrPassDefines defines = TsrPassDefinesFor( quality, *split, historyIsOutput );
-                                for ( const auto& [shader, programDefines] :
-                                      TsrProgramsUsed( quality, defines, historyIsOutput, true ) )
-                                    if ( !programDefines.empty() )
-                                        unique.emplace( shader, programDefines );
-                            }
+                                for ( const bool probe : { false, true } )
+                                {
+                                    TsrQuality quality;
+                                    quality.ThinGeometryDetection      = thinGeometry;
+                                    quality.ShadingRejectionFlickering = flickering != 0;
+                                    quality.RejectionAntiAliasing      = antiAliasing;
+                                    quality.HistoryUpdateQuality       = update;
+                                    const TsrPassDefines defines =
+                                         TsrPassDefinesFor( quality, *split, historyIsOutput, probe );
+                                    for ( const auto& [shader, programDefines] :
+                                          TsrProgramsUsed( quality, defines, historyIsOutput, true, probe ) )
+                                        if ( !programDefines.empty() )
+                                            unique.emplace( shader, programDefines );
+                                }
         std::vector<Core::CookedProgramVariant> variants;
         for ( const auto& [shader, defines] : unique )
             variants.push_back( { shader, DefinesVariant( defines ) } );
@@ -1407,9 +1471,13 @@ namespace Desert::Graphic
         }
         if ( !shader )
         {
+            // The chain's programs live in Programs/TemporalSuperResolution; its view, TSRProbeView, in
+            // Programs/Debug beside the other view modes' programs.
             error = std::format( "TSR: the shader '{}' ({}) did not compile — expected "
-                                 "Editor/Resources/Shaders/Programs/TemporalSuperResolution/{}.shader",
-                                 shaderName, defines, shaderName );
+                                 "Editor/Resources/Shaders/Programs/{}/{}.shader",
+                                 shaderName, defines,
+                                 std::string_view( shaderName ) == kProbeView ? "Debug" : "TemporalSuperResolution",
+                                 shaderName );
             return nullptr;
         }
         const std::string pipelineName = std::format( "{} ({})", shaderName, defines );
