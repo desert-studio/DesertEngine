@@ -27,7 +27,9 @@ CAUSE_LINE = re.compile(r"^\s*Причина:[^\n]*?([\w/.-]+\.(?:cpp|hpp|h|mm|g
 CAUSE_HEDGE = re.compile(r"^\s*Причина:[^\n]*\b(unknown|unmeasured|likely|candidates?|not yet|возможно|вероятно|кандидат\w*)",
                          re.M | re.I)
 KIND_LINE = re.compile(r"^\s*Дефект:\s*(\S+)", re.M)
-FLICKER = re.compile(r"^\s*(?:Тогда|Замер|Цель|Порог)[^\n]*(flicker|sparkle|shimmer|ghost|popping|мерцан|мига|искр|рябь|"
+# what the defect IS (its goal and the picture it must show); a «Замер» or «Порог» line reports every metric of a run, the
+# flicker gate that guards a blur fix among them (12-15 SMEAR-HUNT)
+FLICKER = re.compile(r"^\s*(?:Тогда|Цель)[^\n]*(flicker|sparkle|shimmer|ghost|popping|мерцан|мига|искр|рябь|"
                      r"дрож(?!ь камеры))", re.M | re.I)
 PASSDIFF_HEAD = re.compile(r"^# passdiff capture=(\S.*?) frames=(\d+),(\d+) region=")
 NOT_INSTRUMENT = re.compile(r"\.(png|jpe?g|bmp|exr|mp4|webm|gif|scn|py|md)$", re.I)
