@@ -12,12 +12,20 @@
 
 #include <array>
 #include <format>
+#include <mutex>
 #include <utility>
 #include <vector>
 
 namespace Desert::Assets
 {
-    ShaderAsset::ShaderAsset( const Common::Filepath& filepath ) : AssetBase( filepath, GetTypeID() )
+    struct ShaderAsset::ProgramMetaAnswer
+    {
+        std::once_flag                                      Once;
+        Common::ResultStr<Core::Formats::ShaderProgramMeta> Answer;
+    };
+
+    ShaderAsset::ShaderAsset( const Common::Filepath& filepath )
+         : AssetBase( filepath, GetTypeID() ), m_ProgramMeta( std::make_unique<ProgramMetaAnswer>() )
     {
         // THE SHADER'S IDENTITY IS ITS HEADER GUID (SHDR 1, T7j), adopted here for AnimGraphAsset's reason: the
         // asset manager keys its handle lookup at creation. A file with no readable header keeps the
@@ -27,6 +35,8 @@ namespace Desert::Assets
         if ( !identity.Guid.IsNull() )
             AdoptHandleFromFile( identity.Handle(), identity.StableKey() );
     }
+
+    ShaderAsset::~ShaderAsset() = default;
 
     Common::BoolResultStr ShaderAsset::LoadFromFile()
     {

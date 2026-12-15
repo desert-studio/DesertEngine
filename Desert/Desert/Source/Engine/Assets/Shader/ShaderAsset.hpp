@@ -1,16 +1,19 @@
 #pragma once
 
 #include <memory>
-#include <mutex>
 #include <optional>
 
 #include <Engine/Assets/AssetGuidRef.hpp>
 #include <Common/Content/ShaderAssetHeader.hpp>
 #include <Engine/Assets/AssetRefSerialization.hpp>
 #include <Engine/Assets/TextureAsset.hpp>
-#include <Engine/Core/Formats/ShaderProgramMeta.hpp>
 
 #include <string_view>
+
+namespace Desert::Core::Formats
+{
+    struct ShaderProgramMeta;
+}
 
 namespace Desert::Assets
 {
@@ -18,6 +21,7 @@ namespace Desert::Assets
     {
     public:
         ShaderAsset( const Common::Filepath& filepath );
+        ~ShaderAsset() override;
 
         Common::BoolResultStr LoadFromFile() override;
         Common::BoolResultStr Unload() override;
@@ -60,19 +64,16 @@ namespace Desert::Assets
         [[nodiscard]] const Common::ResultStr<Core::Formats::ShaderProgramMeta>& ProgramMeta() const;
 
     private:
-        // The answer and its once-flag are replaced as a pair (a once_flag cannot be reset), so one heap cell.
-        struct ProgramMetaAnswer
-        {
-            std::once_flag                                      Once;
-            Common::ResultStr<Core::Formats::ShaderProgramMeta> Answer;
-        };
+        // The answer and its once-flag are replaced as a pair (a once_flag cannot be reset), so one heap cell;
+        // defined in the .cpp so the includers of this header do not compile the meta type or <mutex>.
+        struct ProgramMetaAnswer;
 
         bool        m_ReadyForUse = false;
         std::string m_ShaderContent;
         std::string m_Role;
         bool        m_DefaultSurface = false;
         bool        m_TwoSided       = false;
-        std::unique_ptr<ProgramMetaAnswer> m_ProgramMeta = std::make_unique<ProgramMetaAnswer>();
+        std::unique_ptr<ProgramMetaAnswer> m_ProgramMeta;
     };
 
     class AssetManager;
