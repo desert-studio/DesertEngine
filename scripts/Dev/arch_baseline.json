@@ -8,7 +8,8 @@
   "BINT-ENG-A: the one VideoService instance moved from ResourceRegistry.cpp (Engine) into the Media module that holds its code, so no Engine-owned destructor runs in an unloaded DLL; hidden_statics total unchanged",
   "BINT-ENG-C: the one FoliageTypeService instance moved with Runtime::GetFoliageTypeService from ResourceRegistry.cpp (Engine) into FoliageTypeService.cpp (Foliage), bound and cleared through ModuleHooks().Services; hidden_statics total unchanged",
   "MEM-BUDGET2-A: eight MemoryReadout g_ atomics folded into one WatchState g_Watch (8 -> 1 namespace-state entries)",
-  "LOADING-GAP-3: the loading presenter's beat thread presents while the main thread is blocked loading; a JobSystem job cannot keep a fixed present period under a saturated pool (design DESIGN-LOADING-GAP-3)"
+  "LOADING-GAP-3: the loading presenter's beat thread presents while the main thread is blocked loading; a JobSystem job cannot keep a fixed present period under a saturated pool (design DESIGN-LOADING-GAP-3)",
+  "LOAD-ROOT parts 1-2: startup movie demux/video/convert threads leave the JobSystem (D4/D6)"
  ],
  "content-name": {
   "Desert/Common/Source/Common/Core/Constants.hpp:\"The engine directory is set once at process start (editor: Sandbox.hpp, tools: \"": 1
@@ -495,7 +496,7 @@
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Clouds/VolumetricCloudRenderer.cpp:size": 5,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.cpp:size": 13,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp:size": 33,
-  "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererForward.cpp:size": 20,
+  "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererForward.cpp:size": 18,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererShadow.cpp:size": 16,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Terrain/TerrainRenderer.cpp:size": 11,
   "Editor/Source/Editor/Core/Commands/SceneCommands.cpp:size": 8,
@@ -517,7 +518,6 @@
   "Desert/Desert/Source/Engine/Graphic/API/Vulkan/VulkanAllocator.cpp:const char* value = std::getenv( \"DESERT_POISON_NEW_MEMORY\" );": 1,
   "Desert/Desert/Source/Engine/Graphic/API/Vulkan/VulkanContext.cpp:const char* value = std::getenv( \"DESERT_VULKAN_VALIDATION\" );": 1,
   "Desert/Desert/Source/Engine/Graphic/API/Vulkan/VulkanContext.cpp:if ( const char* set = std::getenv( variable ); set != nullptr && *set != '\\0' )": 1,
-  "Editor/Source/Editor/Import/Blend/BlendImporter.hpp:if ( const char* env = std::getenv( \"BLENDER_PATH\" ) )": 1,
   "Editor/Source/Editor/Packaging/GamePackager.cpp:const char* envPrefix = std::getenv( \"HOMEBREW_PREFIX\" ); // NOLINT(concurrency-mt-unsafe)": 1,
   "Editor/Source/Editor/Packaging/GamePackager.cpp:const char* value = std::getenv( name ); // NOLINT(concurrency-mt-unsafe) - see above": 1,
   "Editor/Source/Sandbox.hpp:const char* fromEnvironment = std::getenv( \"DESERT_ROOT\" );": 1
@@ -657,7 +657,6 @@
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererGpuInstanced.cpp:static std::unordered_set<const DataDrivenMaterial*> s_Refused;": 2,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererGpuInstanced.cpp:static std::unordered_set<const DataDrivenMaterial*> s_RefusedEqual;": 1,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererGpuInstanced.cpp:static std::unordered_set<const DataDrivenMaterial*> s_Stale;": 2,
-  "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Mesh/MeshRendererShadow.cpp:static std::unordered_set<const DataDrivenMaterial*> s_Refused;": 1,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/SceneFXSystem.cpp:static SceneFXSystemFactory factory = nullptr;": 1,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/SingleLayerWaterPass.cpp:static SingleLayerWaterPassFactory factory = nullptr;": 1,
   "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Terrain/TerrainLayerInputs.cpp:static std::set<std::string> said;": 1,
@@ -834,7 +833,6 @@
   "Desert/Desert/Source/Engine/Animation/Graph/AnimGraph.hpp:Desert/Desert/Source/Engine/Assets/AssetGuidRef.hpp (AnimationCore -> AssetCore)": 1,
   "Desert/Desert/Source/Engine/Assets/ContentRegistryCook.cpp:Desert/Desert/Source/Engine/Assets/Mesh/MeshAsset.hpp (AssetCore -> Engine)": 1,
   "Desert/Desert/Source/Engine/Assets/ContentRegistryCook.cpp:Desert/Desert/Source/Engine/Geometry/MeshBounds.hpp (AssetCore -> GeometryCore)": 1,
-  "Desert/Desert/Source/Engine/Assets/ContentWork.hpp:Desert/Desert/Source/Engine/Graphic/PipelineBuilds.hpp (AssetCore -> RenderCore)": 1,
   "Desert/Desert/Source/Engine/Assets/Prefab/PackedPrefab.hpp:Desert/Desert/Source/Engine/Assets/Prefab/PrefabData.hpp (Core -> Engine)": 1,
   "Desert/Desert/Source/Engine/Assets/Prefab/PrefabFormat.hpp:Desert/Desert/Source/Engine/Assets/Prefab/PrefabData.hpp (Core -> Engine)": 1,
   "Desert/Desert/Source/Engine/Assets/Prefab/PrefabOverrides.hpp:Desert/Desert/Source/Engine/Assets/Prefab/PrefabData.hpp (Core -> Engine)": 1,
@@ -1011,7 +1009,6 @@
   "Desert/Desert/Source/Engine/Graphic/Pipeline.cpp:std::atomic<uint64_t> g_PipelineRebuildEpoch{ 0 };": 1,
   "Desert/Desert/Source/Engine/Graphic/ViewBudgetGate.cpp:std::atomic<bool> g_CeilingLogged{ false };": 1,
   "Desert/Desert/Source/Engine/Graphic/ViewBudgetGate.cpp:std::atomic<uint64_t> g_OverrideMiB{ 0 };": 1,
-  "Desert/Desert/Source/Engine/Media/MediaAudioOutput.cpp:ma_data_source_vtable g_StreamVTable = { OnRead, OnSeek, OnGetDataFormat, OnGetCursor, OnGetLength,": 1,
   "Desert/VFX/Source/VFX/Private/VFXModule.cpp:std::size_t g_WorldSlot = 0;": 1,
   "Editor/Source/Editor/Core/GizmoIconSet.cpp:std::array<uint64_t, kGizmoIconCount> g_Handles{};": 1
  },
@@ -1025,8 +1022,9 @@
   "Desert/Desert/Source/Engine/Core/RenderTask.hpp:std::thread m_Thread;": 1,
   "Desert/Desert/Source/Engine/Graphic/API/Vulkan/VulkanFrameLoop.hpp:std::thread m_Thread; // declared last: started once everything above exists": 1,
   "Desert/Desert/Source/Engine/Graphic/API/Vulkan/VulkanLoadingPresenter.hpp:std::thread m_Thread; // declared last: started once everything above exists": 1,
-  "Desert/Desert/Source/Engine/Media/MediaPlayer.cpp:m_Decoder = std::thread( [this] { DecodeLoop(); } );": 1,
-  "Desert/Desert/Source/Engine/Media/MediaPlayer.hpp:std::thread m_Decoder;": 1,
+  "Desert/Desert/Source/Engine/Media/MediaPlayer.hpp:std::thread m_DemuxThread;": 1,
+  "Desert/Desert/Source/Engine/Media/MediaPlayer.hpp:std::thread m_VideoThread;": 1,
+  "Desert/Desert/Source/Engine/Media/StartupMovieFeed.hpp:std::array<std::thread, kBands> m_Converters;": 1,
   "Editor/Source/Editor/Panels/Photogrammetry/PhotogrammetryPanel.hpp:std::thread m_Worker;": 1,
   "Editor/Source/Editor/Splash/Windows/SplashScreenWindows.cpp:std::thread decoder = Common::StartEngineThread(": 1,
   "Editor/Source/Editor/Splash/Windows/SplashScreenWindows.cpp:std::thread m_Thread;": 1,
