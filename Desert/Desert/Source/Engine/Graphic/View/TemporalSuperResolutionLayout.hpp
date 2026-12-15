@@ -36,7 +36,7 @@
 //                                       a: the sum of the weights; a < 0: the cycle is broken
 //   TSR.History.CycleTravel    RGBA16F  r,g: the luma box's travel over the closed / the open cycle
 //                                       (AntiFlickerCycleTravel); b: 1 while the colour history holds a closed
-//                                       cycle's mean, else 0; a: always 0 (no reader)
+//                                       cycle's mean, else 0; a: the unit of the validity in TSR.History.Color (1 written at rest, 0 in motion)
 // TSR.History.Color's alpha stays UE's validity (0..1): the closed mark lives in CycleTravel.b, so no TSR pass
 // that reads the validity changes.
 // THEIR SLOTS in TsrUpdateHistoryLayout and in TSRUpdateHistory.shader: OutputTexture keeps binding 13 and the
