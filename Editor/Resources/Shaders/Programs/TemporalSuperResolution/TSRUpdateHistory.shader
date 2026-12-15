@@ -49,6 +49,7 @@ Shader "TSRUpdateHistory"
 
         #include <Common/TSRCommon.glslh>
         #include <Common/TSRRebuild.glslh>
+        #include <Common/TSRDrift.glslh>
 
         // THE CONVERGED HISTORY AT REST (GRASS-AA-ALL D2). A pixel at rest - its output velocity would carry it less
         // than kAntiFlickerRestTravelPixels over a whole cycle, the cycle's own rest bound - weighs the frame at
@@ -64,11 +65,6 @@ Shader "TSRUpdateHistory"
         // brings the loaded validity into its own unit, so samples of a walk never weigh four times those of rest.
         const float kConvergedRestWeightScale = 0.25;
         const float kConvergedRestBoxScale    = 4.0;
-        // THE PARALLAX LIMIT (SMEAR-WALK D2, D3, not UE): a history pixel keeps no more samples than it takes the
-        // depths of its 3x3 to slide this many OUTPUT pixels against each other (TSR.DilateVelocity's parallax
-        // speed). It is the definition of the smear: content moved further than a pixel belongs to another pixel.
-        // The floor is one sample, as in a disoccluded area; a rotation, a still camera and wind give speed 0.
-        const float kParallaxTravelPixels = 1.0;
 
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
@@ -78,7 +74,7 @@ Shader "TSRUpdateHistory"
         #define SceneColorTexture sampler2D(SceneColorTexture, LinearClampSampler)
         Uniform(3) texture2D ResponsiveAaTexture;          // R8 coverage of responsive translucency, RenderExtent
         #define ResponsiveAaTexture sampler2D(ResponsiveAaTexture, PointClampSampler)
-        Uniform(4) texture2D DilatedVelocityTexture;       // TSR.DilateVelocity: the reprojection vector (NDC)
+        Uniform(4) texture2D DilatedVelocityTexture;       // TSR.DilateVelocity: rg the reprojection vector (NDC), a the vector error (TSRDrift.glslh)
         #define DilatedVelocityTexture sampler2D(DilatedVelocityTexture, PointClampSampler)
         Uniform(5) texture2D HistoryRejectionTexture;      // TSR.RejectShading
         #define HistoryRejectionTexture sampler2D(HistoryRejectionTexture, PointClampSampler)
@@ -375,9 +371,9 @@ Shader "TSRUpdateHistory"
 
             // The output pixel velocity: the speed clamp, the converged-history rule and the cycle all read it.
             const float outputPixelVelocity = length(velocity * 0.5 * OutputSize);
-            // The parallax speed (TSR.DilateVelocity, render pixels per frame) in output pixels, by the same ratio of
-            // sizes. A camera quantity: the resurrection's and the field's corrections of the vector do not change it.
-            const float outputParallaxSpeed = dilatedVelocity.a * (OutputSize.x / RenderSize.x);
+            // The vector error of the fetched render pixel (Common/TSRDrift.glslh, TSR.DilateVelocity's .a, render
+            // pixels per frame) in output pixels, by the same ratio of sizes: the drift budget of the blend reads it.
+            const float vectorError = dilatedVelocity.a * (OutputSize.x / RenderSize.x);
             // The converged history at rest (kConvergedRestWeightScale): UE's count and box on a moving pixel.
             const bool  convergedAtRest     = outputPixelVelocity * CycleLength < kAntiFlickerRestTravelPixels;
             const float convergedHysteresis = HistoryHysteresis * (convergedAtRest ? kConvergedRestWeightScale : 1.0);
@@ -512,14 +508,6 @@ Shader "TSRUpdateHistory"
                 const float filteredLuma        = TsrLuma(filtered);
                 const float largest             = max(filteredLuma, prevLuma);
                 maxValidity = max(maxValidity, largest > 0.0 ? abs(filteredLuma - prevLuma) / largest : 0.0);
-                // THE PARALLAX LIMIT (kParallaxTravelPixels), below the stability raise: a history whose window
-                // slides apart is not kept by its contrast with the frame. One sample is the frame's weight in this
-                // frame's unit, convergedHysteresis (HistoryHysteresis on a moving pixel, where the limit acts); the
-                // max in the divisor keeps the quotient finite and <= 1 where the speed is too small to bound anything.
-                const float parallaxTravel   = kParallaxTravelPixels * convergedHysteresis;
-                const float parallaxValidity = clamp(parallaxTravel / max(outputParallaxSpeed, parallaxTravel),
-                                                     convergedHysteresis, 1.0);
-                maxValidity = min(maxValidity, parallaxValidity);
                 prevWeight  = min(prevWeight, maxValidity);
             }
 
@@ -532,7 +520,16 @@ Shader "TSRUpdateHistory"
             const float blendPrev      = prevWeight * TsrHdrWeight(blendedPrev);
             const float blendInput     = currentWeight * TsrHdrWeight(filtered);
             const float blendSum       = blendPrev + blendInput;
-            const vec3  result         = blendSum > 0.0 ? (blendedPrev * blendPrev + filtered * blendInput) / blendSum : filtered;
+            const float historyShare   = blendSum > 0.0 ? blendPrev / blendSum : 0.0;
+            const float inputShare     = blendSum > 0.0 ? blendInput / blendSum : 1.0;
+            // THE DRIFT BUDGET (SMEAR-HUNT D2, Common/TSRDrift.glslh): the history keeps at most
+            // TsrDriftHistoryShare(vectorError) of the result, so the content it stores slides at most
+            // kTsrDriftBudgetPixels against the frame; the share it gives up goes to the frame's own rebuilt value,
+            // no other history fetch. A vector error of 0 (a plane, a camera at rest, a rotation) bounds nothing. Off
+            // screen or without a blend the history's share is already 0.
+            const float keptShare      = min(historyShare, TsrDriftHistoryShare(vectorError));
+            const vec3  result         = blendedPrev * keptShare + filtered * inputShare +
+                                         frameInput.rebuilt * (historyShare - keptShare);
             const float validity       = ceil(255.0 * clamp(outputValidity, 0.0, 1.0)) / 255.0;
 
             vec3 linearResult = result / exposure;
@@ -594,9 +591,9 @@ Shader "TSRUpdateHistory"
 
             imageStore(HistoryOutTexture, pixel, vec4(linearResult, validity));
         #if TSR_PROBE == 1
-            // The shares of this texel under the final blend's weights (Common/TSRRebuild.glslh TsrProbePack).
-            imageStore(ProbeOutTexture, pixel, TsrProbePack(refineShare, prevWeight / max(prevWeight + currentWeight, 1e-6),
-                                                            noiseFiltering, lowFrequencyRejection));
+            // The shares of this texel under the final blend (Common/TSRRebuild.glslh TsrProbePack): the history's is
+            // the one the blend took after the drift budget.
+            imageStore(ProbeOutTexture, pixel, TsrProbePack(refineShare, keptShare, noiseFiltering, lowFrequencyRejection));
         #endif
         #if TSR_WRITE_OUTPUT
             imageStore(OutputTexture, pixel, vec4(linearResult, 1.0));
