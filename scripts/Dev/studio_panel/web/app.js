@@ -15,6 +15,44 @@ const LABELS = {  // every api.VIEWS name has its Russian tab label here (selfte
   now: "Сейчас", jobs: "Задачи", feed: "Лента", scenarios: "Сценарии", run: "Прогон", pipeline: "Конвейер",
   agents: "Агенты", build: "Сборка", debug: "Отладка", profile: "Профиль", board: "Доска", machine: "Машина",
 };
+const HINTS = {  // one sentence under the tabs: what the view answers
+  now: "Что идёт прямо сейчас и что требует внимания.",
+  jobs: "Очередь запусков (прогоны, захваты, сборки): что ждёт, что идёт, чем закончилось. Внизу — запуск вручную.",
+  feed: "Что случилось с прошлого просмотра: завершения, отказы, новые отчёты.",
+  scenarios: "Все сценарии проверки и итог их последнего прогона. Красное — порог не пройден.",
+  run: "Кадры одного прогона рядом с эталоном; стрелки ← → листают.",
+  pipeline: "Фичи по стадиям (дизайн → код → проверка → посадка) и сколько попыток потрачено по каждой теме.",
+  agents: "Кто из агентов работает сейчас и кто закончил недавно.",
+  build: "Последние сборки: что собиралось, зачем, итог и время.",
+  debug: "Захваты Nsight, сравнения проходов и выключатели (KO) по сценарию.",
+  profile: "Числа сценария по прогонам на графике; красная точка — за порогом.",
+  board: "Доска задач — зеркало Notion.",
+  machine: "Диски, синие экраны, кто держал видеокарту, место в scratch.",
+};
+const FIELD_RU = {
+  code: "код", type: "роль", t0: "начал", t1: "закончил", outcome: "итог", calls: "действий", last: "последнее действие",
+  report: "отчёт", drive: "диск", free_gb: "свободно, ГБ", total_gb: "всего, ГБ", low: "мало места", file: "файл",
+  t: "время", t_event: "в журнале", holder: "держал видеокарту", job: "задача", tree: "дерево", log: "лог", why: "зачем",
+  head: "коммит", state: "состояние", phase: "этап", n: "сделано", m: "всего", errors: "ошибки", rc: "код выхода",
+  minutes: "минут", path: "файл", dir: "папка", verdict: "итог", result: "результат", fails: "красные пороги",
+  prev: "прошлый прогон", regressed: "стало хуже", frames: "кадры", stage: "стадия", design: "дизайн", branch: "ветка",
+  note: "заметка", packages: "пакеты", chain: "цепочка", runs: "прогоны", tries: "попыток", tries_max: "предел попыток",
+  spent: "потрачено", open: "открыта", causes: "причины", status: "статус", who: "кто", zone: "зона", prio: "приоритет",
+  upd: "обновлено", gb: "ГБ", app: "программа", items: "события", since: "с момента", since_from: "откуда момент",
+  unseen: "новых", live: "Работают сейчас", recent: "Недавно закончили", builds: "Сборки", scenarios: "Сценарии",
+  stages: "Стадии", features: "Фичи", topics: "Темы (попытки)", outcomes: "Исходы", disks: "Диски",
+  bsods: "Синие экраны (BSOD)", gpu_lock: "Кто держал видеокарту", scratch: "Папки scratch", scratch_gb: "scratch всего, ГБ",
+  presentmon: "Замеры PresentMon", sweep: "Очистка scratch", captures: "Захваты Nsight", passdiffs: "Сравнения проходов",
+  knockouts: "Выключатели (KO)", base: "база", aftmp: "В S:/aftmp", counts: "По статусам", cards: "Карточки",
+  synced: "синхронизировано", queue: "Очередь записей в Notion", header: "заголовок", first: "первая строка",
+  queued: "в очереди", batch: "пачка", max_age_h: "предел возраста, ч", oldest_h: "старейшая, ч", line: "строка",
+  sent: "отправлена", running: "идёт", p50: "p50, мс", p99: "p99, мс", max: "макс, мс", programs: "программы",
+  lock_pid: "pid замка", t_end: "закончил", t_submit: "подана", t_start: "начата", kind: "вид", by: "кем", agent: "агент",
+  reason: "причина", wait: "ждёт", got: "есть", need: "нужно", name: "имя", unit: "ед.", series: "ряды",
+};
+const HIDE = new Set(["id", "cls", "boot", "pid", "params"]);  // internal keys a person never needs on a table
+const OUTCOME_RU = {done: "сдал", stuck: "застрял", refused: "отказ", failed: "упал"};
+function ru(k) { return FIELD_RU[k] || k; }
 const DRILL = new Set(["run"]);  // opened from a row, not a tab
 const STATE_RU = {  // api.JOB_STATES in Russian; this and TERMINAL are checked against api.py by selftest.py
   queued: "в очереди", held: "отложена", waiting: "ждёт", running: "идёт", done: "готово", failed: "упала",
@@ -125,56 +163,102 @@ function jobsInQueue() {
   return live.concat(q);
 }
 
-// ---- the strip ------------------------------------------------------------------------------------------------------
+// ---- the strip: one plain sentence per fact, the details are on «Сейчас» ------------------------------------------
 function cell(k, ...v) { return h("div", {class: "cell"}, h("div", {class: "k"}, k), h("div", {class: "v wrap"}, ...v)); }
+function ago(t) {
+  if (!t) return "";
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  return m < 1 ? "только что" : m < 60 ? `${m} мин назад` : `${Math.floor(m / 60)} ч ${m % 60} мин назад`;
+}
+function lasted(t0, t1) {
+  const m = Math.round(((t1 || Date.now() / 1000) - t0) / 60);
+  return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`;
+}
+const ROLE_RU = {architect: "архитектор", engineer: "инженер", fixer: "фиксер", reviewer: "ревьюер",
+  acceptance: "приёмка", board: "доска", Explore: "поиск", "general-purpose": "общий", Plan: "план"};
+function gpuText(g) {
+  if (!g || (!g.holder && !(g.runs || []).length)) return h("span", {class: "ok"}, "свободна");
+  const who = g.holder ? [g.holder.lock_pid ? `прогон (pid ${g.holder.lock_pid})` : "", ...(g.holder.programs || [])]
+    .filter(Boolean).join(", ") : "";
+  return h("span", {class: "st-waiting"}, `занята: ${who || "прогон"}`);
+}
+function buildText(bs) {
+  if (!Array.isArray(bs) || !bs.length) return h("span", {class: "ok"}, "не идёт");
+  const b = bs[0];
+  return h("a", {href: "#build"}, `идёт: ${base(b.tree)}, ${b.phase || "?"} ${b.n}/${b.m}`);
+}
 function drawStrip() {
   const el = document.getElementById("now-strip");
-  el.replaceChildren();
-  if (!snap) { el.append(cell("связь", missing("снимка /api/state"))); return; }
-  if (snap.refused) { el.append(cell("снимок", h("span", {class: "red"}, snap.refused))); return; }
-  const has = k => Object.prototype.hasOwnProperty.call(snap, k);
-
-  const g = snap.gpu;
-  const gpu = !has("gpu") ? missing("gpu") : g === null ? h("span", {class: "st-done"}, "свободен")
-    : h("span", {class: "st-waiting"}, [g.lock_pid ? `lock pid ${g.lock_pid}` : "", ...(g.programs || [])]
-      .filter(Boolean).join(" · "));
-  const r = snap.run;
-  const run = !has("run") ? missing("run") : r === null ? "" :
-    h("a", {href: `#run?dir=${encodeURIComponent(r.dir)}`}, ` ${r.code || base(r.dir)} ${r.n}/${r.m} ${r.last || ""}`);
-  el.append(cell("GPU", gpu, run));
-
-  const b = snap.build;
-  el.append(cell("Сборка", !has("build") ? missing("build") : b === null ? h("span", {class: "st-done"}, "нет") :
-    h("a", {href: "#build", class: b.errors && b.errors.length ? "red" : ""},
-      `${base(b.tree)} ${b.phase || "?"} ${b.n}/${b.m}` + (b.errors && b.errors.length ? ` · ошибок ${b.errors.length}` : "")
-      + (b.rc !== null && b.rc !== undefined ? ` · rc ${b.rc}` : ""))));
-
+  el.replaceChildren(h("div", {class: "brand"}, "Oasis"));
+  if (!snap) { el.append(cell("связь", "читаю состояние…")); return; }
+  if (snap.refused) { el.append(cell("связь", h("span", {class: "red"}, snap.refused))); return; }
+  el.append(cell("Видеокарта", gpuText(snap.gpu)));
+  el.append(cell("Сборка", buildText(snap.builds)));
   const q = jobsInQueue();
-  el.append(cell(`Очередь (${q.length})`, q.length ? q.map(j =>
-    h("div", {}, h("span", {class: "chip"}, j.kind), `${jobWhat(j)} — `,
-      h("span", {class: `st-${j.state}`}, stateText(j)))) : h("span", {class: "st-done"}, "пусто")));
+  el.append(cell("Очередь", q.length ? q.slice(0, 3).map(j => h("div", {}, `${KIND_RU[j.kind] || j.kind} ${jobWhat(j)} — `,
+    h("span", {class: `st-${j.state}`}, stateText(j)))).concat(q.length > 3 ? [h("a", {href: "#jobs"}, `и ещё ${q.length - 3}`)] : [])
+    : h("span", {class: "ok"}, "пусто")));
+  const a = Array.isArray(snap.agents) ? snap.agents : [];
+  el.append(cell("Агенты", a.length ? h("a", {href: "#agents"}, `работают ${a.length}: ${a.map(x => x.code || x.id).join(", ")}`)
+    : h("span", {class: "ok"}, "никого")));
+  const low = (snap.disks || []).filter(x => x.low);
+  el.append(cell(low.length ? "Диски — мало места" : "Диски, свободно", (snap.disks || []).map(x =>
+    h("span", {class: "disk " + (x.low ? "red" : "")}, `${x.drive} ${Number(x.free_gb).toFixed(0)} ГБ`))));
+  const alerts = Array.isArray(snap.alerts) ? snap.alerts.length : 0;
+  const dialogs = Array.isArray(snap.windows) ? snap.windows.filter(x => x.dialog).length : 0;
+  el.append(cell("Внимание", alerts + dialogs ? h("a", {href: "#now", class: "red"}, `${alerts + dialogs} — см. «Сейчас»`)
+    : h("span", {class: "ok"}, "всё спокойно")));
+}
 
-  const a = snap.agents;
-  el.append(cell(`Агенты (${Array.isArray(a) ? a.length : "?"})`, !Array.isArray(a) ? missing("agents") :
-    a.slice(0, 4).map(x => h("div", {}, h("a", {href: `#agents?id=${encodeURIComponent(x.id)}`}, x.code || x.id),
-      x.last ? ` · ${(typeof x.last === "object" ? `${x.last.t || ""} ${x.last.tool || ""} ${x.last.cmd || ""}` : String(x.last)).slice(0, 60)}` : ""))));
+// ---- «Сейчас»: what runs, what is wrong, what just ended - in sentences -----------------------------------------------
+function alertText(x) {
+  return String(x).replace(/^диск (\S+) ([\d.]+) ГБ < (\d+) ГБ/, "Мало места на диске $1: свободно $2 ГБ, нужно не меньше $3 ГБ")
+    .replace(/^BSOD (\S+) (\S+) (\S+)/, "Синий экран (BSOD) $2 в $3, код $1");
+}
+function viewNow(main, st) {
+  const box = (title, ...kids) => h("section", {class: "card"}, h("h3", {}, title), ...kids);
+  const dialogs = (st.windows || []).filter(x => x.dialog);
+  const alerts = (st.alerts || []).map(alertText).concat(dialogs.map(x => `Окно-предупреждение: ${x.process} «${x.title}»`));
+  main.append(box("Требует внимания", alerts.length ? h("ul", {}, alerts.map(x => h("li", {class: "red"}, x)))
+    : h("p", {class: "ok"}, "Ничего: дисков хватает, окон-предупреждений нет, синих экранов не было.")));
 
-  const d = snap.disks;
-  el.append(cell("Диски", !Array.isArray(d) ? missing("disks") : d.map(x =>
-    h("span", {class: "disk " + (x.low ? "red" : "")}, `${x.drive} ${Number(x.free_gb).toFixed(1)} ГБ`))));
+  const g = st.gpu || {};
+  main.append(box("Видеокарта", h("p", {}, gpuText(g)), (g.runs || []).map(r => h("p", {},
+    "Идёт прогон ", h("a", {href: `#run?dir=${encodeURIComponent(r.dir)}`}, r.code || base(r.dir)),
+    `: шаг ${r.n} из ${r.m}${r.last ? `, последний кадр ${r.last}` : ""}`))));
 
-  const w = snap.windows;
-  const dialogs = Array.isArray(w) ? w.filter(x => x.dialog) : null;
-  el.append(cell("Окна", dialogs === null ? missing("windows") : dialogs.length ? dialogs.map(x =>
-    h("div", {class: "red"}, `${x.process}: «${x.title}»`)) : h("span", {class: "st-done"}, "нет")));
+  const b = (st.builds || [])[0];
+  main.append(box("Сборка", b ? h("p", {}, `Собирается ${base(b.tree)} (${b.why || "без причины"}): ${b.phase || "?"}, ${b.n} из ${b.m}`
+    + (b.errors && b.errors.length ? `, ошибок ${b.errors.length}` : "")) : h("p", {class: "ok"}, "Сейчас ничего не собирается.")));
 
-  const bs = snap.bsod;
-  el.append(cell("BSOD", !has("bsod") ? missing("bsod") : bs === null ? h("span", {class: "st-done"}, "нет") :
-    h("a", {href: "#machine", class: "red"}, `${fmtTime(bs.t)} ${bs.code || ""}${bs.job ? " · " + bs.job : ""}`)));
+  const agents = st.agents || [];
+  main.append(box(`Агенты за работой (${agents.length})`, agents.length ? h("table", {},
+    h("tr", {}, ["задача", "роль", "работает", "действий", "последнее действие"].map(c => h("th", {}, c))),
+    agents.map(x => h("tr", {}, h("td", {}, h("b", {}, x.code || x.id)), h("td", {}, ROLE_RU[x.type] || x.type || ""),
+      h("td", {}, x.t0 ? lasted(x.t0) : ""), h("td", {}, String(x.calls ?? "")),
+      h("td", {class: "mono"}, lastText(x.last)))))
+    : h("p", {class: "ok"}, "Никто не работает.")));
 
-  if (Array.isArray(snap.alerts) && snap.alerts.length)
-    el.append(cell("Тревоги", snap.alerts.map(x => h("div", {class: "red"}, x))));
-  else if (!Array.isArray(snap.alerts)) el.append(cell("Тревоги", missing("alerts")));
+  const jobs = (st.jobs || []).slice().sort((p, q) => (q.t_submit || 0) - (p.t_submit || 0)).slice(0, 6);
+  main.append(box("Последние запуски", jobs.length ? h("table", {},
+    h("tr", {}, ["что", "кто", "когда", "итог"].map(c => h("th", {}, c))),
+    jobs.map(j => h("tr", {}, h("td", {}, `${KIND_RU[j.kind] || j.kind}: ${jobWhat(j)}`), h("td", {}, j.agent || j.by),
+      h("td", {}, ago(j.t_submit)), h("td", {class: `st-${j.state}`},
+        j.run_dir ? h("a", {href: `#run?dir=${encodeURIComponent(j.run_dir)}`},
+          j.state === "failed" ? "пороги не прошли — кадры" : j.state === "done" ? "прошёл — кадры" : STATE_RU[j.state] || j.state)
+          : stateText(j)))))
+    : h("p", {}, "Запусков ещё не было.")));
+
+  main.append(box("Диски", h("p", {}, (st.disks || []).map(x =>
+    h("span", {class: "disk " + (x.low ? "red" : "")}, `${x.drive} ${Number(x.free_gb).toFixed(1)} ГБ свободно`)))));
+}
+const KIND_RU = {scenario: "прогон", capture: "захват кадра", build: "сборка", passdiff: "сравнение проходов",
+  triage: "разбор прогона", open_capture: "открыть захват", ratchet: "ratchet", board_sync: "доска из Notion"};
+function lastText(l) {
+  if (!l) return "";
+  if (typeof l !== "object") return String(l).slice(0, 90);
+  const t = `${l.t ? fmtTime(l.t) + " " : ""}${l.tool || ""}${l.cmd ? ": " + l.cmd : ""}`;
+  return h("span", {title: t}, t.length > 90 ? t.slice(0, 90) + "…" : t);
 }
 
 // ---- generic rendering of a reader's view (the readers name their fields; red marks what is wrong) ------------------
@@ -185,7 +269,11 @@ function isBad(o) {
 function val(v, key, depth) {
   if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "да" : "нет";
-  if (typeof v === "number") return (key === "t" || /^t_/.test(key || "")) && v > 1e9 ? fmtTime(v) : fmtNum(v);
+  if (typeof v === "number") return /^(t\d?|t_\w+|upd|synced|since)$/.test(key || "") ? (v > 1e9 ? fmtTime(v) : "—")
+    : fmtNum(v);
+  if (key === "last" && typeof v === "object") return lastText(v);
+  if (key === "type" && ROLE_RU[v]) return ROLE_RU[v];
+  if (key === "outcome" && OUTCOME_RU[v]) return OUTCOME_RU[v];
   if (typeof v === "string") {
     if (isAbs(v) && /\.(png|jpe?g)$/i.test(v)) return h("a", {href: fileUrl(v), target: "_blank"},
       h("img", {class: "thumb", src: fileUrl(v), alt: base(v), loading: "lazy"}));
@@ -205,13 +293,17 @@ function list(arr, depth) {
 }
 function table(rows, depth) {
   const cols = [];
-  for (const r of rows.slice(0, 50)) for (const k of Object.keys(r)) if (!cols.includes(k) && cols.length < 14) cols.push(k);
-  return h("table", {}, h("tr", {}, cols.map(c => h("th", {}, c)), h("th", {}, "")),
+  const empty = v => v === null || v === undefined || v === "" || v === 0 || (Array.isArray(v) && !v.length);
+  for (const r of rows.slice(0, 50)) for (const k of Object.keys(r))
+    if (!cols.includes(k) && cols.length < 14 && !(HIDE.has(k) && (r.code || r.path || r.tree))) cols.push(k);
+  const shown = cols.filter(c => rows.slice(0, 200).some(r => !empty(r[c])));
+  cols.length = 0; cols.push(...shown);
+  return h("table", {}, h("tr", {}, cols.map(c => h("th", {}, ru(c))), h("th", {}, "")),
     rows.map(r => h("tr", {class: isBad(r) ? "bad" : ""}, cols.map(c => h("td", {}, val(r[c], c, depth))),
       h("td", {}, rowActions(r)))));
 }
 function dict(o, depth) {
-  return h("dl", {}, Object.entries(o).map(([k, v]) => [h("dt", {}, k), h("dd", {}, val(v, k, depth))]));
+  return h("dl", {}, Object.entries(o).map(([k, v]) => [h("dt", {}, ru(k)), h("dd", {}, val(v, k, depth))]));
 }
 function markSeen(key, value) {
   if (key === "report") postJson("/api/seen", {kind: "report", key: value});
@@ -260,13 +352,13 @@ async function viewGeneric(name, main) {
   const qs = new URLSearchParams(route.q).toString();
   const data = await getJson(`/api/view/${name}` + (qs ? `?${qs}` : ""));
   if (data.refused) { main.append(h("div", {class: "msg"}, data.refused)); return; }
-  for (const [k, v] of Object.entries(data)) main.append(h("h2", {}, k), val(v, k, 0));
+  for (const [k, v] of Object.entries(data)) main.append(h("h2", {}, ru(k)), val(v, k, 0));
 }
 
 function jobRow(j, pos) {
   const live = !TERMINAL.has(j.state);
   return h("tr", {class: isBad(j) ? "bad" : ""},
-    h("td", {}, pos === undefined ? "" : String(pos + 1)), h("td", {class: "mono"}, j.id), h("td", {}, j.kind),
+    h("td", {}, pos === undefined ? "" : String(pos + 1)), h("td", {class: "mono"}, j.id), h("td", {}, KIND_RU[j.kind] || j.kind),
     h("td", {}, jobWhat(j)), h("td", {class: `st-${j.state}`}, stateText(j)),
     h("td", {}, j.agent || j.by), h("td", {}, fmtTime(j.t_submit)),
     h("td", {}, j.run_dir ? h("a", {href: `#run?dir=${encodeURIComponent(j.run_dir)}`}, base(j.run_dir)) : ""),
@@ -276,7 +368,7 @@ function jobRow(j, pos) {
       say(out.refused ? out.refused : `${j.id}: ${stateText(out.job)}`, !!out.refused);
     }}, "Отмена") : "", h("button", {onclick: () => { openLog = {id: j.id, to: 0, done: false, text: ""}; loadLog(); }}, "Лог")));
 }
-const JOB_HEAD = ["#", "id", "вид", "что", "состояние", "кто", "подана", "прогон", "окно", ""];
+const JOB_HEAD = ["#", "номер", "вид", "что", "состояние", "кто", "подана", "кадры", "окно", ""];
 async function viewJobs(main) {
   const st = await getJson("/api/state");
   if (st.refused) { main.append(h("div", {class: "msg"}, st.refused)); return; }
@@ -349,6 +441,8 @@ async function viewRun(main) {
   if (typeof r.log === "string") main.append(h("h2", {}, "editor.log"), h("pre", {class: "log"}, r.log));
 }
 
+const KIND_CHART = {gpu: "время видеокарты по системам", memory: "память", frame: "время кадра", flicker: "мерцание",
+  sharp: "резкость", profile: "профиль"};
 function chart(series) {
   const W = 1100, H = 300, L = 56, R = 190, T = 16, B = 30;
   const runs = [...new Map(series.flatMap(sr => sr.points).sort((a, b) => a.t - b.t).map(p => [p.run, p.t])).keys()];
@@ -377,11 +471,12 @@ function chart(series) {
       c.append(s("title", {}, `${sr.name} ${base(p.run)}: ${fmtNum(p.v)} ${sr.unit || ""}`));
       svg.append(c);
       if (p.red) {
-        svg.append(s("text", {class: "red", x: x(xi.get(p.run)) + 6, y: y(p.v) - 6}, `${sr.name} got ${p.got} need ${p.need}`));
+        svg.append(s("text", {class: "red", x: x(xi.get(p.run)) + 6, y: y(p.v) - 6}, `${sr.name}: ${p.got}, нужно ${p.need}`));
         reds.push([sr.name, p]);
       }
     }
-    svg.append(s("text", {x: W - R + 8, y: T + 12 + si * 14, fill: color, style: `fill:${color}`}, sr.name));
+    svg.append(s("text", {x: W - R + 8, y: T + 12 + si * 14, fill: color, style: `fill:${color}`},
+      sr.name + (sr.frame ? ` @${sr.frame}` : "")));
   });
   return [svg, reds];
 }
@@ -398,15 +493,15 @@ async function viewProfile(main) {
     const group = p.series.filter(sr => sr.kind === kind && Array.isArray(sr.points) && sr.points.length);
     if (!group.length) continue;
     const [svg, reds] = chart(group);
-    main.append(h("h2", {}, `${p.code} · ${kind}, ${group[0].unit || ""} · прогонов ${new Set(group.flatMap(g => g.points.map(x => x.run))).size}`), svg);
-    if (reds.length) main.append(h("table", {}, h("tr", {}, ["система", "прогон", "got", "need"].map(c => h("th", {}, c))),
+    main.append(h("h2", {}, `${p.code} · ${KIND_CHART[kind] || kind}, ${group[0].unit || ""} · прогонов ${new Set(group.flatMap(g => g.points.map(x => x.run))).size}`), svg);
+    if (reds.length) main.append(h("table", {}, h("tr", {}, ["система", "прогон", "есть", "нужно"].map(c => h("th", {}, c))),
       reds.map(([n, pt]) => h("tr", {class: "bad"}, h("td", {}, n),
         h("td", {}, h("a", {href: `#run?dir=${encodeURIComponent(pt.run)}`}, base(pt.run))),
         h("td", {}, String(pt.got)), h("td", {}, String(pt.need))))));
   }
   const rest = Object.fromEntries(Object.entries(p).filter(([k]) => k !== "series" && k !== "code"));
   main.append(h("div", {id: "act"}));
-  for (const [k, v] of Object.entries(rest)) main.append(h("h2", {}, k), val(v, k, 0));
+  for (const [k, v] of Object.entries(rest)) main.append(h("h2", {}, ru(k)), val(v, k, 0));
 }
 
 // ---- router ---------------------------------------------------------------------------------------------------------
@@ -425,7 +520,12 @@ async function render() {  // one render at a time; an event during a render ren
   rendering = (async () => {
     const main = h("main", {id: "view"});
     try {
-      if (route.name === "jobs") await viewJobs(main);
+      main.append(h("p", {class: "hint"}, HINTS[route.name] || ""));
+      if (route.name === "now") {
+        const st = await getJson("/api/state");
+        if (st.refused) main.append(h("div", {class: "msg"}, st.refused)); else { snap = st; drawStrip(); viewNow(main, st); }
+      }
+      else if (route.name === "jobs") await viewJobs(main);
       else if (route.name === "run") await viewRun(main);
       else if (route.name === "profile") await viewProfile(main);
       else { main.append(h("div", {id: "act"})); await viewGeneric(route.name, main); }

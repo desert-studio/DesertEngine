@@ -68,3 +68,12 @@ svg.chart .axis { stroke: var(--line); }
 svg.chart circle.red { fill: var(--red); stroke: #fff; stroke-width: 1; }
 .legend span { display: inline-block; margin-right: 12px; }
 .legend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: middle; }
+
+/* plain-language layer: brand, hint under the tabs, cards of «Сейчас» */
+.brand { font-weight: 700; font-size: 15px; color: var(--blue); margin-right: 8px; align-self: center; }
+.ok { color: var(--green); }
+p.hint { color: var(--muted); margin: 0 0 10px; }
+section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; }
+section.card h3 { margin: 0 0 6px; font-size: 14px; }
+section.card p, section.card ul { margin: 4px 0; }
+section.card li { margin: 2px 0; }

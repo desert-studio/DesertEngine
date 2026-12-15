@@ -338,7 +338,31 @@ def profile(code):
                 "got": fl["got"] if fl else "", "op": fl["op"] if fl else "", "need": fl["need"] if fl else "",
                 "frame": fl["frame"] if fl else ""})
     runs = [{k: r[k] for k in ("dir", "t", "verdict", "result", "fails", "boot", "startup")} for r in rows]
-    return {"code": code, "runs": runs, "series": series, "limits": limits_of}
+    return {"code": code, "runs": runs, "series": [_series(m, pts) for m, pts in sorted(series.items())],
+            "limits": limits_of}
+
+
+def _series(metric, points):
+    """One chart line in the page's shape {name, frame, kind, unit, points: [{run, t, v, red, got, need}]}: kind `gpu` is a
+    profile:gpu-system:<System> line; a red point without a value is drawn at its `got`."""
+    metric, _, frame = metric.partition(AT)
+    kind, _, name = metric.partition(":")
+    if metric.startswith("profile:gpu-system:"):
+        kind, name = "gpu", metric.rsplit(":", 1)[1]
+    elif kind == "profile":
+        kind = "memory" if name.endswith("-mb") else "frame" if name.endswith("-ms") else "profile"
+    unit = "ms" if kind == "gpu" or name.endswith("-ms") else "MB" if name.endswith("-mb") else ""
+    pts = []
+    for p in points:
+        v = p["v"]
+        if v is None and p["red"]:
+            try:
+                v = float(p["got"])
+            except (TypeError, ValueError):
+                v = None
+        if v is not None:
+            pts.append({"run": p["dir"], "t": p["t"], "v": v, "red": p["red"], "got": p["got"], "need": p["need"]})
+    return {"name": name, "frame": frame, "kind": kind, "unit": unit, "points": pts}
 
 
 # ---- the debug view's instrument files ------------------------------------------------------------------------------
