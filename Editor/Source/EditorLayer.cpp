@@ -788,9 +788,9 @@ namespace Desert::Editor
     // `quit` whose reply has gone out comes back as the status to close with.
     void EditorLayer::SampleControlQuiescence()
     {
+        const Assets::ContentWork work = m_Startup.WorldContentWork();
         m_Control.SampleFrameQuiescence(
-             m_Startup.StartupLoading() || m_Startup.ContentSettling(), m_Startup.ReflectionCapturesFilling(),
-             Runtime::ResourceRegistry::GetTextureService()->InFlight() > 0,
+             m_Startup.StartupLoading() || m_Startup.ContentSettling(), work.ReflectionFill > 0, work.TextureMoves > 0,
              m_WorldPartitionPanel ? Control::BackgroundReport{ m_WorldPartitionPanel->IsBuildingHLODs(),
                                                                 m_WorldPartitionPanel->HLODBuildProgress(),
                                                                 m_WorldPartitionPanel->HLODBuildOutcome() }
@@ -809,8 +809,10 @@ namespace Desert::Editor
         frame.SplashOnScreen   = m_Startup.SplashOnScreen();
         frame.ContentSettling  = m_Startup.ContentSettling();
         frame.AssetsCompiling   = m_AssetCompiling.RemainingAssets() > 0;
-        frame.TexturesStreaming = Runtime::ResourceRegistry::GetTextureService()->InFlight() > 0;
-        frame.ReflectionCapturesFilling = m_Startup.ReflectionCapturesFilling();
+        // The parts of the one readiness (Assets::ContentWorkNow) a capture's first frame waits for.
+        const Assets::ContentWork work  = m_Startup.WorldContentWork();
+        frame.TexturesStreaming         = work.TextureMoves > 0;
+        frame.ReflectionCapturesFilling = work.ReflectionFill > 0;
         // The picture the writer reads back (ViewportCapture), at the size this frame renders at: the panels'
         // deferred resizes were applied just before this call.
         if ( m_Workspace.ActiveScene() )
