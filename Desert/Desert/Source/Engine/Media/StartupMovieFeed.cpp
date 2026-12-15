@@ -5,6 +5,7 @@
 
 #include <Audio/AudioEngine.hpp>
 
+#include <Common/Core/EngineThread.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Common/Core/Profiler.hpp>
 
@@ -13,7 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <span>
+#include <format>
 #include <string>
 #include <utility>
 
@@ -21,7 +22,6 @@ namespace Desert::Media
 {
     namespace
     {
-        constexpr uint32_t    kBands        = 4;    ///< row bands per conversion, one job each
         constexpr std::size_t kPoolPictures = 3;    ///< the newest, the one the presenter still uploads, the next
         constexpr double      kMaxBeatDelta = 0.25; ///< s: a stalled beat does not jump a movie on the beat clock
 
@@ -96,15 +96,17 @@ namespace Desert::Media
         }
     } // namespace
 
-    // A conversion's input, output and taps, shared by its band jobs; the feed touches it only while no band runs.
+    // A conversion's input, output and taps, shared by the crew; the feed touches it only while no band runs
+    // (BandsLeft == 0).
     struct StartupMovieFeed::Conversion
     {
         VideoFrame                                Source; ///< a copy: the player replaces its frame on its Tick
         std::shared_ptr<UI::LoadingScreenPicture> Target;
         std::size_t                               MovieIndex = 0;
+        bool                                      Wide       = false; ///< 16-bit samples
         std::vector<Tap>                          LumaX, LumaY, ChromaX, ChromaY;
-        std::atomic<uint32_t>                     BandsLeft{ 0 };
-        std::atomic<bool>                         Done{ false };
+        std::array<std::pair<uint32_t, uint32_t>, kBands> Rows{}; ///< each band's [begin, end) rows
+        std::atomic<uint32_t>                             BandsLeft{ 0 };
     };
 
     namespace
@@ -163,18 +165,37 @@ namespace Desert::Media
 
     // ── LIFETIME ────────────────────────────────────────────────────────────────────────────────────────────────
 
-    StartupMovieFeed::StartupMovieFeed( Core::LoadingMovieRequest request, std::unique_ptr<IMediaAudioSink> sound,
-                                        Common::JobSystem& jobs )
-         : m_Request( std::move( request ) ), m_Jobs( jobs ), m_Sound( std::move( sound ) ),
-           m_Conversion( std::make_shared<Conversion>() )
+    StartupMovieFeed::StartupMovieFeed( Core::LoadingMovieRequest request, std::unique_ptr<IMediaAudioSink> sound )
+         : m_Request( std::move( request ) ), m_Sound( std::move( sound ) ),
+           m_Conversion( std::make_unique<Conversion>() )
     {
+        for ( uint32_t band = 0; band < kBands; ++band )
+            m_Converters[band] = Common::StartEngineThread( std::format( "Media Convert #{}", band ),
+                                                            Common::ThreadPriority::Normal,
+                                                            [this, band]() noexcept { ConvertLoop( band ); } );
         m_Player.SetAudioSink( m_Sound.get() );
         m_Player.OnEndReached = [this] { m_Ended = true; };
         OpenFrom( 0 );
+        PublishStats();
     }
 
-    // The band jobs hold their Conversion, never the feed: a feed released mid-conversion leaves them to finish.
-    StartupMovieFeed::~StartupMovieFeed() = default;
+    // The crew is joined before any member goes: a band still running writes into m_Conversion and its picture.
+    StartupMovieFeed::~StartupMovieFeed()
+    {
+        StopConverters();
+    }
+
+    void StartupMovieFeed::StopConverters()
+    {
+        {
+            const std::lock_guard lock( m_ConvertLock );
+            m_ConvertStop = true;
+        }
+        m_ConvertWake.notify_all();
+        for ( auto& converter : m_Converters )
+            if ( converter.joinable() )
+                converter.join();
+    }
 
     void StartupMovieFeed::SetBlockOnTime( const bool block )
     {
@@ -204,19 +225,63 @@ namespace Desert::Media
         m_Index         = m_Request.Movies.size();
     }
 
+    void StartupMovieFeed::CountPlayed( const bool toTheEnd )
+    {
+        if ( m_Index >= m_Request.Movies.size() )
+            return;
+        // A movie played to its end is rewound by the player (its clock reads 0 again): it counts in full.
+        m_PlayedMsBefore += toTheEnd ? m_Player.GetDuration() * 1000.0 : m_Player.PlayedMs();
+    }
+
+    void StartupMovieFeed::PublishStats()
+    {
+        Core::LoadingMovieStats stats;
+        stats.DecodedPictures   = m_Player.DecodedPictures();
+        stats.PresentedPictures = m_PresentedCount;
+        stats.DroppedPictures   = m_Player.SkippedPictures() + m_PassedOver;
+        if ( m_Finished.load( std::memory_order_acquire ) )
+        {
+            // Every decoded picture has its fate now: what was not presented never will be.
+            stats.DroppedPictures = stats.DecodedPictures - stats.PresentedPictures;
+        }
+        stats.PlayedMs = m_PlayedMsBefore + ( m_Index < m_Request.Movies.size() ? m_Player.PlayedMs() : 0.0 );
+
+        const std::lock_guard lock( m_StatsLock );
+        if ( m_Sound )
+        {
+            // At the rate the player starts its sink at (MediaPlayer::Open).
+            stats.AudioUnderruns = m_Sound->Underruns();
+            stats.AudioSilenceMs =
+                 static_cast<double>( m_Sound->SilentFrames() ) * 1000.0 / OpusAudioDecoder::kSampleRate;
+        }
+        else
+        {
+            // No device, or the sink is gone with the sequence's end: its counts stay as last published.
+            stats.AudioUnderruns = m_Stats.AudioUnderruns;
+            stats.AudioSilenceMs = m_Stats.AudioSilenceMs;
+        }
+        m_Stats = stats;
+    }
+
     void StartupMovieFeed::EndSequence( const Core::StartupClock::time_point now )
     {
-        // The player is closed (OpenFrom ran past the list): the sink goes after it lets go of it.
-        m_Player.SetAudioSink( nullptr );
-        m_Sound.reset();
-        m_Conversion.reset(); // a band job still running keeps its own reference
+        // No band runs past here: the crew is joined before its conversion and the pictures go.
+        StopConverters();
         m_Converting = false;
         m_Newest.reset();
         m_Pictures.clear();
+        PublishStats(); // the sink's last counts, before it goes
+        // The player is closed (OpenFrom ran past the list): the sink goes after it lets go of it.
+        m_Player.SetAudioSink( nullptr );
+        m_Sound.reset();
         m_FinishedAt.store( now.time_since_epoch().count(), std::memory_order_release );
         m_Finished.store( true, std::memory_order_release );
-        LOG_INFO( "[StartupMovies] over after {} presented picture(s), {} dropped",
-                  m_Presented.load( std::memory_order_relaxed ), m_Dropped.load( std::memory_order_relaxed ) );
+        PublishStats(); // Decoded = Presented + Dropped from here on
+        const Core::LoadingMovieStats stats = Stats();
+        LOG_INFO( "[StartupMovies] over after {} decoded picture(s): {} presented, {} dropped; {:.0f} ms played, {} "
+                  "audio underrun(s), {:.0f} ms of silence",
+                  stats.DecodedPictures, stats.PresentedPictures, stats.DroppedPictures, stats.PlayedMs,
+                  stats.AudioUnderruns, stats.AudioSilenceMs );
     }
 
     std::shared_ptr<const UI::LoadingScreenPicture> StartupMovieFeed::Beat()
@@ -243,6 +308,7 @@ namespace Desert::Media
         {
             LOG_INFO( "[StartupMovies] the world is ready and the movies do not wait for completion: the sequence "
                       "ends" );
+            CountPlayed( false );
             OpenFrom( count );
         }
 
@@ -254,8 +320,8 @@ namespace Desert::Media
             if ( !m_AwaitingShown )
             {
                 LOG_INFO( "[StartupMovies] '{}' skipped by the player's press after {} presented picture(s)",
-                          m_Request.Movies[m_Index].filename().string(),
-                          m_Presented.load( std::memory_order_relaxed ) );
+                          m_Request.Movies[m_Index].filename().string(), m_PresentedCount );
+                CountPlayed( false );
                 OpenFrom( m_Index + 1 );
             }
         }
@@ -270,10 +336,14 @@ namespace Desert::Media
             {
                 LOG_ERROR( "[StartupMovies] '{}' failed while playing: {}", m_Request.Movies[m_Index].string(),
                            m_Player.Error() );
+                CountPlayed( false );
                 OpenFrom( m_Index + 1 );
             }
             else if ( m_Ended )
+            {
+                CountPlayed( true );
                 OpenFrom( m_Index + 1 );
+            }
         }
 
         if ( m_Index >= count )
@@ -284,6 +354,7 @@ namespace Desert::Media
 
         CollectConversion();
         StartConversion();
+        PublishStats();
         m_Returned = m_Newest != nullptr;
         return m_Newest;
     }
@@ -298,7 +369,8 @@ namespace Desert::Media
         if ( m_Newest->Revision != m_PresentedRevision )
         {
             m_PresentedRevision = m_Newest->Revision;
-            m_Presented.fetch_add( 1, std::memory_order_relaxed );
+            ++m_PresentedCount;
+            PublishStats();
         }
         if ( m_AwaitingShown && m_NewestMovie == m_Index && m_Index < m_Request.Movies.size() )
         {
@@ -324,7 +396,7 @@ namespace Desert::Media
 
     void StartupMovieFeed::CollectConversion()
     {
-        if ( !m_Converting || !m_Conversion->Done.load( std::memory_order_acquire ) )
+        if ( !m_Converting || m_Conversion->BandsLeft.load( std::memory_order_acquire ) != 0 )
             return;
         m_Converting                                      = false;
         std::shared_ptr<UI::LoadingScreenPicture> picture = std::move( m_Conversion->Target );
@@ -337,7 +409,7 @@ namespace Desert::Media
                                                                              const uint32_t height )
     {
         const std::size_t bytes = static_cast<std::size_t>( width ) * height * 4u;
-        // Unshared = in the pool only: not the newest, not in the presenter's hands, not a band job's target.
+        // Unshared = in the pool only: not the newest, not in the presenter's hands, not the crew's target.
         for ( const std::shared_ptr<UI::LoadingScreenPicture>& picture : m_Pictures )
         {
             if ( picture.use_count() != 1 )
@@ -375,51 +447,58 @@ namespace Desert::Media
             return; // every picture is still held; the frame waits for the next beat or is dropped
 
         if ( m_SubmittedSerial && serial > *m_SubmittedSerial + 1 )
-            m_Dropped.fetch_add( serial - *m_SubmittedSerial - 1, std::memory_order_relaxed );
+            m_PassedOver += serial - *m_SubmittedSerial - 1;
         m_SubmittedSerial = serial;
 
         Conversion& conversion = *m_Conversion;
         CopyFrame( *frame, conversion.Source );
         conversion.Target     = std::move( target );
         conversion.MovieIndex = m_Index;
+        conversion.Wide       = frame->BytesPerSample() == 2;
         MakeTaps( frame->PlaneWidth[0], width, conversion.LumaX );
         MakeTaps( frame->PlaneHeight[0], height, conversion.LumaY );
         const bool hasChroma = !frame->Planes[1].empty() && !frame->Planes[2].empty();
         MakeTaps( hasChroma ? frame->PlaneWidth[1] : 1u, width, conversion.ChromaX );
         MakeTaps( hasChroma ? frame->PlaneHeight[1] : 1u, height, conversion.ChromaY );
-        conversion.Done.store( false, std::memory_order_relaxed );
-        conversion.BandsLeft.store( kBands, std::memory_order_relaxed );
-
-        const uint32_t                        rowsPerBand = ( height + kBands - 1 ) / kBands;
-        const bool                            wide        = frame->BytesPerSample() == 2;
-        std::array<Common::InlineJob, kBands> jobs;
+        const uint32_t rowsPerBand = ( height + kBands - 1 ) / kBands;
         for ( uint32_t band = 0; band < kBands; ++band )
         {
-            const uint32_t begin = std::min( height, band * rowsPerBand );
-            const uint32_t end   = std::min( height, begin + rowsPerBand );
-            jobs[band]           = Common::InlineJob(
-                 [shared = m_Conversion, begin, end, wide]() noexcept
-                 {
-                     DESERT_PROFILE_SCOPE( "StartupMovieFeed: convert band" );
-                     Conversion& c = *shared;
-                     if ( wide )
-                         ConvertRows<uint16_t>( c.Source, c.LumaX, c.LumaY, c.ChromaX, c.ChromaY, *c.Target, begin,
-                                                          end );
-                     else
-                         ConvertRows<uint8_t>( c.Source, c.LumaX, c.LumaY, c.ChromaX, c.ChromaY, *c.Target, begin,
-                                                         end );
-                     if ( c.BandsLeft.fetch_sub( 1, std::memory_order_acq_rel ) == 1 )
-                         c.Done.store( true, std::memory_order_release );
-                 } );
+            const uint32_t begin  = std::min( height, band * rowsPerBand );
+            conversion.Rows[band] = { begin, std::min( height, begin + rowsPerBand ) };
         }
-        if ( !m_Jobs.SubmitBatch( std::span<Common::InlineJob>( jobs ), Common::JobPriority::High ) )
+        conversion.BandsLeft.store( kBands, std::memory_order_relaxed );
         {
-            // The pool is shutting down: no band was taken, the picture stays as it was.
-            conversion.Target.reset();
-            m_Dropped.fetch_add( 1, std::memory_order_relaxed );
-            return;
+            // Published under the lock the crew reads the generation under: the fields above happen before.
+            const std::lock_guard lock( m_ConvertLock );
+            ++m_ConvertGeneration;
         }
+        m_ConvertWake.notify_all();
         m_Converting = true;
+    }
+
+    void StartupMovieFeed::ConvertLoop( const uint32_t band ) noexcept
+    {
+        uint64_t seen = 0;
+        for ( ;; )
+        {
+            {
+                std::unique_lock lock( m_ConvertLock );
+                m_ConvertWake.wait( lock, [&] { return m_ConvertStop || m_ConvertGeneration != seen; } );
+                if ( m_ConvertStop )
+                    return;
+                seen = m_ConvertGeneration;
+            }
+            DESERT_PROFILE_SCOPE( "StartupMovieFeed: convert band" );
+            Conversion&    c     = *m_Conversion;
+            const uint32_t begin = c.Rows[band].first;
+            const uint32_t end   = c.Rows[band].second;
+            if ( c.Wide )
+                ConvertRows<uint16_t>( c.Source, c.LumaX, c.LumaY, c.ChromaX, c.ChromaY, *c.Target, begin, end );
+            else
+                ConvertRows<uint8_t>( c.Source, c.LumaX, c.LumaY, c.ChromaX, c.ChromaY, *c.Target, begin, end );
+            // The last band's release is what CollectConversion acquires: the whole picture happens before.
+            c.BandsLeft.fetch_sub( 1, std::memory_order_acq_rel );
+        }
     }
 
     // ── READERS ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -441,14 +520,10 @@ namespace Desert::Media
              Core::StartupClock::duration( m_FinishedAt.load( std::memory_order_acquire ) ) );
     }
 
-    uint64_t StartupMovieFeed::PresentedPictures() const
+    Core::LoadingMovieStats StartupMovieFeed::Stats() const
     {
-        return m_Presented.load( std::memory_order_relaxed );
-    }
-
-    uint64_t StartupMovieFeed::DroppedPictures() const
-    {
-        return m_Dropped.load( std::memory_order_relaxed );
+        const std::lock_guard lock( m_StatsLock );
+        return m_Stats;
     }
 } // namespace Desert::Media
 
@@ -470,8 +545,8 @@ namespace Desert::Core
         else
             LOG_WARN( "[StartupMovies] no audio device on this machine: the movies play their picture only" );
 
-        std::shared_ptr<LoadingMovie> movie = std::make_shared<Media::StartupMovieFeed>(
-             std::move( request ), std::move( sound ), Common::JobSystem::Get() );
+        std::shared_ptr<LoadingMovie> movie =
+             std::make_shared<Media::StartupMovieFeed>( std::move( request ), std::move( sound ) );
         return Common::MakeSuccess( std::move( movie ) );
     }
 } // namespace Desert::Core

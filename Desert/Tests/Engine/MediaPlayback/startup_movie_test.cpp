@@ -2,11 +2,9 @@
 // suite's two clips: the order the project lists, the skip, a missing movie, the clock that starts at the first
 // presented picture, and the world's readiness ending the sequence. No GPU and no audio device: the test is the
 // presenter thread, driving BeatAt with its own clock (SetBlockOnTime: faster than real time); the pictures are
-// converted by the JobSystem's workers.
+// converted by the feed's own band threads.
 
 #include <Engine/Media/StartupMovieFeed.hpp>
-
-#include <Common/Core/JobSystem.hpp>
 
 #include <gtest/gtest.h>
 
@@ -36,7 +34,7 @@ namespace
         request.WaitForCompletion = waitForCompletion;
         request.TargetWidth       = 640;
         request.TargetHeight      = 360;
-        auto feed = std::make_unique<StartupMovieFeed>( std::move( request ), nullptr, Common::JobSystem::Get() );
+        auto feed = std::make_unique<StartupMovieFeed>( std::move( request ), nullptr );
         feed->SetBlockOnTime( true ); // the test's clock runs faster than real time
         return feed;
     }
@@ -96,7 +94,7 @@ TEST( MediaPlayback, StartupMoviesPlayInTheListedOrderAndFinishAfterTheLast )
     EXPECT_EQ( feed->CurrentIndex(), 2u );
     EXPECT_EQ( feed->Player().GetState(), MediaPlayerState::Closed );
     EXPECT_NE( feed->FinishedAt(), Core::StartupClock::time_point{} );
-    EXPECT_GT( feed->PresentedPictures(), 0u );
+    EXPECT_GT( feed->Stats().PresentedPictures, 0u );
     EXPECT_EQ( feed->BeatAt( now + kStep ), nullptr ) << "a finished sequence has no picture";
 }
 
