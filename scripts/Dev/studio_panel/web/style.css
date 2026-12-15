@@ -1,0 +1,70 @@
+/* The studio panel page (STUDIO-PANEL package C). Dark, dense, red only for what is wrong. */
+:root {
+  --bg: #15171a; --panel: #1e2125; --line: #2d3238; --text: #d8dde3; --muted: #8a939d;
+  --red: #ff5a52; --amber: #f0b53c; --green: #5fcf7a; --blue: #6aa8ff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; }
+
+/* the "now" strip: always on top */
+#now-strip { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: flex-start;
+  padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.cell { min-width: 120px; max-width: 520px; }
+.cell .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.cell .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell .v.wrap { white-space: normal; }
+.disk { display: inline-block; margin-right: 10px; }
+.chip { display: inline-block; padding: 0 6px; margin: 1px 4px 1px 0; border-radius: 3px; background: var(--line); }
+
+/* states */
+.st-running { color: var(--green); }
+.st-waiting { color: var(--amber); }
+.st-queued, .st-held { color: var(--blue); }
+.st-done { color: var(--muted); }
+.st-failed, .st-refused, .st-lost, .bad, .red { color: var(--red); }
+.st-cancelled { color: var(--muted); text-decoration: line-through; }
+.missing { color: var(--red); font-style: italic; }
+
+nav#tabs { display: flex; gap: 2px; padding: 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+nav#tabs a { padding: 6px 12px; color: var(--muted); border-bottom: 2px solid transparent; }
+nav#tabs a.on { color: var(--text); border-bottom-color: var(--blue); }
+
+.msg { margin: 8px 12px; padding: 6px 10px; border-left: 3px solid var(--red); background: #2a1c1c; white-space: pre-wrap; }
+.msg.ok { border-left-color: var(--green); background: #1c2a1f; }
+main { padding: 10px 12px 40px; }
+h2 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }
+table { border-collapse: collapse; width: 100%; margin-bottom: 8px; }
+th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+tr.bad td { color: var(--red); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+button { background: var(--line); color: var(--text); border: 1px solid #3c434b; border-radius: 3px; padding: 2px 8px; cursor: pointer; font: inherit; }
+button:hover { background: #3a4048; }
+input { background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 2px 6px; font: inherit; }
+form.act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 10px; }
+form.act label { color: var(--muted); }
+pre.log { max-height: 360px; overflow: auto; background: #0f1113; padding: 8px; border: 1px solid var(--line); white-space: pre-wrap; }
+img.thumb { max-width: 160px; max-height: 90px; border: 1px solid var(--line); }
+
+/* a run's frames: the frame and its reference side by side, arrows step through */
+.frames { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.frames figure { margin: 0; }
+.frames img { width: 100%; border: 1px solid var(--line); background: #000; }
+.frames figcaption { color: var(--muted); font-size: 12px; }
+.steps span { margin-right: 6px; }
+.steps .shot { color: var(--green); }
+.steps .cur { text-decoration: underline; }
+
+/* profile chart */
+svg.chart { background: var(--panel); border: 1px solid var(--line); }
+svg.chart text { fill: var(--muted); font: 11px Consolas, monospace; }
+svg.chart text.red { fill: var(--red); }
+svg.chart .axis { stroke: var(--line); }
+svg.chart circle.red { fill: var(--red); stroke: #fff; stroke-width: 1; }
+.legend span { display: inline-block; margin-right: 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: middle; }

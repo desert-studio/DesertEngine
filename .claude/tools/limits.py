@@ -7,6 +7,7 @@ word on a number overrides it.
 `python .claude/tools/limits.py` prints the table (the lead's and an agent's way to read a limit).
 """
 import os
+import tempfile
 
 # ---- people -------------------------------------------------------------------------------------------------------
 MAX_AGENTS = 7            # lead 12-04 (flicker root, two audits, a 4-package memory batch and a look defect at once); lead 12-01 (owner: lines run as parallel agents); was 4, owner 10-30: live agents at once (Explore and board are not counted)
@@ -126,6 +127,20 @@ OBSERVER_LOG = STUDIO_HOME + "/observer.jsonl"  # one line per observer run: tim
 AGENT_STATE = STUDIO_HOME + "/agents"
 BRIEFS = STUDIO_HOME + "/briefs"
 ARCHIVE = STUDIO_HOME + "/archive"   # <date>-<CODE>/design.md + contract/: a landed feature's design, kept for the Wiki
+
+
+# ---- studio panel (STUDIO-PANEL, GOALS.md section 11; owner 12-15) ----------------------------------------------------
+# One local server + page; the lead, the agents and the page act through its API (scripts/Dev/oasis.py). The panel
+# reads the files the tools already write and starts the same guarded entry points (studio_panel/api.py KINDS).
+PANEL_HOME = STUDIO_HOME + "/panel"   # jobs.jsonl (the journal, fsynced), jobs/<id>/ (argv.json, out.log, rc), cache/, seen.json
+PANEL_PORT = 47100                    # bound to 127.0.0.1 only: nothing outside this PC reaches it (GOALS section 11)
+PANEL_POLL_S = 0.5                    # the watcher tick (12-15: 315 stats 6.6 ms, pipeline.json 8.5 ms, EnumWindows 1 ms)
+PANEL_EVENT_MAX_S = 2                 # owner 12-15: an event (a lead-started run, a frame, a build step) is on the page within this
+PANEL_JOBS_KEEP = 500                 # finished jobs kept by the journal fold; an older job's directory is deleted with it
+PANEL_START_S = 5                     # scripts/Dev/oasis.py waits this long for a server it started itself before it refuses
+GPU_LOCK = os.path.join(tempfile.gettempdir(), "desert-gpu-run.lock").replace("\\", "/")  # play_scenario's machine-wide lock (fba68bc60)
+AFTMP = os.environ.get("DESERT_AFTMP", "S:/aftmp" if os.name == "nt" else os.path.expanduser("~/aftmp")).replace("\\", "/")  # logs, captures, designs
+MINIDUMP_DIR = "C:/Windows/Minidump"  # one .dmp per bugcheck (12-15: 12:04, 15:37, 18:07); the code is read from System event 1001
 
 
 def table():

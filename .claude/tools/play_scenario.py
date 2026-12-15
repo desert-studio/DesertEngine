@@ -152,7 +152,8 @@ def main():
     if len(args) < 2:
         sys.exit(__doc__)
     tree, scn = os.path.abspath(args[0]), os.path.abspath(args[1])
-    if os.path.commonpath([tree, scn]) != tree:
+    jobs = os.path.abspath(os.path.join(limits.PANEL_HOME, "jobs"))  # a scenario the panel derived for one job (api.derived_scenario)
+    if os.path.commonpath([tree, scn]) != tree and os.path.commonpath([jobs, scn]) != jobs:
         # 10-28: a .scn from the agent's tree played against the main tree loaded nothing and still printed PASS.
         sys.exit(f"SCENARIO refused: {scn} is not inside the tree {tree} — pass the tree the scenario belongs to")
     hold = "--hold" in args[2:]
@@ -162,7 +163,7 @@ def main():
     sys.path.insert(0, HERE)
     from guard_shell import gpu_programs_running, process_names
     import atexit
-    lock = os.path.join(tempfile.gettempdir(), "desert-gpu-run.lock")  # one machine, one lock: two waiters never both start
+    lock = limits.GPU_LOCK  # one machine, one lock: two waiters never both start; the panel reads the same path
     waited = time.time()
     while True:
         try:

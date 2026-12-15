@@ -4,6 +4,7 @@
 the editor only through play_scenario."""
 import os
 import re
+import shlex
 import time
 
 import limits
@@ -78,6 +79,64 @@ def gpu_instrument_refusal(cmd):
             if live:
                 return (f"прибор GPU запускается один, а сейчас живы: {', '.join(live)} (навык desert-engine-debuggers): "
                         "дождись их конца или закрой их по PID.")
+    return None
+
+
+PANEL_JOB_KEY = "panel_job"  # scripts/Dev/studio_panel/api.py PANEL_JOB_KEY: the payload key only the Oasis server adds
+DIRECT_ENTRIES = (  # (program pattern, first-argument pattern or None, the oasis.py subcommand that replaces it)
+    (re.compile(r"play_scenario\.py$"), None, "run TREE SCN"),
+    (re.compile(r"build_land\.sh$"), None, "build TREE --why ..."),
+    (re.compile(r"ngfx-capture(\.exe)?$"), None, "capture TREE SCN --frame N"),
+    (re.compile(r"ngfx\.py$"), re.compile(r"^(passdiff|passes|call)$"), "passdiff ..."),
+    (re.compile(r"ngfx-ui(\.exe)?$"), None, "open CAPTURE"),
+    (re.compile(r"studio\.py$"), re.compile(r"^ratchet$"), "ratchet TREE"),
+)
+
+
+def command_words(cmd):
+    """The words of every shell segment that EXECUTES something: env assignments, exec/time/nohup/env and an
+    interpreter (python, bash, sh) are peeled off, so words[0] is the program and words[1:] its arguments."""
+    cmd = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n\1\b", "", cmd, flags=re.S)  # a heredoc body is text, not a command
+    for segment in re.split(r"[;&|\n]+|\$\(|`", cmd):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = segment.strip().split()
+        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("exec", "time", "nohup", "env", "command")):
+            words = words[1:]
+        if words and os.path.basename(words[0]) in ("python", "python3", "py", "python.exe", "bash", "sh") and len(words) > 1:
+            words = [w for w in words[1:] if w not in ("-u", "-I")]
+        if words:
+            yield [w.replace("\\", "/") for w in words]
+
+
+def direct_entry_refusal(cmd, payload):
+    """STUDIO-PANEL D6 (owner 12-15: one source of truth, no race): a scenario, a build, a capture, a passdiff, the
+    Nsight UI and the ratchet start only as an Oasis job - the server queues them by class (one GPU program), runs the
+    hooks with PANEL_JOB_KEY and records the job. A direct call from the lead or an agent is refused."""
+    if (payload or {}).get(PANEL_JOB_KEY):
+        return None
+    for words in command_words(cmd):
+        for prog, arg, sub in DIRECT_ENTRIES:
+            if prog.search(words[0]) and (arg is None or (len(words) > 1 and arg.match(words[1]))):
+                return (f"{os.path.basename(words[0])} напрямую не запускается: всё, что держит GPU или сборку, идёт через "
+                        f"Oasis (очередь, один GPU, хуки, журнал) — python scripts/Dev/oasis.py {sub}.")
+    return None
+
+
+OASIS_AGENT_SUBS = ("run", "capture", "passdiff", "triage", "jobs", "log", "wait")  # design STUDIO-PANEL D6
+
+
+def oasis_agent_refusal(cmd):
+    """An agent may play, capture, compare and read jobs through Oasis; the build, the ratchet, the Nsight UI, cancel,
+    resume and the server stay the lead's (agents never build, owner 11-25)."""
+    for words in command_words(cmd):
+        if words[0].endswith("oasis.py"):
+            args = [w for w in words[1:]]
+            sub = next((w for i, w in enumerate(args) if not w.startswith("-") and (i == 0 or args[i - 1] != "--agent")), "")
+            if sub and sub not in OASIS_AGENT_SUBS:
+                return (f"oasis.py {sub} — дело лида; агенту доступны: {', '.join(OASIS_AGENT_SUBS)} "
+                        "(python scripts/Dev/oasis.py --agent <КОД> run TREE SCN).")
     return None
 
 

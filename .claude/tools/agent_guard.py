@@ -27,7 +27,7 @@ import limits
 import pipeline as P
 import guard_launch as L
 from guard_launch import READ_ONLY_AGENTS, BRIEF_PATH, code_of, base_code, lead_launch_refusal
-from guard_shell import (GIT_COMMIT, lead_waste_refusal, push_refusal, runs_editor, script_rule,
+from guard_shell import (GIT_COMMIT, direct_entry_refusal, oasis_agent_refusal, lead_waste_refusal, push_refusal, runs_editor, script_rule,
                          staged_claude_files)
 
 for _stream in (sys.stdin, sys.stdout, sys.stderr):
@@ -168,7 +168,10 @@ def lead_pre(data, s):
     tool, tin = data.get("tool_name") or "", data.get("tool_input") or {}
     if tool in ("Bash", "PowerShell"):
         cmd = str(tin.get("command") or "")
-        return lead_waste_refusal(cmd) or push_refusal(cmd, data.get("cwd") or "")
+        if data.get("panel_job"):  # an Oasis job (studio_panel api.PANEL_JOB_KEY): the server already holds the GPU/build class for it
+            return push_refusal(cmd, data.get("cwd") or "")
+        return (direct_entry_refusal(cmd, data) or lead_waste_refusal(cmd)
+                or push_refusal(cmd, data.get("cwd") or ""))
     if tool == "Agent":
         return lead_launch_refusal(tin, s())
     if tool.startswith("mcp__notion__") or (tool == "ToolSearch" and "notion" in str(tin.get("query") or "").lower()):
@@ -243,6 +246,10 @@ def worker_pre(data, agent, agent_type, state, s):
         if (tin.get("model") or "").lower() != "haiku":
             return "Explore запускается на haiku: Agent(subagent_type: \"Explore\", model: \"haiku\", ...)."
         state["explored"] = True
+    if tool == "Bash":  # STUDIO-PANEL D6: GPU, build and capture only through Oasis; an agent asks run/capture/passdiff/triage
+        why = direct_entry_refusal(cmd, data) or oasis_agent_refusal(cmd)
+        if why:
+            return why
     if tool == "Bash" and BUILD_RM.search(cmd):
         return "Дерево сборки не удаляется: rm -rf build стоит полной пересборки пачки. Сборка — у лида."
     if tool == "Bash" and ASSET_RM.search(cmd):
@@ -703,6 +710,17 @@ def self_check():
                        "last_assistant_message": f"design: {serial}"}
         if (subagent_stop(serial_stop) or ("",))[0] != "block":
             failed.append("architect hands in a serial plan")
+        direct = ["python .claude/tools/play_scenario.py S:/wt/X S:/wt/X/Scenarios/A.scn",
+                  "BUILD_WHY=x bash .claude/tools/build_land.sh S:/wt/X S:/aftmp/b.log",
+                  "\"$NG/ngfx-capture.exe\" --exe Editor.exe", "python .claude/tools/ngfx.py passdiff c.ngfx-capture 0 1",
+                  "\"$NG/ngfx-ui.exe\" c.ngfx-capture", "python .claude/tools/studio.py ratchet S:/wt/X"]
+        lead_bash = lambda c, **kw: dict({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c}}, **kw)
+        if any((decide(lead_bash(c), s) or ("",))[0] != "deny" for c in direct):
+            failed.append("direct entry without Oasis")
+        if any(decide(lead_bash(c, panel_job="j1"), s) for c in direct):
+            failed.append("REFUSED a legal call: an Oasis job")
+        if (decide(lead_bash("python scripts/Dev/oasis.py build S:/wt/X", agent_id="w", agent_type="engineer"), s) or ("",))[0] != "deny":
+            failed.append("agent builds through Oasis")
     finally:
         L.free_gb = real_free
         L.build_running = real_build
@@ -714,7 +732,8 @@ def self_check():
     return list(bad) + ["launch on a full disk", "third run of a package with the same brief",
                         "agent while a build runs", "second try without a measurement", "second try judged on noise","try at limits.TOPIC_TRIES",
                         "launch above the unlanded baseline", "architect above the unlanded baseline", "build beside agents", "long report", "architect hands in a serial plan",
-                        "a residue fix after two landings", "xhigh without a root hunt", "architect without a model"], failed
+                        "a residue fix after two landings", "xhigh without a root hunt", "architect without a model",
+                        "direct entry without Oasis", "agent builds through Oasis"], failed
 
 
 def main():
