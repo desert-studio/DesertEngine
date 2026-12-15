@@ -165,7 +165,9 @@ def parse_design(path):
         diffs.setdefault(m.group(1), UNPROVEN in m.group(0))
     return {"text": text, "order": order, "contract": contract, "packages": packages, "twice": twice,
             "then": [l.strip() for l in _THEN.findall(accept)], "diffs": diffs,
-            "scenarios": sorted(set(_SCN.findall(accept)))}
+            # a «Замер:» line names the run that measured the numbers (a KO scenario), not one the acceptance plays
+            "scenarios": sorted(set(_SCN.findall(chr(10).join(l for l in accept.splitlines()
+                                                            if not l.lstrip().startswith("Замер")))))}
 
 
 def expand_ids(text):
