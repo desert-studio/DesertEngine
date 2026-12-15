@@ -774,15 +774,19 @@ namespace Desert::Player
         m_LoadingComposer.reset();  // waits for its compose jobs
         m_LoadingPainter.Release(); // a GPU image: released while the device is alive
         // A close while the screen covers: the presenter's last present completes before the device goes.
+        // A movie still playing is removed first: the presenter keeps its reference until it is removed.
         if ( m_Presenter != nullptr )
+        {
+            m_Presenter->SetMovie( nullptr );
             m_Presenter->Release();
+        }
 #if DESERT_DEV_INSTRUMENTS
         for ( std::future<Common::BoolResultStr>& write : m_ShotWrites )
             write.wait(); // a posted PNG write owns its pixels and its path; it finishes before the process goes
                           // on
         m_ShotWrites.clear();
 #endif
-        m_StartupMovie.reset(); // the presenter, released above, has dropped its reference
+        m_StartupMovie.reset(); // the presenter's reference was removed above
         // Release the present GPU resources while the device is still alive (before engine teardown).
         m_Render2D.reset();
         m_UIRenderTextures.reset(); // destroying the captures is what returns their renderer slots

@@ -452,6 +452,12 @@ namespace Desert::Player
         // the world frames run under it, and what the world still loaded once the player saw it.
         report.MovieStartMs                 = m_MovieStartMs;
         report.MovieStartLagMs              = m_MovieStartMs > 0.0 ? m_MovieStartMs - m_CoverHandoffMs : 0.0;
+        // The hand-off is this layer's first tick, after the first boot slice; the movie is set at the attach and
+        // can be on screen before it. A negative lag is that, said here so the threshold's pass is read as it is.
+        if ( report.MovieStartLagMs < 0.0 )
+            LOG_INFO( "[Boot] the startup movie was on screen {:.1f} ms before this layer's first tick (hand-off "
+                      "{:.1f} ms, movie {:.1f} ms)",
+                      -report.MovieStartLagMs, m_CoverHandoffMs, m_MovieStartMs );
         report.MovieEndMs                   = m_MovieEndMs;
         report.WorldFramesUnderMovie        = m_WorldFramesUnderMovie;
         report.MipRaisesAfterReveal         = m_AfterReveal.MipRaises;
