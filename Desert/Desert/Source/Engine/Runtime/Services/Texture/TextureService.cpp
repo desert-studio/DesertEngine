@@ -987,6 +987,8 @@ namespace Desert::Runtime
                 changes.push_back(
                      Change{ want.Handle, entry.Built, entry.Source, entry.ResidentFirstMip, want.First, false } );
             }
+            // PendingMoves: every raise listed is pending until the commit below begins its cook (LOAD-POPIN D6).
+            m_RaisesUncommitted = changes.size();
             for ( auto it = wants.rbegin(); it != wants.rend(); ++it )
             {
                 const Entry& entry = *it->Row;
@@ -1025,6 +1027,8 @@ namespace Desert::Runtime
                     entry.RequestedFirstMip = change.To;
                     BeginCook( change.Handle, entry );
                     ++totals.Streaming;
+                    --m_RaisesUncommitted; // now a cook: InFlight() counts it until its levels are resident
+                    ++m_RaisesBegun;
                 }
             }
 
@@ -1195,6 +1199,16 @@ namespace Desert::Runtime
                                                         { return row.second.Reading || row.second.Cooking; } ) );
     }
 
+    std::size_t TextureService::PendingMoves() const
+    {
+        return InFlight() + m_RaisesUncommitted;
+    }
+
+    uint64_t TextureService::RaisesBegun() const
+    {
+        return m_RaisesBegun;
+    }
+
     void TextureService::Clear()
     {
         // The rows leave the table under the lock and are destroyed after it: their GPU textures are freed (and
@@ -1220,5 +1234,6 @@ namespace Desert::Runtime
         m_UploadBatches.clear();
         queued.clear();
         m_Retiring.Clear();
+        m_RaisesUncommitted = 0; // their rows are gone; RaisesBegun stays monotonic
     }
 } // namespace Desert::Runtime
