@@ -17,18 +17,21 @@
 Дано run Quality "Quality: ResolutionScale High"
 Дано --subject viewport set Camera.FOV 70
 Дано set 8180000000000004 WindSourceData.Speed 0
-Мерило
+# Every walk is a frame burst with the jitter running (`frames 32 --series <block> --warmup 30`: the history cut, 30
+# frames at the start pose, then 32 poses, each written as <block>_<i>), not stepped frames under «Мерило»: the
+# measuring mode freezes the jitter on one phase (ControlService.cpp:2464-2465, FrameDeterminism{ true, 0 }), so its
+# converged rest is a one-phase frame and the rest gates read the instrument, not the engine (SMEAR-ROOT D1: held128
+# 0.946 / 3.31 frozen against 1.0007 / 0.160 running). «Мерило» stays only in the tail, for the reprojection inputs.
 Когда run Anti-Aliasing "Anti-Aliasing: TAA"
 Когда --subject viewport set Camera.Glide 0
 Когда --subject viewport set Camera.Spin 0
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,180,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
 Когда --subject viewport set Camera.Glide 5
-Когда frames 32
-Тогда-вид w50taa_31 forward walk 5 cm/frame, TAA on the same chain: as w50taatruth_31
+Когда frames 32 --series w50taa --warmup 30
 Когда --subject viewport set Camera.Glide 0
+Тогда-вид w50taa_31 forward walk 5 cm/frame, TAA on the same chain: as w50taatruth_31
 Когда frames 8
 Тогда-вид w50taaheld8_31 TAA 8 frames after the stop: no trail left of the walk
 Когда frames 24
@@ -48,11 +51,10 @@
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,180,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
 Когда --subject viewport set Camera.Glide 5
-Когда frames 32
-Тогда-вид w50tsr_31 forward walk 5 cm/frame, TSR: stems and flowers as crisp as in w50tsrtruth_31, no streaks along the walk (from the centre of the frame to its edges), the far grass between the near stems does not drift behind them
+Когда frames 32 --series w50tsr --warmup 30
 Когда --subject viewport set Camera.Glide 0
+Тогда-вид w50tsr_31 forward walk 5 cm/frame, TSR: grass and ground as sharp as in w50tsrtruth_31, no streaks along the walk (from the centre of the frame to its edges), the far grass between the near stems does not drift behind them
 Когда frames 8
 Тогда-вид w50tsrheld8_31 TSR 8 frames after the stop: no trail left of the walk, the stem edges not jagged
 Когда frames 24
@@ -72,11 +74,10 @@
 Когда --subject viewport set Camera.Tilt 0
 Когда --subject viewport set Camera.Position 0,180,2500
 Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
 Когда --subject viewport set Camera.Glide 5
-Когда frames 32
-Тогда-вид w50dlss_31 forward walk 5 cm/frame, DLSS: as today (outside design SMEAR-WALK-2)
+Когда frames 32 --series w50dlss --warmup 30
 Когда --subject viewport set Camera.Glide 0
+Тогда-вид w50dlss_31 forward walk 5 cm/frame, DLSS: as today (outside design SMEAR-WALK-2)
 Когда frames 8
 Тогда-вид w50dlssheld8_31 DLSS 8 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
 Когда frames 24
@@ -90,6 +91,199 @@
 Тогда-вид w50dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
 Когда frames 96
 Тогда-вид w50dlsstruth2_31 the floor: the reference 96 frames later, the same picture
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 2.5
+Когда frames 32 --series w25taa --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w25taa_31 forward walk 2.5 cm/frame, TAA: the same as the TSR walk - single grass blades told apart one by one, as in w25taatruth_31; the frame not smeared from the centre to the edges
+Когда frames 8
+Тогда-вид w25taaheld8_31 TAA 8 frames after the stop: no trail left of the walk
+Когда frames 24
+Тогда-вид w25taaheld32_31 TAA 32 frames after the stop: the same picture as w25taatruth_31
+Когда frames 96
+Тогда-вид w25taaheld128_31 TAA 128 frames after the stop: the same picture as w25taatruth_31
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 96
+Тогда-вид w25taatruth_31 the reference: TAA converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 2.5
+Когда frames 32 --series w25tsr --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w25tsr_31 forward walk 2.5 cm/frame, TSR: single grass blades told apart one by one, as in w25tsrtruth_31; the frame not smeared from the centre to the edges
+Когда frames 8
+Тогда-вид w25tsrheld8_31 TSR 8 frames after the stop: no trail left of the walk
+Когда frames 24
+Тогда-вид w25tsrheld32_31 TSR 32 frames after the stop: the same picture as w25tsrtruth_31
+Когда frames 96
+Тогда-вид w25tsrheld128_31 TSR 128 frames after the stop: indistinguishable from w25tsrtruth_31
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 96
+Тогда-вид w25tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
+# rest on the end pose of w25tsr from a cut history, no warm-up: the first frame after the cut
+Когда frames 32 --series c25tsr
+Тогда-вид c25tsr_0 TSR, the first frame after the history cut: sharp, no «developing» over the next frames (c25tsr_1 .. c25tsr_31)
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 2.5
+Когда frames 32 --series w25dlss --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w25dlss_31 forward walk 2.5 cm/frame, DLSS: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
+Когда frames 8
+Тогда-вид w25dlssheld8_31 DLSS 8 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
+Когда frames 24
+Тогда-вид w25dlssheld32_31 DLSS 32 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
+Когда frames 96
+Тогда-вид w25dlssheld128_31 DLSS 128 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда frames 96
+Тогда-вид w25dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 0.5
+Когда frames 32 --series w05taa --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w05taa_31 forward walk 0.5 cm/frame, TAA: blades and flowers as crisp as in w05taatruth_31, no radial streaks, no doubled flowers
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 96
+Тогда-вид w05taatruth_31 the reference: TAA converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 0.5
+Когда frames 32 --series w05tsr --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w05tsr_31 slow forward walk 0.5 cm/frame, TSR: the sharpness does not creep down from frame to frame (w05tsr_0 .. w05tsr_31), as in w05tsrtruth_31
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 96
+Тогда-вид w05tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide -2.5
+Когда frames 32 --series b25taa --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид b25taa_31 backward walk 2.5 cm/frame, TAA: blades and flowers as crisp as in b25taatruth_31, no radial streaks, no doubled flowers
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 96
+Тогда-вид b25taatruth_31 the reference: TAA converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide -2.5
+Когда frames 32 --series b25tsr --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид b25tsr_31 backward walk 2.5 cm/frame, TSR: single blades told apart as in b25tsrtruth_31, no streaks toward the centre of the frame
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 96
+Тогда-вид b25tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда frames 32 --series s50taa --warmup 30
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид s50taa_31 turn 0.5 deg/frame, TAA: blades and flowers as crisp as in s50taatruth_31, no radial streaks, no doubled flowers
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 96
+Тогда-вид s50taatruth_31 the reference: TAA converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда frames 32 --series s50tsr --warmup 30
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид s50tsr_31 turn 0.5 deg/frame, TSR: as today, no worse
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 96
+# the dump the AntiAliasing gate reads: 96 frames of TSR on the s50 pose (16.496 ms before SMEAR-ROOT, under the
+# stepped frames of scn-1215-171648; one pass varies by up to 0.6 ms)
+Когда profile-dump
+Тогда-вид s50tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда frames 32 --series s50dlss --warmup 30
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид s50dlss_31 turn 0.5 deg/frame, DLSS: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 2
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда frames 96
+Тогда-вид s50dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
+# the TSR Probe view on the w25 walk: red - the texel rebuilt from the frame, green - the history's share, blue -
+# the noise filter's share (TsrProbeColour, Editor/Resources/Shaders/Common/TSRRebuild.glslh)
+Когда run View "View mode: TSR Probe"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+# rest on the w25 start pose, the jitter running: the history cut, 95 frames of warm-up and one pose that does not
+# move (Glide 0) - a frame the walk's burst cannot give, its pose 0 is already the first 2.5 cm step
+Когда frames 1 --series r25tsrprobe --warmup 95
+Тогда-вид r25tsrprobe_0 TSR Probe at rest with the jitter running, 96 frames after the history cut: the frame green; red places are the answer to D4
+Когда --subject viewport set Camera.Glide 2.5
+Когда frames 32 --series w25tsrprobe --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w25tsrprobe_31 TSR Probe on the 2.5 cm/frame walk: the dense grass red (rebuilt from the frame), the ground green (the history holds), almost no blue
+Когда run View "View mode: Lit"
+Мерило
 # the inputs of scripts/Dev/reprojection_check.py <run> w25: frames k-1 and k of the 2.5 cm/frame walk without a
 # temporal method and the velocity view of step k, on the pose and walk of w25tsr_31
 Когда run Anti-Aliasing "Anti-Aliasing: None"
@@ -114,187 +308,6 @@
 Тогда-вид w25vel_31 the reprojection check's input: the velocity view of step k of the same walk
 Когда --subject viewport set Camera.Glide 0
 Когда run View "View mode: Lit"
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide 2.5
-Когда frames 32
-Тогда-вид w25taa_31 forward walk 2.5 cm/frame, TAA: blades and flowers as crisp as in w25taatruth_31, no radial streaks, no doubled flowers
-Когда --subject viewport set Camera.Glide 0
-Когда frames 8
-Тогда-вид w25taaheld8_31 TAA 8 frames after the stop: no trail left of the walk
-Когда frames 24
-Тогда-вид w25taaheld32_31 TAA 32 frames after the stop: the same picture as w25taatruth_31
-Когда frames 96
-Тогда-вид w25taaheld128_31 TAA 128 frames after the stop: the same picture as w25taatruth_31
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда frames 96
-Тогда-вид w25taatruth_31 the reference: TAA converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide 2.5
-Когда frames 32
-Тогда-вид w25tsr_31 forward walk 2.5 cm/frame, TSR: the same picture as w25tsrtruth_31
-Когда --subject viewport set Camera.Glide 0
-Когда frames 8
-Тогда-вид w25tsrheld8_31 TSR 8 frames after the stop: no trail left of the walk
-Когда frames 24
-Тогда-вид w25tsrheld32_31 TSR 32 frames after the stop: the same picture as w25tsrtruth_31
-Когда frames 96
-Тогда-вид w25tsrheld128_31 TSR 128 frames after the stop: the same picture as w25tsrtruth_31
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда frames 96
-Тогда-вид w25tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide 2.5
-Когда frames 32
-Тогда-вид w25dlss_31 forward walk 2.5 cm/frame, DLSS: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
-Когда --subject viewport set Camera.Glide 0
-Когда frames 8
-Тогда-вид w25dlssheld8_31 DLSS 8 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
-Когда frames 24
-Тогда-вид w25dlssheld32_31 DLSS 32 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
-Когда frames 96
-Тогда-вид w25dlssheld128_31 DLSS 128 frames after the stop: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
-Когда frames 96
-Тогда-вид w25dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide 0.5
-Когда frames 32
-Тогда-вид w05taa_31 forward walk 0.5 cm/frame, TAA: blades and flowers as crisp as in w05taatruth_31, no radial streaks, no doubled flowers
-Когда --subject viewport set Camera.Glide 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда frames 96
-Тогда-вид w05taatruth_31 the reference: TAA converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide 0.5
-Когда frames 32
-Тогда-вид w05tsr_31 slow forward walk 0.5 cm/frame, TSR: the grass is not smeared
-Когда --subject viewport set Camera.Glide 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда frames 96
-Тогда-вид w05tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide -2.5
-Когда frames 32
-Тогда-вид b25taa_31 backward walk 2.5 cm/frame, TAA: blades and flowers as crisp as in b25taatruth_31, no radial streaks, no doubled flowers
-Когда --subject viewport set Camera.Glide 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда frames 96
-Тогда-вид b25taatruth_31 the reference: TAA converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Glide -2.5
-Когда frames 32
-Тогда-вид b25tsr_31 backward walk 2.5 cm/frame, TSR: no streaks toward the centre of the frame
-Когда --subject viewport set Camera.Glide 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда frames 96
-Тогда-вид b25tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Spin 0.5
-Когда frames 32
-Тогда-вид s50taa_31 turn 0.5 deg/frame, TAA: blades and flowers as crisp as in s50taatruth_31, no radial streaks, no doubled flowers
-Когда --subject viewport set Camera.Spin 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TAA"
-Когда frames 96
-Тогда-вид s50taatruth_31 the reference: TAA converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Spin 0.5
-Когда frames 32
-Тогда-вид s50tsr_31 turn 0.5 deg/frame, TSR: as today, no worse
-Когда --subject viewport set Camera.Spin 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: TSR"
-Когда frames 96
-# the dump the AntiAliasing gate reads: 96 frames of TSR on the s50 pose (16.496 ms under the stepped frames of
-# scn-1215-171648, one pass varies by up to 0.6 ms)
-Когда profile-dump
-Тогда-вид s50tsrtruth_31 the reference: TSR converged on the same pose from a fresh history
-Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
-Когда --subject viewport set Camera.Glide 0
-Когда --subject viewport set Camera.Spin 0
-Когда --subject viewport set Camera.Tilt 0
-Когда --subject viewport set Camera.Position 0,180,2500
-Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
-Когда frames 30
-Когда --subject viewport set Camera.Spin 0.5
-Когда frames 32
-Тогда-вид s50dlss_31 turn 0.5 deg/frame, DLSS: as today, no worse (DLSS is outside design SMEAR-WALK: D5 / D6 wait for their own knock-outs)
-Когда --subject viewport set Camera.Spin 0
-Когда run Anti-Aliasing "Anti-Aliasing: None"
-Когда frames 2
-Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
-Когда frames 96
-Тогда-вид s50dlsstruth_31 the reference: DLSS converged on the same pose from a fresh history
 Порог w50taa_31 flicker:w50taatruth_31 <= 11.5
 Порог w50tsr_31 flicker:w50tsrtruth_31 <= 11.0
 Порог w25taa_31 flicker:w25taatruth_31 <= 11.5
@@ -329,3 +342,9 @@
 Порог s50tsr_31 sharp:s50tsrtruth_31 >= 0.92
 # the TSR chain's cost: 16.496 ms in the stepped frames before the change; a guard against growth, not the game's cost
 Порог s50tsrtruth_31 profile:gpu-system:AntiAliasing <= 20.0
+# SMEAR-ROOT: the first frame after a history cut is as sharp as the walk must be (today 0.828); 128 frames after the
+# stop the running jitter converges to the reference (today 1.0007); the walk changes from frame to frame no more
+# than the same walk without a temporal method (flickerblock 36.80 of the jn series, scn-1215-184237; today 21.31)
+Порог c25tsr_0 sharp:w25tsrtruth_31 >= 0.92
+Порог w25tsrheld128_31 sharp:w25tsrtruth_31 >= 0.97
+Порог w25tsr_31 flickerblock:w25tsr_24 <= 36.8
