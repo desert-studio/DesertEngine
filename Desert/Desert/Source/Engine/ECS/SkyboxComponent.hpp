@@ -55,6 +55,12 @@ namespace Desert::ECS
         PROPERTY( DisplayName( "Intensity" ), Category( "Skybox" ), Range( 0.0f, 10.0f ) )
         float Intensity = 1.0f;
 
+        // The lighting side of the panorama (ambient, reflections, the sky the GI traces) is Intensity * LightingScale;
+        // the visible dome is Intensity alone. 1 = one sky for both. A source whose world lights with one environment
+        // and shows another to the camera (Blender: a camera-visible dome object) carries their irradiance ratio here.
+        PROPERTY( DisplayName( "Lighting Scale" ), Category( "Skybox" ), Range( 0.0f, 16.0f ) )
+        float LightingScale = 1.0f;
+
         // Degrees about the world's up axis. Answers the one thing an author cannot do to a panorama
         // from outside: line the sun that is baked into the image up with the scene's directional light.
         PROPERTY( DisplayName( "Rotation" ), Category( "Skybox" ), Range( 0.0f, 360.0f ) )

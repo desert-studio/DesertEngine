@@ -12,6 +12,7 @@
 #include <bit>
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <unordered_set>
 
 // GPU-INSTANCED SECTIONS (GpuInstances.hpp): the landscape grass. The transforms and the instance count are the
@@ -154,6 +155,13 @@ namespace Desert::Graphic::System
     Core::ShaderVariant MeshRenderer::SurfaceDrawRowsVariant( Core::ShaderVariant permutation )
     {
         permutation.Defines.emplace_back( Core::Preprocess::kSurfaceDrawRowsDefine );
+        permutation.ShippedByCook = true;
+        return permutation;
+    }
+
+    Core::ShaderVariant MeshRenderer::GrassCoverageVariant( Core::ShaderVariant permutation, const uint32_t samples )
+    {
+        permutation.Defines.emplace_back( std::format( "{}={}", kGrassCoverageSamplesDefine, samples ) );
         permutation.ShippedByCook = true;
         return permutation;
     }
@@ -380,6 +388,9 @@ namespace Desert::Graphic::System
 
         // RENDER-JOB-CPU-4: the cells are the compacted bins' permutation while the section draws in them.
         const bool drawRows = DrawBinsOf( gpu, pass, postOcclusion ) != nullptr;
+        // GRASS-COVERAGE: the grass raster and resolve cells compile against the frame's coverage sample count.
+        const uint32_t coverageSamples =
+             pass == MeshPass::Visibility || pass == MeshPass::VisibilityResolve ? m_GrassCoverageSamples : 0u;
         // The revision (GpuInstancedDrawRecord): the producer's instance by OWNER (an expired one never equals a
         // live one, whatever address the new one took), and every input the resolve below reads apart from the
         // material service's own state, which its invalidation version covers.
@@ -390,7 +401,7 @@ namespace Desert::Graphic::System
                              record.CompanionPass == companionPass &&
                              record.EqualCarrier == m_InstancedGBufferEqualPipeline.get() &&
                              record.ForwardVirtual == m_ForwardVirtualLocal && record.EarlyZ == m_EarlyZPass &&
-                             record.DrawRows == drawRows;
+                             record.DrawRows == drawRows && record.CoverageSamples == coverageSamples;
         // A REFUSAL BY A TEMPLATE THE SERVICE NO LONGER OWNS IS NOT KEPT. A material re-registered over its cell
         // (MaterialService::Register parks the old one) leaves the producer holding the old built material until
         // it re-resolves; a resolve between the two (an invalidation-version bump: a texture or load completion)
@@ -427,6 +438,7 @@ namespace Desert::Graphic::System
         record.ForwardVirtual   = m_ForwardVirtualLocal;
         record.EarlyZ           = m_EarlyZPass;
         record.DrawRows         = drawRows;
+        record.CoverageSamples  = coverageSamples;
         record.Parent           = parent;
         reviseSplit( record );
         // The deferred early-Z pass (the companion-less Depth call, DeclareMaskedDepthDraws) draws the sections
@@ -450,6 +462,9 @@ namespace Desert::Graphic::System
                 return nullptr;
             const bool                 rows        = DrawBinsOf( gpu, of, postOcclusion ) != nullptr;
             const Core::ShaderVariant& permutation = InstanceDrawPermutation( cameraList, false, rows );
+            if ( of == MeshPass::Visibility || of == MeshPass::VisibilityResolve )
+                return materials->GetViewVariant( parent, gpu.Path, of, viewOf( of ),
+                                                  GrassCoverageVariant( permutation, coverageSamples ), this );
             return ForwardVirtualCell( materials->GetViewVariant( parent, gpu.Path, of, viewOf( of ), permutation,
                                                                   this ),
                                        parent, gpu.Path, of, viewOf( of ), cameraList );
@@ -466,15 +481,9 @@ namespace Desert::Graphic::System
         record.Cell = prepassed ? depthEqualCell() : cellOf( pass );
         if ( record.Cell == nullptr )
             return &record;
-        // FPS-GRASS-VIS: an opaque cell's visibility raster writes the depth it passes (the carrier's depth-write
-        // twin, m_InstancedVisibilityWritePipeline), so the blades behind it die in early-Z; a Masked cell keeps
-        // the read-only carrier (its clip runs after the early depth write would have landed).
-        const bool visibilityWrites = pass == MeshPass::Visibility && m_InstancedVisibilityWritePipeline &&
-                                      carrier == m_InstancedVisibilityPipeline.get() && parent != nullptr &&
-                                      parent->GetSchema().Blend == Core::Formats::SurfaceBlendMode::Opaque;
-        GraphicsPipeline* const passCarrier =
-             prepassed ? record.EqualCarrier
-                       : ( visibilityWrites ? m_InstancedVisibilityWritePipeline.get() : carrier );
+        // The grass raster's carrier writes the depth it passes per sample (SetGrassCoverageSamples), whatever the
+        // cell's blend: a masked blade's sample mask decides its samples before the depth write lands.
+        GraphicsPipeline* const passCarrier = prepassed ? record.EqualCarrier : carrier;
         // The resolve's full-screen triangle is never culled (its carrier is CullMode None).
         record.Pipeline = CullPermutation( CellPipeline( passCarrier, *record.Cell ),
                                            twoSided || pass == MeshPass::VisibilityResolve );
@@ -1162,7 +1171,7 @@ namespace Desert::Graphic::System
         // The same records BuildGpuInstancedDraws draws the section with in the two passes (GpuInstancedDrawOf):
         // their cells, and their pipelines through the two carriers, all Ready. The resolve's carrier is the one
         // state of both grass resolve passes, blade or mesh grass alike (GrassVisibilityResolveCarrier, on
-        // GrassBladeResolveLayout: the G-buffer's slots plus "Grass.BladeEdge").
+        // GrassSurfaceLayout: the grass's own surface, merged into the G-buffer by "Grass: Coverage Merge").
         for ( const auto& [of, carrier] :
               { std::pair{ MeshPass::Visibility, m_InstancedVisibilityPipeline.get() },
                 std::pair{ MeshPass::VisibilityResolve, GrassVisibilityResolveCarrier( gpu.Path ) } } )

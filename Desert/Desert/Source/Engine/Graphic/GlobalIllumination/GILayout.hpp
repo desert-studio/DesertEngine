@@ -90,7 +90,9 @@ namespace Desert::Graphic::GlobalIllumination
     X( glm::vec4, RayClamp, "rayClamp", glm::vec4( 0.0f ) )                                                       \
     /* the temporal filter (Common/ScreenProbeTemporal.glslh): x = the most frames a pixel's history holds,       \
        1..64 (Scalability GlobalIllumination.ScreenProbeTemporalMaxFrames), y = the largest fast update           \
-       amount, 0..1 (GlobalIllumination.ScreenProbeTemporalFastUpdatePercent / 100); zw unused */                 \
+       amount, 0..1 (GlobalIllumination.ScreenProbeTemporalFastUpdatePercent / 100); z, w:                        \
+       the view's rest cycle (ViewFrame.hpp RestCycle) - z = its length in frames, 0 = none (the cycle            \
+       textures are then 1x1 and never touched), w = its phase, 0 .. z - 1 */                                     \
     X( glm::vec4, Temporal, "temporal", glm::vec4( 10.0f, 0.9f, 0.0f, 0.0f ) )
     DESERT_SHADER_STRUCT( ScreenProbeParamsPayload, "ScreenProbeParams", Std430,
                           DESERT_SCREEN_PROBE_PARAMS_PAYLOAD_FIELDS );

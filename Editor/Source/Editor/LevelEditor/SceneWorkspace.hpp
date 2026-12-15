@@ -105,6 +105,7 @@ namespace Desert::Editor
         }
         // The active view IF it is the editor's fly camera; null in Play, where the scene's own
         // CameraComponent drives (the channel's `viewport` subject, `--camera`/`--look`, the entity palette).
+        // A frame burst does not read it: the series belongs to the active scene's views.
         [[nodiscard]] Desert::Core::EditorCamera*                 ActiveEditorCamera() const;
         [[nodiscard]] const std::shared_ptr<Desert::Core::Scene>& PrimaryScene() const
         {

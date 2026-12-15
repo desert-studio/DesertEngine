@@ -1,9 +1,8 @@
 #include <Engine/Core/BootCoverHost.hpp>
 
 #include <Engine/Core/MainThreadKeepAlive.hpp>
+#include <Engine/Core/SceneLoadingScreenRead.hpp>
 #include <Engine/Core/StartupProgress.hpp>
-#include <Engine/Reflection/ReflectionRegistry.hpp>
-#include <Engine/Reflection/ReflectionSerializer.hpp>
 #include <Engine/UI/LoadingScreen/LoadingScreenPicture.hpp>
 
 #include <Projects/GameSettings.hpp>
@@ -77,24 +76,10 @@ namespace Desert::Core
             const auto                   settings = ::Common::Json::Root( document ).Find( "Settings" );
             if ( !settings )
                 return sceneOverride;
-            const auto screen = settings->Find( "LoadingScreen" );
-            if ( !screen )
-                return sceneOverride;
-            const Reflection::TypeInfo* const type =
-                 Reflection::ReflectionRegistry::Get().Find( "LoadingScreenOverride" );
-            if ( type == nullptr )
-            {
-                errors.push_back(
-                     "LoadingScreenOverride is not a reflected type of this build: the scene's loading "
-                     "screen cannot be read" );
-                return sceneOverride;
-            }
-            // The wrong-type rule (ReflectionSerializer.hpp): a bad value keeps its default and is named.
-            ::Common::Json::Issues issues;
-            Reflection::DeserializeReflected( *type, &sceneOverride, *screen, issues );
-            for ( const ::Common::Json::Issue& issue : issues )
-                errors.push_back( std::format( "the default scene '{}': {}", scenePath.string(),
-                                               ::Common::Json::Describe( issue ) ) );
+            std::vector<std::string> screenErrors;
+            sceneOverride = ReadLoadingScreenOverride( *settings, screenErrors );
+            for ( const std::string& line : screenErrors )
+                errors.push_back( std::format( "the default scene '{}': {}", scenePath.string(), line ) );
             return sceneOverride;
         }
 

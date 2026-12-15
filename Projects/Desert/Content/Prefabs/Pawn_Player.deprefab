@@ -24,9 +24,9 @@
                 "Radius": 34.0,
                 "Height": 176.0,
                 "MaxSlopeDeg": 50.0,
-                "MaxWalkSpeed": 600.0,
+                "MaxWalkSpeed": 500.0,
                 "MaxAcceleration": 2048.0,
-                "BrakingDecelerationWalking": 2048.0,
+                "BrakingDecelerationWalking": 2000.0,
                 "GroundFriction": 8.0,
                 "BrakingFrictionFactor": 2.0,
                 "JumpZVelocity": 700.0,
@@ -96,12 +96,13 @@
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
             "SpringArm": {
-                "TargetArmLength": 450.0,
+                "TargetArmLength": 400.0,
                 "SocketOffset": [0.0, 80.0, 0.0],
                 "DoCollisionTest": true,
                 "ProbeSize": 12.0,
-                "EnableCameraLag": false,
-                "CameraLagSpeed": 10.0
+                "EnableCameraLag": true,
+                "CameraLagSpeed": 10.0,
+                "UsePawnControlRotation": true
             }
         },
         {

@@ -325,6 +325,21 @@ namespace Desert::Physics
                                                         float radius, float maxDistance,
                                                         std::span<const BodyHandle> ignore = {} ) const;
 
+        /// UE SweepSingleByChannel with a sphere, by channel: CastSphere above, but only bodies whose profile
+        /// BLOCKS @p traceChannel are met (CollisionProfiles::QueryResponse), as the channel CastRay; Overlap and
+        /// Ignore bodies are passed through, a character's inner body is never found, nor the bodies in
+        /// @p ignore. The spring arm sweeps the Camera channel, so a pawn or a trigger never pulls the camera in.
+        [[nodiscard]] std::optional<RayHit> CastSphere( const glm::vec3& origin, const glm::vec3& direction,
+                                                        float radius, float maxDistance,
+                                                        CollisionChannelId          traceChannel,
+                                                        std::span<const BodyHandle> ignore = {} ) const;
+
+        /// UE OverlapAnyTestByChannel with a sphere: does any body whose profile BLOCKS @p channel intersect the
+        /// sphere of @p radius centred at @p center? A character's inner body is never found. PawnProbe asks it
+        /// with the Camera channel and the near-plane corner radius: "is the camera inside geometry".
+        [[nodiscard]] bool OverlapsSphere( const glm::vec3& center, float radius,
+                                           CollisionChannelId channel ) const;
+
         /// UE OverlapAnyTestByChannel with a capsule standing on Y, by an object channel (UE
         /// ComponentEncroachesBlockingGeometry: the pawn's own channel): does any body whose profile BLOCKS
         /// @p channel intersect the capsule of @p radius and cylinder @p halfHeight (excluding the caps) centred

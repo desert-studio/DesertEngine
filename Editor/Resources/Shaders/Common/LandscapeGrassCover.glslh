@@ -12,18 +12,20 @@
 // The look of a canopy seen from afar is a canopy's, not a tint (Ross-Goudriaan's turbid medium, the model leaf
 // canopies are measured against): the share of the ground a ray from the eye meets blades over is the gap
 // fraction's complement 1 - exp(-G * LAI / mu) (G = 0.5, randomly oriented leaves; mu = cos of the view zenith),
-// so a field seen at grazing angles is closed and from above shows its soil. What the eye sees of the cover are the
-// blades' faces turned towards it: upright blades of random azimuth show a mean normal of 2/pi times the horizontal
-// view direction against the soil's mu, so front-lit grass brightens at grazing angles and back-lit grass lets the
-// light through (the TwoSidedFoliage model the blades shade with, written by the caller with SubsurfaceColor).
+// so a field seen at grazing angles is closed and from above shows its soil. The cover does NOT turn the normal
+// towards the eye: the blades are two-sided and upright, and over their random azimuth the mean |n.L| a canopy of
+// them catches is (2/pi) sin(theta_L) - a function of the sun alone, the same from every view (LOOK-1208 D5: a normal
+// tilted to the eye dimmed the ground wherever it turned from the sun and the dark patch followed the camera). So the
+// cover's normal is the ground's, and back-lit grass lets the light through by the TwoSidedFoliage model the blades
+// shade with (written by the caller with SubsurfaceColor).
 // The light that reaches into the canopy is its mean over depth, (1 - exp(-k LAI)) / (k LAI), k = 0.5: the cover's
 // occlusion, as the blade's own root-darkening is the near blade's.
 // The cover TINTS the ground, it does not replace it (UE: RVT "Blend with material" and the grass colour in the
 // landscape material): its albedo is the blades' times the ground's detail - the ground's luminance over its mean
-// (LandscapeGroundMeanAlbedo), within 1/4..4 - and its normal the canopy's plus the ground's bend off the geometric
-// normal, so leaf litter and soil read under the blades at every distance and only the mips take them away. Its
-// weights are the ground's own, after the height blend (LandscapeBlendedWeights): where the stones win a pixel the
-// grass's weight there is theirs to give, and the cover ends at the stones' edge.
+// (LandscapeGroundMeanAlbedo), within 1/4..4 - and its normal stays the ground's, so leaf litter and soil read under
+// the blades at every distance and only the mips take them away. Its weights are the ground's own, after the height
+// blend (LandscapeBlendedWeights): where the stones win a pixel the grass's weight there is theirs to give, and the
+// cover ends at the stones' edge.
 #ifndef LANDSCAPE_GRASS_COVER_GLSLH
 #define LANDSCAPE_GRASS_COVER_GLSLH
 
@@ -84,23 +86,19 @@ LandscapeGrassCover LandscapeGrassCoverAt( TerrainInstance t, vec4 w0, vec4 w1 )
     return c;
 }
 
-// Lays cover @p c over the ground's @p albedo / @p N / @p roughness / @p ao seen along @p V (unit, towards the eye)
-// with geometric normal @p Ng; @p groundMean is the colour @p albedo varies about (LandscapeGroundMeanAlbedo, in the
-// same tint). Returns the share of the view the cover takes and, in @p transmission, the TwoSidedFoliage
-// SubsurfaceColor of the pixel (the transmitted part of the blades' albedo, by that share).
+// Lays cover @p c over the ground's @p albedo / @p roughness / @p ao seen along @p V (unit, towards the eye) with
+// geometric normal @p Ng; the ground's shading normal is left as it is (see the head of this file). @p groundMean is
+// the colour @p albedo varies about (LandscapeGroundMeanAlbedo, in the same tint). Returns the share of the view the
+// cover takes and, in @p transmission, the TwoSidedFoliage SubsurfaceColor of the pixel (the transmitted part of the
+// blades' albedo, by that share).
 float LandscapeApplyGrassCover( LandscapeGrassCover c, vec3 groundMean, vec3 V, vec3 Ng, inout vec3 albedo,
-                                inout vec3 N, inout float roughness, inout float ao, out vec3 transmission )
+                                inout float roughness, inout float ao, out vec3 transmission )
 {
     transmission = vec3( 0.0 );
     if ( c.Lai <= 0.0 )
         return 0.0;
     float mu    = clamp( dot( V, Ng ), 0.02, 1.0 );
     float cover = 1.0 - exp( -0.5 * c.Lai / mu );
-
-    vec3  across = V - Ng * dot( V, Ng );
-    float lh     = length( across );
-    vec3  facing = lh > 1.0e-4 ? across / lh : Ng;
-    vec3  canopy = normalize( Ng * mu + facing * ( sqrt( max( 1.0 - mu * mu, 0.0 ) ) * 0.63661977 ) );
 
     // The ground's detail: its luminance against its mean (Rec. 709 weights), the blades' colour carried over it.
     const vec3  luma   = vec3( 0.2126, 0.7152, 0.0722 );
@@ -109,7 +107,6 @@ float LandscapeApplyGrassCover( LandscapeGrassCover c, vec3 groundMean, vec3 V, 
     FoliageSplitAlbedo( blades, c.Subsurface, transmission );
     transmission *= cover;
     albedo       = mix( albedo, blades, cover );
-    N            = normalize( mix( N, canopy + ( N - Ng ), cover ) );
     roughness    = mix( roughness, c.Roughness, cover );
     float k      = 0.5 * c.Lai;
     ao           = mix( ao, ( 1.0 - exp( -k ) ) / k, cover );

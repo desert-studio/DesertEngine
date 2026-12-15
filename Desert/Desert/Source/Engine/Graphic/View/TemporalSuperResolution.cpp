@@ -453,8 +453,13 @@ namespace Desert::Graphic
         return layout;
     }
 
-    int TsrSpatialAntiAliasingIterations( const TsrQuality& quality )
+    int TsrSpatialAntiAliasingIterations( const TsrQuality& quality, const ResolutionSplit& split )
     {
+        // GRASS-AA-ALL D1: at a render equal to the output the frame is already at the output's resolution, and
+        // the rejected history's spatial anti-aliasing only smeared the first frames of a turn and of its stop
+        // (grass sharp 40.2 / 39.2 against 50.4 / 49.5 without it, KO4 scn-1210-001418).
+        if ( split.Render == split.Output )
+            return 0;
         return quality.RejectionAntiAliasing >= 2 ? 8 : quality.RejectionAntiAliasing == 1 ? 3 : 0;
     }
 
@@ -471,7 +476,8 @@ namespace Desert::Graphic
             std::string Update;
         };
 
-        TsrPassDefines TsrPassDefinesFor( const TsrQuality& quality, const bool historyIsOutput )
+        TsrPassDefines TsrPassDefinesFor( const TsrQuality& quality, const ResolutionSplit& split,
+                                          const bool historyIsOutput )
         {
             TsrPassDefines defines;
             defines.Decimate = std::format( "TSR_THIN_GEOMETRY={}", quality.ThinGeometryDetection ? 1 : 0 );
@@ -482,7 +488,7 @@ namespace Desert::Graphic
                                                 TsrThinGeometryVaryingRange( quality ) ? 1 : 0,
                                                 TsrThinGeometryIntensityLines( quality ) ? 1 : 0 );
             defines.Spatial =
-                 std::format( "TSR_SPATIAL_AA_ITERATIONS={}", TsrSpatialAntiAliasingIterations( quality ) );
+                 std::format( "TSR_SPATIAL_AA_ITERATIONS={}", TsrSpatialAntiAliasingIterations( quality, split ) );
             defines.Update = std::format( "TSR_UPDATE_QUALITY={};TSR_WRITE_OUTPUT={}", quality.HistoryUpdateQuality,
                                           historyIsOutput ? 1 : 0 );
             return defines;
@@ -932,7 +938,7 @@ namespace Desert::Graphic
         // Every pipeline this frame's chain dispatches, made now: one that does not compile, or that the device
         // refuses (VulkanShader::Reflect: shared memory above maxComputeSharedMemorySize), refuses TSR for the frame
         // by name before a pass is added, instead of failing one pass at record time.
-        const TsrPassDefines passDefines         = TsrPassDefinesFor( quality, historyIsOutput );
+        const TsrPassDefines passDefines         = TsrPassDefinesFor( quality, split, historyIsOutput );
         const std::string&   decimateDefines     = passDefines.Decimate;
         const std::string&   rejectDefines       = passDefines.Reject;
         const std::string&   thinGeometryDefines = passDefines.ThinGeometry;
@@ -1118,8 +1124,9 @@ namespace Desert::Graphic
              dispatch( kRejectShading, rejectDefines, render,
                        quality.ThinGeometryDetection ? kRejectShadingThinGeometryTile : kRejectShadingTile ) );
 
-        // r.TSR.RejectionAntiAliasingQuality 0: no spatial AA; UpdateHistory reads a zero offset (the same shader
-        // writes it at 0 iterations, so UpdateHistory's binding set never changes with the quality).
+        // r.TSR.RejectionAntiAliasingQuality 0, or a render equal to the output (TsrSpatialAntiAliasingIterations):
+        // no spatial AA; UpdateHistory reads a zero offset (the same shader writes it at 0 iterations, so
+        // UpdateHistory's binding set never changes with the quality or the split).
         graph.AddPass(
              "TSR.SpatialAntiAliasing", RDG::PassFlags::Compute,
              [&]( RDG::PassBuilder& pass )
@@ -1326,31 +1333,42 @@ namespace Desert::Graphic
     {
         // Every quality a level or the project can select: each row's range as its parameter spec states it (the
         // one statement the table loader and every selector check against), the project's thin-geometry detection
-        // on and off, the history at and below the output, a recording frame. The TAA preset (ReadTaaQuality:
-        // TemporalAAQuality 0..2 inside the update range, every rejection row at 0) is a subset of these.
+        // on and off, the render at and below the output (TsrSpatialAntiAliasingIterations), the history at and
+        // below the output, a recording frame. The TAA preset (ReadTaaQuality: TemporalAAQuality 0..2 inside the
+        // update range, every rejection row at 0) is a subset of these. The two splits stand for the two classes
+        // the chain's defines tell apart; their extents are not dispatched.
         namespace Scalability      = ::Common::Scalability;
         const auto& flickeringSpec = Scalability::SpecOf( Scalability::Parameter::TsrShadingRejectionFlickering );
         const auto& antiAliasingSpec  = Scalability::SpecOf( Scalability::Parameter::TsrRejectionAntiAliasing );
         const auto& updateQualitySpec = Scalability::SpecOf( Scalability::Parameter::TsrHistoryUpdateQuality );
+        const ResolutionSplit native{ .Render             = { 2, 2 },
+                                      .Output             = { 2, 2 },
+                                      .RenderScalePercent = 100,
+                                      .Mode               = Scalability::ScaleMode::Native };
+        const ResolutionSplit upscale{ .Render             = { 1, 1 },
+                                       .Output             = { 2, 2 },
+                                       .RenderScalePercent = 50,
+                                       .Mode               = Scalability::ScaleMode::Upscale };
         std::set<std::pair<std::string, std::string>> unique;
         for ( const bool thinGeometry : { false, true } )
             for ( auto flickering = flickeringSpec.Min; flickering <= flickeringSpec.Max; ++flickering )
                 for ( auto antiAliasing = antiAliasingSpec.Min; antiAliasing <= antiAliasingSpec.Max;
                       ++antiAliasing )
                     for ( auto update = updateQualitySpec.Min; update <= updateQualitySpec.Max; ++update )
-                        for ( const bool historyIsOutput : { false, true } )
-                        {
-                            TsrQuality quality;
-                            quality.ThinGeometryDetection      = thinGeometry;
-                            quality.ShadingRejectionFlickering = flickering != 0;
-                            quality.RejectionAntiAliasing      = antiAliasing;
-                            quality.HistoryUpdateQuality       = update;
-                            const TsrPassDefines defines = TsrPassDefinesFor( quality, historyIsOutput );
-                            for ( const auto& [shader, programDefines] :
-                                  TsrProgramsUsed( quality, defines, historyIsOutput, true ) )
-                                if ( !programDefines.empty() )
-                                    unique.emplace( shader, programDefines );
-                        }
+                        for ( const ResolutionSplit* split : { &native, &upscale } )
+                            for ( const bool historyIsOutput : { false, true } )
+                            {
+                                TsrQuality quality;
+                                quality.ThinGeometryDetection      = thinGeometry;
+                                quality.ShadingRejectionFlickering = flickering != 0;
+                                quality.RejectionAntiAliasing      = antiAliasing;
+                                quality.HistoryUpdateQuality       = update;
+                                const TsrPassDefines defines = TsrPassDefinesFor( quality, *split, historyIsOutput );
+                                for ( const auto& [shader, programDefines] :
+                                      TsrProgramsUsed( quality, defines, historyIsOutput, true ) )
+                                    if ( !programDefines.empty() )
+                                        unique.emplace( shader, programDefines );
+                            }
         std::vector<Core::CookedProgramVariant> variants;
         for ( const auto& [shader, defines] : unique )
             variants.push_back( { shader, DefinesVariant( defines ) } );

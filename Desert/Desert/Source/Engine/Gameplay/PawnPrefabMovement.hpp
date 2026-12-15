@@ -41,6 +41,8 @@ namespace Desert::Gameplay::PrefabMovement
         std::optional<float>       MaxWalkSpeedCrouched;
         std::optional<float>       CrouchedHeight;
         std::optional<float>       MaxSwimSpeed;
+        std::optional<bool>        OrientRotationToMovement;
+        std::optional<float>       RotationRateDeg;
         std::optional<std::string> JumpAction;
         std::optional<std::string> SprintAction;
         std::optional<std::string> CrouchAction;
@@ -71,6 +73,8 @@ namespace Desert::Gameplay::PrefabMovement
         settings.MaxStepHeight              = controller.MaxStepHeight;
         settings.MaxWalkSpeedCrouched       = controller.MaxWalkSpeedCrouched;
         settings.MaxSwimSpeed               = controller.MaxSwimSpeed;
+        settings.OrientRotationToMovement   = controller.OrientRotationToMovement;
+        settings.RotationRateDeg            = controller.RotationRateDeg;
         settings.CapsuleRadius              = controller.Radius;
         // The cylinder's half heights as the physics world builds the capsule (never below 1 cm; the crouched one
         // never above the standing one) - ECS::CharacterMovement::CylinderHalfHeight.
@@ -128,6 +132,8 @@ namespace Desert::Gameplay::PrefabMovement
             take( controller.MaxWalkSpeedCrouched, stated.MaxWalkSpeedCrouched );
             take( controller.CrouchedHeight, stated.CrouchedHeight );
             take( controller.MaxSwimSpeed, stated.MaxSwimSpeed );
+            take( controller.OrientRotationToMovement, stated.OrientRotationToMovement );
+            take( controller.RotationRateDeg, stated.RotationRateDeg );
             return Common::MakeSuccess( ToPawnMovement( controller ) );
         }
         return Common::MakeError<PawnMovement>(

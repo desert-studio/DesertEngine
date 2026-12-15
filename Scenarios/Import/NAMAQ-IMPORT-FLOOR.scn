@@ -1,0 +1,16 @@
+# NAMAQ-IMPORT-FLOOR: what the current build shows from the main_anim_camera pose in the Namaqualand content project
+# before the import exists (an untitled Basic level), played twice for the noise floor of NAMAQ-IMPORT.scn's numbers.
+Проект ../NamaqualandProj/Desert.deproj --gpu-profile
+Дано run View "View mode: Lit"
+Дано run Anti-Aliasing "Anti-Aliasing: DLSS"
+Дано --subject viewport set Camera.Spin 0
+Дано --subject viewport set Camera.Glide 0
+Дано --subject viewport set Camera.FOV 43.6
+Дано --subject viewport set Camera.Position 52.87,642.75,1657.36
+Дано --subject viewport set Camera.Direction -0.0320,-0.0667,-0.9973
+Когда frames 300
+Когда profile-dump
+Тогда-вид cam_main the untitled Basic level from the main_anim_camera pose: no Namaqualand content
+Когда frames 60
+Тогда-вид cam_main_again the same view sixty frames later
+Порог cam_main_again flicker:cam_main <= 2.0

@@ -93,6 +93,10 @@ namespace Desert::Player
             // A movie is rendered on fixed time: frame N is at N / fps of world time on every run.
             if ( s_Movie.has_value() )
                 SetFixedDeltaTime( s_Movie->FrameStep() );
+            // A measured series (--shot-step, RuntimeShot.hpp) on the same fixed time: game frame N of every run
+            // is the same moment of the walk, whatever the machine spent on it.
+            else if ( RuntimeShot::Get().Step > 0.0f )
+                SetFixedDeltaTime( RuntimeShot::Get().Step );
             auto layer = std::make_unique<RuntimeLayer>( s_SceneOverride, s_PlayRequest, s_Movie, s_Travel,
                                                          m_SoundClasses, m_Startup, this );
 #else
@@ -184,8 +188,10 @@ namespace Desert::Player
 // One list, one refusal, one text — a new development flag is a new row here, not a second copy.
 static void RefuseDevelopmentFlags( int argc, char** argv )
 {
-    static constexpr const char* kDevelopmentFlags[] = { "--shot", "--shot-frames", "--boot-report", "--boot-shot",
-                                                           "--render-movie", "--travel", "--travel-shot" };
+    static constexpr const char* kDevelopmentFlags[] = { "--shot",        "--shot-frames", "--shot-count",
+                                                           "--shot-aa",     "--shot-hold",   "--shot-step",   "--shot-sway",
+                                                           "--boot-report", "--boot-shot",   "--render-movie",
+                                                           "--travel",      "--travel-shot" };
     for ( int i = 1; i < argc; ++i )
         for ( const char* flag : kDevelopmentFlags )
             if ( std::strcmp( argv[i], flag ) == 0 )

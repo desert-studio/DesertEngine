@@ -30,6 +30,10 @@ namespace Desert::Core
         ACES     = 0,
         Reinhard = 1,
         Filmic   = 2,
+        // AgX (Troy Sobotka; Blender 4+ default view transform, base look): the sRGB-in/sRGB-out inset matrix,
+        // log2 encoding over [-12.47393, 4.026069] EV, the sixth-order sigmoid fit, the outset matrix. A scene
+        // imported from Blender whose view transform is AgX carries this operator so its tones match the source.
+        AgX      = 3,
     };
 
     // UE ELocalExposureMethod (Scene.h:45). Bilateral — a bilateral grid of log luminance plus a blurred log

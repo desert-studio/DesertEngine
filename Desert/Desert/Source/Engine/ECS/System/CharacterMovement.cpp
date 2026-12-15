@@ -7,17 +7,36 @@
 #include <Engine/ECS/StaticMeshComponent.hpp>
 #include <Engine/ECS/TransformComponent.hpp>
 #include <Engine/Gameplay/CharacterMoveStep.hpp>
+#include <Engine/Gameplay/PawnControl.hpp>
 #include <Engine/Gameplay/PawnPrefabMovement.hpp>
 #include <Engine/Gameplay/PhysicsPawnMoveWorld.hpp>
 #include <Engine/Physics/CharacterControllerComponent.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
+#include <cmath>
 
 namespace Desert::ECS::CharacterMovement
 {
     float CylinderHalfHeight( float height, float radius )
     {
         return std::max( ( height - 2.0f * radius ) * 0.5f, 1.0f );
+    }
+
+    float FacingYaw( const glm::vec3& eulerRotation )
+    {
+        const glm::vec3 forward = glm::quat( eulerRotation ) * glm::vec3( 0.0f, 0.0f, -1.0f );
+        return std::atan2( -forward.x, -forward.z );
+    }
+
+    Gameplay::ControlRotationComponent& ControlRotationOf( entt::registry& registry, entt::entity entity )
+    {
+        if ( auto* control = registry.try_get<Gameplay::ControlRotationComponent>( entity ) )
+            return *control;
+        Gameplay::ControlRotationComponent seeded;
+        seeded.Yaw = FacingYaw( registry.get<TransformComponent>( entity ).GetRotation() );
+        return registry.emplace<Gameplay::ControlRotationComponent>( entity, seeded );
     }
 
     Common::ResultStr<Physics::CharacterHandle>
@@ -70,6 +89,7 @@ namespace Desert::ECS::CharacterMovement
         from.Position = { center.x, center.y - ( capsule.HalfHeight + capsule.Radius ), center.z };
         from.Velocity = { cc.Velocity.x, cc.Velocity.y, cc.Velocity.z };
         from.Grounded = world.IsCharacterOnGround( cc.RuntimeCharacter );
+        from.Yaw      = cc.Yaw;
         from.Mode     = static_cast<std::uint8_t>( ( cc.IsCrouched ? Gameplay::kModeCrouched : 0u ) |
                                                    ( cc.Swimming ? Gameplay::kModeSwimming : 0u ) |
                                                    ( cc.JumpHeld ? Gameplay::kModeJumpHeld : 0u ) );
@@ -87,6 +107,7 @@ namespace Desert::ECS::CharacterMovement
         cc.OnGround     = state.Grounded;
         cc.Velocity     = glm::vec3( state.Velocity.X, state.Velocity.Y, state.Velocity.Z );
         cc.CurrentSpeed = glm::length( glm::vec2( cc.Velocity.x, cc.Velocity.z ) );
+        cc.Yaw          = state.Yaw;
     }
 
     void PlaceDrawnPawn( entt::registry& registry, entt::entity pawn, CharacterControllerComponent& cc,
@@ -119,6 +140,7 @@ namespace Desert::ECS::CharacterMovement
         const Gameplay::DrawnPawn       drawn = Gameplay::DrawnPawnOf(
              Gameplay::PrefabMovement::ToPawnMoveSettings( cc.Data ),
              Gameplay::PawnCapsule{ held.Radius, held.HalfHeight } );
+        ECS::SetLocalRotation( registry, pawn, glm::vec3( 0.0f, cc.Yaw, 0.0f ) );
         PlaceDrawnPawn( registry, pawn, cc, world.GetInterpolatedCharacterPosition( cc.RuntimeCharacter ),
                         drawn.MeshLift );
     }

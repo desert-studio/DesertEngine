@@ -288,6 +288,19 @@ Shader "ScreenProbeIntegrate"
         layout(binding = 34, rgba16f) restrict writeonly uniform image2D NewHistoryRoughSpecularIndirect;
         layout(binding = 35, rgba16f) restrict writeonly uniform image2D NewHistoryBackfaceDiffuseIndirect;
         layout(binding = 36, rgba16f) restrict writeonly uniform image2D NewHistoryGuide;
+        // THE REST CYCLE (Common/ScreenProbeTemporal.glslh THE TEMPORAL RESOLVE): the view's previous cycle set (black
+        // where it has none; not declared without the history) and its new one; 1x1 and never touched while
+        // screenProbeParams.temporal.z is 0.
+#ifndef SP_INTEGRATE_NO_HISTORY
+        Uniform(37) texture2D CycleDiffuseHistory;
+        Uniform(38) texture2D CycleSpecularHistory;
+        Uniform(39) texture2D CycleBackfaceHistory;
+        Uniform(40) texture2D CycleOpenHistory;
+#endif
+        layout(binding = 41, rgba16f) restrict writeonly uniform image2D NewCycleDiffuse;
+        layout(binding = 42, rgba16f) restrict writeonly uniform image2D NewCycleSpecular;
+        layout(binding = 43, rgba16f) restrict writeonly uniform image2D NewCycleBackface;
+        layout(binding = 44, rg16f) restrict writeonly uniform image2D NewCycleOpen;
 #else
         layout(binding = 10, rgba16f) restrict writeonly uniform image2D ScreenProbeDiffuseOutTexture;
         layout(binding = 11, rgba16f) restrict writeonly uniform image2D ScreenProbeSpecularOutTexture;
@@ -329,6 +342,7 @@ Shader "ScreenProbeIntegrate"
 #else
         #define SCREEN_PROBE_HISTORY_DECLARED
 #endif
+        #define SCREEN_PROBE_TEMPORAL_RESOLVE
         #include <Common/ScreenProbeTemporal.glslh>
 #endif
         ReadBuffer(1) ScreenProbeIndexUB
@@ -901,46 +915,20 @@ Shader "ScreenProbeIntegrate"
 #else
         // THE INTEGRATE'S WRITE of an on-screen pixel: its diffuse (distance in .a), rough specular (LightIsMoving in
         // .a) and backface; SPIntegrateWriteSky off the G-buffer's surfaces. Without the temporal filter (a frame
-        // not denoised) the three outputs; with it (SP_INTEGRATE_TEMPORAL) ScreenProbeTemporalReprojectionCS's
-        // blend, unchanged from the former ScreenProbeTemporal pass: this frame's value with the pixel's
-        // reprojected history (the history classification's packed taps) by the frames it holds, capped by the
-        // fast-update amount of the moving share; the new set's four texels.
+        // not denoised) the three outputs; with it (SP_INTEGRATE_TEMPORAL) the gather's one temporal resolve
+        // (Common/ScreenProbeTemporal.glslh SPTemporalResolve: the running blend with the pixel's reprojected history
+        // and the view's rest cycle) into the new history and cycle sets.
 #if defined( SP_INTEGRATE_TEMPORAL )
         void SPIntegrateWrite( ivec2 pixel, vec3 n, vec3 diffuse, float distance, vec3 specular, float lightIsMoving,
                                vec3 backface )
         {
-            const bool foliage       = SPPixelIsFoliage( pixel );
-            float      frames        = 0.0;
-            float      fastUpdateOut = 0.0; // UE OutFastUpdateModeAmount: this frame's amount, kept
-#ifndef SP_INTEGRATE_NO_HISTORY
-            // UE (VALID_HISTORY): this frame's amount from the moving share, held at least at the history's.
-            const SPHistoryTaps taps = SPUnpackHistoryTaps( texelFetch( ScreenProbeHistoryTaps, pixel, 0 ).xy );
-            const vec4 historySpecular = SPHistoryAverage( RoughSpecularIndirectHistory, taps );
-            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving, screenProbeParams.temporal.y );
-            const float fastUpdate =
-                 max( fastUpdateOut, min( historySpecular.a, screenProbeParams.temporal.y ) );
-            if ( SPHistoryAnyValid( taps ) )
-            {
-                frames = min( min( SPHistoryFrames( taps ) + 1.0, screenProbeParams.temporal.x ),
-                              ( 1.0 - fastUpdate ) * screenProbeParams.temporal.x );
-                const float alpha = 1.0 / ( 1.0 + frames );
-                diffuse  = mix( SPHistoryAverage( DiffuseIndirectHistory, taps ).rgb, diffuse, alpha );
-                specular = mix( historySpecular.rgb, specular, alpha );
-                backface = mix( SPHistoryAverage( BackfaceDiffuseIndirectHistory, taps ).rgb, backface, alpha );
-            }
-#endif
-            imageStore( NewHistoryDiffuseIndirect, pixel, vec4( diffuse, distance ) );
-            imageStore( NewHistoryRoughSpecularIndirect, pixel, vec4( specular, fastUpdateOut ) );
-            imageStore( NewHistoryBackfaceDiffuseIndirect, pixel, vec4( backface, 1.0 ) );
-            imageStore( NewHistoryGuide, pixel, vec4( n, SPPackGuideW( frames, foliage ) ) );
+            SPTemporalStore( pixel, SPTemporalResolve( pixel, diffuse, specular, backface, lightIsMoving ), n,
+                             distance, SPPixelIsFoliage( pixel ) );
         }
 
         void SPIntegrateWriteSky( ivec2 pixel )
         {
-            imageStore( NewHistoryDiffuseIndirect, pixel, vec4( 0.0 ) );
-            imageStore( NewHistoryRoughSpecularIndirect, pixel, vec4( 0.0 ) );
-            imageStore( NewHistoryBackfaceDiffuseIndirect, pixel, vec4( 0.0 ) );
-            imageStore( NewHistoryGuide, pixel, vec4( 0.0 ) );
+            SPTemporalStoreEmpty( pixel );
         }
 
         // A pixel the uncovered pass's mask lists (a surface, on screen): its three outputs, filtered here.

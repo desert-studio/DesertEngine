@@ -44,14 +44,17 @@ Shader "TSRUpdateHistory"
 
         #include <Common/TSRCommon.glslh>
 
-        // THE CONVERGED HISTORY. The frame's own weight is UE's
-        // 1 / r.TSR.History.SampleCount times kConvergedWeightScale: at UE's 16 samples the jittered current frame
-        // carried the Halton phase into a camera pan (MOTION-K0 under TSR: the meadow wobbled with the jitter).
-        // Only the frame's weight moves; the rejection clamps (WeightClampingRejection, the speed clamp, the
+        // THE CONVERGED HISTORY AT REST (GRASS-AA-ALL D2). A pixel at rest - its output velocity would carry it less
+        // than kAntiFlickerRestTravelPixels over a whole cycle, the cycle's own rest bound - weighs the frame at
+        // UE's 1 / r.TSR.History.SampleCount times kConvergedRestWeightScale (1/64) and clamps against its box
+        // widened up to kConvergedRestBoxScale: at UE's 16 samples the jittered frame swings the still meadow with
+        // the Halton phase (GRASS-AA-ALL `tr`: 0.29 at 1/64, 0.75 at 1/16). A moving pixel keeps UE's count and box
+        // (scale 1): there the history is resampled every frame, and 1/64 blurred a 5 cm/frame walk to sharp 33.4
+        // against 36.5 at 1/16 (KO3, scn-1210-000645) and the slope to -1.04 against -0.72. Only the frame's weight
+        // and the box follow the rule; the rejection clamps (WeightClampingRejection, the speed clamp, the
         // responsive floor) keep UE's count.
-        const float kConvergedWeightScale = 0.25;
-        const float kConvergedBoxScale    = 4.0;
-        #define ConvergedHysteresis (HistoryHysteresis * kConvergedWeightScale)
+        const float kConvergedRestWeightScale = 0.25;
+        const float kConvergedRestBoxScale    = 4.0;
 
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
@@ -310,6 +313,13 @@ Shader "TSRUpdateHistory"
                 reprojectionUpscaleCorrection = 1.0 / max(ComputeReprojectionUpscaleFactorFromJacobian(jacobian), 1.0);
             }
 
+            // The output pixel velocity: the speed clamp, the converged-history rule and the cycle all read it.
+            const float outputPixelVelocity = length(velocity * 0.5 * OutputSize);
+            // The converged history at rest (kConvergedRestWeightScale): UE's count and box on a moving pixel.
+            const bool  convergedAtRest     = outputPixelVelocity * CycleLength < kAntiFlickerRestTravelPixels;
+            const float convergedHysteresis = HistoryHysteresis * (convergedAtRest ? kConvergedRestWeightScale : 1.0);
+            const float convergedBoxScale   = convergedAtRest ? kConvergedRestBoxScale : 1.0;
+
             const vec2 prevUv    = uv - velocity * vec2(0.5, -0.5);
             const bool offScreen = HistoryValid < 0.5 || any(lessThan(prevUv, vec2(0.0))) ||
                                    any(greaterThan(prevUv, vec2(1.0)));
@@ -352,8 +362,8 @@ Shader "TSRUpdateHistory"
 
                 const float coarseAlignment  = TsrSampleWeight(1.0, dInputKO, 0.0);
                 const float idealAlignment   = TsrSampleWeight(InputToHistoryFactor, dInputKO, 0.0);
-                const float coarseCurrent    = coarseAlignment * ConvergedHysteresis;
-                const float idealCurrent     = idealAlignment * ConvergedHysteresis;
+                const float coarseCurrent    = coarseAlignment * convergedHysteresis;
+                const float idealCurrent     = idealAlignment * convergedHysteresis;
 
                 const float maxValidity              = 1.0 - WeightClampingRejection * decreaseValidityMultiplier;
                 const float clampedPrevValidity      = min(prevValidity, maxValidity);
@@ -372,7 +382,7 @@ Shader "TSRUpdateHistory"
                 const float alignmentFactor = mix(1.0, InputToHistoryFactor, kernelLerp);
 
                 const float alignment = TsrSampleWeight(alignmentFactor, dInputKO, 0.0);
-                currentWeight         = alignment * ConvergedHysteresis;
+                currentWeight         = alignment * convergedHysteresis;
                 prevWeight = min((currentWeight > 0.0 ? currentWeight : coarseCurrent) *
                                       ComputePrevWeightMultiplier(minRejectionBlendFactor),
                                  clampedPrevValidity);
@@ -387,12 +397,12 @@ Shader "TSRUpdateHistory"
             const vec3 filtered = TsrFilterInput(inputPixel, dInputKO, kernelInputToHistoryFactor, exposure, boxMin, boxMax,
                                                  lumaBox);
             // THE CONVERGED BOX: a history as valid as it gets clamps
-            // against its box widened up to kConvergedBoxScale times - the box of one jittered frame moves with the
+            // against its box widened up to convergedBoxScale times - the box of one jittered frame moves with the
             // jitter's sample of every sub-pixel blade, and a converged history clamped to it carries that phase
             // into a pan. A rejection lowers the validity first, and the box narrows back with it.
             {
                 const vec3 centre   = 0.5 * (boxMin + boxMax);
-                const vec3 halfSize = 0.5 * (boxMax - boxMin) * mix(1.0, kConvergedBoxScale, clamp(prevValidity, 0.0, 1.0));
+                const vec3 halfSize = 0.5 * (boxMax - boxMin) * mix(1.0, convergedBoxScale, clamp(prevValidity, 0.0, 1.0));
                 boxMin = centre - halfSize;
                 boxMax = centre + halfSize;
             }
@@ -421,7 +431,6 @@ Shader "TSRUpdateHistory"
             // The validity clamped by the output pixel velocity, raised back for stability on high-contrast edges
             // (UE :1262-1282).
             {
-                const float outputPixelVelocity = length(velocity * 0.5 * OutputSize);
                 float       maxValidity         = 1.0 - WeightClampingPixelSpeedAmplitude *
                                                             clamp(outputPixelVelocity * InverseWeightClampingPixelSpeed, 0.0, 1.0);
                 const float prevLuma            = TsrLuma(blendedPrev);
@@ -460,10 +469,9 @@ Shader "TSRUpdateHistory"
             // are left out on purpose: at zero velocity they measure the jitter on thin geometry, not a change of the
             // scene; a real change of a still pixel leaves the envelope and breaks rest through the shared test.
             const vec2  frameBox      = cycleLumaBox / exposure;
-            const float velocityPixels = length(velocity * 0.5 * OutputSize);
             // The envelope and the travel are read at the pixel, not reprojected: kept whole only where the pixel is
             // still (AntiFlickerStillness), restarted at this frame's box where it moves.
-            const float hold          = AntiFlickerStillness(velocityPixels);
+            const float hold          = AntiFlickerStillness(outputPixelVelocity);
             const bool  keepCycle     = CycleHistoryValid > 0.5 && !offScreen;
             const vec4  prevEnvelope  = keepCycle ? imageLoad(CycleEnvelopeTexture, pixel) * HistoryPreExposureCorrection
                                                   : frameBox.xyxy;
@@ -474,7 +482,7 @@ Shader "TSRUpdateHistory"
             // AT REST: the cycle kept, not responsive, still for a whole cycle (AntiFlickerCycleRest's travel bound,
             // far below kAntiFlickerStillPixels) and this frame's box within the frame noise of the last closed
             // cycle's range.
-            const bool  atRest        = keepCycle && AntiFlickerCycleRest(envelope.xy, travel.x, frameBox, velocityPixels,
+            const bool  atRest        = keepCycle && AntiFlickerCycleRest(envelope.xy, travel.x, frameBox, outputPixelVelocity,
                                                                           CycleLength, responsive);
             const bool  closedHistory = prevTravel.b > 0.5;
             float       closedMark    = 0.0;

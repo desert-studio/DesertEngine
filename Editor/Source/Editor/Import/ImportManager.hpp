@@ -121,14 +121,18 @@ namespace Desert::Editor
         SerializeMeshAsset( const Desert::Assets::Serialization::MeshAssetData& data,
                             const std::filesystem::path&                        sourcePath );
 
+    public:
         // Success ALSO means "a .demat was already there and was deliberately kept" — re-import must not
         // clobber the artist's edits, so not writing is the correct outcome, not a failure to write.
         // Under ImportPass::Cook a missing .demat is a refusal naming the re-import: the cook writes nothing into
         // Content (SELF-COOK), so neither the material nor its packed/imported textures are created by it.
+        // `ExistingMaterial::Replace` writes over a .demat its importer wrote and nobody edited
+        // (SourceSceneImport).
         [[nodiscard]] Common::BoolResultStr SerializeMaterialAsset( const ImportedMaterial&      material,
                                                                     const std::filesystem::path& sourcePath,
-                                                                    ImportPass                   pass );
+                                                                    ImportPass pass, ExistingMaterial existing );
 
+    private:
         // The GUID the written .skeleton states (kept from the file it replaces, minted for a new one).
         [[nodiscard]] Common::ResultStr<Common::Content::AssetGuid>
         SerializeSkeletonAsset( const Desert::Assets::Serialization::SkeletonAssetData& data,

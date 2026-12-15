@@ -754,46 +754,73 @@ namespace Desert::Graphic
              { return tonemap->Record( context, true ); } );
     }
 
-    void SceneRendererImpl::AddFrameFXAA( RDG::Builder& graph, FrameTextures& textures )
+    Common::ResultStr<RDG::TextureRef> SceneRendererImpl::AddFrameFXAA( RDG::Builder&         graph,
+                                                                       const RDG::TextureRef sceneColor )
     {
         const RDG::GpuStatScope gpuStat( RDG::GpuStat::AntiAliasing );
         auto* fxaa = m_Systems.FXAA.get();
         if ( fxaa == nullptr )
-            return;
-        const RDG::TextureRef input  = textures.Import( fxaa->GetInputImage(), "Tonemap" );
-        const RDG::TextureRef output = textures.Import( fxaa->GetOutputImage(), "FXAA" );
+            return Common::MakeError<RDG::TextureRef>( "PostFX: FXAA: the FXAA renderer is not registered" );
+        const Common::ResultStr<RDG::TextureDesc> inputDesc = graph.GetTextureDesc( sceneColor );
+        if ( !inputDesc )
+            return Common::MakeFormattedError<RDG::TextureRef>( "PostFX: FXAA: {}", inputDesc.GetError() );
+        // The scene colour again, at its extent: the spatial upscale, the SSAA downsample or the post chain read it.
+        const RDG::TextureRef output = graph.CreateTexture(
+             RDG::TextureDesc{ .Size = inputDesc.GetValue().Size, .Format = ViewTargetFormats::kFXAA }, "FXAA" );
         graph.AddPass(
              "PostFX: FXAA", RDG::PassFlags::Raster,
              [&]( RDG::PassBuilder& pass )
              {
-                 fxaa->DeclareBindings( pass, input );
+                 fxaa->DeclareBindings( pass, sceneColor );
                  pass.ColorTarget( 0, output, RDG::LoadOp::DontCare() );
              },
              [fxaa]( RDG::PassContext& context ) -> Common::BoolResultStr { return fxaa->Record( context ); } );
+        return Common::MakeSuccess( output );
     }
 
-    void SceneRendererImpl::AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures )
+    Common::ResultStr<RDG::TextureRef> SceneRendererImpl::AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures,
+                                                                       const RDG::TextureRef sceneColor )
     {
         const RDG::GpuStatScope gpuStat( RDG::GpuStat::AntiAliasing );
         auto* smaa = m_Systems.SMAA.get();
         if ( smaa == nullptr )
-            return;
-        const std::optional<RDG::TextureDesc> desc = smaa->GetIntermediateDesc();
-        if ( !desc )
-            return;
-        const RDG::TextureRef input = textures.Import( smaa->GetInputImage(), "Tonemap" );
-        // Edges and weights live within this graph: transients sized from this frame's input.
-        const RDG::TextureRef edges   = graph.CreateTexture( *desc, "SMAA.Edges" );
-        const RDG::TextureRef weights = graph.CreateTexture( *desc, "SMAA.Weights" );
-        const RDG::TextureRef area    = textures.Import( smaa->GetAreaTex(), "SMAA.AreaTex" );
-        const RDG::TextureRef search  = textures.Import( smaa->GetSearchTex(), "SMAA.SearchTex" );
-        const RDG::TextureRef output  = textures.Import( smaa->GetOutputImage(), "SMAA" );
+            return Common::MakeError<RDG::TextureRef>( "PostFX: SMAA: the SMAA renderer is not registered" );
+        if ( const Common::BoolResultStr ready = smaa->CheckReady(); !ready )
+            return Common::MakeFormattedError<RDG::TextureRef>( "PostFX: SMAA: {}", ready.GetError() );
+        const Common::ResultStr<RDG::TextureDesc> inputDesc = graph.GetTextureDesc( sceneColor );
+        if ( !inputDesc )
+            return Common::MakeFormattedError<RDG::TextureRef>( "PostFX: SMAA: {}", inputDesc.GetError() );
+        const RDG::Extent3D extent = inputDesc.GetValue().Size;
+        // Every target lives within this graph, at the scene colour's extent (ViewTargetFormats kSMAAEncoded,
+        // kSMAAEdges, kSMAABlend).
+        const RDG::TextureRef encoded =
+             graph.CreateTexture( RDG::TextureDesc{ .Size = extent, .Format = ViewTargetFormats::kSMAAEncoded },
+                                  "SMAA.Encoded" );
+        const RDG::TextureRef edges =
+             graph.CreateTexture( RDG::TextureDesc{ .Size = extent, .Format = ViewTargetFormats::kSMAAEdges },
+                                  "SMAA.Edges" );
+        const RDG::TextureRef weights =
+             graph.CreateTexture( RDG::TextureDesc{ .Size = extent, .Format = ViewTargetFormats::kSMAAEdges },
+                                  "SMAA.Weights" );
+        const RDG::TextureRef output =
+             graph.CreateTexture( RDG::TextureDesc{ .Size = extent, .Format = ViewTargetFormats::kSMAABlend }, "SMAA" );
+        const RDG::TextureRef area   = textures.Import( smaa->GetAreaTex(), "SMAA.AreaTex" );
+        const RDG::TextureRef search = textures.Import( smaa->GetSearchTex(), "SMAA.SearchTex" );
+        graph.AddPass(
+             "PostFX: SMAAEncode", RDG::PassFlags::Raster,
+             [&]( RDG::PassBuilder& pass )
+             {
+                 smaa->DeclareEncodeBindings( pass, sceneColor );
+                 pass.ColorTarget( 0, encoded, RDG::LoadOp::DontCare() );
+             },
+             [smaa]( RDG::PassContext& context ) -> Common::BoolResultStr
+             { return smaa->RecordEncode( context ); } );
         // The edge shader discards pixels without an edge, so edges and weights are cleared (black) first.
         graph.AddPass(
              "PostFX: SMAAEdges", RDG::PassFlags::Raster,
              [&]( RDG::PassBuilder& pass )
              {
-                 smaa->DeclareEdgesBindings( pass, input );
+                 smaa->DeclareEdgesBindings( pass, encoded );
                  pass.ColorTarget( 0, edges, RDG::LoadOp::ClearColor( 0.0f, 0.0f, 0.0f, 0.0f ) );
              },
              [smaa]( RDG::PassContext& context ) -> Common::BoolResultStr
@@ -811,11 +838,12 @@ namespace Desert::Graphic
              "PostFX: SMAABlend", RDG::PassFlags::Raster,
              [&]( RDG::PassBuilder& pass )
              {
-                 smaa->DeclareBlendBindings( pass, input, weights, edges, area );
+                 smaa->DeclareBlendBindings( pass, encoded, weights, edges, area );
                  pass.ColorTarget( 0, output, RDG::LoadOp::DontCare() );
              },
              [smaa]( RDG::PassContext& context ) -> Common::BoolResultStr
              { return smaa->RecordBlend( context ); } );
+        return Common::MakeSuccess( output );
     }
 
     RDG::TextureRef SceneRendererImpl::AddFrameBackdropBlur( RDG::Builder& graph, FrameTextures& textures,

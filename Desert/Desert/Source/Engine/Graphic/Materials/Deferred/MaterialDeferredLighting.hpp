@@ -39,12 +39,12 @@ namespace Desert::Graphic
         std::array<bool, SceneResources::kMaxShadowedDirectionalLights> DistanceField{};
     };
 
-    // "Shadows: Ray Traced Sun" (UE FScreenShadowMaskTexture): the denoised screen visibility mask of the SUN, read by
-    // the composite's DESERT_SUN_SHADOW_SCREEN_MASK program in place of the sun's cascades. The other shadowed
-    // directional lights keep their cascades under it (Lights below).
+    // "Shadows: Ray Traced Sun" / "VSM: Project" (UE FScreenShadowMaskTexture): the sun is shadowed by its screen
+    // mask, which the composite's DESERT_SUN_SHADOW_SCREEN_MASK program reads in place of the sun's cascades - as r of
+    // the sun's reconstructed visibility (View/SunVisibilityResolve.hpp, DeferredCompositeInputs::SunVisibility), never
+    // the raw mask. The other shadowed directional lights keep their cascades under it (Lights below).
     struct DeferredScreenShadowMask
     {
-        RDG::TextureRef Mask; // r = visibility, 1 = lit
         // The cascades of the lights the mask does not cover (slot kDirectionalShadowSun is the mask's and is
         // packed unshadowed-by-cascades).
         SceneResources::DirectionalShadowViews Lights{};

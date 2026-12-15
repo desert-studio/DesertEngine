@@ -9,7 +9,8 @@
 // sRGB working colour space (UE's default); only the temperature white-balance mode; the legacy LDR LUT blend,
 // MappingPolynomial and ColorScale/Overlay (identity at UE's defaults) are not carried; two black guards
 // (FilmToneMap, FilmExpandGamut); extended Reinhard and ACES (Common/TonemapACES.glslh, with its HDR output
-// transform) kept as the other two operators inside the same combine; the output device is sRGB, or on an HDR
+// transform) kept as two more operators inside the same combine, and AgX (FilmAgX) the fourth; the output device
+// is sRGB, or on an HDR
 // output extended sRGB up to the display's headroom (no DisplayGamma: the engine's display transfer is the sRGB
 // OETF since scene v65).
 #include <Common/TonemapACES.glslh>
@@ -479,6 +480,42 @@ vec3 FilmReinhard(vec3 color, float whitePoint)
     return (mappedLuminance / (luminance + 0.0001f)) * color;
 }
 
+// AgX (Troy Sobotka; the base look of Blender 4+'s default view transform), as Benjamin Wrensch's minimal fit
+// ("Minimal AgX Implementation", 2023: the base inset/outset pair, the log2 window and the polynomial sigmoid):
+// linear sRGB in, DISPLAY-linear sRGB out.
+//  1. Inset: every primary is pulled toward the achromatic axis, so the sigmoid below carries a bright saturated
+//     colour toward white instead of clipping one channel and skewing its hue.
+//  2. log2 of the inset colour over the window [-12.47393, 4.026069] EV around 1.0 (16.5 stops), normalised to
+//     0..1; colour below the window is the floor, above it the ceiling.
+//  3. The sixth-order polynomial fit of AgX's base sigmoid: the normalised log in, a 2.2-power display code out
+//     (scene 0.18 -> code 0.497 -> display-linear 0.215; code 0.9986 at the window's top).
+//  4. Outset: the inset's inverse, then the 2.2 power back to display-linear; FilmEncodeDisplay is the device
+//     transfer, as for the other operators.
+// BLACK GUARD: log2 of 0 is -inf (the inset of a non-negative colour stays non-negative, every entry is
+// positive), so the colour is floored at 1e-10 - 21 stops under the window's floor, invisible. The outset has
+// negative entries and can push a saturated code below 0, where the 2.2 power is undefined: floored at 0.
+vec3 FilmAgX(vec3 color)
+{
+    mat3 AgXInset  = FilmRows(0.842479062253094f, 0.0784335999999992f, 0.0792237451477643f,
+                              0.0423282422610123f, 0.878468636469772f, 0.0791661274605434f,
+                              0.0423756549057051f, 0.0784336f, 0.879142973793104f);
+    mat3 AgXOutset = FilmRows(1.19687900512017f, -0.0980208811401368f, -0.0990297440797205f,
+                              -0.0528968517574562f, 1.15190312990417f, -0.0989611768448433f,
+                              -0.0529716355144438f, -0.0980434501171241f, 1.15107367264116f);
+    float MinEV = -12.47393f;
+    float MaxEV = 4.026069f;
+
+    vec3 encoded = clamp(log2(max(AgXInset * color, vec3(1e-10f))), MinEV, MaxEV);
+    vec3 x       = (encoded - vec3(MinEV)) / (MaxEV - MinEV);
+
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    vec3 code = 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x -
+                vec3(0.00232f);
+
+    return pow(max(AgXOutset * code, vec3(0.0f)), vec3(2.2f));
+}
+
 // UE's sRGB output device: the "gamma" adjustment pow(c, InverseGamma.y) with InverseGamma.y = 2.2 / DisplayGamma
 // (the identity at UE's default 2.2), then the sRGB inverse EOTF - NOT a pure power. A pure 1/2.2 power lifts
 // everything under linear 0.0031 off the floor (linear 0.002 -> 15/255 against sRGB's 6.6/255), which is the
@@ -518,8 +555,8 @@ vec3 FilmLinToLog(vec3 linearColor)
 }
 
 // UE's CombineLUTsCommon up to the output device: exposed scene-linear sRGB in, DISPLAY-linear sRGB out. White
-// balance, then in AP1: gamut expansion (Filmic), the colour correction of every range and the tone curve (Filmic,
-// or extended Reinhard on the corrected colour). A pass that draws into a display-linear target (the editor
+// balance, then in AP1: gamut expansion (Filmic), the colour correction of every range and the tone curve (Filmic;
+// extended Reinhard or AgX on the corrected colour). A pass that draws into a display-linear target (the editor
 // primitives, encoded by their composite) stops here; FilmCombine adds the display transfer.
 vec3 FilmDisplayLinear(vec3 linearColor, FilmGradeParams grade)
 {
@@ -527,16 +564,19 @@ vec3 FilmDisplayLinear(vec3 linearColor, FilmGradeParams grade)
     if (grade.WhiteBalance.z > 0.5f)
         BalancedColor = FilmWhiteBalance(linearColor, grade.WhiteBalance.x, grade.WhiteBalance.y);
 
+    // Core::TonemapOperator as FilmGradeOf packs it into Output.y: 0 ACES, 1 Reinhard, 2 Filmic, 3 AgX.
     bool aces     = grade.Output.y < 0.5f;
-    bool filmic   = grade.Output.y > 1.5f;
+    bool reinhard = grade.Output.y > 0.5f && grade.Output.y < 1.5f;
+    bool filmic   = grade.Output.y > 1.5f && grade.Output.y < 2.5f;
     vec3 ColorAP1 = FilmSRGB_2_AP1() * BalancedColor;
     if (filmic)
         ColorAP1 = FilmExpandGamut(ColorAP1, grade.Look.z);
 
     ColorAP1 = FilmColorCorrectAll(ColorAP1, grade);
 
-    // THE OUTPUT TRANSFORM at the target's headroom (HDR-OUTPUT p4): ACES's own SSTS up to the peak; Filmic and
-    // Reinhard take the same SSTS ratio on the brightest channel (hue kept) - SDR is the headroom-1 case of all.
+    // THE OUTPUT TRANSFORM at the target's headroom (HDR-OUTPUT p4): ACES's own SSTS up to the peak; Filmic,
+    // Reinhard and AgX take the same SSTS ratio on the brightest channel (hue kept) - SDR is the headroom-1 case
+    // of all.
     float headroom = max(grade.Output.x, 1.0f);
     vec3  graded   = max(FilmAP1_2_SRGB() * ColorAP1, vec3(0.0f));
     if (aces)
@@ -544,8 +584,10 @@ vec3 FilmDisplayLinear(vec3 linearColor, FilmGradeParams grade)
     vec3 displayLinear = vec3(0.0f);
     if (filmic)
         displayLinear = FilmColorNoGamma(ColorAP1, grade.Curve, grade.Look);
-    else
+    else if (reinhard)
         displayLinear = FilmReinhard(graded, grade.Output.z);
+    else
+        displayLinear = FilmAgX(graded); // Output.y 3: the last operator, every other one is tested above
     return displayLinear * AcesPeakRatio(max(max(graded.r, graded.g), graded.b), headroom);
 }
 

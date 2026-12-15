@@ -1,0 +1,57 @@
+# GRASS-AA-ALL-KO5: None with every grass normal turned 0.85 to the up (GrassCoverageMerge knock-out), at the far LOD screen size 16 and 256
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series p1 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид p1_15 None p1
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run Quality "Quality: Foliage.GrassLodScreenPixels 256"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series p2 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид p2_15 None p2
+Когда run Quality "Quality: Foliage.GrassLodScreenPixels Level"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run Quality "Quality: Foliage.GrassLodScreenPixels 64"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series p3 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид p3_15 None p3
+Когда run Quality "Quality: Foliage.GrassLodScreenPixels Level"

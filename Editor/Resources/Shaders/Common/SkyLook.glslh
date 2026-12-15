@@ -41,6 +41,9 @@ vec3 SkyLookDirection(vec3 direction, vec2 yawCosSin)
 }
 
 // The authored brightness and colour of the sky, applied to radiance read out of an environment cube.
+// THE GAIN IS THE CALLER'S SIDE OF THE SKY: the skybox pass binds the visible dome's (tint * Intensity), every
+// lighting reader - ambient, reflections, the sky the GI and the captures trace - the lighting side's
+// (tint * Intensity * SkyboxComponent::LightingScale), both from one look (SkyboxRenderer::SkyLightLookOf).
 // ONE LINE, AND A FUNCTION ON PURPOSE: a bare multiply is the kind of thing that gets added to some
 // readers and not others; a named call is something the source census can require of all of them.
 vec3 ApplySkyGain(vec3 radiance, vec3 gain)

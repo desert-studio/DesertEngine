@@ -197,6 +197,8 @@ namespace Desert::Graphic
                 case MethodLimit::Program:
                     scratch = std::format( "its program '{}' did not build on this device", program );
                     return scratch;
+                case MethodLimit::SoftwareTracer:
+                    return "ReSTIR traces a hardware ray from the pixel; the GI tracer is software";
             }
             return {};
         }
@@ -239,6 +241,7 @@ namespace Desert::Graphic
         constexpr std::string_view kGIKey          = "GlobalIllumination.Method";
         constexpr std::string_view kReflectionsKey = "Reflections.Method";
         constexpr std::string_view kShadowsKey     = "Shadows.Method";
+        constexpr std::string_view kFinalGatherKey = "GlobalIllumination.FinalGather";
     } // namespace
 
     RenderMethods ResolveRenderMethods( const Core::PostProcessSettings& post, const ResolvedQuality& quality,
@@ -367,6 +370,36 @@ namespace Desert::Graphic
             methods.Reflections.Limit = MethodLimit::FrameScene;
     }
 
+    void ResolveFinalGather( RenderMethods& methods, const ScreenProbeGatherMethod requested,
+                             const bool screenProbes, const bool reSTIRRuns, const ProgramRefusals& refusals )
+    {
+        methods.FinalGather.reset();
+        if ( !screenProbes )
+            return;
+        ResolvedMethod<ScreenProbeGatherMethod> r{ .Requested = requested, .Ceiling = requested, .Effective = requested };
+        if ( r.Effective == ScreenProbeGatherMethod::ReSTIR )
+        {
+            if ( !reSTIRRuns )
+                r.Limit = MethodLimit::SoftwareTracer;
+            else if ( const std::string_view program =
+                           RefusedProgram( std::span<const MethodRefusal<ScreenProbeGatherMethod>>( refusals.FinalGather ),
+                                           ScreenProbeGatherMethod::ReSTIR );
+                      !program.empty() )
+            {
+                r.Limit   = MethodLimit::Program;
+                r.Program = program;
+            }
+            if ( r.Limit != MethodLimit::None )
+                r.Effective = ScreenProbeGatherMethod::ScreenProbes;
+        }
+        methods.FinalGather = r;
+    }
+
+    bool ReSTIRGathers( const RenderMethods& methods )
+    {
+        return methods.FinalGather && methods.FinalGather->Effective == ScreenProbeGatherMethod::ReSTIR;
+    }
+
     std::vector<std::string> FormatTracers( const RenderMethods& methods )
     {
         std::vector<std::string> rows;
@@ -381,7 +414,7 @@ namespace Desert::Graphic
 
     std::vector<std::string> FormatRenderMethods( const RenderMethods& methods )
     {
-        return { FormatAxis( "GI", kGIKey, methods.GlobalIllumination, kGIMethodNames, methods.RayTracingAccel ),
+        std::vector<std::string> rows{ FormatAxis( "GI", kGIKey, methods.GlobalIllumination, kGIMethodNames, methods.RayTracingAccel ),
                  FormatAxis( "Reflections", kReflectionsKey, methods.Reflections, kReflectionMethodNames,
                              methods.RayTracingAccel ),
                  FormatAxis( "Shadows", kShadowsKey, methods.Shadows, kShadowMethodNames,
@@ -390,6 +423,19 @@ namespace Desert::Graphic
                              ? std::format( " (visibility {})",
                                             kStochasticVisibilityNames[static_cast<std::size_t>( methods.Visibility )] )
                              : std::string{} ) };
+        if ( methods.FinalGather )
+            rows.push_back( FormatAxis( "Final gather", kFinalGatherKey, *methods.FinalGather,
+                                        kScreenProbeGatherMethodNames, methods.RayTracingAccel ) );
+        return rows;
+    }
+
+    std::vector<bool> LoweredRenderMethods( const RenderMethods& methods )
+    {
+        std::vector<bool> lowered{ methods.GlobalIllumination.Lowered(), methods.Reflections.Lowered(),
+                                   methods.Shadows.Lowered() };
+        if ( methods.FinalGather )
+            lowered.push_back( methods.FinalGather->Lowered() );
+        return lowered;
     }
 
     void ReportRenderMethods( const RenderMethods& methods )
@@ -401,13 +447,12 @@ namespace Desert::Graphic
         // The tracer is stated whether or not anything was lowered: hardware rays on an RTX are the answer a run
         // checks as much as software rays on a GTX (one line per distinct row, process-wide).
         const std::vector<std::string> tracers = FormatTracers( methods );
-        const bool lowered[] = { methods.GlobalIllumination.Lowered(), methods.Reflections.Lowered(),
-                                 methods.Shadows.Lowered() };
-        const std::lock_guard lock( s_Mutex );
+        const std::vector<bool> lowered = LoweredRenderMethods( methods );
+        const std::lock_guard   lock( s_Mutex );
         for ( const std::string& tracer : tracers )
             if ( s_Logged.insert( tracer ).second )
                 LOG_INFO( "[RenderMethods] {}", tracer );
-        if ( !lowered[0] && !lowered[1] && !lowered[2] )
+        if ( std::find( lowered.begin(), lowered.end(), true ) == lowered.end() )
             return;
         const std::vector<std::string> rows = FormatRenderMethods( methods );
         for ( std::size_t i = 0; i < rows.size(); ++i )

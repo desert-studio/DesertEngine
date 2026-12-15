@@ -4,7 +4,8 @@
 // Two consumers, one program:
 //   - the engine's skybox pass (MaterialSkybox binds `samplerCubeMap` from a SkyboxComponent's
 //     baked environment — the file as authored — and `SkyLookUB` from the scene's rotation, tint and
-//     intensity, applied here exactly as every lit surface applies them; see Common/SkyLook.glslh);
+//     intensity, applied here exactly as every lit surface applies them, except that the visible dome is
+//     Intensity alone and the lit surfaces add SkyboxComponent::LightingScale; see Common/SkyLook.glslh);
 //   - a `.demat` naming this shader — a CUBEMAP MATERIAL. The Properties block below is that
 //     material's schema: one cube slot the Material Editor lets an HDR skybox asset be dropped on.
 //

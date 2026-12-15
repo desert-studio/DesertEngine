@@ -331,7 +331,8 @@ vec4 AntiFlickerCycleAccumulate(bool atRest, vec4 prevAccum, vec3 filtered, floa
 
 // The last phase (@p cyclePhase == @p cycleLength - 1) closes an unbroken accumulator: an unbroken one at that phase
 // was opened at phase 0 and added to at every phase since, so it holds the whole cycle. Returns true with its mean in
-// @p mean, the new history and output, and consumes the accumulator (the next frame is phase 0 and opens a new one);
+// @p mean (the resolve's target: TSR holds it at once, the screen-probe temporal ramps to it over the next cycle,
+// ScreenProbeTemporal.glslh THE RAMP), and consumes the accumulator (the next frame is phase 0 and opens a new one);
 // false leaves both as they are.
 bool AntiFlickerCycleClose(inout vec4 cycleAccum, float cyclePhase, float cycleLength, out vec3 mean)
 {

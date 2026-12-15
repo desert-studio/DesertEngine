@@ -65,12 +65,6 @@ namespace Desert::Graphic::ViewTargetFormats
     // (Shaders Common/ThinGeometryCoverage.glslh). TSR's thin-geometry detection reads it. A colour attachment of
     // the G-buffer AND of the scene target, written by the passes that write the view's depth, as the velocity.
     inline constexpr ImageFormat kThinGeometryCoverage = ImageFormat::R8_UNORM;
-    // The blade edge (GRASS-ROOT, Shaders Common/BladeEdgeCoverage.glslh - the texel's layout is that file's):
-    // where the nearest edge of the grass blade or card that owns each pixel runs, the blade's opacity and the ownership
-    // flag, 8 bits each. The last colour slot of both grass resolves (GrassBladeResolveLayout) and of no other pass, never a slot of
-    // the G-buffer's layout; "Grass: Edge Composite" is its one reader (View/BladeEdgeComposite.hpp).
-    // RGBA8F is the engine's R8G8B8A8_UNORM (kSSAO's rgba8, the DBuffer's RGBA8).
-    inline constexpr ImageFormat kBladeEdge = ImageFormat::RGBA8F;
     // GTAO's AO factor (SSAO.shader, a compute pass): written as a storage image, so the shader spells this format
     // in its image qualifier (rgba8) - change the two together.
     inline constexpr ImageFormat kSSAO            = ImageFormat::RGBA8F;
@@ -83,14 +77,21 @@ namespace Desert::Graphic::ViewTargetFormats
     // exact integers above 2048 px, so 16F would misplace the outline on a wide window. Keep 32F.
     inline constexpr ImageFormat kJFASeed        = ImageFormat::RGBA32F;
     // Half float (HDR-OUTPUT): on an HDR output the tonemap writes display values above 1.0 (extended sRGB
-    // encoding, up to the display's headroom), and FXAA runs after it on the same values. On SDR the values stay
-    // in [0,1] and are quantised to 8 bits where they always were: at the back buffer.
+    // encoding, up to the display's headroom). On SDR the values stay in [0,1] and are quantised to 8 bits where
+    // they always were: at the back buffer. The tonemap's output is the final image under every AA mode.
     inline constexpr ImageFormat kTonemap        = ImageFormat::RGBA16F;
-    inline constexpr ImageFormat kFXAA           = ImageFormat::RGBA16F;
+    // FXAA and SMAA run on the HDR scene colour at the render extent, before any upscale (GRASS-COVERAGE D9,
+    // SceneRenderer::AddFrameTemporal): their outputs are the scene colour again, in its format - graph
+    // transients the spatial upscale, the SSAA downsample or the post chain read in its place.
+    inline constexpr ImageFormat kFXAA           = kSceneColor;
+    // SMAA's input: the scene colour through the reversible encoding (Programs/FXAA/PostAAEncoding.glslh) the
+    // edge detection's luma threshold and the neighbourhood blend work in; values in [0, 1). Single float, not
+    // the scene colour's half: the encoding crowds bright values just below 1, where a half float steps by 2^-11
+    // and SMAABlend's decode would round a colour of 100 by 5 %, of 1000 by 50 % (the sun disk, specular glints)
+    // - single float keeps the round trip near 1e-4 at 1000 and under 1 % up to the half float maximum.
+    inline constexpr ImageFormat kSMAAEncoded    = ImageFormat::RGBA32F;
     inline constexpr ImageFormat kSMAAEdges      = ImageFormat::RGBA8F;
-    // SMAA's output is the final image as the tonemap's and FXAA's are: the same half float, so the HDR values
-    // survive it and the game UI drawn on the final image (ExtensionPoint::UI) has one display format.
-    inline constexpr ImageFormat kSMAABlend      = kTonemap;
+    inline constexpr ImageFormat kSMAABlend      = kSceneColor;
     inline constexpr ImageFormat kBloom          = ImageFormat::RGBA16F;
     // Convolution bloom (the volume's BloomMethod Convolution, BloomRenderer): the frame's and the kernel's 2D
     // spectra - FFT butterflies accumulate in full float (UE's FFT targets are 32F too); BloomFFT.glslh's rgba32f.

@@ -8,6 +8,7 @@
 #include <Engine/Graphic/Materials/SceneResourcesLayout.hpp>
 #include <Engine/Graphic/ShaderProtocols/ShaderLayout.hpp>
 #include <Engine/Graphic/ShaderProtocols/ShaderProtocol.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassTileLevels.hpp>
 
 #include <glm/glm.hpp>
 
@@ -353,10 +354,16 @@ namespace Desert::Graphic::System
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_VISIBILITY_MAX_RANGES",
            kGrassMeshVisibilityMaxRanges },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_SECTION_LEVELS", kGrassMeshSectionLevels },
-         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_SECTION_RECORDS", kGrassMeshSectionRecords },
+         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_MESH_SECTION_RECORDS",
+           kGrassMeshSectionRecords },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_BLADE_HULL_CLASSES", kGrassBladeHullClasses },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_BLADE_HULL_BANDS", kGrassBladeHullBands },
          { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_TILE_SEGMENT_PAGES", kGrassTileSegmentPages },
+         // GRASS-REACH-SLOTS: the tile levels' law (GrassTileLevels.hpp) - a build entry's level bits, the
+         // coarsest level, the fade draw's base-4 digits.
+         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_TILE_LEVEL_SHIFT", kGrassTileLevelShift },
+         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_TILE_MAX_LEVEL", kGrassTileMaxLevel },
+         { ShaderProtocols::ShaderConstantDecl::Type::Uint, "GRASS_FADE_DIGITS", kGrassFadeDigits },
     };
     inline constexpr ShaderProtocols::ShaderIncludeDecl kGrassShaderInclude{
          .Path         = "Generated/Grass/Grass.glslh",

@@ -76,6 +76,7 @@ namespace Desert::Runtime
             entry.Source                 = texture;
             replaced                     = std::exchange( entry.Built, built );
             entry.Failed                 = false;
+            entry.ReachableFirstMip      = 0; // new pixels: no level of them was refused yet
         }
         // A render worker of a frame in flight may still hold Get's raw pointer to the one replaced: it is parked
         // as an eviction is (CPU-IMAGE-RACE-2), never freed here.
@@ -290,8 +291,14 @@ namespace Desert::Runtime
                 entry.ResidentFirstMip = firstMip;
             if ( streamed )
             {
+                // A REFUSED RAISE IS FINAL (NAMAQ-PROJECT D8): the level it asked for becomes unreachable, so the
+                // next step's FirstMipFor stops at the one below it instead of listing the same read every frame
+                // (2456 refusals of level 0 in 7 min kept the editor's start waiting on "textures streaming").
                 if ( !replaced )
+                {
                     entry.RequestedFirstMip = entry.ResidentFirstMip;
+                    entry.ReachableFirstMip = std::max( entry.ReachableFirstMip, requestedFirstMip + 1 );
+                }
             }
             else
             {
@@ -304,8 +311,10 @@ namespace Desert::Runtime
         if ( streamed )
         {
             if ( !replaced )
-                LOG_WARN( "[TextureStreaming] '{}' could not move to mip {}: {}. Its resident mips stay drawn.",
-                          name, requestedFirstMip, outcome.Error );
+                LOG_ERROR(
+                     "[TextureStreaming] '{}' could not move to mip {}: {}. Its resident mips stay drawn and "
+                     "it is never asked finer than mip {} again.",
+                     name, requestedFirstMip, outcome.Error, requestedFirstMip + 1 );
             return;
         }
         if ( !created )
@@ -791,7 +800,8 @@ namespace Desert::Runtime
         uint32_t       first  = 0;
         while ( first < tail && static_cast<float>( top >> ( first + 1 ) ) >= needed )
             ++first;
-        return first;
+        // A level a raise was refused at is not asked for again; the tail stays the coarsest answer.
+        return std::max( first, std::min( entry.ReachableFirstMip, tail ) );
     }
 
     TextureWarmth TextureService::WarmthFor( const Assets::AssetHandle& handle, const float screenPixels ) const
@@ -881,10 +891,8 @@ namespace Desert::Runtime
             std::size_t Textures  = 0;
             uint32_t    Streaming = 0;
         };
-        // The textures this step has raised. A blocked step raises each at most once: a read that failed leaves its
-        // row short of the fit (FinishCook), and listing it again would retry it for as long as the step waits.
-        // Unblocked it stays empty: the next frame's step decides again, as before.
-        std::vector<Assets::AssetHandle> raised;
+        // A raise that failed is not listed again, blocked or not: FinishCook moved the row's ReachableFirstMip
+        // past the refused level, so FirstMipFor no longer wants it (NAMAQ-PROJECT D8).
 
         // ONE SCAN AND ITS MOVES. DECIDED SHARED, COMMITTED EXCLUSIVE ONLY WHERE A ROW MOVES (CPU-ONE-SYNC step 12;
         // UE FRenderAssetStreamingManager: residency and wanted mips are read without blocking readers, the pending
@@ -892,7 +900,7 @@ namespace Desert::Runtime
         // beside the scan, and a frame with nothing to move takes no exclusive lock. A stream-out moves the live
         // image at the hand-off, after both sections: AfterJoin may run it at once or Join (which waits for workers
         // that may wait for this lock).
-        const auto scanAndMove = [this, &settings, budget, &raised]() -> Totals
+        const auto scanAndMove = [this, &settings, budget]() -> Totals
         {
             struct Change
             {
@@ -976,8 +984,6 @@ namespace Desert::Runtime
                 const Entry& entry = *want.Row;
                 if ( entry.Cooking || want.First >= entry.ResidentFirstMip )
                     continue;
-                if ( std::find( raised.begin(), raised.end(), want.Handle ) != raised.end() )
-                    continue; // raised once in this blocked step already: its read failed (no retry)
                 changes.push_back(
                      Change{ want.Handle, entry.Built, entry.Source, entry.ResidentFirstMip, want.First, false } );
             }
@@ -1019,8 +1025,6 @@ namespace Desert::Runtime
                     entry.RequestedFirstMip = change.To;
                     BeginCook( change.Handle, entry );
                     ++totals.Streaming;
-                    if ( m_StreamingBlocking )
-                        raised.push_back( change.Handle );
                 }
             }
 

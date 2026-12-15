@@ -72,7 +72,7 @@ Shader "TerrainRayHit"
                                           unusedThrough );
                 grass.Lai = cover;
                 vec3 transmission;
-                LandscapeApplyGrassCover( grass, groundMean, -gl_WorldRayDirectionEXT, Ng, s.Albedo, s.N, s.Roughness,
+                LandscapeApplyGrassCover( grass, groundMean, -gl_WorldRayDirectionEXT, Ng, s.Albedo, s.Roughness,
                                           s.AO, transmission );
 
                 payload.HitT      = gl_HitTEXT;

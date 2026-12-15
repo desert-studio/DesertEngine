@@ -11,6 +11,7 @@ set(DESERT_SOURCES
     "RuntimeCrashTest.hpp"
     "RuntimeLayer.cpp"
     "RuntimeLayer.hpp"
+    "RuntimeLayerShots.cpp"
     "RuntimeShot.hpp"
     "RuntimeTravelRequest.hpp"
 )

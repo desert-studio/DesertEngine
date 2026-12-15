@@ -89,7 +89,6 @@ namespace Desert::Graphic::System
         const float             farLodDistance = plan.FarLodDistance;
         const float             boundsRadius   = plan.BoundsRadius;
         const float             boundsHeight   = plan.BoundsHeight;
-        const double            moved          = plan.Moved;
         const uint32_t          rowBudget      = plan.RowBudget;
         const uint32_t          buckets        = plan.Buckets;
         const uint32_t          records        = plan.Records;
@@ -101,7 +100,7 @@ namespace Desert::Graphic::System
         params.Camera            = glm::vec4( eye, radius );
         gpu.ShadowLod.ThinOrigin = eye; // CSM-SCROLL-3: a cascade thins its blades from the field eye too
         params.Cull   = glm::vec4( p.StartCullDistance * lens, radius, cell,
-                                   std::clamp( p.PlacementJitter, 0.0f, 0.99f ) * 0.5f );
+                                   PlacementJitterCells( p ) );
         params.Range = glm::vec4( p.AllowedDensityRange.x, p.AllowedDensityRange.y, p.MaxScaleWeightAttenuation,
                                   boundsRadius );
         const uint32_t flags =
@@ -246,9 +245,9 @@ namespace Desert::Graphic::System
         placement.push_back( static_cast<uint32_t>( fieldRevision >> 32u ) );
         plan.TileThin = { std::bit_cast<uint32_t>( params.Cull.x ), std::bit_cast<uint32_t>( params.Cull.y ),
                           std::bit_cast<uint32_t>( params.Spread.w ) };
-        // How far an instance can lie outside its cell: its jitter (Cull.w cells), a blade's scatter and clump
-        // pull.
-        const auto stray = static_cast<float>( static_cast<double>( params.Cull.w * cell ) + moved );
+        // How far an instance can lie outside its cell. The tile slots - the pool's (UpdateTiles) and the view's
+        // budget (AssignRowBudgets) - are counted by GrassTileLevelSlots from Cull.x, the radius and this stray.
+        const float stray = TileStrayCm( variety, p, cell );
         plan.Stray = stray;
         plan.Eye   = eye;
     }

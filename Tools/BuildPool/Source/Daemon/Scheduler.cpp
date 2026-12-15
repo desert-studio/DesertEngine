@@ -72,7 +72,13 @@ namespace buildpool::daemon
 
     int64_t Scheduler::HeadroomNow() const
     {
-        int64_t headroom = static_cast<int64_t>( FreeNow() ) - static_cast<int64_t>( m_config.reserveBytes );
+        // Two lines, one per guard threshold: an action starts only outside the reserve (free - reserve, the
+        // admission line of Admit), and the running leases' unrealised peaks, assumed coincident, are planned down
+        // to reserve/2 (the preemption line of Guard), never below it. The worst-case plan never forces a
+        // preemption, and the band between the lines carries the peaks that do not coincide in practice.
+        const auto free    = static_cast<int64_t>( FreeNow() );
+        const auto reserve = static_cast<int64_t>( m_config.reserveBytes );
+        int64_t    planned = free - reserve / 2;
         for ( const auto& [lease, id] : m_leases )
         {
             const auto it = m_clients.find( id );
@@ -80,9 +86,9 @@ namespace buildpool::daemon
                 continue;
             const Action& action = *it->second.action;
             if ( action.estimate > action.currentBytes )
-                headroom -= static_cast<int64_t>( action.estimate - action.currentBytes );
+                planned -= static_cast<int64_t>( action.estimate - action.currentBytes );
         }
-        return headroom;
+        return std::min( free - reserve, planned );
     }
 
     void Scheduler::ObserveAllBuilds()

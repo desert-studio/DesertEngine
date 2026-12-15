@@ -42,6 +42,7 @@
 namespace Desert::Core
 {
     class EditorCamera;
+    class Scene;
 }
 
 namespace Desert::Runtime
@@ -216,10 +217,12 @@ namespace Desert::Editor
         [[nodiscard]] Control::Response CompleteNnCheck();
         // ServiceChannel's half that reads and runs this frame's request.
         void ServiceRequest();
-        // A placed pose or a frame burst is a camera cut of every view @p camera feeds (see the definition).
+        // A placed pose of the editor camera is a camera cut of every view @p camera feeds (see the definition).
         void CutViewsOf( const ::Desert::Core::EditorCamera& camera );
-        // A frame burst's warm-up ends: every view @p camera feeds settles its exposure (see the definition).
-        void SettleExposureOf( const ::Desert::Core::EditorCamera& camera );
+        // A frame burst starts: every view of the active scene is cut, in the editor and in Play alike.
+        void CutBurstViews();
+        // A frame burst's warm-up ends: every view of the active scene settles its exposure.
+        void SettleBurstExposure();
         // THE FRAME BURST'S HALVES. The burst frame (counted from 0 after the cut) the frame with @p serial is;
         // empty outside the running burst.
         [[nodiscard]] std::optional<uint32_t> BurstFrameOf( uint64_t serial ) const;
@@ -247,7 +250,9 @@ namespace Desert::Editor
         // TransformComponent, or a refusal saying what is selected instead.
         [[nodiscard]] Common::ResultStr<std::pair<Common::UUID, Core::SelectionTransform>>
         SelectedTransform() const;
-        // The refusal that goes with a null SceneWorkspace::ActiveEditorCamera().
+        // The refusal of a command that addresses the active view's camera (the viewport's pose, lens, glide,
+        // spin, tilt) when that camera is not one it can drive; a frame burst addresses the scene's views and
+        // never refuses with it.
         [[nodiscard]] std::string NoEditorCameraReason() const;
         // Everything ControlState needs, read off the editor's modules in one pass.
         [[nodiscard]] Control::EditorSnapshot TakeEditorSnapshot() const;
@@ -383,16 +388,18 @@ namespace Desert::Editor
 
         // A `frames` request with a series (Common::FrameBurst) in flight: the burst, the serial of its first
         // frame (the frame its request ran on, after the cut), Play's simulated seconds at that frame (empty
-        // outside a Play: the preview clock steps then), the texture streamer held blocking for the burst's
-        // length, the images written and the first write that failed.
+        // outside a Play: the preview clock steps then), the scene whose views were cut (a series is the views of
+        // one scene: entering or leaving Play mid-series refuses it), the texture streamer held blocking for the
+        // burst's length, the images written and the first write that failed.
         struct RunningBurst
         {
-            Common::FrameBurst    Burst;
-            uint64_t              FirstSerial = 0;
-            std::optional<double> PlayClockAtStart;
-            StreamingBlock        Streaming;
-            uint32_t              Written = 0;
-            std::string           Error;
+            Common::FrameBurst                   Burst;
+            uint64_t                             FirstSerial = 0;
+            std::optional<double>                PlayClockAtStart;
+            std::weak_ptr<::Desert::Core::Scene> CutScene;
+            StreamingBlock                       Streaming;
+            uint32_t                             Written = 0;
+            std::string                          Error;
         };
         std::optional<RunningBurst> m_Burst;
         // `measure on` to `measure off`: the streamer settles every move before a frame is drawn, so the textures

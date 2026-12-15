@@ -55,6 +55,11 @@ namespace Desert::Gameplay
         float MaxStepHeight              = 45.0f;  // UE MaxStepHeight: a walk follows its floor this far down
         float MaxWalkSpeedCrouched       = 300.0f; // UE MaxWalkSpeedCrouched
         float MaxSwimSpeed               = 300.0f; // UE MaxSwimSpeed, horizontal and vertical
+        // UE bOrientRotationToMovement: the body turns towards the step's move direction and holds its facing
+        // with no move input; off, it turns towards the step's control yaw (InputStep::Yaw; UE
+        // bUseControllerDesiredRotation). Either way at most RotationRateDeg (UE RotationRate.Yaw) a second.
+        bool  OrientRotationToMovement = true;
+        float RotationRateDeg          = 500.0f;
         // UE ACharacter's CapsuleComponent (34 cm radius, 88 cm half height = 54 cm cylinder + the cap).
         float CapsuleRadius      = 34.0f;
         float CapsuleHalfHeight  = 54.0f; // the cylinder's half height, without the caps
@@ -177,9 +182,12 @@ namespace Desert::Gameplay
     };
 
     // One fixed step of the pawn under one input step: crouch / stand up (UE UpdateCharacterStateBeforeMovement),
-    // then swimming, walking or falling, the capsule moved through @p world. @p rootMotionVelocity (cm/s, world;
-    // UE HasAnimRootMotion) replaces the planar velocity the input would give; the session's sides pass none
-    // (root motion is not replicated).
+    // then swimming, walking or falling, the capsule moved through @p world, then the body's turn (UE
+    // PhysicsRotation): Yaw towards the input's move direction (or its control yaw, PawnMoveSettings) by at most
+    // the rotation rate times @p dtSeconds, held when there is nothing to turn to. @p rootMotionVelocity (cm/s,
+    // world; UE HasAnimRootMotion) replaces the planar velocity the input would give and, as in UE, skips the
+    // turn (the animation's root rotation turns the body); the session's sides pass none (root motion is not
+    // replicated).
     [[nodiscard]] PawnMoveState StepPawnMove( const PawnMoveState& from, const InputStep& input,
                                               const PawnMovement& movement, IPawnMoveWorld& world, float dtSeconds,
                                               const NetVec3* rootMotionVelocity = nullptr );

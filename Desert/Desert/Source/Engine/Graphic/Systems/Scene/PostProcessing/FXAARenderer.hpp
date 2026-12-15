@@ -14,14 +14,15 @@ namespace Desert::Graphic::System
     // The FXAA shader's parameters: the one spelling C++ binds and Initialize checks against the shader.
     struct FXAAShaderParameters
     {
-        DESERT_SHADER_PARAMETER( Texture, LdrSceneColorTexture );
-        DESERT_SHADER_PARAMETER( Sampler, LinearRepeatSampler );
-        static constexpr std::array kAll{ RDG::Erase( LdrSceneColorTexture ), RDG::Erase( LinearRepeatSampler ) };
+        DESERT_SHADER_PARAMETER( Texture, SceneColorTexture );
+        DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
+        static constexpr std::array kAll{ RDG::Erase( SceneColorTexture ), RDG::Erase( LinearClampSampler ) };
     };
 
-    // FXAA post-process pass. Reads the tonemapped image (m_TargetFramebuffer) and writes an
-    // anti-aliased copy into its own framebuffer (GetSystemFramebuffer()). A raster node of the frame graph
-    // (SceneRendererFramePostFX.cpp "PostFX: FXAA"), which opens the render pass on GetOutputImage().
+    // FXAA post-process pass (GRASS-COVERAGE D9): reads the HDR scene colour at the render extent and writes its
+    // anti-aliased copy into a graph transient of ViewTargetFormats::kFXAA (the scene colour's format), before any
+    // upscale (SceneRenderer::AddFrameTemporal -> AddFrameFXAA "PostFX: FXAA"; the shader filters in the
+    // reversible encoding of Programs/FXAA/PostAAEncoding.glslh). Owns its pipeline only: no image of its own.
     class FXAARenderer final : public RenderSystem
     {
     public:
@@ -29,25 +30,13 @@ namespace Desert::Graphic::System
 
         virtual Common::BoolResultStr Initialize() override;
 
-        // The sampled input (the configured source framebuffer's colour 0) and the ColorTarget.
-        [[nodiscard]] std::shared_ptr<Image2D> GetInputImage() const
-        {
-            const auto input = m_TargetFramebuffer.lock();
-            return input ? input->GetColorAttachmentImage() : nullptr;
-        }
-        [[nodiscard]] std::shared_ptr<Image2D> GetOutputImage() const
-        {
-            return m_Framebuffer ? m_Framebuffer->GetColorAttachmentImage( 0 ) : nullptr;
-        }
-
-        // SETUP of "PostFX: FXAA": declares the node's one block (block 0) - @p input (GetInputImage() imported)
-        // as LdrSceneColorTexture, with the sampler the material route sampled it with (the image's own: linear,
-        // REPEAT); the material is the other route. Not initialised: nothing is declared and Record refuses.
+        // SETUP of "PostFX: FXAA": declares the node's one block (block 0) - @p input (the scene colour) as
+        // SceneColorTexture, sampled linear and clamped; the material is the other route. Not initialised: nothing
+        // is declared and Record refuses.
         void DeclareBindings( RDG::PassBuilder& pass, RDG::TextureRef input ) const;
-        // Records the fullscreen FXAA inside the render pass the frame graph opens on GetOutputImage(), drawing
+        // Records the fullscreen FXAA inside the render pass the frame graph opens on the node's output, drawing
         // the block DeclareBindings declared.
         [[nodiscard]] Common::BoolResultStr Record( const RDG::PassContext& context );
-        void Resize( uint32_t width, uint32_t height );
 
     private:
         std::shared_ptr<GraphicsPipeline> m_Pipeline;

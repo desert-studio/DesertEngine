@@ -59,6 +59,22 @@ Shader "StandardSurface"
         "fbx.AmbientOcclusion"          -> OrmTexture.r
         "fbx.OcclusionRoughnessMetallic" -> OrmTexture.rgb
         "fbx.RoughnessMetallic"         -> OrmTexture.gb
+        "blender.BaseColor"             -> AlbedoColor
+        "blender.BaseColor"             -> AlbedoTexture
+        "blender.Metallic"              -> MetallicFactor
+        "blender.Metallic"              -> OrmTexture.b
+        "blender.Roughness"             -> RoughnessFactor
+        "blender.Roughness"             -> OrmTexture.g
+        "blender.Normal"                -> NormalTexture
+        "blender.NormalStrength"        -> NormalScale
+        "blender.Emission"              -> EmissiveColor
+        "blender.Emission"              -> EmissiveTexture
+        "blender.EmissionStrength"      -> EmissiveIntensity
+        "blender.uvScale"               -> UVTiling
+        "blender.uvOffset"              -> UVOffset
+        "blender.Height"                -> Height
+        "blender.HeightScaleCm"         -> HeightScale
+        "blender.HeightCenter"          -> HeightCenter
     }
 
     // ONE parameter layout for every cell (forward, instanced, GBuffer, skinned): the cells share this one

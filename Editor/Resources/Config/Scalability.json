@@ -3,7 +3,7 @@
     "Groups": {
         "AntiAliasing": {
             "Low": {
-                "AntiAliasing.Method": "TSR",
+                "AntiAliasing.Method": "DLSS",
                 "AntiAliasing.TemporalQuality": 0,
                 "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 0,
@@ -19,7 +19,7 @@
                 "AntiAliasing.DLSSRRPreset.UltraPerformance": "D"
             },
             "Medium": {
-                "AntiAliasing.Method": "TSR",
+                "AntiAliasing.Method": "DLSS",
                 "AntiAliasing.TemporalQuality": 1,
                 "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 1,
@@ -464,14 +464,16 @@
                 "Foliage.GrassDensityScalePercent": 30,
                 "Foliage.GrassCullDistanceScalePercent": 50,
                 "Foliage.GrassLodScreenPixels": 48,
-                "Foliage.GrassMeshLodDistanceScalePercent": 400
+                "Foliage.GrassMeshLodDistanceScalePercent": 400,
+                "Foliage.GrassCoverageSamples": 2
             },
             "Medium": {
                 "Foliage.InstanceDensityScalePercent": 40,
                 "Foliage.GrassDensityScalePercent": 60,
                 "Foliage.GrassCullDistanceScalePercent": 75,
                 "Foliage.GrassLodScreenPixels": 32,
-                "Foliage.GrassMeshLodDistanceScalePercent": 300
+                "Foliage.GrassMeshLodDistanceScalePercent": 300,
+                "Foliage.GrassCoverageSamples": 4
             },
             "High": {
                 "Foliage.InstanceDensityScalePercent": 80,

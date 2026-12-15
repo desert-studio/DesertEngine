@@ -7,4 +7,6 @@ set(DESERT_SOURCES
     "AudioMix.cpp"
     "AudioMix.hpp"
     "SoundProperties.hpp"
+    "StreamingVoice.cpp"
+    "StreamingVoice.hpp"
 )

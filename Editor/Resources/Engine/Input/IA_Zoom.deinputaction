@@ -1,0 +1,12 @@
+{
+    "Header": {
+        "Kind": "InputAction",
+        "Guid": "8a43e59ced9f467eaab41b319f7dae1c",
+        "Versions": {
+            "INAC": 1
+        },
+        "Dependencies": []
+    },
+    "ValueType": "Axis1D",
+    "ConsumeInput": true
+}

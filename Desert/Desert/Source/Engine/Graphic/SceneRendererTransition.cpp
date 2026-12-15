@@ -2,6 +2,7 @@
 // frame's resolved methods do not read, destroys it at once and then makes the GI caches the frame reads. Apart
 // from SceneRendererFrameDeferred.cpp, which records the frame; nothing here runs in a view task.
 #include <Engine/Graphic/SceneRendererImpl.hpp>
+#include <Engine/Graphic/SceneRendererBetweenRecordings.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/API/UnreadRelease.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/MeshRenderer.hpp>
@@ -152,5 +153,23 @@ namespace Desert::Graphic
             }
             m_IrradianceFieldGather = std::move( gather );
         }
+    }
+
+    void SceneRendererImpl::ResetTemporalHistory()
+    {
+        BetweenRecordings(
+             [this]
+             {
+                 CheckWriteBetweenRecordings( "SceneRendererImpl::ResetTemporalHistory" );
+                 // In registration order, as RebindScene walks them.
+                 for ( IRenderSystem* const system : m_RenderSystemOrder )
+                     system->OnTemporalHistoryReset();
+                 // The view's own history (previous matrices, history textures, motion records) resets with the
+                 // next frame: an explicit camera cut (ViewInputs::CameraCut), consumed by the BeginFrame that
+                 // succeeds.
+                 m_CameraCutPending = true;
+                 LOG_INFO( "[SceneRenderer] {}: temporal history reset over {} render system(s).",
+                           m_ViewResources.GetName(), m_RenderSystemOrder.size() );
+             } );
     }
 } // namespace Desert::Graphic

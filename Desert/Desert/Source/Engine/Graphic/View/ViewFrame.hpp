@@ -135,6 +135,34 @@ namespace Desert::Graphic
     static_assert( TemporalCycleLength( 8 ) == 32 && TemporalCycleLength( 11 ) == 33 && TemporalCycleLength( 0 ) == 32 &&
                    TemporalCycleLength( 72 ) == 72 );
 
+    // ---- THE REST CYCLE (GRASS-GI-STILL): the cycle of a view WITHOUT jitter, for integrators that own a history -
+    //
+    // A view without a temporal method draws no jitter, so a pixel at rest reprojects onto its own history texel
+    // with weight 1, and nothing downstream integrates what a stochastic system leaves over: such a system (the
+    // screen probe gather's temporal filter, the screen space denoiser's temporal accumulation) is then the LAST
+    // integrator of its signal and owes the view a value that stands. It closes one whole temporal cycle of its
+    // signal into the exact mean at a pixel at rest and holds that mean until the next one replaces it (the screen
+    // probe gather reaches each new mean over the cycle after its close, never on one frame)
+    // (Common/TemporalAntiFlicker.glslh THE CYCLE ACCUMULATOR - the same rule the temporal chain keeps for jittered
+    // views). A view WITH a temporal method has Length 0 here: its chain owns the rest hold, and a per-pixel hold
+    // under jitter would hold another surface every phase.
+    //
+    // Length: frames of one cycle, 0 = the integrator keeps its running filter only (no cycle textures exist).
+    // Phase:  0 .. Length - 1; phase 0 closes the open cycle and opens the next. An integrator closes a cycle only
+    //         when it summed exactly Length frames whose phases ran 0 .. Length - 1 in order, so a frozen noise frame
+    //         (FrameDeterminism::FreezeSequences: the phase stands) never closes one and stays on the running filter.
+    struct RestCycle
+    {
+        uint32_t Length = 0;
+        uint32_t Phase  = 0;
+
+        [[nodiscard]] constexpr bool Active() const
+        {
+            return Length != 0;
+        }
+        [[nodiscard]] bool operator==( const RestCycle& ) const = default;
+    };
+
     // PURE. Halton(base 2, base 3) at 1-based index (index % length) + 1, minus 0.5: an offset in RENDER pixels in
     // [-0.5, 0.5) per axis. +x right, +y down (Vulkan framebuffer and NDC agree on y-down). Length 0 -> (0, 0).
     [[nodiscard]] glm::vec2 TemporalJitterPixels( uint32_t index, uint32_t length );
@@ -382,6 +410,17 @@ namespace Desert::Graphic
             return PrevViewProjection * InvViewProjection;
         }
     };
+
+    // PURE. The rest cycle of @p frame (RestCycle above): the view's temporal cycle when the view draws no jitter
+    // (TemporalMethod::None), none otherwise. The ONE decision of who integrates a stochastic signal at rest; no
+    // system compares the method or the jitter itself.
+    [[nodiscard]] constexpr RestCycle RestCycleOf( const ViewFrame& frame )
+    {
+        if ( frame.Method != TemporalMethod::None || frame.NoiseCycleLength == 0 )
+            return {};
+        return { .Length = frame.NoiseCycleLength,
+                 .Phase  = static_cast<uint32_t>( frame.NoiseIndex % frame.NoiseCycleLength ) };
+    }
 
     // PURE. The frame of a camera that is NOT a SceneViewState view — a shadow cascade's light camera, an editor
     // preview drawing one overlay with no temporal history: no jitter (the jittered matrices are the unjittered

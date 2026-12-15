@@ -23,7 +23,7 @@
     X( glm::vec4, Curve, "Curve", glm::vec4( 0.0f ) ) /* FilmSlope, FilmToe, FilmShoulder, FilmBlackClip */          \
     X( glm::vec4, Look, "Look", glm::vec4( 0.0f ) ) /* FilmWhiteClip, BlueCorrection, ExpandGamut, ToneCurveAmount */ \
     X( glm::vec4, WhiteBalance, "WhiteBalance", glm::vec4( 0.0f ) ) /* WhiteTemp, WhiteTint, z = 1 when not the identity (6500 / 0) */ \
-    X( glm::vec4, Output, "Output", glm::vec4( 0.0f ) ) /* headroom (1 = SDR), Core::TonemapOperator, WhitePoint (Reinhard) */ \
+    X( glm::vec4, Output, "Output", glm::vec4( 0.0f ) ) /* headroom (1 = SDR), Core::TonemapOperator (0 ACES, 1 Reinhard, 2 Filmic, 3 AgX), WhitePoint (Reinhard) */ \
     X( glm::vec4, Ranges, "Ranges", glm::vec4( 0.0f ) ) /* ColorCorrectionShadowsMax, HighlightsMin, HighlightsMax */ \
     X( FilmColorRange, Global, "Global", {} )                                                                        \
     X( FilmColorRange, Shadows, "Shadows", {} )                                                                      \

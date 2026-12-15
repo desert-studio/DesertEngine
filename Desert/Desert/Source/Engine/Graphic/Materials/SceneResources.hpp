@@ -117,9 +117,17 @@ namespace Desert::Graphic::SceneResources
     // reader applies its own sequence length (8 for the march, 6 x 4 for GTAO). The value is the view's NoiseIndex
     // (decided once by SceneViewState::BeginFrame, frozen by the measure, FrameDeterminism.hpp), never FrameIndex:
     // FrameIndex is bookkeeping (history stamps, rings, ages) and keeps counting while the noise stands still.
-    // A system that converges its own term in its own history (clouds, SSR, SSGI, subsurface, MegaLights, the fog
-    // volumes, the landscape feedback walk) reads ViewFrame::NoiseIndex itself, ungated: its integrator is not the
-    // view's temporal method, and a 0 under method None would stall its walk.
+    // A system with its own history (clouds, SSR, SSGI, subsurface, MegaLights, the fog volumes, the landscape
+    // feedback walk, the screen probe gather) reads ViewFrame::NoiseIndex itself, ungated: a 0 under method None
+    // would stall its walk. Its running filter alone does NOT make the term stand: it blends 1 / (1 + frames) of
+    // fresh noise into the history every frame, forever. THE LAST INTEGRATOR owes the view a value that stands:
+    // in a view with a temporal method that is the method's chain; in a view without one (RestCycleOf(frame)
+    // active, ViewFrame.hpp THE REST CYCLE) nothing integrates after the system, so a system whose history
+    // reaches the frame there must hold the view's rest cycle - close one whole cycle of noise phases into the
+    // exact mean at a pixel at rest and keep it until the next close (Common/TemporalAntiFlicker.glslh THE CYCLE
+    // ACCUMULATOR). Holding it: the screen probe gather's temporal filter (ScreenProbeGatherHistory::Cycle) and
+    // the screen space denoiser's temporal accumulation (ScreenSpaceDenoiser, RestCycleOf of its frame). No
+    // system compares the method or the jitter itself to decide it; RestCycleOf is that one decision.
     [[nodiscard]] inline uint64_t ViewNoiseFrame( const ViewFrame& frame )
     {
         return frame.Method != TemporalMethod::None ? frame.NoiseIndex : 0u;

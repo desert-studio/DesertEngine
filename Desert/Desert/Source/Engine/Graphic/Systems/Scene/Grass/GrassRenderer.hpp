@@ -13,6 +13,7 @@
 #include <Engine/Graphic/Systems/RenderSystem.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassBladeRayTracing.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassFieldLens.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassTileLevels.hpp>
 #include <Engine/Graphic/VirtualGeometry/VirtualGeometryLayout.hpp>
 #include <Engine/ShaderResources/StorageBuffer.hpp>
 
@@ -699,19 +700,25 @@ namespace Desert::Graphic::System
             uint32_t                                        Index = 0; // stable section key base
             // GRASS-TILE-1, THE TILE CACHE (UE LandscapeGrass.cpp: a component's grass is built once by
             // FAsyncGrassBuilder into its HISM and kept while the component is within the cull distance, the
-            // builds budgeted by grass.MaxCreatePerFrame): the variety's world tiles of kGrassTileCells^2 cells
-            // within the cull radius of the eye, each built once into the pool (GrassGenerate.shader Count /
-            // Allocate / Write) and freed when it leaves the radius; the tile cull (GrassGenerate.shader Cull) is
-            // the per-view rest. A tile is built for the nearest the eye stood (BuiltNear, less a hysteresis): its
-            // fade draws past that view's share are not kept, so it is rebuilt when the eye comes nearer, or
-            // recedes far enough to hold too many (UpdateTiles). Stale: built under another lens or Foliage
-            // quality's thinning; it keeps drawing until rebuilt.
-            // CPU-GRASS-POOL-2, THE RESIDENT TILES ARE A RING GRID (UE: a component is found by its section
-            // coordinates, not searched for): tile (x, z) lives in cell (x mod TileRingSide, z mod
-            // TileRingSide) of TileRing, which holds its coordinates. The residents lie within a square of
-            // TileSlots tiles about the eye (UpdateTiles' reach, plus the tile-wide band a resident is kept in),
-            // so a ring two tiles wider than the pool's span never holds two of them in one cell; it is sized
-            // with the pool (fresh).
+            // builds budgeted by grass.MaxCreatePerFrame): the variety's world tiles within the cull radius of
+            // the eye, each built once into a slot of the pool (GrassGenerate.shader Count / Allocate / Write)
+            // and freed when it leaves the radius; the tile cull (GrassGenerate.shader Cull) is the per-view
+            // rest. A tile is built for the nearest the eye stood (BuiltNear, less a hysteresis:
+            // GrassTileBuiltFor): its fade draws past that view's share are not kept, so it is rebuilt when the
+            // eye comes nearer, or recedes far enough to hold too many (UpdateTiles). Stale: built under another
+            // lens or Foliage quality's thinning; it keeps drawing until rebuilt. GRASS-REACH-SLOTS, THE TILES
+            // HAVE LEVELS (GrassTileLevels.hpp; Ghost of Tsushima's grass tiles, a geometry clipmap's rings): a
+            // level-L tile covers 2^L x 2^L level-0 tiles of kGrassTileCells^2 cells in one slot, and is built
+            // where the field keeps at most 4^-L of the cells. The residents are the leaves of a quadtree about
+            // the eye and never overlap (UpdateTiles' walk), so the slots grow with the logarithm of the reach
+            // (GrassTileLevelSlots), not with its square. CPU-GRASS-POOL-2, THE RESIDENT TILES ARE RING GRIDS (UE:
+            // a component is found by its section coordinates, not searched for): a level-L tile (x, z) - in tiles
+            // of its level - lives in cell (x mod TileRingSides[L], z mod TileRingSides[L]) of TileRings[L], which
+            // holds its coordinates (the ring's index is the tile's level). A level's residents lie within
+            // GrassTileLevelSpan tiles of the eye's, so its ring never holds two of them in one cell; the rings
+            // are sized with the pool (fresh) and grow, their residents placed again, when the walk's inputs widen
+            // a level's span. Seen: this walk reached the tile (kept it, rebuilds it or splits it); a resident it
+            // did not reach lies in the band past the radius, or under a tile the walk merges it into.
             struct ResidentTile
             {
                 int32_t  X = 0, Z = 0;
@@ -719,9 +726,10 @@ namespace Desert::Graphic::System
                 float    BuiltNear = 0.0f;
                 bool     Held      = false;
                 bool     Stale     = false;
+                bool     Seen      = false;
             };
-            std::vector<ResidentTile> TileRing;
-            uint32_t                  TileRingSide = 0;
+            std::array<std::vector<ResidentTile>, kGrassTileMaxLevel + 1u> TileRings;
+            std::array<uint32_t, kGrassTileMaxLevel + 1u>                  TileRingSides{};
             std::vector<uint32_t>     FreeSlots;
             uint32_t                                   TileSlots = 0;
             uint32_t                                   TilePages = 0;
@@ -796,7 +804,7 @@ namespace Desert::Graphic::System
             // TileWalkKey) and the pool bound they give (TileBound). A frame with the same inputs, after a walk
             // that neither freed nor built a tile in the same pool (TileWalkSettled - a camera that only turns),
             // walks to the same table: UpdateTiles keeps TileEntries, TileCulls and the tiles still waiting for a
-            // slot (TilePending) instead of walking every tile of the square around the eye again.
+            // slot (TilePending) instead of walking the levels' tiles about the eye again.
             std::array<uint32_t, 8> TileWalkKey{};
             uint32_t                TileBound       = 0;
             bool                    TileBoundKnown  = false;
@@ -965,16 +973,52 @@ namespace Desert::Graphic::System
         // words pool (BufferPool::Commit: a grown pool's words copied over). Words not carried (a first pool, a
         // refused copy) leave only the pools Init writes this frame: every other variety's is made anew.
         void CommitTileWords( RDG::Builder& graph );
-        // UpdateTiles' scratch, kept across frames (no allocation once grown): the tiles to build, the builds,
-        // the tiles culled.
-        struct TileWant
+        // UpdateTiles' scratch, kept across frames (no allocation once grown). The walk's stack (TileNode; Owner:
+        // the change that splits a resident above the tile, kNoTileChange: none) and its changes
+        // (GRASS-REACH-SLOTS: each one frees and builds whole on one frame or waits) - a split (a resident freed,
+        // the leaves under it built), a merge (a leaf built, the residents under it freed), a new leaf, a rebuild
+        // in place. Their builds (TileChangeBuilds, a change's run in one piece: the walk is depth first) and
+        // frees (TileChangeFree, sorted by change; the tile's coordinates say it is still the resident the walk
+        // found), the new leaves a merge can free into (TileLeafKey, sorted), the table's builds and the tiles
+        // culled.
+        struct TileNode
         {
-            float   Nearest = 0.0f;
-            int32_t X = 0, Z = 0;
-            // The tile draws short of what the view keeps (missing, stale, approached): built before the rest.
+            int32_t  X = 0, Z = 0; // in tiles of its level
+            uint32_t Level = 0;
+            int32_t  Owner = -1;
+        };
+        struct TileChange
+        {
+            float    Nearest    = 0.0f; // its nearest tile's (the changes run nearest first)
+            uint32_t FirstBuild = 0, Builds = 0;
+            uint32_t FirstFree = 0, Frees = 0;
+            // It mends a tile that draws short of what the view keeps (missing, stale, approached, the wrong
+            // level): run before the rest.
             bool Short = false;
         };
-        std::vector<TileWant>                   m_TileWants;
+        struct TileChangeBuild
+        {
+            int32_t  X = 0, Z = 0;
+            uint32_t Level   = 0;
+            float    Nearest = 0.0f;
+        };
+        struct TileChangeFree
+        {
+            uint32_t                  Change = 0;
+            VarietyGpu::ResidentTile* Tile   = nullptr;
+            int32_t                   X = 0, Z = 0;
+        };
+        struct TileLeafKey
+        {
+            uint32_t Level = 0;
+            int32_t  X = 0, Z = 0;
+            uint32_t Change = 0;
+        };
+        std::vector<TileNode>                   m_TileNodes;
+        std::vector<TileChange>                 m_TileChanges;
+        std::vector<TileChangeBuild>            m_TileChangeBuilds;
+        std::vector<TileChangeFree>             m_TileChangeFrees;
+        std::vector<TileLeafKey>                m_TileLeafKeys;
         std::vector<glm::uvec4>                 m_TileBuildScratch;
         std::vector<std::pair<float, uint32_t>> m_TileCullScratch;
         std::vector<VarietyGpu*>         m_Frame; // this frame's, in dispatch order
