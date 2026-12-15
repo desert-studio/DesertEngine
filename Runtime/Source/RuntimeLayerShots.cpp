@@ -464,19 +464,35 @@ namespace Desert::Player
         report.ReadsAfterReveal             = m_AfterReveal.AssetReads;
         report.SyncLoadsAfterReveal         = m_AfterReveal.InFrameSyncLoads;
         report.MaterialPipelinesAfterReveal = m_AfterReveal.MaterialPipelines;
+        // THE MOVIE'S PICTURES AND SOUND AND THE WAIT BEFORE THE WORLD (LOAD-ROOT): the overrun is the time the
+        // movie stood on screen without playing - its time on screen less the media time it played.
+        report.MoviePictures          = m_MovieStats.DecodedPictures;
+        report.MoviePicturesPresented = m_MovieStats.PresentedPictures;
+        report.MoviePicturesDropped   = m_MovieStats.DroppedPictures;
+        report.MovieOverrunMs =
+             m_MovieStartMs > 0.0 ? std::max( 0.0, ( m_MovieEndMs - m_MovieStartMs ) - m_MovieStats.PlayedMs ) : 0.0;
+        report.MovieAudioUnderruns   = m_MovieStats.AudioUnderruns;
+        report.MovieAudioSilenceMs   = m_MovieStats.AudioSilenceMs;
+        report.WorldOpenMs           = m_WorldOpenMs;
+        report.WorldFramesUnderCover = m_WorldFramesUnderCover;
+        report.LongestSlotWaitMs     = m_BootSlotWaitMs;
         if ( const auto written = Core::WriteBootReport( shot.BootReport, report ); !written )
         {
             LOG_ERROR( "[Boot] the boot report: {}", written.GetError() );
             m_ShotExitCode = 1;
             return;
         }
-        LOG_INFO( "[Boot] first paint {:.1f} ms, first loading screen {:.1f} ms, hand-off {:.1f} ms, first game frame "
-                  "{:.1f} ms, longest gap {:.1f} ms at '{}'; movie {:.1f}-{:.1f} ms over {} world frame(s); travel: "
-                  "screen {:.1f} ms, gap {:.1f} ms, frame {:.1f} ms -> {}",
-                  report.FirstPaintMs, report.FirstLoadingMs, report.CoverHandoffMs, report.FirstGameFrameMs,
-                  report.LongestGapMs, report.LongestGapAt, report.MovieStartMs, report.MovieEndMs,
-                  report.WorldFramesUnderMovie, report.TravelLoadingMs, report.TravelGapMs, report.TravelFrameMs,
-                  shot.BootReport );
+        LOG_INFO( "[Boot] first paint {:.1f} ms, first loading screen {:.1f} ms, hand-off {:.1f} ms, world open {:.1f} "
+                  "ms, first game frame {:.1f} ms, longest gap {:.1f} ms at '{}' (slot wait {:.1f} ms); movie "
+                  "{:.1f}-{:.1f} ms over {} world frame(s) ({} under the cover), {}/{} picture(s) presented, {} "
+                  "dropped, overrun {:.1f} ms, {} audio underrun(s); travel: screen {:.1f} ms, gap {:.1f} ms, frame "
+                  "{:.1f} ms -> {}",
+                  report.FirstPaintMs, report.FirstLoadingMs, report.CoverHandoffMs, report.WorldOpenMs,
+                  report.FirstGameFrameMs, report.LongestGapMs, report.LongestGapAt, report.LongestSlotWaitMs,
+                  report.MovieStartMs, report.MovieEndMs, report.WorldFramesUnderMovie, report.WorldFramesUnderCover,
+                  report.MoviePicturesPresented, report.MoviePictures, report.MoviePicturesDropped,
+                  report.MovieOverrunMs, report.MovieAudioUnderruns, report.TravelLoadingMs, report.TravelGapMs,
+                  report.TravelFrameMs, shot.BootReport );
     }
 
     void RuntimeLayer::BeginMeasuredTravel()
