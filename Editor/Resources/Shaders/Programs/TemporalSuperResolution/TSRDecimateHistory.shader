@@ -40,6 +40,7 @@ Shader "TSRDecimateHistory"
         Uniform(13) sampler LinearClampSampler;
         Uniform(14) sampler PointClampSampler;
         // xyz: NDC velocity (TSR.DilateVelocity); xy rewritten with the hole-filling velocity where it applies.
+        // a: TSR.DilateVelocity's parallax speed, carried unchanged (a camera quantity, not the pixel's motion).
         layout(binding = 1, rgba16f) restrict uniform image2D DilatedVelocityTexture;
         Uniform(15) utexture2D DepthErrorMovingTexture; // TSR.DilateVelocity: Common/TSRCommon.glslh EncodeDepthErrorMoving
         #define DepthErrorMovingTexture usampler2D(DepthErrorMovingTexture, PointClampSampler)
@@ -169,7 +170,7 @@ Shader "TSRDecimateHistory"
             if (canHoleFill && disoccluded)
             {
                 imageStore(DilatedVelocityTexture, pixel,
-                           vec4(TsrPixelToNdcVelocity(holeFillingPixelVelocity), dilated.z, 0.0));
+                           vec4(TsrPixelToNdcVelocity(holeFillingPixelVelocity), dilated.z, dilated.a));
                 imageStore(ReprojectionJacobianTexture, pixel, uvec4(EncodeReprojectionJacobian(mat2(0.0))));
             }
             const float validity    = (offScreen || disoccluded) ? 0.0 : 1.0;

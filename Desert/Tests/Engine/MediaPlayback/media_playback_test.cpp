@@ -73,16 +73,40 @@ namespace
             m_Played            = 0;
             m_PushedBeforeFlush = m_Pushed; // one pass's sound: a flush ends a pass (the end, a seek)
             m_Pushed            = 0;
+            m_Ended             = false;
         }
-        // A device pulls its period: it waits for the decode thread to feed it (as a real output's callback is
-        // fed ahead), and plays short only when nothing more comes (the stream's end).
+        void MarkEndOfStream() override
+        {
+            {
+                const std::lock_guard lock( m_Lock );
+                m_Ended = true;
+            }
+            m_Fed.notify_all();
+        }
+        uint64_t Underruns() const override
+        {
+            const std::lock_guard lock( m_Lock );
+            return m_Underruns;
+        }
+        uint64_t SilentFrames() const override
+        {
+            const std::lock_guard lock( m_Lock );
+            return m_SilentFrames;
+        }
+        // A device pulls its period: it waits for the demux thread to feed it (as a real output's callback is
+        // fed ahead), and plays short at the stream's end or, before it, as an underrun.
         void Consume( uint64_t frames )
         {
             std::unique_lock lock( m_Lock );
-            m_Fed.wait_for( lock, std::chrono::milliseconds( 200 ), [&] { return m_Queued >= frames; } );
+            m_Fed.wait_for( lock, std::chrono::milliseconds( 200 ), [&] { return m_Queued >= frames || m_Ended; } );
             const uint64_t n = frames < m_Queued ? frames : m_Queued;
             m_Queued -= n;
             m_Played += n;
+            if ( n < frames && !m_Ended )
+            {
+                ++m_Underruns;
+                m_SilentFrames += frames - n;
+            }
         }
         bool Paused() const
         {
@@ -101,7 +125,9 @@ namespace
         mutable std::mutex      m_Lock;
         std::condition_variable m_Fed;
         uint64_t                m_Queued = 0, m_Played = 0, m_Pushed = 0, m_PushedBeforeFlush = 0;
+        uint64_t                m_Underruns = 0, m_SilentFrames = 0;
         bool                    m_Paused = true;
+        bool                    m_Ended  = false; // MarkEndOfStream since the last Flush
     };
 
     MediaSource Clip()

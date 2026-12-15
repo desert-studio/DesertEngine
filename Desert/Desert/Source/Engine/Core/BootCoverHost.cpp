@@ -300,6 +300,13 @@ namespace Desert::Core
         return m_Stage;
     }
 
+    std::optional<glm::vec4> BootCoverHost::Accent() const
+    {
+        if ( !m_Screen )
+            return std::nullopt;
+        return m_Screen->Accent;
+    }
+
     double BootCoverHost::MinVisibleStep() const
     {
         const int32_t barWidth = m_Shown ? m_Shown->Layout.Bar.Width : 0;

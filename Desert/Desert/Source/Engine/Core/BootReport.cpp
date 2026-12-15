@@ -45,7 +45,24 @@ namespace Desert::Core
              std::to_string( report.PipelinesCacheHit ),
              Milliseconds( report.TravelLoadingMs ),
              Milliseconds( report.TravelGapMs ),
-             Milliseconds( report.TravelFrameMs ) };
+             Milliseconds( report.TravelFrameMs ),
+             Milliseconds( report.MovieStartMs ),
+             Milliseconds( report.MovieStartLagMs ),
+             Milliseconds( report.MovieEndMs ),
+             std::to_string( report.WorldFramesUnderMovie ),
+             std::to_string( report.MipRaisesAfterReveal ),
+             std::to_string( report.ReadsAfterReveal ),
+             std::to_string( report.SyncLoadsAfterReveal ),
+             std::to_string( report.MaterialPipelinesAfterReveal ),
+             std::to_string( report.MoviePictures ),
+             std::to_string( report.MoviePicturesPresented ),
+             std::to_string( report.MoviePicturesDropped ),
+             Milliseconds( report.MovieOverrunMs ),
+             std::to_string( report.MovieAudioUnderruns ),
+             Milliseconds( report.MovieAudioSilenceMs ),
+             Milliseconds( report.WorldOpenMs ),
+             std::to_string( report.WorldFramesUnderCover ),
+             Milliseconds( report.LongestSlotWaitMs ) };
 
         std::string text;
         for ( std::size_t i = 0; i < kBootReportKeys.size(); ++i )

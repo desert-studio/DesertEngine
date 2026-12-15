@@ -31,8 +31,11 @@ namespace Desert::Audio
         std::vector<float>    Ring;     // interleaved, capacity = Ring.size() / Channels frames
         uint64_t              Head = 0; // frames ever read (device side), modulo applied on index
         uint64_t              Tail = 0; // frames ever written
+        bool                  EndOfStream = false; // under Lock: MarkEndOfStream ran since the last Flush
         std::atomic<uint64_t> Played{ 0 };
         std::atomic<bool>     Paused{ true };
+        std::atomic<uint64_t> Underruns{ 0 };
+        std::atomic<uint64_t> SilentFrames{ 0 };
 
         uint64_t CapacityFrames() const
         {
@@ -68,6 +71,12 @@ namespace Desert::Audio
                     std::memcpy( dst + i * stride, impl->Ring.data() + from, stride * sizeof( float ) );
                 }
                 impl->Head += taken;
+                // A short read before the producer's end is a hole the listener hears (a pause asks for nothing).
+                if ( taken < frameCount && !impl->EndOfStream )
+                {
+                    impl->Underruns.fetch_add( 1, std::memory_order_relaxed );
+                    impl->SilentFrames.fetch_add( frameCount - taken, std::memory_order_relaxed );
+                }
             }
             impl->Played.fetch_add( taken, std::memory_order_release );
             // An underrun (or a pause) is silence, not the end: the sound must keep pulling.
@@ -126,12 +135,15 @@ namespace Desert::Audio
         m_Impl->ReleaseSound();
     }
 
-    std::string StreamingVoice::Start( uint32_t sampleRate, uint32_t channels, const SoundClassId& soundClass,
-                                       ChannelOrder order )
+    std::string StreamingVoice::Start( uint32_t sampleRate, uint32_t channels, uint64_t ringFrames,
+                                       const SoundClassId& soundClass, ChannelOrder order )
     {
+        if ( sampleRate == 0 || channels == 0 || ringFrames == 0 )
+            return std::format( "a stream of {} Hz, {} channel(s) and a ring of {} frames cannot play", sampleRate,
+                                channels, ringFrames );
         // The class group the sound plays in dies with a new class set, so a moved mix version re-creates it.
         if ( m_Impl->SoundReady && sampleRate == m_Impl->SampleRate && channels == m_Impl->Channels &&
-             soundClass == m_Impl->Class && order == m_Impl->Order &&
+             ringFrames == m_Impl->CapacityFrames() && soundClass == m_Impl->Class && order == m_Impl->Order &&
              m_Impl->MixVersion == AudioMix::Get().Version() )
             return {};
         m_Impl->ReleaseSound();
@@ -150,7 +162,7 @@ namespace Desert::Audio
         m_Impl->Class      = soundClass;
         m_Impl->Order      = order;
         m_Impl->MixVersion = AudioMix::Get().Version();
-        m_Impl->Ring.assign( static_cast<size_t>( sampleRate ) * channels, 0.0f ); // one second of room
+        m_Impl->Ring.assign( static_cast<size_t>( ringFrames ) * channels, 0.0f );
         Flush();
 
         ma_data_source_config config = ma_data_source_config_init();
@@ -207,7 +219,24 @@ namespace Desert::Audio
     {
         const std::lock_guard lock( m_Impl->Lock );
         m_Impl->Head = m_Impl->Tail = 0;
+        m_Impl->EndOfStream         = false;
         m_Impl->Played.store( 0, std::memory_order_release );
+    }
+
+    void StreamingVoice::MarkEndOfStream()
+    {
+        const std::lock_guard lock( m_Impl->Lock );
+        m_Impl->EndOfStream = true;
+    }
+
+    uint64_t StreamingVoice::Underruns() const
+    {
+        return m_Impl->Underruns.load( std::memory_order_relaxed );
+    }
+
+    uint64_t StreamingVoice::SilentFrames() const
+    {
+        return m_Impl->SilentFrames.load( std::memory_order_relaxed );
     }
 
     void StreamingVoice::SetVolume( float volume )
