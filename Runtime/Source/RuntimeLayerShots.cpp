@@ -9,9 +9,7 @@
 #include "RuntimeShot.hpp"
 #include "QualityMenu.hpp"
 #include <Audio/AudioEngine.hpp>
-#include <Engine/Media/MediaAudioOutput.hpp>
-#include <Engine/Media/MediaTexture.hpp>
-#include <Engine/Media/StartupMoviePlayer.hpp>
+#include <Engine/Core/LoadingMovie.hpp>
 #include <Projects/GameSettings.hpp>
 #include <Projects/RendererSettings.hpp>
 
@@ -265,10 +263,16 @@ namespace Desert::Player
     void RuntimeLayer::RequestLoadingShotIfDue()
     {
         // THE LOADING SCREEN IS THE PRESENTER'S: its shot is the presenter's next present, read back and written
-        // on a worker. Asked two present periods after the screen's first picture was handed over, so the present
-        // it reads carries that picture and not the one before it; one capture at a time.
-        if ( !m_PictureTaken || m_Presenter->CapturePending() ||
-             MsSince( m_PictureHandedAt ) < 2.0 * Core::kLoadingPresentPeriodMs )
+        // on a worker; one capture at a time. While the startup movie plays, asked once its first picture was
+        // presented (the next present is a movie frame); else two present periods after the screen's first
+        // picture was handed over, so the present it reads carries that picture and not the one before it.
+        if ( m_Presenter->CapturePending() )
+            return;
+        const bool screenUp =
+            m_StartupMovie != nullptr
+                ? m_StartupMovie->FirstPresentedAt() != Core::StartupClock::time_point{}
+                : m_PictureTaken && MsSince( m_PictureHandedAt ) >= 2.0 * Core::kLoadingPresentPeriodMs;
+        if ( !screenUp )
             return;
         const auto& shot = RuntimeShot::Get();
         // --boot-shot: the boot's authored screen. --travel: the travel's first loading screen.
@@ -331,6 +335,16 @@ namespace Desert::Player
             std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
         }
         return true;
+    }
+
+    void RuntimeLayer::EndShotSeries()
+    {
+        if ( m_ShotExitCode == 0 && m_Travel.Active() )
+        {
+            BeginMeasuredTravel(); // the run now ends on the travelled level's frame; the shot's PNG writes meanwhile
+            return;
+        }
+        FinishShotsAndClose();
     }
 
     void RuntimeLayer::FinishShotsAndClose()
@@ -409,8 +423,8 @@ namespace Desert::Player
         // THE LONGEST GAP, one owner per phase: the cover's paints while it was held, the presenter's presents
         // while it held the screen, then this host's presents from the hand-back on (the frame shot's read-back
         // taken out, RestartGap). The largest, named by its owner ('cover:', 'presenter:' or 'host:' before the
-        // step label) - the BOOT's, frozen at the first write (the first game frame): a travel's rewrite reports
-        // its own gap apart.
+        // step label) - the BOOT's, frozen at the first write (the watch after the first game frame): a travel's
+        // rewrite reports its own gap apart.
         if ( !m_BootGap )
         {
             m_BootGap.emplace( m_HostGapMs,
@@ -434,6 +448,16 @@ namespace Desert::Player
         report.TravelLoadingMs   = m_TravelLoadingMs;
         report.TravelGapMs       = m_TravelGapMs;
         report.TravelFrameMs     = m_TravelFrameMs;
+        // THE MOVIE AND THE WATCH AFTER THE REVEAL (LOAD-POPIN): the movie's first picture against the hand-off,
+        // the world frames run under it, and what the world still loaded once the player saw it.
+        report.MovieStartMs                 = m_MovieStartMs;
+        report.MovieStartLagMs              = m_MovieStartMs > 0.0 ? m_MovieStartMs - m_CoverHandoffMs : 0.0;
+        report.MovieEndMs                   = m_MovieEndMs;
+        report.WorldFramesUnderMovie        = m_WorldFramesUnderMovie;
+        report.MipRaisesAfterReveal         = m_AfterReveal.MipRaises;
+        report.ReadsAfterReveal             = m_AfterReveal.AssetReads;
+        report.SyncLoadsAfterReveal         = m_AfterReveal.InFrameSyncLoads;
+        report.MaterialPipelinesAfterReveal = m_AfterReveal.MaterialPipelines;
         if ( const auto written = Core::WriteBootReport( shot.BootReport, report ); !written )
         {
             LOG_ERROR( "[Boot] the boot report: {}", written.GetError() );
@@ -441,11 +465,12 @@ namespace Desert::Player
             return;
         }
         LOG_INFO( "[Boot] first paint {:.1f} ms, first loading screen {:.1f} ms, hand-off {:.1f} ms, first game frame "
-                  "{:.1f} ms, longest gap {:.1f} ms at '{}'; travel: screen {:.1f} ms, gap {:.1f} ms, frame {:.1f} ms "
-                  "-> {}",
+                  "{:.1f} ms, longest gap {:.1f} ms at '{}'; movie {:.1f}-{:.1f} ms over {} world frame(s); travel: "
+                  "screen {:.1f} ms, gap {:.1f} ms, frame {:.1f} ms -> {}",
                   report.FirstPaintMs, report.FirstLoadingMs, report.CoverHandoffMs, report.FirstGameFrameMs,
-                  report.LongestGapMs, report.LongestGapAt, report.TravelLoadingMs, report.TravelGapMs,
-                  report.TravelFrameMs, shot.BootReport );
+                  report.LongestGapMs, report.LongestGapAt, report.MovieStartMs, report.MovieEndMs,
+                  report.WorldFramesUnderMovie, report.TravelLoadingMs, report.TravelGapMs, report.TravelFrameMs,
+                  shot.BootReport );
     }
 
     void RuntimeLayer::BeginMeasuredTravel()
