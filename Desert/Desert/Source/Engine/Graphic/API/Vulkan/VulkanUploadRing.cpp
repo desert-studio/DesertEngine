@@ -83,12 +83,16 @@ namespace Desert::Graphic::API::Vulkan
         if ( VmaAllocator vma = VulkanAllocator::GetVMAAllocator(); vma != VK_NULL_HANDLE )
             vmaDestroyBuffer( vma, slice.Buffer, slice.Allocation );
         if ( idle )
+        {
             LOG_INFO( "[Upload] ring: slice of {:.1f} MB released after {} idle frames, {} slices hold {:.1f} MB",
                       ToMiB( slice.Size ), kRule.ShrinkFrames, m_Slices.size(), ToMiB( m_Held ) );
+        }
         else
+        {
             LOG_INFO( "[Upload] ring: slice of {:.1f} MB released for a larger reservation under the ceiling, {} "
                       "slices hold {:.1f} MB",
                       ToMiB( slice.Size ), m_Slices.size(), ToMiB( m_Held ) );
+        }
     }
 
     VulkanUploadRing::Reservation VulkanUploadRing::Reserve( const uint64_t size ) noexcept
