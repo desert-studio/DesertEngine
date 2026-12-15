@@ -160,7 +160,7 @@ def main():
     # 12-15: two agents played an editor and a Runtime at once and the PC fell (0x50 at 18:07, 0x3B at 15:37 under
     # parallel editors): one GPU program on the machine, so a run waits for the one alive before it starts.
     sys.path.insert(0, HERE)
-    from guard_shell import gpu_programs_running
+    from guard_shell import gpu_programs_running, process_names
     import atexit
     lock = os.path.join(tempfile.gettempdir(), "desert-gpu-run.lock")  # one machine, one lock: two waiters never both start
     waited = time.time()
@@ -178,8 +178,7 @@ def main():
                 owner = int(open(lock).read().strip() or 0)
             except (OSError, ValueError):
                 owner = 0
-            alive = owner and str(owner) in subprocess.run(["tasklist", "/FI", f"PID eq {owner}", "/NH"],
-                                                           capture_output=True, text=True, errors="replace").stdout
+            alive = owner and owner in process_names()
             if not alive and time.time() - os.path.getmtime(lock) > 30:
                 os.remove(lock)  # its owner died (a crash, a kill) without its exit hook
                 continue

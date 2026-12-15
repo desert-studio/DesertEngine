@@ -24,16 +24,43 @@ CAPPED = re.compile(r"--(?:short)?stat|--name-only|--name-status|--numstat|--raw
 
 
 GPU_INSTRUMENT_RUN = re.compile(r"ngfx-capture(\.exe)?[\"']?$|ngfx\.py$")
-GPU_PROGRAMS = ("Runtime.exe", "Editor.exe", "ngfx-capture.exe")
+GPU_PROGRAMS = ("Runtime.exe", "Editor.exe", "ngfx-capture.exe", "ngfx-ui.exe", "ngfx-replay.exe")
+
+
+def process_names():
+    """{pid: image name} of every process now, through Toolhelp32Snapshot (tasklist took 284 ms a call, 12-15)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snap in (None, wintypes.HANDLE(-1).value):
+        raise OSError(ctypes.get_last_error(), "CreateToolhelp32Snapshot failed")
+    names, e = {}, Entry()
+    e.dwSize = ctypes.sizeof(Entry)
+    try:
+        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            names[e.th32ProcessID] = e.szExeFile
+            ok = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    return names
 
 
 def gpu_programs_running():
-    """The GPU programs alive now (Windows tasklist); overridden by the self-check."""
+    """The GPU programs alive now; overridden by the self-check."""
     if os.name != "nt":
         return []
-    import subprocess
-    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace").stdout
-    return [n for n in GPU_PROGRAMS if f'"{n}"' in out]
+    alive = {n.lower() for n in process_names().values()}
+    return [n for n in GPU_PROGRAMS if n.lower() in alive]
 
 
 def gpu_instrument_refusal(cmd):
