@@ -64,6 +64,7 @@
 #include <Engine/Graphic/View/GrassCoverage.hpp>
 #include <Engine/Graphic/View/SpatialUpscale.hpp>
 #include <Engine/Graphic/View/TemporalUpscaler.hpp>
+#include <Common/Core/Logger.hpp>
 #include <Engine/Core/ViewBudget.hpp>
 #include <Engine/Core/WorldParameterInstance.hpp>
 #include <Engine/Graphic/Environment/SceneEnvironment.hpp>
@@ -1052,6 +1053,22 @@ namespace Desert::Graphic
         // (TemporalUpscalerInputs::OpaqueLuma).
         OverlayTargets AddFrameTemporal( RDG::Builder& graph, FrameTextures& textures, const ViewFrame& frame,
                                          RDG::TextureRef exposure, RDG::TextureRef opaqueLuma );
+        // THE TSR PROBE VIEW (DeferredDebugMode::TSRProbe): whether this frame's temporal method draws its probe in
+        // place of its output (TemporalUpscalerInputs::Probe). AddFrameTemporal then adds nothing after it that
+        // changes that picture - no sharpen, depth of field or motion blur; above 100 % the SSAA downsample still
+        // brings it to the output. Only an implementation that HasProbe() has one: under a vendor method or none
+        // the view is refused by name every frame, as the Reflections view is. @p temporal: a method runs.
+        [[nodiscard]] bool TsrProbeRuns( const bool temporal ) const
+        {
+            if ( m_DebugView.DeferredDebug != DeferredDebugMode::TSRProbe )
+                return false;
+            if ( temporal && m_TemporalUpscaler->HasProbe() )
+                return true;
+            LOG_ERROR( "[SceneRenderer] {}: TSR Probe view: {} has no probe; the view shows TSR, TAA and TAAU only",
+                       m_ViewResources.GetName(),
+                       temporal ? m_TemporalUpscaler->DebugName() : std::string_view( "no temporal method" ) );
+            return false;
+        }
         // AutoExposure's build-time step (Prepare advances its ping-pong), taken before the temporal node so that
         // node and the exposure nodes agree on which image is last frame's: returns the imported previous
         // adapted luminance ("AutoExposure.Previous"); invalid when no exposure runs this frame.

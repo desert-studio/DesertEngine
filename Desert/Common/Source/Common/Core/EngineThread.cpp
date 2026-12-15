@@ -58,12 +58,22 @@ namespace Common
             }
         };
 
+        // The calling thread's census row, end() when it is not named. Under census.Mutex.
+        std::vector<NamedThread>::iterator FindCallingThread( ThreadCensus& census ) noexcept
+        {
+            const auto self = std::this_thread::get_id();
+            return std::find_if( census.Threads.begin(), census.Threads.end(),
+                                 [self]( const NamedThread& thread ) { return thread.Id == self; } );
+        }
+
         const char* PriorityName( const ThreadPriority priority ) noexcept
         {
             switch ( priority )
             {
                 case ThreadPriority::AboveNormal:
                     return "AboveNormal";
+                case ThreadPriority::BelowNormal:
+                    return "BelowNormal";
                 case ThreadPriority::Normal:
                     break;
             }
@@ -96,6 +106,8 @@ namespace Common
             int value = THREAD_PRIORITY_NORMAL;
             if ( priority == ThreadPriority::AboveNormal )
                 value = THREAD_PRIORITY_ABOVE_NORMAL;
+            else if ( priority == ThreadPriority::BelowNormal )
+                value = THREAD_PRIORITY_BELOW_NORMAL;
             return ::SetThreadPriority( ::GetCurrentThread(), value ) != 0;
         }
 
@@ -129,9 +141,13 @@ namespace Common
 
         bool SetOsThreadPriority( const ThreadPriority priority ) noexcept
         {
-            if ( priority == ThreadPriority::Normal )
-                return true; // the QoS the thread was created with
-            return pthread_set_qos_class_self_np( QOS_CLASS_USER_INTERACTIVE, 0 ) == 0;
+            // Normal is set too, not left as created: a worker lowered to BelowNormal returns to it.
+            qos_class_t qos = QOS_CLASS_DEFAULT;
+            if ( priority == ThreadPriority::AboveNormal )
+                qos = QOS_CLASS_USER_INTERACTIVE;
+            else if ( priority == ThreadPriority::BelowNormal )
+                qos = QOS_CLASS_UTILITY;
+            return pthread_set_qos_class_self_np( qos, 0 ) == 0;
         }
 #else
         void SetOsThreadName( const std::string_view name ) noexcept
@@ -144,7 +160,8 @@ namespace Common
 
         bool SetOsThreadPriority( const ThreadPriority priority ) noexcept
         {
-            // Raising a thread above the default needs CAP_SYS_NICE; the census reports the role as not applied.
+            // Raising a thread above the default needs CAP_SYS_NICE, and so does raising a lowered one back; the
+            // census reports either role as not applied.
             return priority == ThreadPriority::Normal;
         }
 #endif
@@ -153,24 +170,31 @@ namespace Common
     void NameCurrentThread( const std::string_view name, const ThreadPriority priority ) noexcept
     {
         SetOsThreadName( name );
-        const bool applied = SetOsThreadPriority( priority );
 
         static thread_local CensusLeave t_Leave;
         t_Leave.Listed = true;
+        {
+            ThreadCensus&                     census = Census();
+            const std::lock_guard<std::mutex> lock( census.Mutex );
+            if ( const auto listed = FindCallingThread( census ); listed != census.Threads.end() )
+                listed->Name = std::string( name ); // renamed: one row per thread
+            else
+                census.Threads.push_back( NamedThread{ std::this_thread::get_id(), std::string( name ) } );
+        }
+        SetCurrentThreadPriority( priority );
+    }
+
+    void SetCurrentThreadPriority( const ThreadPriority priority ) noexcept
+    {
+        const bool applied = SetOsThreadPriority( priority );
 
         ThreadCensus&                     census = Census();
-        const std::thread::id             self   = std::this_thread::get_id();
         const std::lock_guard<std::mutex> lock( census.Mutex );
-        const auto isSelf = [self]( const NamedThread& thread ) { return thread.Id == self; };
-        const auto listed = std::find_if( census.Threads.begin(), census.Threads.end(), isSelf );
-        if ( listed != census.Threads.end() )
-        {
-            listed->Name            = std::string( name ); // renamed: one row per thread
-            listed->Priority        = priority;
-            listed->PriorityApplied = applied;
-            return;
-        }
-        census.Threads.push_back( NamedThread{ self, std::string( name ), priority, applied } );
+        const auto                        listed = FindCallingThread( census );
+        if ( listed == census.Threads.end() )
+            return; // an unnamed thread: the OS priority only, the census lists named threads
+        listed->Priority        = priority;
+        listed->PriorityApplied = applied;
     }
 
     std::string DescribeEngineThreads()

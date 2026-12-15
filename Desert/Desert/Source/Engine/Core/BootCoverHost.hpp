@@ -89,6 +89,8 @@ namespace Desert::Core
         /// The bar fraction last given (any thread) and the stage line asked for (main thread).
         [[nodiscard]] float              Progress() const;
         [[nodiscard]] const std::string& Stage() const;
+        /// Main thread: the accent (bar fill, spinner) of the screen the boot compose resolved, empty before it did.
+        [[nodiscard]] std::optional<glm::vec4> Accent() const;
         /// The smallest bar change a painter can show (one pixel of the bar), for StartupProgress::Sample.
         [[nodiscard]] double MinVisibleStep() const;
 

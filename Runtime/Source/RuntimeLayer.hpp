@@ -7,7 +7,9 @@
 #include <Engine/Core/PlayerStart.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Engine/Assets/ContentGate.hpp>
+#include <Engine/Assets/ContentWork.hpp>
 #include <Engine/Core/BootSequence.hpp>
+#include <Engine/Core/LoadingMovie.hpp>
 #include <Engine/Core/StartupProgress.hpp>
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Core/WorldStreamer.hpp>
@@ -30,6 +32,7 @@
 #endif
 
 #include <Common/Core/Entt.hpp>
+#include <Common/Core/JobSystem.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -57,12 +60,6 @@ namespace Desert::Audio
 {
     class SoundClassRegistry;
 } // namespace Desert::Audio
-namespace Desert::Media
-{
-    class MediaAudioOutput;
-    class MediaTexture;
-    class StartupMoviePlayer;
-} // namespace Desert::Media
 namespace Desert::Graphic::Render2D
 {
     class DrawList2D;
@@ -89,6 +86,23 @@ namespace Desert::Player
         return std::chrono::duration<double, std::milli>( Core::StartupClock::now() - start ).count();
     }
 
+    // THE ASSET REGISTRY'S READ, as its worker finished it: the handles bound and the read's own wall time.
+    struct RegistryRead
+    {
+        std::size_t Handles  = 0;
+        double      ReadMs   = 0.0;
+        double      DoneAtMs = 0.0; // milliseconds from the process start
+    };
+
+    /// THE ASSET REGISTRY, READ ON A WORKER FROM THE PROCESS START (UE: the AssetRegistry loads during PreInit
+    /// while the RHI is created). Main.cpp starts it once the project and its mounts exist, before the
+    /// application, so the read runs beside the window, the instance and the device; the layer's attach waits for
+    /// it, loads the sound classes and only then opens the startup movie, whose sound names a class the mix must
+    /// already hold. A packaged game reads the registry its packager cooked; a loose run (a development checkout)
+    /// gathers one like the editor.
+    [[nodiscard]] std::future<Common::ResultStr<RegistryRead>>
+    StartRegistryRead( Core::StartupClock::time_point processStart );
+
     // THE START OF THE PROCESS, owned by the application (RuntimeApp) and read by the layer: the progress the
     // application's constructor and the layer's boot steps report into, and the history that weighs it.
     struct RuntimeStartup
@@ -97,6 +111,7 @@ namespace Desert::Player
         Core::StartupClock::time_point         ProcessStart{};
         std::filesystem::path                  HistoryFile; // GameUserDirectory(<project>)/StartupHistory.json
         Core::StartupHistory                   History;     // as read at the start; this start is appended to it
+        std::future<Common::ResultStr<RegistryRead>> Registry; // StartRegistryRead's, waited for by the attach
     };
 
     // The PLAYER layer: loads the opened project's scene, flips it straight into Play (scripts, physics,
@@ -115,7 +130,7 @@ namespace Desert::Player
         // start, since a tag names a start in the level it was given for.
         // @p movie: the --render-movie request; a development build's only (MovieRender.hpp).
         // @p travel: the measured travel (`--travel`, RuntimeTravelRequest.hpp); a development build's only.
-        // @p soundClasses: the project's sound class set, owned by the application; the boot loads it.
+        // @p soundClasses: the project's sound class set, owned by the application; the attach loads it.
 #if DESERT_DEV_INSTRUMENTS
         RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
                       std::optional<MovieRenderRequest> movie, RuntimeTravelRequest travel,
@@ -160,6 +175,8 @@ namespace Desert::Player
         Common::BoolResultStr BeginSceneSwitch( const std::string& path );
         void                  AdvanceSceneSwitch();
         void                  EndSceneSwitch();
+        // The attach's wait for StartRegistryRead's result, then the sound classes; both timed in the log.
+        [[nodiscard]] Common::BoolResultStr LoadRegistryAndClasses();
         // The boot's slice of this tick; a refusal is logged once and closes the application with 1.
         [[nodiscard]] Common::BoolResultStr AdvanceBoot();
         // The present's programs resolve (the ShaderBoot adopts them first): the present can be built.
@@ -330,15 +347,15 @@ namespace Desert::Player
         Core::StartupClock::time_point                m_LoadingSince{}; // the screen's clock: tips, minimum, motion
         std::optional<Core::StartupClock::time_point> m_FadeStart;      // the first game frame after the hand-back
         float m_LoadingFraction = 0.0f;
-        bool  m_ScreenCovers    = true; // this tick the screen IS the frame (the presenter holds it)
+        bool  m_ScreenCovers    = true; // the loading screen covers this tick (the presenter holds it, as for the movie)
         float m_ScreenAlpha     = 1.0f; // 1 while it covers, then down the FadeOut
         // Takes the read, polls the composer, feeds the presenter, uploads the fade's picture, and decides
         // covering / fading for the tick.
         void TickLoadingScreen();
         // A fresh composer for a screen about to show (the boot's, a switch's).
         [[nodiscard]] std::unique_ptr<UI::LoadingScreenComposer> MakeLoadingComposer() const;
-        /// The frame's side of the presenter, at the head of OnUIRender: held while the screen covers (not under a
-        /// startup movie, which the world frame draws), released on the frame that presents again. True while
+        /// The frame's side of the presenter, at the head of OnUIRender: held while the screen covers or the startup
+        /// movie plays, released on the frame that presents again (the gate open and the movie over). True while
         /// held: the frame then records no present and holds no swap chain image.
         [[nodiscard]] bool SyncPresenterHold();
         /// THE HAND-BACK: the scene views are joined while the presenter still presents, then it is released (it
@@ -347,8 +364,12 @@ namespace Desert::Player
         /// The fade into the first game frames: the picture at m_ScreenAlpha over the level.
         void DrawLoadingFade( Graphic::Render2D::DrawList2D& dl, float w, float h );
 
-        /// Everything that must happen exactly once, on the tick the gate opens: the game starts.
-        void OnContentReady();
+        /// Everything that must happen exactly once, on the tick the gate opens: the game starts. @p work is what the
+        /// gate saw on that tick (its census is logged).
+        void OnContentReady( const Assets::ContentWork& work );
+        /// THE REVEAL, the first frame that draws the level: the preload is over from here (SyncLoadLedger).
+        void NoteBootRevealed();
+        bool m_BootRevealed = false;
 
         // Counted in frames this host has PUT OUT, from 1 (one under the presenter carries no image). NOT part of
         // the capture: the loading-state log line reports it in every configuration, which is why it stays outside
@@ -421,6 +442,24 @@ namespace Desert::Player
         std::string m_HostGapAt;       // ... and the step it fell in
         std::optional<std::pair<double, std::string>> m_BootGap; // the report's longest gap, frozen at its first write
         double m_TravelLoadingMs = 0.0, m_TravelGapMs = 0.0, m_TravelFrameMs = 0.0;
+        // THE STARTUP MOVIE'S TIMES (from the process start, 0 = none shown) and the world frames run under it.
+        double   m_MovieStartMs          = 0.0;
+        double   m_MovieEndMs            = 0.0;
+        uint64_t m_WorldFramesUnderMovie = 0;
+        // LOAD-ROOT: the movie's pictures and sound once it is over; the moment the world began (the boot step that
+        // set m_WorldBegun, from the process start); the world frames run while the presenter held the screen; and
+        // the presenter's longest wait for its own frame slot over the boot's holds, kept at each hand-back.
+        Core::LoadingMovieStats m_MovieStats;
+        double                  m_WorldOpenMs           = 0.0;
+        uint64_t                m_WorldFramesUnderCover = 0;
+        double                  m_BootSlotWaitMs        = 0.0;
+        // THE WATCH AFTER THE REVEAL (BootReport::kWatchAfterRevealMs): the counters at the first game frame, and
+        // what they grew by over the window, taken once when it ends.
+        Assets::ContentCounters m_RevealCounters;
+        Assets::ContentCounters m_AfterReveal;
+        bool m_SeriesAwaitsReport = false; ///< the shot series ended inside the window: it ends with the report
+        /// The end of a finished shot series: the measured travel if one was asked, else the close.
+        void EndShotSeries();
         /// The game frame's read-back on this thread; its PNG is written on a worker (m_ShotWrites).
         [[nodiscard]] Common::BoolResultStr WriteCapturedFrame( const std::string& file );
         void                                WriteBootReportIfAsked();
@@ -444,22 +483,22 @@ namespace Desert::Player
         void FinishShotsAndClose();
 #endif
 
-        // ===== Startup movies (Config/Game.json StartupMovies; UE Project Settings ▸ Movies) =====
-        // Full screen, one after another, from the first presented frame; the level is shown only once
-        // they are over AND the world is complete. The sound is declared before the sequence because the
-        // sequence's player holds a raw pointer to it; the texture outlives both until OnDetach, since the
-        // frame that drew the last movie picture may still be sampling it when the sequence ends.
-        std::unique_ptr<Media::MediaAudioOutput>   m_StartupSound;
-        std::unique_ptr<Media::StartupMoviePlayer> m_StartupMovies;
-        std::unique_ptr<Media::MediaTexture>       m_StartupPicture;
-        bool                                       m_SkipStartupMovie = false; // a key / click since the last tick
-        bool m_StartupMoviesStarted  = false; // on the tick after the first presented frame
-        bool m_StartupPictureCurrent = false; // the movie texture holds the player's current frame this tick
-        bool m_PrevAnyMouseDown      = false; // for the press edge that skips
-        void BeginStartupMovies();
-        void TickStartupMovies( double deltaSeconds );
-        [[nodiscard]] bool StartupMoviesPlaying() const;
-        void               DrawStartupMovie( Graphic::Render2D::DrawList2D& dl, float w, float h );
+        // ===== THE STARTUP MOVIE (Config/Game.json StartupMovies; UE Project Settings ▸ Movies) =====
+        // Opened at the attach and played by the loading presenter from its next present (Core/LoadingMovie.hpp):
+        // decoded, converted and presented off this thread, so the whole boot and the world's settle run under it.
+        // This layer only opens it, tells it the world is resident, passes the player's press, and reveals the
+        // world once the gate is open AND the movie is over. Kept until this layer sees it finished.
+        std::shared_ptr<Core::LoadingMovie> m_StartupMovie;
+        // THE JOB WORKERS YIELD TO THE MOVIE while it plays (LOAD-ROOT D5): BelowNormal from the movie's open to the
+        // tick this layer sees it finished, or to the close. The movie's decoder threads are Normal; the boot's
+        // shader and read jobs that share the cores with them wait instead of the picture and the sound.
+        std::optional<Common::WorkerPriorityScope> m_JobsYieldToMovie;
+        bool m_RevealFromMovie = false; // the gate opened under the movie: the reveal cuts from it, with no fade
+        void OpenStartupMovie();
+        /// Once the movie is over: its times kept for the report, the reference dropped.
+        void ObserveStartupMovie();
+        /// A key or a button while the movie plays (@p press names it for the log); not before its first picture.
+        void RequestMovieSkip( const std::string& press );
         /// What a covered frame (loading screen, startup movie) does with input: drops it, so nothing
         /// pressed during the cover reaches the first frame the player can see.
         void DiscardHeldInput();

@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <vector>
 
+#include <Common/Core/EngineThread.hpp>
 #include <Common/Core/Memory/HostHeap.hpp>
 
 namespace Common
@@ -306,6 +307,15 @@ namespace Common
         // Pending + currently-running job count (approximate; for tests/diagnostics).
         size_t PendingJobs() const;
 
+        // THE WORKERS' OS PRIORITY (LOAD-ROOT; UE Scheduler::StartWorkers' InWorkerPriority, the priority a worker
+        // takes before it runs a task). Normal by default; the host lowers it to BelowNormal while a real-time stage
+        // (the startup movie's decoders, Normal) must not queue behind throughput work - the policy is the host's,
+        // the mechanism this pool's. Every worker applies the value to itself before the next job it takes, and a
+        // parked one when this call wakes it; a running job is not interrupted. Any thread; prefer
+        // WorkerPriorityScope, which gives the value back.
+        void SetWorkerPriority( ThreadPriority priority ) noexcept;
+        [[nodiscard]] ThreadPriority WorkerPriority() const noexcept;
+
         // Stops intake (Submit returns false from here on), lets the workers run every queued job - a Background
         // job past the cap too - and joins them (UE FTaskGraphInterface::Shutdown, Jolt StopThreads). A job that
         // submits while the pool drains is refused, and its owner runs it (TaskGroup::Join, ParallelRanges's
@@ -394,6 +404,26 @@ namespace Common
 
         alignas( kCacheLine ) std::vector<std::thread> m_Workers;
         size_t m_BackgroundCap = 1; // BackgroundWorkerCap()
+
+        // SetWorkerPriority's value: stored under m_Mutex (a parked worker reads it before it parks, so the wake
+        // that follows the store cannot be missed), read lock-free by a worker before each job it takes.
+        std::atomic<ThreadPriority> m_WorkerPriority{ ThreadPriority::Normal };
+    };
+
+    // THE WORKERS AT ONE PRIORITY FOR A SCOPE (RAII): the constructor sets @p priority on @p jobs and keeps the
+    // value it found, the destructor gives that back. Not copyable or movable: one scope, one restore. Scopes on one
+    // pool nest last-in first-out; the pool must outlive the scope.
+    class WorkerPriorityScope
+    {
+    public:
+        WorkerPriorityScope( JobSystem& jobs, ThreadPriority priority ) noexcept;
+        ~WorkerPriorityScope() noexcept;
+        WorkerPriorityScope( const WorkerPriorityScope& )            = delete;
+        WorkerPriorityScope& operator=( const WorkerPriorityScope& ) = delete;
+
+    private:
+        JobSystem&           m_Jobs;
+        const ThreadPriority m_Found;
     };
 
     // A VIEW'S SETUP TASKS AND THE JOIN THAT ENDS THEM (RENDER-PARALLEL-SETUP; UE FRDGBuilder::AddSetupTask over

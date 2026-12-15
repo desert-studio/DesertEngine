@@ -121,6 +121,10 @@ namespace Desert::Graphic
         // parameters from it (DLSS: its preset per mode), as UE's upscaler plugins read their own console
         // variables; the interface names none of them.
         const Common::Scalability::ResolvedQuality* Quality = nullptr;
+        // The "TSR Probe" view mode (DeferredDebugMode::TSRProbe) is on and this implementation HasProbe(): the
+        // SceneColor output is the probe of the chain's internals in place of the resolved colour
+        // (Common/TSRRebuild.glslh THE PROBE). Set by the renderer only for an implementation that has one.
+        bool Probe = false;
     };
 
     // What an implementation may measure on the OPAQUE scene, before the translucency composites into the scene
@@ -158,6 +162,15 @@ namespace Desert::Graphic
         // denoiser does not run for it (SceneRenderer AddFrameSSR); the method reads the surface guides of
         // TemporalUpscalerInputs. Default false: the signals arrive denoised.
         [[nodiscard]] virtual bool TakesRawLightingSignals() const;
+
+        // Whether this implementation can draw the "TSR Probe" view (TemporalUpscalerInputs::Probe): the engine's
+        // own chain (TemporalSuperResolution: TSR, TAA, TAAU) publishes its per-texel rebuild / history / noise
+        // shares; a vendor upscaler keeps its history inside its SDK and has none, so the renderer refuses the view
+        // for it by name (SceneRenderer AddFrameTemporal).
+        [[nodiscard]] virtual bool HasProbe() const
+        {
+            return false;
+        }
 
         // The histories this method carries between frames, at this split and quality. Empty for an
         // implementation whose history is internal to it (it then reads only ViewFrame::HistoryReset). @p quality

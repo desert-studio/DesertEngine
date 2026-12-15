@@ -514,6 +514,10 @@ std::unique_ptr<Desert::Engine::Application> CreateApplication( int argc, char**
     Desert::Player::RuntimeStartup startup;
     startup.ProcessStart = Desert::Player::s_ProcessStart;
     startup.HistoryFile  = Desert::Player::s_UserDirectory / "StartupHistory.json";
+    // THE ASSET REGISTRY, ON A WORKER, FROM HERE: its inputs exist (the project is open, the archives mounted, the
+    // log relocated above), and the application below spends seconds on the window, the instance and the device,
+    // which the read runs beside. The layer's attach waits for it before the sound classes and the startup movie.
+    startup.Registry = Desert::Player::StartRegistryRead( startup.ProcessStart );
     if ( auto loaded = Desert::Core::LoadStartupHistory( startup.HistoryFile ); loaded )
         startup.History = loaded.ExtractValue();
     else

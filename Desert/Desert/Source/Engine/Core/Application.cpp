@@ -1021,6 +1021,9 @@ namespace Desert::Engine
             coverPaints();
             picture = m_BootCover->Picture();
         }
+        // The accent first: the presenter draws the bar fill and the spinner over the picture in it.
+        if ( const std::optional<glm::vec4> accent = m_BootCover->Accent() )
+            m_LoadingPresenter->SetAccent( *accent );
         if ( picture )
             m_LoadingPresenter->SetPicture( std::move( picture ) );
         else
