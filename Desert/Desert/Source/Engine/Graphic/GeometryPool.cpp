@@ -1,10 +1,12 @@
 #include <Engine/Graphic/GeometryPool.hpp>
+#include <Engine/Graphic/ContentCapacity.hpp>
 #include <Engine/Graphic/GeometryPoolSpan.hpp>
 
 #include <Common/Core/Logger.hpp>
 
 #include <algorithm>
 #include <format>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <limits>
@@ -17,15 +19,25 @@ namespace Desert::Graphic
         // The span rule (granules, rounding, a mesh's spans) is GeometryPoolSpan.hpp's, shared with the scene
         // reservation.
 
-        // The floor of a static vertex page and of an index page: large enough that a scene binds a handful of
-        // pages per pipeline (the GPU-driven bins split by page), small enough that the last, partly filled page
-        // wastes little. A mesh larger than a page gets a page of its own size.
+        // The floor of a static vertex page and of an index page ADDED AT LOAD (a mesh outside every reserved
+        // closure): large enough that the meshes streaming in one by one bind a handful of pages per pipeline (the
+        // GPU-driven bins split by page), small enough that the last, partly filled page wastes little. A mesh
+        // larger than a page gets a page of its own size. A reserved page has no floor (ClosureRule).
         constexpr uint64_t kPageBytes      = 64ull * 1024ull * 1024ull;
         constexpr uint64_t kMaxBufferBytes = std::numeric_limits<uint32_t>::max();
 
-        // The fewest vertices a new page of @p arena holds. The skinned arena has no floor (MEM-BUDGET D12): its
-        // meshes are few and drawn one bind each, and the scene reservation knows their sum, so a 64 MiB page for
-        // FIELD_Barn's 2014 skinned vertices was 63 MB nobody used; its pages are sized by their meshes.
+        // The size rule of a closure's reserved pages (MEM-BUDGET5 D1, D2), in elements of @p granule: the
+        // closure's sum is known whole before its first mesh is built, so it takes exactly that sum - no growth
+        // step, no floor - and a zero sum takes no page. Reserved pages are never re-decided (the next scene
+        // change frees them once empty), so ShrinkFrames does not apply.
+        constexpr ContentCapacityRule ClosureRule( const uint64_t granule )
+        {
+            return { .Granule = granule, .GrowthDivisor = 0, .ShrinkFrames = 0, .ReleasesWhenEmpty = true };
+        }
+
+        // The fewest vertices a page of @p arena added at load holds. The skinned arena has no floor (MEM-BUDGET
+        // D12): its meshes are few and drawn one bind each, so a 64 MiB page for FIELD_Barn's 2014 skinned
+        // vertices was 63 MB nobody used; its pages are sized by their meshes.
         uint64_t PageFloorVertices( const GeometryArena arena )
         {
             if ( arena == GeometryArena::Skinned )
@@ -243,9 +255,13 @@ namespace Desert::Graphic
     Common::ResultStr<GeometryPool::PageSpan> GeometryPool::RT_TakeVertices( Arena& arena, const GeometryArena which,
                                                                              const uint64_t count )
     {
-        for ( std::size_t page = 0; page < arena.Pages.size(); ++page )
-            if ( const auto first = arena.Pages[page].Spans.Take( count ) )
-                return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
+        // The reserved pages first: they were sized for exactly the closure being built, and a closure mesh that
+        // takes another page's room instead leaves its own share unused. Then every other page, by index.
+        for ( const bool reserved : { true, false } )
+            for ( std::size_t page = 0; page < arena.Pages.size(); ++page )
+                if ( arena.Pages[page].Reserved == reserved )
+                    if ( const auto first = arena.Pages[page].Spans.Take( count ) )
+                        return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
         const uint64_t capacity = LoadPageVertices( which, count );
         const auto     added    = RT_AddVertexPage( arena, which, capacity, "load" );
         if ( !added.IsSuccess() )
@@ -259,9 +275,12 @@ namespace Desert::Graphic
 
     Common::ResultStr<GeometryPool::PageSpan> GeometryPool::RT_TakeIndices( const uint64_t count )
     {
-        for ( std::size_t page = 0; page < m_IndexPages.size(); ++page )
-            if ( const auto first = m_IndexPages[page].Spans.Take( count ) )
-                return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
+        // The same order as the vertices: reserved pages first, then the others by index.
+        for ( const bool reserved : { true, false } )
+            for ( std::size_t page = 0; page < m_IndexPages.size(); ++page )
+                if ( m_IndexPages[page].Reserved == reserved )
+                    if ( const auto first = m_IndexPages[page].Spans.Take( count ) )
+                        return Common::MakeSuccess( PageSpan{ static_cast<uint32_t>( page ), *first } );
         const uint64_t capacity =
              GeometrySpanRoundUp( std::max( kPageBytes / kGeometryIndexStride, count ),
                                   GeometrySpanGranule( kGeometryIndexStride ) );
@@ -391,23 +410,25 @@ namespace Desert::Graphic
         std::lock_guard lock( m_Mutex );
         // Pages emptied by the scene that is closing go first, so the reservation never sits beside them.
         ReleaseEmptyPages();
+        // THE CLOSURE TAKES ITS OWN PAGES, EXACTLY ITS SUM (MEM-BUDGET5 D1, D2; ContentCapacity.hpp): the sum is
+        // known whole before the first mesh is built, so the rule takes no growth step and no page floor. Free
+        // room of the other pages does not count against it: it is scattered over spans no mesh of the closure
+        // need fit (FIELD_Barn: 1136896 free vertices of the boot page shrank the scene page, and tree_small_02's
+        // 2984064 vertices then fitted no page and opened a +load page). It is logged, never subtracted.
         std::string summary;
         uint32_t    added = 0;
         for ( std::size_t i = 0; i < kGeometryArenaCount; ++i )
         {
             const auto     which   = static_cast<GeometryArena>( i );
             const uint64_t granule = GeometryVertexGranule( which );
-            const uint64_t want    = GeometrySpanRoundUp( vertices[i], granule );
             uint64_t       free    = 0;
             for ( const VertexPage& page : m_Arenas[i].Pages )
                 free += page.Spans.Capacity - page.Spans.Used;
             const uint64_t stride  = GeometryArenaVertexStride( which );
             const uint64_t perPage = ( kMaxBufferBytes / std::max<uint64_t>( stride, kGeometryStreamStride ) ) /
                                      granule * granule;
-            uint64_t missing = want > free ? want - free : 0;
-            if ( missing != 0 )
-                missing = std::max( GeometrySpanRoundUp( missing, granule ), PageFloorVertices( which ) );
-            std::format_to( std::back_inserter( summary ), "{}{} {} vertices ({:.1f} MiB, free {})",
+            uint64_t missing = GrownCapacity( vertices[i], ClosureRule( granule ) );
+            std::format_to( std::back_inserter( summary ), "{}{} {} vertices ({:.1f} MiB, free elsewhere {})",
                             summary.empty() ? "" : " + ", ArenaName( which ), vertices[i],
                             ToMiB( vertices[i] * ( stride + kGeometryStreamStride ) ), free );
             while ( missing != 0 )
@@ -423,17 +444,13 @@ namespace Desert::Graphic
         }
         {
             const uint64_t granule = GeometrySpanGranule( kGeometryIndexStride );
-            const uint64_t want    = GeometrySpanRoundUp( indices, granule );
             uint64_t       free    = 0;
             for ( const IndexPage& page : m_IndexPages )
                 free += page.Spans.Capacity - page.Spans.Used;
             const uint64_t perPage = kMaxBufferBytes / kGeometryIndexStride / granule * granule;
-            uint64_t       missing = want > free ? want - free : 0;
-            if ( missing != 0 )
-                missing = std::max( GeometrySpanRoundUp( missing, granule ),
-                                    GeometrySpanRoundUp( kPageBytes / kGeometryIndexStride, granule ) );
-            std::format_to( std::back_inserter( summary ), " + {} indices ({:.1f} MiB, free {})", indices,
-                            ToMiB( indices * kGeometryIndexStride ), free );
+            uint64_t       missing = GrownCapacity( indices, ClosureRule( granule ) );
+            std::format_to( std::back_inserter( summary ), " + {} indices ({:.1f} MiB, free elsewhere {})",
+                            indices, ToMiB( indices * kGeometryIndexStride ), free );
             while ( missing != 0 )
             {
                 const uint64_t capacity = std::min( missing, perPage );
@@ -445,7 +462,27 @@ namespace Desert::Graphic
                 ++added;
             }
         }
-        LOG_INFO( "[GeometryPool] RT_Reserve {}: {} = sum of meshes, {} new page(s)", scene, summary, added );
+        // The pool as the closure's builds will find it: every live page and the room left in all of them.
+        uint32_t pages     = 0;
+        uint64_t freeBytes = 0;
+        for ( std::size_t i = 0; i < kGeometryArenaCount; ++i )
+            for ( const VertexPage& page : m_Arenas[i].Pages )
+                if ( page.Vertices != nullptr )
+                {
+                    ++pages;
+                    freeBytes +=
+                         ( page.Spans.Capacity - page.Spans.Used ) *
+                         ( GeometryArenaVertexStride( static_cast<GeometryArena>( i ) ) + kGeometryStreamStride );
+                }
+        for ( const IndexPage& page : m_IndexPages )
+            if ( page.Indices != nullptr )
+            {
+                ++pages;
+                freeBytes += ( page.Spans.Capacity - page.Spans.Used ) * kGeometryIndexStride;
+            }
+        LOG_INFO( "[GeometryPool] RT_Reserve {}: {} = sum of meshes, {} new page(s); pool {} page(s), {:.1f} MiB "
+                  "free",
+                  scene, summary, added, pages, ToMiB( freeBytes ) );
         return Common::MakeSuccess( true );
     }
 
