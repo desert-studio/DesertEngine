@@ -354,11 +354,18 @@ namespace Desert::Graphic::API::Vulkan
         return m_LongestGapAt;
     }
 
+    double VulkanLoadingPresenter::LongestSlotWaitMs() const
+    {
+        const std::scoped_lock lock( m_GapMutex );
+        return m_LongestSlotWaitMs;
+    }
+
     void VulkanLoadingPresenter::ResetGap()
     {
         const std::scoped_lock lock( m_GapMutex );
         m_LongestGapMs = 0.0;
         m_LongestGapAt.clear();
+        m_LongestSlotWaitMs = 0.0;
         if ( m_Held.load( std::memory_order_acquire ) )
             m_LastPresent = Clock::now();
         else
@@ -378,6 +385,13 @@ namespace Desert::Graphic::API::Vulkan
             }
         }
         m_LastPresent = at;
+    }
+
+    void VulkanLoadingPresenter::NoteSlotWait( const Clock::duration waited )
+    {
+        const double           waitedMs = std::chrono::duration<double, std::milli>( waited ).count();
+        const std::scoped_lock lock( m_GapMutex );
+        m_LongestSlotWaitMs = std::max( m_LongestSlotWaitMs, waitedMs );
     }
 
     // ── CAPTURE ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -734,7 +748,9 @@ namespace Desert::Graphic::API::Vulkan
         if ( slot.Submitted )
         {
             DESERT_PROFILE_WAIT( "LoadingPresenter: slot fence" );
-            const VkResult waited = vkWaitForFences( device, 1, &slot.Done, VK_TRUE, UINT64_MAX );
+            const Clock::time_point waitStart = Clock::now();
+            const VkResult          waited    = vkWaitForFences( device, 1, &slot.Done, VK_TRUE, UINT64_MAX );
+            NoteSlotWait( Clock::now() - waitStart );
             if ( waited != VK_SUCCESS )
             {
                 if ( NoteIfDeviceLost( waited, "vkWaitForFences", __FILE__, __LINE__ ) )
@@ -806,8 +822,8 @@ namespace Desert::Graphic::API::Vulkan
         }
         else if ( !movieBeat )
             LogOnce( kLogAccent,
-                     "no accent posted (Core::LoadingPresenter carries none): the bar fill and the spinner "
-                     "are not drawn" );
+                     "no accent posted (the host posts LoadingScreenSettings::Accent with its picture): the bar "
+                     "fill and the spinner are not drawn" );
 
         const bool upload = m_Images.Revision != picture->Revision || m_Images.Revision == 0 ||
                             m_Images.Movie != movieBeat || m_Images.AccentTexel != std::optional( accentTexel );

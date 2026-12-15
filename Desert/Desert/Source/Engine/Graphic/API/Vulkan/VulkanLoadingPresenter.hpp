@@ -64,14 +64,11 @@ namespace Desert::Graphic::API::Vulkan
 
         void SetPicture( std::shared_ptr<const UI::LoadingScreenPicture> picture ) override;
         void SetProgress( float fraction, std::string stage ) override;
+        /// Until an accent is posted the bar fill and the spinner are not drawn, and the first beat says so once.
+        void SetAccent( const glm::vec4& linearAccent ) override;
 
         void               SetMovie( std::shared_ptr<Core::LoadingMovie> movie ) override;
         [[nodiscard]] bool MoviePlaying() const override;
-
-        /// The motion's colour (Project::LoadingScreenSettings::Accent, linear sRGB). Not on
-        /// Core::LoadingPresenter yet (CONTRACT-BREAK LOADING-GAP-3: the contract carries no accent); until it is
-        /// posted the bar fill and the spinner are not drawn, and the first beat says so once.
-        void SetAccent( const glm::vec4& linearAccent );
 
         void                                Hold( Core::LoadingHoldMode mode ) override;
         void                                Release() override;
@@ -80,6 +77,7 @@ namespace Desert::Graphic::API::Vulkan
 
         [[nodiscard]] double      LongestPresentGapMs() const override;
         [[nodiscard]] std::string LongestPresentGapAt() const override;
+        [[nodiscard]] double      LongestSlotWaitMs() const override;
         void                      ResetGap() override;
 
         [[nodiscard]] std::shared_ptr<const Common::BoolResultStr>
@@ -162,6 +160,8 @@ namespace Desert::Graphic::API::Vulkan
                                                         bool letterbox, const std::vector<UI::LoadingRect>& motion,
                                                         VkBuffer captureBuffer );
         void NotePresent( Clock::time_point at, const std::string& stage );
+        /// Presenter thread: one wait for a slot's fence, measured around vkWaitForFences.
+        void NoteSlotWait( Clock::duration waited );
         /// Fences the presented beat's copy and posts its read, pack and PNG write to a worker.
         void PostCapture( VkBuffer buffer, void* allocation, std::vector<CaptureRequest> requests );
         void FailCaptures( std::vector<CaptureRequest>& requests, const std::string& reason );
@@ -204,11 +204,12 @@ namespace Desert::Graphic::API::Vulkan
         std::atomic<bool>                  m_Held{ false };
         std::atomic<Core::LoadingHoldMode> m_Mode{ Core::LoadingHoldMode::SkipFrames };
 
-        // Present-gap statistics (any thread reads).
+        // Present-gap and slot-wait statistics (any thread reads).
         mutable std::mutex               m_GapMutex;
         std::optional<Clock::time_point> m_LastPresent; ///< under m_GapMutex; the hold's start before its first
         double                           m_LongestGapMs = 0.0;
         std::string                      m_LongestGapAt;
+        double                           m_LongestSlotWaitMs = 0.0; ///< under m_GapMutex
 
         std::thread m_Thread; // declared last: started once everything above exists
     };
