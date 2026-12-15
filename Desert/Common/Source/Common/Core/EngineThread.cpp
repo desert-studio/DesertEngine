@@ -58,6 +58,14 @@ namespace Common
             }
         };
 
+        // The calling thread's census row, end() when it is not named. Under census.Mutex.
+        std::vector<NamedThread>::iterator FindCallingThread( ThreadCensus& census ) noexcept
+        {
+            const auto self = std::this_thread::get_id();
+            return std::find_if( census.Threads.begin(), census.Threads.end(),
+                                 [self]( const NamedThread& thread ) { return thread.Id == self; } );
+        }
+
         const char* PriorityName( const ThreadPriority priority ) noexcept
         {
             switch ( priority )
@@ -167,14 +175,11 @@ namespace Common
         t_Leave.Listed = true;
         {
             ThreadCensus&                     census = Census();
-            const std::thread::id             self   = std::this_thread::get_id();
             const std::lock_guard<std::mutex> lock( census.Mutex );
-            const auto isSelf = [self]( const NamedThread& thread ) { return thread.Id == self; };
-            const auto listed = std::find_if( census.Threads.begin(), census.Threads.end(), isSelf );
-            if ( listed != census.Threads.end() )
+            if ( const auto listed = FindCallingThread( census ); listed != census.Threads.end() )
                 listed->Name = std::string( name ); // renamed: one row per thread
             else
-                census.Threads.push_back( NamedThread{ self, std::string( name ) } );
+                census.Threads.push_back( NamedThread{ std::this_thread::get_id(), std::string( name ) } );
         }
         SetCurrentThreadPriority( priority );
     }
@@ -184,10 +189,8 @@ namespace Common
         const bool applied = SetOsThreadPriority( priority );
 
         ThreadCensus&                     census = Census();
-        const std::thread::id             self   = std::this_thread::get_id();
         const std::lock_guard<std::mutex> lock( census.Mutex );
-        const auto isSelf = [self]( const NamedThread& thread ) { return thread.Id == self; };
-        const auto listed = std::find_if( census.Threads.begin(), census.Threads.end(), isSelf );
+        const auto                        listed = FindCallingThread( census );
         if ( listed == census.Threads.end() )
             return; // an unnamed thread: the OS priority only, the census lists named threads
         listed->Priority        = priority;
