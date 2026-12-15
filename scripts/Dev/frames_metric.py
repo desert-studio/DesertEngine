@@ -1009,10 +1009,9 @@ def sharp_of(rgb, box=None):
 SHARP_WHOLE = (0.0, 0.0, 1.0, 1.0)  # `sharp:<frame>`'s region: the whole frame (the edge row and column excluded)
 
 
-def sharp_ratio(run, frame, truth):
-    """`sharp:<truth>`: the whole-frame Laplacian of FRAME.png over that of <truth>.png of the same run."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from frames_triage import load
+def sharp_ratio(run, frame, truth, load):
+    """`sharp:<truth>`: the whole-frame Laplacian of FRAME.png over that of <truth>.png of the same run (load: the
+    PNG reader sharp_metric imported)."""
     if truth == frame:
         raise Refused(f"metric «sharp:{truth}» names the measured frame itself: the ratio is always 1")
     values = []
@@ -1033,7 +1032,7 @@ def sharp_metric(run, frame, kind, arg):
     box = None
     if kind == "sharp":
         if arg:
-            return sharp_ratio(run, frame, arg)
+            return sharp_ratio(run, frame, arg, load)
     else:
         try:
             values = tuple(float(v) for v in arg.split(","))
@@ -1525,6 +1524,8 @@ def measure(run, frame, metric, k, root):
     if kind in ("flickerblockat", "flickermovedat"):
         return at_metric(run, frame, arg, kind)
     if kind in ("sharp", "sharpband"):
+        if kind == "sharp" and metric != "sharp" and not arg:
+            raise Refused("metric «sharp:» names no frame: sharp (the centre half) or sharp:<frame> (the ratio)")
         return sharp_metric(run, frame, kind, arg)
     if kind == "halo":
         return halo_metric(run, frame, arg)
