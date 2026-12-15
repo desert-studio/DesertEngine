@@ -9,6 +9,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanUtils/VulkanHelper.hpp>
 #include <Engine/Graphic/AllocationLedger.hpp>
 #include <Engine/Graphic/MappedMemory.hpp>
+#include <Engine/Graphic/MemoryWindow.hpp>
 #include <Engine/Graphic/API/UnreadRelease.hpp>
 
 #include <VulkanAllocator/vk_mem_alloc.h>
@@ -23,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace Desert::Graphic::API::Vulkan
 {
@@ -30,6 +32,43 @@ namespace Desert::Graphic::API::Vulkan
     {
         std::string Tag;
         uint32_t    Size;
+    };
+
+    // WHICH ACCOUNT KNOWS AN ALLOCATION BY ITS NAME (MEM-BUDGET5 D8). The palette's log printed the tag ledger
+    // only, 3633.5 of 5182 MB: render graph names and buffers made by vmaCreate* past both ledgers (two upload
+    // rings, 713.5 MB) never showed. Every live allocation falls in exactly one class.
+    enum class AllocationNameClass : uint8_t
+    {
+        TagLedger,   // a tag of this allocator's ledger (RT_AllocateBuffer / RT_AllocateImage)
+        RenderGraph, // "RDG <resource>" of RdgDedicatedLedger, or "RDG heap <class>" of a transient heap
+        Direct,      // named by its creator, but made outside both ledgers (an upload ring)
+        Unnamed,     // no creation path named it: grouped by suballocation type and Vulkan usage flags
+    };
+
+    [[nodiscard]] constexpr std::string_view AllocationNameClassName( const AllocationNameClass nameClass )
+    {
+        switch ( nameClass )
+        {
+            case AllocationNameClass::TagLedger:
+                return "tag ledger";
+            case AllocationNameClass::RenderGraph:
+                return "render graph";
+            case AllocationNameClass::Direct:
+                return "direct";
+            case AllocationNameClass::Unnamed:
+                return "unnamed";
+        }
+        return "unknown class";
+    }
+
+    // Every live allocation of one name: one row of VMA's detailed map summed by name.
+    struct NamedAllocations
+    {
+        std::string         Name;
+        std::size_t         Count = 0;
+        uint64_t            Bytes = 0;
+        MemoryOwner         Owner = MemoryOwner::Other; // MemoryOwnerOf( name ): the memory window's row
+        AllocationNameClass Class = AllocationNameClass::Unnamed;
     };
 
     struct BufferDeletionEntry
@@ -320,6 +359,13 @@ namespace Desert::Graphic::API::Vulkan
         {
             return m_Ledger;
         }
+
+        /// EVERY LIVE ALLOCATION BY NAME (MEM-BUDGET5 D8): one walk of VMA's detailed map - the same walk that
+        /// splits the memory window by owner (ReadAllocatorOwners) - summed by name, each row with its window
+        /// owner and the account that knows the name. The rows partition VMA's allocation total; largest first,
+        /// ties by name. Milliseconds over a large scene: a palette command's read, never per frame. An error when
+        /// there is no allocator or VMA returned no map.
+        [[nodiscard]] Common::ResultStr<std::vector<NamedAllocations>> AllocationsByName() const;
 
         /// A mapping you cannot write through without having asked whether it exists — see
         /// Engine/Graphic/MappedMemory.hpp for the whole argument, and for the ten `memcpy`s into a
