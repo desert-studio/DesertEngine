@@ -3,12 +3,15 @@
 // THE VULKAN LOADING PRESENTER (Core::LoadingPresenter; LOADING-GAP-3). An active object: one thread owns the swap
 // chain's acquire and present while the presenter is held, and every other thread only posts state (the picture,
 // the progress, hold / release) to it. A beat every Core::kLoadingPresentPeriodMs:
-//   1. takes the newest picture and progress;
+//   1. takes the newest picture and progress - or, while a movie is set and not Finished, the movie's picture
+//      (LoadingMovie::Beat; the movie's sequence and decode run on this thread from then on);
 //   2. uploads the picture through its staging buffer when its Revision changed;
 //   3. acquires an image with its own semaphore;
-//   4. blits the picture over the whole image and the motion rects (bar fill, spinner dots) over it;
-//   5. submits and presents (both under VulkanLogicalDevice's queue lock);
-//   6. notes the present's time and the gap since the previous one.
+//   4. blits the picture over the whole image and the motion rects (bar fill, spinner dots) over it - a movie
+//      picture instead into the rect it fits, aspect kept, on a black clear (letterbox), with no motion;
+//   5. submits and presents (both under VulkanLogicalDevice's queue lock), and tells the movie its picture is on
+//      screen (LoadingMovie::NotifyPresented);
+//   6. notes the present's time and the gap since the previous one ("movie" while the movie is on screen).
 //
 // THE DISPLAY ENCODE IS THE TRANSFER BLIT'S FORMAT CONVERSION, NOT A RASTER PASS. The picture is sRGB-encoded
 // RGBA8 (LoadingScreenPicture::Rgba). Into an SDR UNORM back buffer (BGRA8, RGB10A2) its codes are copied: the
@@ -61,6 +64,9 @@ namespace Desert::Graphic::API::Vulkan
 
         void SetPicture( std::shared_ptr<const UI::LoadingScreenPicture> picture ) override;
         void SetProgress( float fraction, std::string stage ) override;
+
+        void               SetMovie( std::shared_ptr<Core::LoadingMovie> movie ) override;
+        [[nodiscard]] bool MoviePlaying() const override;
 
         /// The motion's colour (Project::LoadingScreenSettings::Accent, linear sRGB). Not on
         /// Core::LoadingPresenter yet (CONTRACT-BREAK LOADING-GAP-3: the contract carries no accent); until it is
@@ -126,6 +132,7 @@ namespace Desert::Graphic::API::Vulkan
             VkFormat Format            = VK_FORMAT_UNDEFINED;
             uint32_t Width = 0, Height = 0;
             uint64_t Revision       = 0;     ///< of the picture last uploaded; 0 = none
+            bool     Movie          = false; ///< the picture last uploaded is the movie's (its own revisions)
             std::optional<std::array<uint8_t, 4>> AccentTexel; ///< the accent texel's bytes as uploaded
             bool     Initialized    = false; ///< both images are in TRANSFER_SRC
         };
@@ -148,13 +155,20 @@ namespace Desert::Graphic::API::Vulkan
         void                                FreePictureImages();
         [[nodiscard]] Common::BoolResultStr WriteStaging( const UI::LoadingScreenPicture& picture,
                                                           const std::array<uint8_t, 4>&   accent );
-        [[nodiscard]] Common::BoolResultStr RecordBeat( const Slot& slot, uint32_t imageIndex, const UI::LoadingScreenPicture& picture,
-                         bool upload, const std::vector<UI::LoadingRect>& motion, VkBuffer captureBuffer );
+        /// @p letterbox: the picture keeps its aspect inside the image, on black (the movie); otherwise it covers
+        /// the whole image.
+        [[nodiscard]] Common::BoolResultStr RecordBeat( const Slot& slot, uint32_t imageIndex,
+                                                        const UI::LoadingScreenPicture& picture, bool upload,
+                                                        bool letterbox, const std::vector<UI::LoadingRect>& motion,
+                                                        VkBuffer captureBuffer );
         void NotePresent( Clock::time_point at, const std::string& stage );
         /// Fences the presented beat's copy and posts its read, pack and PNG write to a worker.
         void PostCapture( VkBuffer buffer, void* allocation, std::vector<CaptureRequest> requests );
         void FailCaptures( std::vector<CaptureRequest>& requests, const std::string& reason );
         void LogOnce( uint32_t kind, const std::string& message );
+        /// Presenter thread: a beat that cannot present for a lasting reason lets the movie go (logged once with
+        /// @p why), so MoviePlaying() turns false and the load's reveal does not wait on a picture never shown.
+        void DropMovie( const std::string& why );
 
         const std::shared_ptr<VulkanLogicalDevice> m_Device;
         const std::shared_ptr<VulkanSwapChain>     m_SwapChain;
@@ -178,6 +192,7 @@ namespace Desert::Graphic::API::Vulkan
         float                                           m_Fraction = 0.0f;
         std::string                                     m_Stage;
         std::optional<glm::vec4>                        m_Accent;
+        std::shared_ptr<Core::LoadingMovie>             m_Movie; ///< dropped once Finished, on Release, by DropMovie
         std::vector<CaptureRequest>                     m_CaptureRequests;
 
         // Hold / release (main thread) against the thread.
