@@ -27,7 +27,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <format>
 #include <string>
 #include <vector>
@@ -38,11 +40,9 @@ namespace Desert::Graphic::API::Vulkan
     {
         static VmaAllocator s_VmaAllocator = VK_NULL_HANDLE;
 
-
         // THE DETAILED MAP, ONE ALLOCATION AT A TIME. Every allocation the engine makes is named at creation (the
         // ledger tag, "RDG <resource>", "RDG heap <graph>"), so VMA's own detailed map (vmaBuildStatsString,
-        // detailedMap) is the account nothing can slip past. One walker for its two readers: the memory window's
-        // split by owner (ReadAllocatorOwners, once per `frames` step) and the dev census (DetailedMapByName).
+        // detailedMap) is the account nothing can slip past. One walker, read only through CollectByName below.
         // Milliseconds over a large scene: never per frame.
         std::string_view JsonStringAfter( const std::string_view object, const std::string_view key )
         {
@@ -94,12 +94,52 @@ namespace Desert::Graphic::API::Vulkan
             return true;
         }
 
+        // THE DETAILED MAP, SUMMED BY NAME (BISTRO-MEM-2 p4, MEM-BUDGET5 D8): the one walk-by-name its three
+        // readers share - the memory window's split by owner (ReadAllocatorOwners, once per `frames` step), the
+        // palette's log of every name (VulkanAllocator::AllocationsByName) and the dev census (DetailedMapByName)
+        // - so the log and the window cannot disagree about which name is whose. An allocation without a name is
+        // one no creation path recorded, grouped by its suballocation type and Vulkan usage flags so the group
+        // says what it is. A named row's class is left Direct: only the allocator, which holds the ledgers,
+        // refines it. The rows partition VMA's allocation total; largest first, ties by name. Empty when VMA
+        // returned no map.
+        std::optional<std::vector<NamedAllocations>> CollectByName( VmaAllocator allocator )
+        {
+            std::unordered_map<std::string, NamedAllocations> byName;
+            const bool                                        read = WalkDetailedMap(
+                 allocator,
+                 [&byName]( const std::string_view type, const uint64_t size, const std::string_view name,
+                            const std::string_view object )
+                 {
+                     std::string key = name.empty() ? std::format( "(unnamed) {} usage {:#x}", type,
+                                                                                                          JsonNumberAfter( object, "\"Usage\"" ) )
+                                                                                           : std::string( name );
+                     const auto [found, inserted] = byName.try_emplace( key );
+                     NamedAllocations& row = found->second;
+                     if ( inserted )
+                     {
+                         row.Name  = std::move( key );
+                         row.Owner = MemoryOwnerOf( name );
+                         row.Class = name.empty() ? AllocationNameClass::Unnamed : AllocationNameClass::Direct;
+                     }
+                     ++row.Count;
+                     row.Bytes += size;
+                 } );
+            if ( !read )
+                return std::nullopt;
+            std::vector<NamedAllocations> rows;
+            rows.reserve( byName.size() );
+            for ( auto& [key, row] : byName )
+                rows.push_back( std::move( row ) );
+            std::ranges::sort( rows, []( const NamedAllocations& a, const NamedAllocations& b )
+                               { return a.Bytes != b.Bytes ? a.Bytes > b.Bytes : a.Name < b.Name; } );
+            return rows;
+        }
+
 #if DESERT_DEV_INSTRUMENTS
-        // THE DETAILED MAP, SUMMED BY NAME (BISTRO-MEM-2 p4): an allocation without a name is one no creation path
-        // recorded, grouped by its suballocation type and Vulkan usage flags so the group says what it is. Read at
-        // the census only (a footprint peak), never per frame.
-        // The map's printed groups, its four class sums and its owner rows: every live allocation falls in exactly
-        // one class and one owner, so each set sums to VMA's allocation total.
+        // THE CENSUS'S VIEW OF THE MAP (read at a footprint peak only): its printed groups, its four class sums
+        // and its owner rows: every live allocation falls in exactly one class and one owner, so each set sums to
+        // VMA's allocation total. The classes here are by NAME PREFIX on purpose - the gap rows ask which ledger
+        // SHOULD hold a name and subtract that ledger's own sum from it.
         struct DetailedMap
         {
             std::string Text;
@@ -123,31 +163,32 @@ namespace Desert::Graphic::API::Vulkan
             };
             std::unordered_map<std::string, Group> named;
             std::unordered_map<std::string, Group> unnamed;
-            result.Read = WalkDetailedMap(
-                 allocator,
-                 [&]( const std::string_view type, const uint64_t size, const std::string_view name,
-                      const std::string_view object )
-                 {
-                     ( name.empty()                      ? result.Unnamed
-                       : name.starts_with( "RDG heap " ) ? result.RdgHeaps
-                       : name.starts_with( "RDG " )      ? result.RdgExtracted
-                                                         : result.LedgerTags ) += static_cast<std::size_t>( size );
-                     const auto owner = static_cast<std::size_t>( MemoryOwnerOf( name ) );
-                     result.OwnerBytes[owner] += size;
-                     ++result.OwnerCount[owner];
-                     Group& group =
-                          name.empty()
-                               ? unnamed[std::format( "{} usage {:#x}", type, JsonNumberAfter( object, "\"Usage\"" ) )]
-                               : named[name.starts_with( "RDG heap " ) ? std::string( name )
-                                       : name.starts_with( "RDG " )    ? std::string( "RDG extracted (all)" )
-                                                                       : std::string( "ledger tags (all)" )];
-                     group.Bytes += size;
-                     ++group.Count;
-                 } );
+            const std::optional<std::vector<NamedAllocations>> byName = CollectByName( allocator );
+            result.Read                                               = byName.has_value();
             if ( !result.Read )
             {
                 result.Text = " (vmaBuildStatsString returned nothing)";
                 return result;
+            }
+            for ( const NamedAllocations& row : *byName )
+            {
+                const std::string_view name    = row.Name;
+                const bool             noName  = row.Class == AllocationNameClass::Unnamed;
+                const bool             rdgHeap = !noName && name.starts_with( "RDG heap " );
+                const bool             rdg     = !noName && !rdgHeap && name.starts_with( "RDG " );
+                ( noName    ? result.Unnamed
+                  : rdgHeap ? result.RdgHeaps
+                  : rdg     ? result.RdgExtracted
+                            : result.LedgerTags ) += static_cast<std::size_t>( row.Bytes );
+                const auto owner = static_cast<std::size_t>( row.Owner );
+                result.OwnerBytes[owner] += row.Bytes;
+                result.OwnerCount[owner] += row.Count;
+                Group& group = noName ? unnamed[row.Name]
+                                      : named[rdgHeap ? row.Name
+                                              : rdg   ? std::string( "RDG extracted (all)" )
+                                                      : std::string( "ledger tags (all)" )];
+                group.Bytes += static_cast<std::size_t>( row.Bytes );
+                group.Count += row.Count;
             }
             const auto print = [&]( std::string_view title, const std::unordered_map<std::string, Group>& groups )
             {
@@ -1258,6 +1299,41 @@ namespace Desert::Graphic::API::Vulkan
         return QueuedCountLocked();
     }
 
+    Common::ResultStr<std::vector<NamedAllocations>> VulkanAllocator::AllocationsByName() const
+    {
+        using Rows = std::vector<NamedAllocations>;
+        if ( s_VmaAllocator == VK_NULL_HANDLE )
+            return Common::MakeError<Rows>( "no device allocator to walk" );
+        std::optional<Rows> rows = CollectByName( s_VmaAllocator );
+        if ( !rows )
+            return Common::MakeError<Rows>( "vmaBuildStatsString returned no detailed map" );
+        // The ledgers are read AFTER the walk: every creation path names its allocation (vmaSetAllocationName)
+        // before it records the ledger row, so a name the walk saw is already in its ledger by now - unless the
+        // allocation was destroyed in between, and then its row is gone from VMA too.
+        std::unordered_set<std::string> tags;
+        for ( const AllocationLedger::TagTotal& total : m_Ledger.ByTag() )
+            tags.insert( total.Tag );
+        // RdgDedicatedLedger records the bare resource name; VMA holds it as "RDG <resource>".
+        std::unordered_set<std::string> rdgResources;
+        for ( const AllocationLedger::TagTotal& total : RdgDedicatedLedger().ByTag() )
+            rdgResources.insert( total.Tag );
+        constexpr std::string_view kRdgPrefix     = "RDG ";
+        constexpr std::string_view kRdgHeapPrefix = "RDG heap ";
+        for ( NamedAllocations& row : *rows )
+        {
+            if ( row.Class == AllocationNameClass::Unnamed )
+                continue;
+            const std::string_view name = row.Name;
+            if ( tags.contains( row.Name ) )
+                row.Class = AllocationNameClass::TagLedger;
+            else if ( name.starts_with( kRdgHeapPrefix ) ||
+                      ( name.starts_with( kRdgPrefix ) &&
+                        rdgResources.contains( std::string( name.substr( kRdgPrefix.size() ) ) ) ) )
+                row.Class = AllocationNameClass::RenderGraph;
+        }
+        return Common::MakeSuccess( std::move( *rows ) );
+    }
+
     std::size_t VulkanAllocator::QueuedCountLocked() const
     {
         return m_BufferDeletionQueue.size() + m_ImageDeletionQueue.size() + m_FramebufferDeletionQueue.size() +
@@ -1319,13 +1395,14 @@ namespace Desert::Graphic
         const VmaAllocator allocator = API::Vulkan::s_VmaAllocator;
         if ( allocator == VK_NULL_HANDLE )
             return Common::MakeError<Owners>( "no device allocator to walk" );
-        Owners     owners{};
-        const bool read = API::Vulkan::WalkDetailedMap(
-             allocator,
-             [&owners]( std::string_view, const uint64_t size, const std::string_view name, std::string_view )
-             { owners[static_cast<std::size_t>( MemoryOwnerOf( name ) )] += size; } );
-        if ( !read )
+        // The palette's log (VulkanAllocator::AllocationsByName) walks the same rows: its owner totals are these.
+        const std::optional<std::vector<API::Vulkan::NamedAllocations>> rows =
+             API::Vulkan::CollectByName( allocator );
+        if ( !rows )
             return Common::MakeError<Owners>( "vmaBuildStatsString returned no detailed map" );
+        Owners owners{};
+        for ( const API::Vulkan::NamedAllocations& row : *rows )
+            owners[static_cast<std::size_t>( row.Owner )] += row.Bytes;
         return Common::MakeSuccess( owners );
     }
 
