@@ -53,6 +53,8 @@ def save(s):
     tmp = "%s.%d.tmp" % (limits.BOARD_STATE, os.getpid())  # per-process: two hooks sharing one tmp interleave
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(s, f)  # ASCII on purpose: the file is read back under any locale
+        f.flush()
+        os.fsync(f.fileno())  # a BSOD after the rename must not leave the name over zero pages (12-15)
     os.replace(tmp, limits.BOARD_STATE)
 
 

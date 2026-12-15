@@ -624,11 +624,26 @@ def ratchet_count(tree, rev="HEAD"):
 
 
 # ---- state ----------------------------------------------------------------------------------------------------------
-def load():
+def _read_state(path):
     try:
-        with open(limits.PIPELINE, encoding="utf-8") as f:
-            s = json.load(f)
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
     except (OSError, ValueError):
+        return None
+
+
+def load():
+    """The state; a torn file (12-15: a BSOD left pipeline.json as zeros) falls back to the last good copy, and the
+    torn bytes are kept aside so the next save never silently replaces the only evidence with an empty state."""
+    s = _read_state(limits.PIPELINE)
+    if s is None and os.path.exists(limits.PIPELINE):
+        torn = "%s.torn-%d" % (limits.PIPELINE, int(time.time()))
+        if not any(n.startswith(os.path.basename(limits.PIPELINE) + ".torn-") for n in os.listdir(limits.STUDIO_HOME)):
+            shutil.copyfile(limits.PIPELINE, torn)
+        s = _read_state(limits.PIPELINE + ".bak")
+        print("[pipeline] %s is unreadable; state taken from %s.bak (%s)" % (
+            limits.PIPELINE, limits.PIPELINE, "found" if s is not None else "missing too - empty state"), file=sys.stderr)
+    if s is None:
         s = {}
     s.setdefault("v", 1)
     for k in ("features", "runs", "stalls", "topics"):
@@ -652,6 +667,10 @@ def _save(s):
     tmp = "%s.%d.tmp" % (limits.PIPELINE, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(s, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())  # without it a crash after the rename leaves the new name over unwritten (zero) pages
+    if _read_state(limits.PIPELINE) is not None:
+        shutil.copyfile(limits.PIPELINE, limits.PIPELINE + ".bak")  # the last good state, read when the main file is torn
     os.replace(tmp, limits.PIPELINE)
 
 
