@@ -519,9 +519,6 @@ namespace Desert::Graphic::API::Vulkan
         // The compacted-size query of a BLAS never compacted (dropped before RT_Compact, or its build refused):
         // on the frame ring too, which drains it only after the build that writes it has finished.
         if ( m_CompactedSizeQuery != VK_NULL_HANDLE )
-            allocator->RT_DestroyLater(
-                 [query  = m_CompactedSizeQuery,
-                  device = SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() )
-                                ->GetVulkanLogicalDevice()] { vkDestroyQueryPool( device, query, nullptr ); } );
+            allocator->RT_DestroyQueryPool( m_CompactedSizeQuery );
     }
 } // namespace Desert::Graphic::API::Vulkan

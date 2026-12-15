@@ -575,43 +575,41 @@ namespace Desert::Graphic::RayTracing
         const uint64_t frameBudget =
              kCompactionSourceBytesInFlight /
              std::max( 1u, Engine::FrameManager::GetInstance().GetMaxFramesInFlight() );
-        const auto compact = [&]( const void* const resource ) -> Common::BoolResultStr
+        // A refused copy stops the pump for this frame, but the rows of the BLASes already moved are still
+        // re-encoded below before the refusal is answered.
+        std::string refused;
+        const auto  compact = [&]( const void* const resource )
         {
             const auto* const geometry = static_cast<const RayTracingGeometryResource*>( resource );
-            if ( geometry == nullptr || !geometry->IsCompactionDue() )
-                return BOOLSUCCESS;
+            if ( !refused.empty() || geometry == nullptr || !geometry->IsCompactionDue() )
+                return;
             // At least one a frame, so a source past the budget alone is still compacted.
             if ( compacted != 0 && sourceBytes + geometry->GetMemoryBytes() > frameBudget )
-                return BOOLSUCCESS;
+                return;
             const Common::ResultStr<RayTracingCompaction> done = geometry->RT_Compact();
             if ( !done )
-                return Common::MakeFormattedError<bool>( "RayTracingScene: BLAS compaction: {}", done.GetError() );
+            {
+                refused = done.GetError();
+                return;
+            }
             sourceBytes += done.GetValue().SourceBytes;
             compactBytes += done.GetValue().CompactBytes;
             ++compacted;
-            return BOOLSUCCESS;
         };
         for ( const auto& row : m_RowAddressVersions )
-            if ( const Common::BoolResultStr result = compact( row.first ); !result )
-                return result;
+            compact( row.first );
         // The GPU-written rows' BLASes (the landscape grass's levels and their pressed steps): read live each
         // frame.
         for ( const RayTracingGpuInstanceSource& source : m_Gather.GpuInstanced )
         {
             if ( source.Primitive < m_Gather.Primitives.size() )
-                if ( const Common::BoolResultStr result =
-                          compact( m_Gather.Primitives[source.Primitive].Geometry );
-                     !result )
-                    return result;
+                compact( m_Gather.Primitives[source.Primitive].Geometry );
             if ( source.PressedPrimitive == kNoPressedPrimitive ||
                  static_cast<std::size_t>( source.PressedPrimitive ) + kRayTracingBladePressSteps >
                       m_Gather.Primitives.size() )
                 continue;
             for ( uint32_t k = 0; k < kRayTracingBladePressSteps; ++k )
-                if ( const Common::BoolResultStr result =
-                          compact( m_Gather.Primitives[source.PressedPrimitive + k].Geometry );
-                     !result )
-                    return result;
+                compact( m_Gather.Primitives[source.PressedPrimitive + k].Geometry );
         }
         if ( compacted != 0 )
         {
@@ -642,6 +640,8 @@ namespace Desert::Graphic::RayTracing
                  PatchRayTracingSceneRow( m_SceneRows, static_cast<uint32_t>( instance ), row ) )
                 ++m_TlasMovedRows;
         }
+        if ( !refused.empty() )
+            return Common::MakeFormattedError<bool>( "RayTracingScene: BLAS compaction: {}", refused );
         return BOOLSUCCESS;
     }
 
