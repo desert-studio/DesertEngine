@@ -5,16 +5,19 @@ Read only, from what the tools write today (one parser per fact, never a second 
   - result.txt (play_scenario.py): the verdict line, `FAIL порог <frame> <metric> got <x> need <op> <n>` per threshold
     that did not hold, `gpu <System> <ms>` per system of a Мерило run's closing profile-dump;
   - scenario.scn (the run's copy): the `Порог` lines - the scenario's own thresholds, drawn as the series' limits;
-  - editor.log: the last `profile-dump` through scripts/Dev/frames_metric.py (dump_lines, FRAME_LEVEL, its per-pass
-    table), the memory budget line and `[Startup] phase <name>: N item(s) in X s (expected Y s)`;
+  - editor.log through scripts/Dev/frames_metric.py: a `Порог` profile metric by profile_metric at the dump
+    play_scenario measured it at (the line_NNN_profile-dump.txt replies before its frame), the closing dump's systems
+    (gpu_systems) and FRAME_LEVEL values, the memory budget line, `[Startup] phase <name>: N item(s) in X s (expected
+    Y s)`;
   - <frame>.boot.txt: key=value of the loading measure.
 A finished run is immutable: its row is cached in limits.PANEL_HOME/cache/<CODE>.json keyed by result.txt's
 (mtime, size) - a run is parsed once.
 
-A point is red when its run's result.txt has a `FAIL порог` line for that metric: the label is that line's got / need
-(the reference the acceptance names). Metric keys are the `Порог` words: `profile:gpu-system:<System>`,
-`profile:<frame-level key>`, `profile:<column>:<scope>` of the per-pass table, `boot:<frame>:<key>`,
-`startup:<phase>` (seconds).
+Series keys: a threshold is `<metric>@<frame>` (its `Порог` words; one metric may be gated at several frames, each at
+its own dump), red when the run's result.txt has its `FAIL порог` line - the label is that line's got / need, the value
+profile_metric's own number. The closing dump gives `profile:gpu-system:<System>` and `profile:<frame-level key>`;
+then `boot:<frame>:<key>` and `startup:<phase>` (seconds). Per-pass cells are series only where a `Порог` names them
+(frames_metric has no table reader to share; see the package report).
 
 Also the instrument files of the debug and machine views: Nsight captures and passdiff files (header and `first:`
 line), knock-out runs (<CODE>-KO*) beside their base, PresentMon csv files (frame ms p50 / p99 per file).
@@ -34,11 +37,12 @@ sys.path.insert(0, os.path.join(api.REPO, "scripts", "Dev"))
 import frames_metric  # noqa: E402  the profile-dump parser play_scenario's thresholds use
 
 CACHE_DIR = limits.PANEL_HOME + "/cache"
-CACHE_VERSION = 1           # the cache is derived data: another version is rebuilt from the runs, never migrated
+CACHE_VERSION = 2           # the cache is derived data: another version is rebuilt from the runs, never migrated
 RUN_PREFIX = "scn-"         # play_scenario.py: <SCRATCH>/<CODE>/frames/scn-MMDD-HHMMSS
 LATEST = "scn-latest"       # ... and its pointer: a symlink, or scn-latest.txt naming the folder
-PASSES_KEPT = 40            # per-pass rows kept per run: the heaviest by max(gpu ms, cpu ms) of the closing dump
-PASS_COLUMNS = ("gpu-ms", "cpu-ms")  # the per-pass table's columns kept as series (frames_metric's dashed names)
+PROFILE_PREFIX = "profile:"  # a threshold metric frames_metric.profile_metric answers (play_scenario's `Порог`)
+AT = "@"                     # a threshold's series key: <metric>@<frame>
+DUMP_REPLY = re.compile(r"^line_(\d+)_profile-dump\.txt$")  # play_scenario keeps each answered dump step's reply
 KO_MARK = "-KO"             # a knock-out scenario is the base code + -KO[...] (GRASS-T0-KO2, SMEAR-KO-CSM)
 CAPTURE_SUFFIX = ".ngfx-capture"
 PASSDIFF_PREFIX = "passdiff"
@@ -138,8 +142,26 @@ def then_lines(lines):
     return out
 
 
-def _dump_values(run_dir):
-    """{metric: value} of the run's closing profile-dump (the last one in editor.log), {} without a dump."""
+def _dump_at(run_dir, frames):
+    """{frame: the profile-dump steps answered before it was shot} - play_scenario's dump_at, rebuilt from the run
+    folder: scenario.scn is its verbatim copy (line numbers hold) and line_NNN_profile-dump.txt marks each answered
+    dump step."""
+    try:
+        answered = sorted(int(m.group(1)) for m in map(DUMP_REPLY.match, os.listdir(run_dir)) if m)
+    except OSError:
+        return {}
+    shot_at = {}
+    for n, raw in enumerate(scenario_lines(run_dir), 1):
+        words = raw.strip().split(maxsplit=2)
+        if len(words) >= 2 and words[0].lower() in scn_words.THEN and words[1] in frames:
+            shot_at[words[1]] = n  # a frame named twice is read at its last shot, as play_scenario's dump_at is
+    return {frame: sum(1 for a in answered if a < n) for frame, n in shot_at.items()}
+
+
+def _dump_values(run_dir, thresholds):
+    """{metric: value} of a finished run. A threshold's profile metric is frames_metric.profile_metric at the dump
+    play_scenario measured it at, so a red point stands at its own got/need; the rest is read from the closing dump
+    (the last in editor.log) through frames_metric's own tables. {} without a dump."""
     log = f"{run_dir}/editor.log"
     dumps = 0
     try:
@@ -171,25 +193,22 @@ def _dump_values(run_dir):
         m = RUN_PEAK.search(line)
         if m:
             values["profile:run-peak-mb"] = float(m.group(1))
-    header = next((i for i, l in enumerate(lines) if l.split()[:1] == ["scope"]), None)
-    if header is not None:
-        columns = [c.replace(" ", "-") for c in re.split(r"\s{2,}", lines[header].strip())[1:]]
-        keep = [c for c in PASS_COLUMNS if c in columns]
-        rows = []
-        for line in lines[header + 1:]:
-            words = line.split()
-            if len(words) <= len(columns):
-                continue
-            scope = " ".join(words[:-len(columns)])
-            try:
-                cells = {c: float(words[len(words) - len(columns) + columns.index(c)]) for c in keep}
-            except ValueError:
-                continue
-            rows.append((max(cells.values(), default=0.0), scope, cells))
-        for _, scope, cells in sorted(rows, key=lambda r: -r[0])[:PASSES_KEPT]:
-            for c, v in cells.items():
-                values[f"profile:{c}:{scope}"] = v
+    measured = [th for th in thresholds if th["metric"].startswith(PROFILE_PREFIX)]
+    dump_at = _dump_at(run_dir, {th["frame"] for th in measured})
+    for th in measured:
+        if th["frame"] not in dump_at:
+            continue  # the run failed before this frame was shot: play_scenario measured nothing either
+        try:
+            values[threshold_key(th)] = frames_metric.profile_metric(run_dir, th["metric"][len(PROFILE_PREFIX):],
+                                                                     dump_at[th["frame"]])
+        except frames_metric.Refused:
+            continue  # refused at its dump: no value, result.txt's `FAIL порог ... got n/a (<why>)` is the point
     return values
+
+
+def threshold_key(th):
+    """The series key of a `Порог` line or of its `FAIL порог` line: both carry frame and metric."""
+    return f"{th['metric']}{AT}{th['frame']}"
 
 
 def boot_values(run_dir):
@@ -235,7 +254,8 @@ def run_row(run_dir):
     res = result_of(run_dir)
     if res is None:
         return None
-    values = _dump_values(run_dir)
+    thresholds = thresholds_of(scenario_lines(run_dir))
+    values = _dump_values(run_dir, thresholds)
     for system, ms in res["gpu"].items():  # result.txt's closing-dump lines: the number play_scenario printed
         values[f"profile:gpu-system:{system}"] = ms
     boot, boot_text = boot_values(run_dir)
@@ -244,7 +264,7 @@ def run_row(run_dir):
     for s in startup:
         values[f"startup:{s['phase']}"] = s["s"]
     return {"dir": run_dir, "t": os.path.getmtime(f"{run_dir}/result.txt"), "verdict": res["verdict"],
-            "result": res["result"], "fails": res["fails"], "thresholds": thresholds_of(scenario_lines(run_dir)),
+            "result": res["result"], "fails": res["fails"], "thresholds": thresholds,
             "values": values, "boot": boot_text, "startup": startup}
 
 
@@ -305,12 +325,12 @@ def profile(code):
     series, limits_of = {}, {}
     for row in rows:
         for th in row["thresholds"]:
-            limits_of.setdefault(th["metric"], [])
-            if th not in limits_of[th["metric"]]:
-                limits_of[th["metric"]].append(th)
+            limits_of.setdefault(threshold_key(th), [])
+            if th not in limits_of[threshold_key(th)]:
+                limits_of[threshold_key(th)].append(th)
         fails = {}
         for fl in row["fails"]:
-            fails.setdefault(fl["metric"], fl)
+            fails.setdefault(threshold_key(fl), fl)
         for metric in sorted(set(row["values"]) | set(fails)):
             fl = fails.get(metric)
             series.setdefault(metric, []).append({

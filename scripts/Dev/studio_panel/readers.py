@@ -76,7 +76,6 @@ TRANSCRIPT_TAIL_BYTES = 512 << 10
 LOG_TAIL_BYTES = 8 << 10     # the run view's editor.log tail
 BSOD_EVENTS = 20             # System event 1001 records read per check
 JOBS_KEPT = limits.PANEL_JOBS_KEEP
-MEASURE = {"мерило", "measure"}  # play_scenario.py's MEASURE words (the profile view lists the scenarios that measure)
 DRIVE_FIXED = 3
 
 
@@ -274,12 +273,29 @@ def _newest_run(frames):
     return f"{frames}/{best}" if best else ""
 
 
+def _lock_since(w):
+    """The time play_scenario took limits.GPU_LOCK when its pid is alive, else None: only a run folder written after
+    a live lock was taken is in flight (a stale lock after a BSOD, the owner's own editor or an old crashed run with
+    no result.txt is not). play_scenario's own rule: the lock pid among the live processes (guard_shell)."""
+    pid = (w.holder or {}).get("lock_pid", 0)
+    if pid <= 0:
+        return None
+    from guard_shell import process_names  # api put .claude/tools on the path
+    if pid not in process_names():
+        return None
+    try:
+        return os.path.getmtime(limits.GPU_LOCK)
+    except OSError:
+        return None
+
+
 def _step_runs(w):
     events = []
     try:
         codes = os.listdir(limits.SCRATCH)
     except OSError as e:
         raise RuntimeError(f"{limits.SCRATCH}: {e}")
+    since, looked = None, False  # the lock is read once per tick, and only when a frames dir changed
     for code in codes:
         frames = history.frames_dir(code)
         key = _mtime(frames)
@@ -287,10 +303,14 @@ def _step_runs(w):
             continue
         old = w.frames_dirs.get(code)
         w.frames_dirs[code] = key
-        if old == key or (old is None and not w.started and w.holder is None):
-            continue  # unchanged, or the first look with the GPU free: no run is in flight
+        if old == key:
+            continue
         run = _newest_run(frames)
-        if run and run not in w.active and not os.path.exists(f"{run}/result.txt"):
+        if not run or run in w.active or os.path.exists(f"{run}/result.txt"):
+            continue
+        if not looked:
+            since, looked = _lock_since(w), True
+        if since is not None and os.path.getmtime(run) >= since:
             w.active[run] = {"code": code, "shot": []}
     for run in list(w.active):
         info = w.active[run]
@@ -1003,7 +1023,7 @@ def _has_measure(w, path):
         return hit[1]
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            yes = any(line.strip().split(" ")[0].lower() in MEASURE for line in f)
+            yes = any(line.strip().split(" ")[0].lower() in api.scn_words.MEASURE for line in f)
     except OSError:
         yes = False
     w.measure_cache[path] = (key, yes)
