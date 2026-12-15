@@ -59,7 +59,8 @@ def gate(cmd):
 
 
 def start(log, codes):
-    run("merge", STUDIO + ["merge", *codes])
+    if any(P.load()["features"].get(c, {}).get("stage") != "build" for c in codes):  # a rerun after a red build or
+        run("merge", STUDIO + ["merge", *codes])                                     # refused gate is merged already
     build = ["bash", f"{LAND}/.claude/tools/build_land.sh", LAND, log]
     why = gate(" ".join(build))
     if why:
