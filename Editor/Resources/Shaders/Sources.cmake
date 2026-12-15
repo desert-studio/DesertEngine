@@ -140,6 +140,7 @@ set(DESERT_SOURCES
     "Common/SurfaceInputs.glslh"
     "Common/SurfaceLayer.glslh"
     "Common/TSRCommon.glslh"
+    "Common/TSRDrift.glslh"
     "Common/TSRRebuild.glslh"
     "Common/TSRResolveKernel.glslh"
     "Common/TSRSpatialAntiAliasing.glslh"

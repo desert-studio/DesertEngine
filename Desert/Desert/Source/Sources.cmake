@@ -1107,6 +1107,7 @@ set(DESERT_SOURCES
     "Engine/Graphic/Clouds/CloudTypeShape.hpp"
     "Engine/Graphic/ColorTemperature.hpp"
     "Engine/Graphic/ComputeImages.hpp"
+    "Engine/Graphic/ContentCapacity.hpp"
     "Engine/Graphic/DebugViewState.hpp"
     "Engine/Graphic/DefaultTextures.cpp"
     "Engine/Graphic/DefaultTextures.hpp"
