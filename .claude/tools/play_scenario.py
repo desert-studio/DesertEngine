@@ -157,6 +157,37 @@ def main():
         sys.exit(f"SCENARIO refused: {scn} is not inside the tree {tree} — pass the tree the scenario belongs to")
     hold = "--hold" in args[2:]
     code = os.path.splitext(os.path.basename(scn))[0]
+    # 12-15: two agents played an editor and a Runtime at once and the PC fell (0x50 at 18:07, 0x3B at 15:37 under
+    # parallel editors): one GPU program on the machine, so a run waits for the one alive before it starts.
+    sys.path.insert(0, HERE)
+    from guard_shell import gpu_programs_running
+    import atexit
+    lock = os.path.join(tempfile.gettempdir(), "desert-gpu-run.lock")  # one machine, one lock: two waiters never both start
+    waited = time.time()
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            if not gpu_programs_running():
+                atexit.register(os.remove, lock)
+                break
+            os.remove(lock)  # a GPU program started outside a scenario: wait for it without holding the lock
+        except FileExistsError:
+            try:
+                owner = int(open(lock).read().strip() or 0)
+            except (OSError, ValueError):
+                owner = 0
+            alive = owner and str(owner) in subprocess.run(["tasklist", "/FI", f"PID eq {owner}", "/NH"],
+                                                           capture_output=True, text=True, errors="replace").stdout
+            if not alive and time.time() - os.path.getmtime(lock) > 30:
+                os.remove(lock)  # its owner died (a crash, a kill) without its exit hook
+                continue
+        if time.time() - waited > 1800:
+            sys.exit(f"SCENARIO {code}: refused, another GPU program is still alive after 30 min - one at a time")
+        time.sleep(15)
+    if time.time() - waited > 1:
+        print(f"SCENARIO {code}: waited {time.time() - waited:.0f} s for the GPU program alive before it", flush=True)
     exe = ".exe" if WIN else ""
     # The newest built config: a Debug editor left from September silently failed six scenarios on 11-24.
     built = []
