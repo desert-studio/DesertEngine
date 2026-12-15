@@ -1750,13 +1750,15 @@ namespace Desert::Graphic::API::Vulkan
         Slot& state = m_Slots[m_Slot];
         if ( state.Blocks.empty() || state.Head + size > state.Blocks.back()->Size )
         {
-            // The frame's first block is the slot's decided capacity. An overflow adds the bytes missing to the
-            // capacity the rule gives the frame's content so far (an eighth above it), never a doubling; the next
-            // decision of the slot makes it one block again.
+            // The frame's first block is exactly the slot's decided capacity when the request fits it, so a Keep
+            // finds the one block of its capacity. An overflow adds the bytes missing to the capacity the rule
+            // gives the frame's content so far (an eighth above it), never a doubling; the next decision of the
+            // slot makes it one block again.
             const uint64_t wanted  = GrownCapacity( state.Staged + size, kRule );
             const uint64_t missing = wanted > state.Held ? wanted - state.Held : 0;
-            const uint64_t decided = state.Blocks.empty() ? state.Capacity.Capacity : 0;
-            const uint64_t made    = std::max( { decided, missing, GranuleCeil( size, kRule.Granule ) } );
+            const uint64_t made    = state.Blocks.empty() && size <= state.Capacity.Capacity
+                                          ? state.Capacity.Capacity
+                                          : std::max( missing, GranuleCeil( size, kRule.Granule ) );
             std::unique_ptr<Block> block;
             if ( Common::BoolResultStr result = MakeBlock( made, block ); !result )
                 return Common::MakeFormattedError<Span>( "{}", result.GetError() );
