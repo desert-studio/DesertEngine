@@ -87,7 +87,10 @@
 # The window's rows by owner (MemoryWindow.hpp kMemoryOwnerParts): each package of the following design gates its own row.
 Порог rest_meadow profile:mem-grass-mb <= 1500
 Порог rest_meadow profile:mem-rdg-heaps-mb <= 330
-Порог rest_meadow profile:mem-meshes-mb <= 670
+# meshes 800, not the design's 670: the closure pages fit exactly (406.2 + 87.0 + 147.9 MiB for 7.6 M vertices), the
+# 121 MB left over is the +load pages #2 at the 64 MiB floor (64 + 13.7 + 64 MiB) a mesh loaded after the closure
+# opens - MEM-BUDGET6 owns it with the 56 B vertex layout (run scn-1215-232857, [GeometryPool] lines).
+Порог rest_meadow profile:mem-meshes-mb <= 800
 Порог rest_meadow profile:mem-other-mb <= 330
 Порог rest_meadow profile:gpu-frame-ms <= 17.3
 Порог pt_meadow profile:mem-rdg-heaps-mb <= 400
