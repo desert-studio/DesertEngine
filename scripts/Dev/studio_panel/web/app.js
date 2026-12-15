@@ -16,7 +16,7 @@ const LABELS = {  // every api.VIEWS name has its Russian tab label here (selfte
   agents: "Агенты", build: "Сборка", debug: "Отладка", profile: "Профиль", board: "Доска", machine: "Машина",
 };
 const DRILL = new Set(["run"]);  // opened from a row, not a tab
-const STATE_RU = {
+const STATE_RU = {  // api.JOB_STATES in Russian; this and TERMINAL are checked against api.py by selftest.py
   queued: "в очереди", held: "отложена", waiting: "ждёт", running: "идёт", done: "готово", failed: "упала",
   refused: "отказ", cancelled: "отменена", lost: "потеряна",
 };

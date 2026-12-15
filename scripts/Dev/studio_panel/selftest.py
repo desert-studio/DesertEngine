@@ -62,6 +62,7 @@ class Report:
 
     def __init__(self):
         self.lines, self.failed = [], []
+        self.alive = []  # ids of our jobs not confirmed ended: while any is left the GPU lock stays held
 
     def check(self, ok, line):
         self.lines.append(("ok   " if ok else "FAIL ") + line)
@@ -334,6 +335,19 @@ def page_keys(name):
     return set(re.findall(r"(?:^|,)\s*(\w+):", m.group(1), re.M)) if m else set()
 
 
+def _without_job(line):
+    payload = api.hook_payload(line, "", limits.LAND_TREE)
+    del payload[api.PANEL_JOB_KEY]
+    return payload
+
+
+def page_set(name):
+    """The strings of `const <name> = new Set([...]);` of web/app.js."""
+    with open(os.path.join(HERE, "web", "app.js"), encoding="utf-8") as f:
+        m = re.search(rf"^const {name} = new Set\(\[(.*?)\]\);", f.read(), re.S | re.M)
+    return set(re.findall(r'"(\w+)"', m.group(1))) if m else set()
+
+
 def take_lock():
     """The GPU lock with our pid, only when free (O_EXCL); an error string when somebody holds the GPU."""
     holder = api.gpu_holder()
@@ -385,7 +399,11 @@ def main():
     except Exception as e:  # noqa: BLE001  the selftest's own breakage is a FAIL line with its reason, not a traceback
         rep.check(False, f"selftest stopped: {type(e).__name__}: {e}")
     finally:
-        rep.check(drop_lock(), f"GPU lock {limits.GPU_LOCK} released")
+        if rep.alive:  # a job of ours may still start play_scenario: releasing the lock would let a 2nd GPU run in
+            rep.check(False, f"GPU lock {limits.GPU_LOCK} kept: job(s) {', '.join(rep.alive)} did not end; cancel "
+                             f"them, then delete the lock")
+        else:
+            rep.check(drop_lock(), f"GPU lock {limits.GPU_LOCK} released")
     with open(f"{out}/index.txt", "w", encoding="utf-8") as f:
         f.write("".join(f"{k}.png  {v}\n" for k, v in THEN.items()))
     head = (f"PASS {len(rep.lines)} checks" if not rep.failed
@@ -401,6 +419,10 @@ def run(args, out, home, rep):
     # the page draws every view of the contract and listens to every topic of it
     lost = sorted(set(api.VIEWS) - page_keys("LABELS"))
     rep.check(not lost, f"page tabs cover api.VIEWS" + (f"; no label for {', '.join(lost)}" if lost else ""))
+    for what, page, contract in (("job states", page_keys("STATE_RU"), set(api.JOB_STATES)),
+                                 ("terminal states", page_set("TERMINAL"), set(api.TERMINAL))):
+        rep.check(page == contract, f"page {what} == api" + ("" if page == contract else
+                                                             f"; page {sorted(page)}, api {sorted(contract)}"))
     topics = page_keys("TOPIC_VIEWS")
     rep.check(topics == set(api.TOPICS), f"page topics == api.TOPICS" + (
         f"; page lacks {sorted(set(api.TOPICS) - topics)}, extra {sorted(topics - set(api.TOPICS))}"
@@ -421,17 +443,20 @@ def run(args, out, home, rep):
     with open(scn, "w", encoding="utf-8") as f:
         f.write("Тогда probe the selftest's queued scenario: the scheduler must never start it\n")
     passed, refused_with = 0, 0
-    for line in direct_entries(scn):
-        plain = api.hook_payload(line, "", limits.LAND_TREE)
-        del plain[api.PANEL_JOB_KEY]
-        verdict = agent_guard.decide(plain)
-        if not (verdict and verdict[0] == "deny"):
+    dry, agent_guard.DRY = agent_guard.DRY, True  # judged, not logged: no made-up denies in the guard's real log
+    try:
+        verdicts = [(line, agent_guard.decide(_without_job(line)),
+                     agent_guard.decide(api.hook_payload(line, "jselftest", limits.LAND_TREE)))
+                    for line in direct_entries(scn)]
+    finally:
+        agent_guard.DRY = dry
+    for line, plain, with_job in verdicts:
+        if not (plain and plain[0] == "deny"):
             passed += 1
             rep.note(f"passed without {api.PANEL_JOB_KEY}: {line}")
-        verdict = agent_guard.decide(api.hook_payload(line, "jselftest", limits.LAND_TREE))
-        if verdict and verdict[0] == "deny":
+        if with_job and with_job[0] == "deny":
             refused_with += 1
-            rep.note(f"denied with {api.PANEL_JOB_KEY}: {line} - {verdict[1][:200]}")
+            rep.note(f"denied with {api.PANEL_JOB_KEY}: {line} - {with_job[1][:200]}")
     rep.threshold("page_now", "direct-entries-passed-of-6", passed, "==", 0)
     rep.threshold("page_now", "direct-entries-denied-with-panel-job", refused_with, "==", 0)
 
@@ -574,12 +599,14 @@ def run(args, out, home, rep):
     finally:
         if browser:
             browser.close()
-        for jid in jobs:  # every job of ours ends before the lock is released: none may start an editor after us
+        rep.alive = list(jobs)  # every job of ours ends before the lock is released: none may start an editor after us
+        for jid in jobs:
             st = panel.call("GET", f"/api/jobs/{jid}")[1].get("state", "")
             if st not in api.TERMINAL:
                 _, body = panel.call("POST", f"/api/jobs/{jid}/cancel", {})
                 st = body["job"]["state"] if "job" in body else f"refused: {body.get('refused')}"
-            rep.check(st in api.TERMINAL, f"job {jid} ended: {st}")
+            if rep.check(st in api.TERMINAL, f"job {jid} ended: {st}"):
+                rep.alive.remove(jid)
         httpd.shutdown()  # the lock is released by main() after this, with every job of ours ended
         httpd.server_close()
         if probe_dir:
