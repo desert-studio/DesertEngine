@@ -638,9 +638,8 @@ namespace Desert::Graphic
             }
             case 21:
             {
-                // FXAA filters the HDR scene colour at the render extent before any upscale (GRASS-COVERAGE D9,
-                // AddFrameTemporal): its input and output are graph textures, so it has no target framebuffer.
-                // It only runs when the machine's post AA is FXAA.
+                // FXAA filters the scene colour before any upscale on graph textures: no target framebuffer
+                // (GRASS-COVERAGE D9, AddFrameTemporal). It only runs when the machine's post AA is FXAA.
                 RegisterSystem<System::FXAARenderer>( m_Systems.FXAA, this, std::shared_ptr<Framebuffer>{} );
                 if ( !m_Systems.FXAA->Initialize() )
                     LOG_ERROR( "[SceneRenderer] FXAA did not initialise; every frame under it names the refusal "
@@ -5598,11 +5597,8 @@ namespace Desert::Graphic
         // (UE: TAA -> DOF -> MotionBlur), under the same single-sample rule.
         const bool depthOfField = DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
                                   m_TargetFramebuffer->GetSpecification().Samples == 1;
-        // GRASS-COVERAGE D9: FXAA / SMAA filter the scene colour at the render extent, before the spatial upscale
-        // and the SSAA downsample (AMD FSR 1 Integration Guide: a spatial upscale takes an already antialiased
-        // frame; UE: FXAA before PrimaryUpscale) - at 87 % they ran after the stretch, on twice the aliasing. A
-        // frame with one comes here as motion blur's does. A temporal method's post AA is None (BeginScene), and
-        // FXAA / SMAA always render one sample (ResolveAntiAliasingForPath).
+        // FXAA / SMAA filter the scene colour at the render extent, before any upscale or downsample (GRASS-COVERAGE
+        // D9; FSR 1 guide, UE PrimaryUpscale). A temporal method's post AA is None (BeginScene).
         const bool postAA = m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA ||
                             m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA;
         if ( !m_TargetFramebuffer ||
@@ -5631,10 +5627,8 @@ namespace Desert::Graphic
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
         // The upscaler's exposure as two operands (TemporalUpscalerInputs::ExposureScale); the tonemap owns its mode
         // and manual scale. The AutoExposure node runs in manual mode too, but only auto mode tonemaps by it.
-        // Auto mode hands scale 1 (the adapted luminance maps to 1.0), not the composite's middle grey: at middle grey
-        // the vendor resolves see a 5.5x darker frame and flash single blade pixels against the converged pose
-        // (GRASS-AA-FINISH posepop d100 36 / q100 52.5 at middle grey, 1 / 10.5 at scale 1, scn-1210-173427 vs 175249);
-        // the FSR motion flicker does not depend on it (GRASS-FSR-ROOT-KO2).
+        // Auto mode hands scale 1, not middle grey: at middle grey the vendor resolves see a 5.5x darker frame and
+        // flash single blade pixels (GRASS-AA-FINISH posepop d100 36 -> 1, q100 52.5 -> 10.5).
         const System::TonemapRenderer& tonemap  = *m_Systems.Tonemap;
         const bool                     fromNode = tonemap.IsAutoExposureEnabled() && exposure.IsValid();
         const float exposureScale = fromNode ? 1.0f
