@@ -185,8 +185,8 @@ namespace Desert::Graphic
 
     // The TAA preset of a ResolvedQuality: HistoryScreenPercentage = kTaaHistoryScreenPercentage,
     // HistoryUpdateQuality = Parameter::TemporalAAQuality (0..2, the row's meaning since TAA1: the history
-    // kernel's quality), ShadingRejectionFlickering, ReprojectionField, Resurrection and ThinGeometryDetection
-    // false, RejectionAntiAliasing 0. Reads no r.TSR.* row.
+    // kernel's quality), ReprojectionField from Parameter::TsrReprojectionField (the row TSR reads),
+    // ShadingRejectionFlickering, Resurrection and ThinGeometryDetection false, RejectionAntiAliasing 0.
     [[nodiscard]] TsrQuality ReadTaaQuality( const Common::Scalability::ResolvedQuality& quality );
 
     // The quality @p method resolves with: ReadTsrQuality for TemporalMethod::TSR, ReadTaaQuality for

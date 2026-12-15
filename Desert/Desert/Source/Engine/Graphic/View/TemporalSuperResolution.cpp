@@ -563,12 +563,15 @@ namespace Desert::Graphic
         // The TAA preset over the chain: a history above the output grid (kTaaHistoryScreenPercentage) and the
         // row TAA always had, AntiAliasing.TemporalQuality (0..2, clamped by Resolve), as the history kernel's
         // quality; every rejection heuristic at its lowest, so TSR.MeasureFlickeringLuma, TSR.DetectThinGeometry
-        // and TSR.RecordPersistentFrame do not run. Reads no r.TSR.* row.
+        // and TSR.RecordPersistentFrame do not run. The reprojection field is not a rejection heuristic but the
+        // reprojection itself (depth-anti-aliased, with the jacobian of the parallax stretch on a walk): the TAA
+        // preset shares TSR's row, AntiAliasing.TSR.ReprojectionField, its one source. Its passes and textures
+        // (TSR.DilateVelocity, TSR.ReprojectionJacobian / Boundary) exist for every preset; the row is a uniform.
         return TsrQuality{ .HistoryScreenPercentage    = kTaaHistoryScreenPercentage,
                            .HistoryUpdateQuality       = quality.As<int>( P::TemporalAAQuality ),
                            .ShadingRejectionFlickering = false,
                            .RejectionAntiAliasing      = 0,
-                           .ReprojectionField          = false,
+                           .ReprojectionField          = quality.As<int>( P::TsrReprojectionField ) != 0,
                            .Resurrection               = false,
                            .ThinGeometryDetection      = false };
     }
