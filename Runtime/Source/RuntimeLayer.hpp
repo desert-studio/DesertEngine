@@ -85,6 +85,23 @@ namespace Desert::Player
         return std::chrono::duration<double, std::milli>( Core::StartupClock::now() - start ).count();
     }
 
+    // THE ASSET REGISTRY'S READ, as its worker finished it: the handles bound and the read's own wall time.
+    struct RegistryRead
+    {
+        std::size_t Handles  = 0;
+        double      ReadMs   = 0.0;
+        double      DoneAtMs = 0.0; // milliseconds from the process start
+    };
+
+    /// THE ASSET REGISTRY, READ ON A WORKER FROM THE PROCESS START (UE: the AssetRegistry loads during PreInit
+    /// while the RHI is created). Main.cpp starts it once the project and its mounts exist, before the
+    /// application, so the read runs beside the window, the instance and the device; the layer's attach waits for
+    /// it, loads the sound classes and only then opens the startup movie, whose sound names a class the mix must
+    /// already hold. A packaged game reads the registry its packager cooked; a loose run (a development checkout)
+    /// gathers one like the editor.
+    [[nodiscard]] std::future<Common::ResultStr<RegistryRead>>
+    StartRegistryRead( Core::StartupClock::time_point processStart );
+
     // THE START OF THE PROCESS, owned by the application (RuntimeApp) and read by the layer: the progress the
     // application's constructor and the layer's boot steps report into, and the history that weighs it.
     struct RuntimeStartup
@@ -93,6 +110,7 @@ namespace Desert::Player
         Core::StartupClock::time_point         ProcessStart{};
         std::filesystem::path                  HistoryFile; // GameUserDirectory(<project>)/StartupHistory.json
         Core::StartupHistory                   History;     // as read at the start; this start is appended to it
+        std::future<Common::ResultStr<RegistryRead>> Registry; // StartRegistryRead's, waited for by the attach
     };
 
     // The PLAYER layer: loads the opened project's scene, flips it straight into Play (scripts, physics,
@@ -111,7 +129,7 @@ namespace Desert::Player
         // start, since a tag names a start in the level it was given for.
         // @p movie: the --render-movie request; a development build's only (MovieRender.hpp).
         // @p travel: the measured travel (`--travel`, RuntimeTravelRequest.hpp); a development build's only.
-        // @p soundClasses: the project's sound class set, owned by the application; the boot loads it.
+        // @p soundClasses: the project's sound class set, owned by the application; the attach loads it.
 #if DESERT_DEV_INSTRUMENTS
         RuntimeLayer( std::string scenePathOverride, Core::PlayRequest play,
                       std::optional<MovieRenderRequest> movie, RuntimeTravelRequest travel,
@@ -156,6 +174,8 @@ namespace Desert::Player
         Common::BoolResultStr BeginSceneSwitch( const std::string& path );
         void                  AdvanceSceneSwitch();
         void                  EndSceneSwitch();
+        // The attach's wait for StartRegistryRead's result, then the sound classes; both timed in the log.
+        [[nodiscard]] Common::BoolResultStr LoadRegistryAndClasses();
         // The boot's slice of this tick; a refusal is logged once and closes the application with 1.
         [[nodiscard]] Common::BoolResultStr AdvanceBoot();
         // The present's programs resolve (the ShaderBoot adopts them first): the present can be built.
