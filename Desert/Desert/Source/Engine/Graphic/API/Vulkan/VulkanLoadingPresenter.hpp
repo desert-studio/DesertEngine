@@ -166,6 +166,9 @@ namespace Desert::Graphic::API::Vulkan
         void PostCapture( VkBuffer buffer, void* allocation, std::vector<CaptureRequest> requests );
         void FailCaptures( std::vector<CaptureRequest>& requests, const std::string& reason );
         void LogOnce( uint32_t kind, const std::string& message );
+        /// Presenter thread: a beat that cannot present for a lasting reason lets the movie go (logged once with
+        /// @p why), so MoviePlaying() turns false and the load's reveal does not wait on a picture never shown.
+        void DropMovie( const std::string& why );
 
         const std::shared_ptr<VulkanLogicalDevice> m_Device;
         const std::shared_ptr<VulkanSwapChain>     m_SwapChain;
@@ -189,7 +192,7 @@ namespace Desert::Graphic::API::Vulkan
         float                                           m_Fraction = 0.0f;
         std::string                                     m_Stage;
         std::optional<glm::vec4>                        m_Accent;
-        std::shared_ptr<Core::LoadingMovie>             m_Movie; ///< dropped once Finished, on Release
+        std::shared_ptr<Core::LoadingMovie>             m_Movie; ///< dropped once Finished, on Release, by DropMovie
         std::vector<CaptureRequest>                     m_CaptureRequests;
 
         // Hold / release (main thread) against the thread.

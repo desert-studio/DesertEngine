@@ -46,6 +46,7 @@ namespace Desert::Graphic::API::Vulkan
             kLogAccent    = 1u << 5,
             kLogCapture   = 1u << 6,
             kLogFence     = 1u << 7,
+            kLogMovie     = 1u << 8,
         };
 
         VulkanAllocator& Allocator()
@@ -267,6 +268,17 @@ namespace Desert::Graphic::API::Vulkan
     {
         const std::scoped_lock lock( m_StateMutex );
         return m_Movie != nullptr && !m_Movie->Finished();
+    }
+
+    void VulkanLoadingPresenter::DropMovie( const std::string& why )
+    {
+        std::shared_ptr<Core::LoadingMovie> movie;
+        {
+            const std::scoped_lock lock( m_StateMutex );
+            movie.swap( m_Movie );
+        }
+        if ( movie && !movie->Finished() )
+            LogOnce( kLogMovie, std::format( "the startup movie is let go unfinished: {}", why ) );
     }
 
     // ── HOLD / RELEASE ──────────────────────────────────────────────────────────────────────────────────────────
@@ -692,7 +704,10 @@ namespace Desert::Graphic::API::Vulkan
     {
         DESERT_PROFILE_SCOPE( "LoadingPresenter: beat" );
         if ( m_Broken || !Graphic::DeviceLost::AllowWork() )
+        {
+            DropMovie( "the presenter stopped (a failed submit or the device lost)" );
             return;
+        }
 
         // A rebuild requested while held (resize, OUT_OF_DATE) is this thread's: the frame boundary skips it.
         // Its Release idles the device, so the beats in flight are complete before the images go.
@@ -707,6 +722,7 @@ namespace Desert::Graphic::API::Vulkan
         if ( !rebuilt.IsSuccess() )
         {
             LogOnce( kLogRebuild, std::format( "the swap chain rebuild failed: {}", rebuilt.GetError() ) );
+            DropMovie( "the swap chain rebuild failed" );
             return;
         }
         if ( m_SwapChain->GetWidth() == 0 || m_SwapChain->GetHeight() == 0 )
@@ -775,6 +791,7 @@ namespace Desert::Graphic::API::Vulkan
         if ( const auto ensured = EnsurePictureImages( *picture ); !ensured.IsSuccess() )
         {
             LogOnce( kLogResources, ensured.GetError() );
+            DropMovie( "the picture images could not be created" );
             return;
         }
 
@@ -800,6 +817,7 @@ namespace Desert::Graphic::API::Vulkan
             if ( const auto wrote = WriteStaging( *picture, accentTexel ); !wrote.IsSuccess() )
             {
                 LogOnce( kLogResources, wrote.GetError() );
+                DropMovie( "the picture could not be staged" );
                 return;
             }
         }
@@ -825,14 +843,18 @@ namespace Desert::Graphic::API::Vulkan
             if ( !acquired.IsSuccess() )
             {
                 LogOnce( kLogAcquire, std::format( "acquire failed: {}", acquired.GetError() ) );
+                DropMovie( "the swap chain image could not be acquired" );
                 return;
             }
             if ( !Graphic::SignalsSemaphore( acquired.GetValue() ) )
             {
                 if ( !mayRebuild )
+                {
                     LogOnce( kLogRebuild,
                              "the swap chain is out of date under WorldFrames: no present until Release "
                              "(the frame boundary applies the rebuild)" );
+                    DropMovie( "the swap chain is out of date under WorldFrames until Release" );
+                }
                 return; // OUT_OF_DATE: the rebuild was requested; SkipFrames applies it on the next beat
             }
         }
@@ -932,7 +954,10 @@ namespace Desert::Graphic::API::Vulkan
 
         if ( const auto presented = m_SwapChain->PresentForPresenter( imageIndex, m_RenderComplete[imageIndex] );
              !presented.IsSuccess() )
+        {
             LogOnce( kLogPresent, presented.GetError() );
+            DropMovie( "the present failed" );
+        }
         else
         {
             NotePresent( Clock::now(), stage );
