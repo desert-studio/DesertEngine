@@ -1,11 +1,14 @@
 #pragma once
 
+#include <memory>
+#include <mutex>
 #include <optional>
 
 #include <Engine/Assets/AssetGuidRef.hpp>
 #include <Common/Content/ShaderAssetHeader.hpp>
 #include <Engine/Assets/AssetRefSerialization.hpp>
 #include <Engine/Assets/TextureAsset.hpp>
+#include <Engine/Core/Formats/ShaderProgramMeta.hpp>
 
 #include <string_view>
 
@@ -49,12 +52,27 @@ namespace Desert::Assets
             return m_TwoSided;
         }
 
+        // THE PROGRAM META OF THIS SOURCE (default program, no pass): the one parse of the text, owned here. It
+        // is computed on the first call (std::call_once, safe from any thread) and kept, value or refusal, until
+        // LoadFromFile or Unload replaces the text - they replace the answer with it. A reader that needs the
+        // template's Params asks this; it never parses GetShaderContent() itself (LOAD-ROOT D2: a parse per
+        // material-chain resolve was 75 % of the world's settle).
+        [[nodiscard]] const Common::ResultStr<Core::Formats::ShaderProgramMeta>& ProgramMeta() const;
+
     private:
+        // The answer and its once-flag are replaced as a pair (a once_flag cannot be reset), so one heap cell.
+        struct ProgramMetaAnswer
+        {
+            std::once_flag                                      Once;
+            Common::ResultStr<Core::Formats::ShaderProgramMeta> Answer;
+        };
+
         bool        m_ReadyForUse = false;
         std::string m_ShaderContent;
         std::string m_Role;
         bool        m_DefaultSurface = false;
         bool        m_TwoSided       = false;
+        std::unique_ptr<ProgramMetaAnswer> m_ProgramMeta = std::make_unique<ProgramMetaAnswer>();
     };
 
     class AssetManager;

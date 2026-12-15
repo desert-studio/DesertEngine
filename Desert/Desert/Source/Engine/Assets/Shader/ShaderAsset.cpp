@@ -8,6 +8,7 @@
 #include <Engine/Assets/TextAssetHeaderCheck.hpp>
 #include <Engine/Assets/TextAssetHeaderIdentity.hpp>
 #include <Engine/Assets/TextAssetHeaderStamp.hpp>
+#include <Engine/Core/ShaderCompiler/ShaderPreprocess/ShaderPreprocessor.hpp>
 
 #include <array>
 #include <format>
@@ -37,6 +38,7 @@ namespace Desert::Assets
         if ( !raw )
             return Common::MakeError( raw.GetError() );
         m_ShaderContent = raw.ExtractValue();
+        m_ProgramMeta   = std::make_unique<ProgramMetaAnswer>();
 
         // A shader of generation 0 states no header: it has no identity to reference, so it is refused, not
         // compiled anyway. The comment line stays in the source the compiler sees - the DSL skips it.
@@ -88,11 +90,24 @@ namespace Desert::Assets
         // shader outlives the text it was compiled from.
         m_ShaderContent.clear();
         m_ShaderContent.shrink_to_fit();
+        m_ProgramMeta = std::make_unique<ProgramMetaAnswer>();
         m_Role.clear();
         m_DefaultSurface = false;
         m_TwoSided       = false;
         m_ReadyForUse = false;
         return BOOLSUCCESS;
+    }
+
+    const Common::ResultStr<Core::Formats::ShaderProgramMeta>& ShaderAsset::ProgramMeta() const
+    {
+        ProgramMetaAnswer& answer = *m_ProgramMeta;
+        std::call_once( answer.Once,
+                        [this, &answer]
+                        {
+                            answer.Answer = Core::Preprocess::ShaderPreprocess::ParseProgramMetaForPass(
+                                 m_ShaderContent, GetMetadata().Filepath.parent_path(), "" );
+                        } );
+        return answer.Answer;
     }
 
     Common::ResultStr<AssetGuidRef> FindShaderRefByHandle( const AssetManager& manager, Common::AssetHandle shader,
