@@ -137,7 +137,10 @@ def handin_refusal(code):
     tree = pk["tree"] if pk else f"{limits.WORKTREE_ROOT}/{code}"
     if not os.path.isdir(tree):
         return None
-    rc, base = P.git(tree, "merge-base", limits.TRUNK, "HEAD")
+    # the package's own lines: against its feature's contract when it has one (a feature stacked on an unlanded land
+    # branch would otherwise answer for the whole land branch, 12-15 SMEAR-HUNT), else against trunk
+    fbase = s["features"][feat_code].get("base", "") if letter else ""
+    rc, base = (0, fbase) if fbase else P.git(tree, "merge-base", limits.TRUNK, "HEAD")
     if rc or not base:
         return None
     errs, path = [], ""
