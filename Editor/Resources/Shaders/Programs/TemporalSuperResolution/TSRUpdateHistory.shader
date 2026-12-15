@@ -53,8 +53,16 @@ Shader "TSRUpdateHistory"
         // against 36.5 at 1/16 (KO3, scn-1210-000645) and the slope to -1.04 against -0.72. Only the frame's weight
         // and the box follow the rule; the rejection clamps (WeightClampingRejection, the speed clamp, the
         // responsive floor) keep UE's count.
+        // THE UNIT OF THE VALIDITY (SMEAR-WALK D4): a validity written at rest counts frames of the rest weight, one
+        // written in motion frames of UE's; CycleTravelTexture's a records which (1 at rest), and the next frame
+        // brings the loaded validity into its own unit, so samples of a walk never weigh four times those of rest.
         const float kConvergedRestWeightScale = 0.25;
         const float kConvergedRestBoxScale    = 4.0;
+        // THE PARALLAX LIMIT (SMEAR-WALK D2, D3, not UE): a history pixel keeps no more samples than it takes the
+        // depths of its 3x3 to slide this many OUTPUT pixels against each other (TSR.DilateVelocity's parallax
+        // speed). It is the definition of the smear: content moved further than a pixel belongs to another pixel.
+        // The floor is one sample, as in a disoccluded area; a rotation, a still camera and wind give speed 0.
+        const float kParallaxTravelPixels = 1.0;
 
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
         // of these, bound once by the pass; a same-name macro after each texture keeps the sampled form.
@@ -87,7 +95,8 @@ Shader "TSRUpdateHistory"
         // each ONE persistent image: every pixel loads last frame's value at its own texel and stores this frame's
         // into the same texel. Envelope: r,g the luma box over the last closed cycle, b,a over the open one. Accum:
         // rgb the weighted sum of the open cycle's filtered frames, a the weights (a < 0 broken). Travel: r,g the
-        // box's travel over the closed / open cycle, b 1 while the colour history holds a closed cycle's mean, a 0.
+        // box's travel over the closed / open cycle, b 1 while the colour history holds a closed cycle's mean, a the unit
+        // of the colour history's validity (1: written at rest, kConvergedRestWeightScale; 0: in motion).
         layout(binding = 16, rgba16f) restrict uniform image2D CycleEnvelopeTexture;
         layout(binding = 17, rgba16f) restrict uniform image2D CycleAccumTexture;
         layout(binding = 18, rgba16f) restrict uniform image2D CycleTravelTexture;
@@ -286,7 +295,8 @@ Shader "TSRUpdateHistory"
             const bool resurrected = ResurrectionEnabled > 0.5 && (bits & kRejectionResurrected) != 0u;
 
             // The reprojection vector, corrected by the jacobian across the input pixel (UE :797-834).
-            vec2  velocity                      = texelFetch(DilatedVelocityTexture, fetchPixel, 0).xy;
+            const vec4 dilatedVelocity          = texelFetch(DilatedVelocityTexture, fetchPixel, 0);
+            vec2  velocity                      = dilatedVelocity.xy;
             float reprojectionUpscaleCorrection = 1.0;
             mat2  jacobian                      = mat2(0.0);
             vec2  jacobianAt                    = jacobianCoordinate;
@@ -315,6 +325,9 @@ Shader "TSRUpdateHistory"
 
             // The output pixel velocity: the speed clamp, the converged-history rule and the cycle all read it.
             const float outputPixelVelocity = length(velocity * 0.5 * OutputSize);
+            // The parallax speed (TSR.DilateVelocity, render pixels per frame) in output pixels, by the same ratio of
+            // sizes. A camera quantity: the resurrection's and the field's corrections of the vector do not change it.
+            const float outputParallaxSpeed = dilatedVelocity.a * (OutputSize.x / RenderSize.x);
             // The converged history at rest (kConvergedRestWeightScale): UE's count and box on a moving pixel.
             const bool  convergedAtRest     = outputPixelVelocity * CycleLength < kAntiFlickerRestTravelPixels;
             const float convergedHysteresis = HistoryHysteresis * (convergedAtRest ? kConvergedRestWeightScale : 1.0);
@@ -324,6 +337,10 @@ Shader "TSRUpdateHistory"
             const bool offScreen = HistoryValid < 0.5 || any(lessThan(prevUv, vec2(0.0))) ||
                                    any(greaterThan(prevUv, vec2(1.0)));
             const bool noHistory = offScreen || (parallaxRejected && !resurrected);
+            // THE CYCLE's histories are kept exactly while the pixel is on screen with a valid history; the travel is
+            // loaded here, before the validity, because its a is the unit the previous validity was written in.
+            const bool keepCycle  = CycleHistoryValid > 0.5 && !offScreen;
+            const vec4 prevTravel = keepCycle ? imageLoad(CycleTravelTexture, pixel) : vec4(0.0);
 
             // THE CYCLE's sample position: the jitter's alone (:135-137), taken before the spatial anti-aliasing offset
             // below moves the running path's position by the history's rejection.
@@ -350,6 +367,14 @@ Shader "TSRUpdateHistory"
                 prevColor    = history.rgb * (resurrected ? ResurrectionPreExposureCorrection : HistoryPreExposureCorrection);
                 prevValidity = history.a;
             }
+            // The previous validity in this frame's unit (kConvergedRestWeightScale): the first frame at rest after
+            // motion counts the walk's samples at the rest weight, the first frame of motion after rest counts the
+            // rest's samples at UE's (up to a full history). Without a kept history the mark is 0 and the validity 0.
+            const bool prevAtRestUnit = prevTravel.a > 0.5;
+            if (convergedAtRest && !prevAtRestUnit)
+                prevValidity *= kConvergedRestWeightScale;
+            else if (!convergedAtRest && prevAtRestUnit)
+                prevValidity = min(prevValidity / kConvergedRestWeightScale, 1.0);
 
             // The kernel and the weights (UE :1102-1170).
             float currentWeight;
@@ -437,6 +462,14 @@ Shader "TSRUpdateHistory"
                 const float filteredLuma        = TsrLuma(filtered);
                 const float largest             = max(filteredLuma, prevLuma);
                 maxValidity = max(maxValidity, largest > 0.0 ? abs(filteredLuma - prevLuma) / largest : 0.0);
+                // THE PARALLAX LIMIT (kParallaxTravelPixels), below the stability raise: a history whose window
+                // slides apart is not kept by its contrast with the frame. One sample is the frame's weight in this
+                // frame's unit, convergedHysteresis (HistoryHysteresis on a moving pixel, where the limit acts); the
+                // max in the divisor keeps the quotient finite and <= 1 where the speed is too small to bound anything.
+                const float parallaxTravel   = kParallaxTravelPixels * convergedHysteresis;
+                const float parallaxValidity = clamp(parallaxTravel / max(outputParallaxSpeed, parallaxTravel),
+                                                     convergedHysteresis, 1.0);
+                maxValidity = min(maxValidity, parallaxValidity);
                 prevWeight  = min(prevWeight, maxValidity);
             }
 
@@ -472,10 +505,8 @@ Shader "TSRUpdateHistory"
             // The envelope and the travel are read at the pixel, not reprojected: kept whole only where the pixel is
             // still (AntiFlickerStillness), restarted at this frame's box where it moves.
             const float hold          = AntiFlickerStillness(outputPixelVelocity);
-            const bool  keepCycle     = CycleHistoryValid > 0.5 && !offScreen;
             const vec4  prevEnvelope  = keepCycle ? imageLoad(CycleEnvelopeTexture, pixel) * HistoryPreExposureCorrection
                                                   : frameBox.xyxy;
-            const vec4  prevTravel    = keepCycle ? imageLoad(CycleTravelTexture, pixel) : vec4(0.0);
             const vec4  envelope      = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
             const vec2  travel        = AntiFlickerCycleTravel(prevTravel.xy * HistoryPreExposureCorrection, prevEnvelope,
                                                                frameBox, CyclePhase);
@@ -519,7 +550,9 @@ Shader "TSRUpdateHistory"
             // previous frame exactly when the colour history does.
             imageStore(CycleEnvelopeTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, hold));
             imageStore(CycleAccumTexture, pixel, cycleAccum);
-            imageStore(CycleTravelTexture, pixel, vec4(AntiFlickerTravelToKeep(travel, hold), closedMark, 0.0));
+            // a: the unit of this frame's validity, the one the weights above were computed in (kConvergedRestWeightScale).
+            imageStore(CycleTravelTexture, pixel,
+                       vec4(AntiFlickerTravelToKeep(travel, hold), closedMark, convergedAtRest ? 1.0 : 0.0));
         }
     }
 }

@@ -29,6 +29,10 @@ Shader "TSRDilateVelocity"
         // offset to the closest depth and the boundary, UE EncodeReprojectionBoundary); 0 writes both as 0, except
         // with ThinGeometryDetection, where the boundary holds the dilating offset alone (UE
         // CONFIG_THIN_GEOMETRY_EDGE_REPROJECTION, TSRDilateVelocity.usf :325, :393) for TSR.DetectThinGeometry.
+        //
+        // THE PARALLAX SPEED (SMEAR-WALK, not UE): DilatedVelocityTexture's a, always written (with or without the
+        // field), carried unchanged by TSR.DecimateHistory and read by TSR.UpdateHistory's parallax limit of the
+        // history validity. See ParallaxSpeed.
         LocalSize(8, 8, 1);
 
         #include <Common/TSRCommon.glslh>
@@ -41,7 +45,7 @@ Shader "TSRDilateVelocity"
         #define SceneDepthTexture sampler2D(SceneDepthTexture, PointClampSampler)
         Uniform(2) texture2D VelocityTexture;   // NDC current - previous, RenderExtent
         #define VelocityTexture sampler2D(VelocityTexture, PointClampSampler)
-        layout(binding = 3, rgba16f) restrict writeonly uniform image2D DilatedVelocityTexture; // xyz: NDC velocity
+        layout(binding = 3, rgba16f) restrict writeonly uniform image2D DilatedVelocityTexture; // xyz: NDC velocity, a: parallax speed (render pixels per frame)
         layout(binding = 4, r32f) restrict writeonly uniform image2D ClosestDepthTexture;       // device depth
         layout(std430, binding = 5) restrict buffer TSRPrevAtomicBuffer
         {
@@ -93,6 +97,38 @@ Shader "TSRDilateVelocity"
         vec2 PixelVelocityN(ivec2 o)
         {
             return s_PixelVelocity[o.y + 1][o.x + 1];
+        }
+
+        // THE PARALLAX SPEED of the 3x3 (render pixels per frame): how fast the window's depths slide against each
+        // other under the camera's motion - the largest, over the window's other 8 depths, distance between the previous
+        // position of THIS pixel's centre @p ndc at the neighbour's depth and at the window's @p closestDepth.
+        // A history pixel keeps samples that drifted apart by this much per frame (the blades of a meadow on a walk),
+        // so TSR.UpdateHistory bounds its validity by it. The camera alone makes it: a pure rotation gives 0 (the
+        // previous position does not depend on the depth), a still camera gives 0, wind and moving objects never
+        // enter. clipToPrevClip * vec4(ndc, d, 1) is linear in d - the point at depth 0 plus d times the matrix's
+        // z column - so the nine reprojections are one product and nine multiply-adds. A depth whose previous
+        // position does not exist (behind the previous camera, w <= 0) has no parallax to measure; the
+        // reprojection itself leaves the screen there.
+        float ParallaxSpeed(vec2 ndc, float closestDepth, mat4 clipToPrevClip)
+        {
+            const vec4 atDepthZero = clipToPrevClip * vec4(ndc, 0.0, 1.0);
+            const vec4 perDepth    = clipToPrevClip[2];
+            const vec4 closestClip = atDepthZero + perDepth * closestDepth;
+            if (closestClip.w <= 1e-6)
+                return 0.0;
+            const vec2 closestPrev = closestClip.xy / closestClip.w;
+            float      speed       = 0.0;
+            for (int y = -1; y <= 1; ++y)
+            {
+                for (int x = -1; x <= 1; ++x)
+                {
+                    const vec4 clip = atDepthZero + perDepth * DepthN(ivec2(x, y));
+                    if (clip.w <= 1e-6)
+                        continue;
+                    speed = max(speed, 0.5 * length((clip.xy / clip.w - closestPrev) * RenderSize));
+                }
+            }
+            return speed;
         }
 
         // UE ComputeDepthBilaterals: how much each of the four neighbours along (directionE, directionS) lies on the
@@ -229,7 +265,7 @@ Shader "TSRDilateVelocity"
             // UE :375 PrevClosestDeviceZ = ClosestDeviceZ - DilatedScreenVelocity.z.
             const float prevClosest = clamp(closest - velocity.z, 0.0, 1.0);
 
-            imageStore(DilatedVelocityTexture, pixel, vec4(velocity, 0.0));
+            imageStore(DilatedVelocityTexture, pixel, vec4(velocity, ParallaxSpeed(ndc, closest, clipToPrevClip)));
             imageStore(ClosestDepthTexture, pixel, vec4(closest));
 
             uint  encodedJacobian = 0u;
