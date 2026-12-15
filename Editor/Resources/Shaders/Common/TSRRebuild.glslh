@@ -119,7 +119,8 @@ vec3 TsrComposeInput(vec3 rebuilt, vec3 soft, vec3 tight, float noiseFiltering, 
 // --- the probe ---------------------------------------------------------------------------------------------------
 // One history texel of TSR.Probe:
 //   R  1 - refineShare            the share of the texel's input that is rebuilt from the frame alone
-//   G  historyShare               prevWeight / (prevWeight + currentWeight) of the blend that stores the texel
+//   G  historyShare               the history's share of the blend that stores the texel, after the drift budget
+//                                 (TsrDriftHistoryShare, Common/TSRDrift.glslh) took its part
 //   B  noiseFiltering             the share of the soft bell inside the rebuilt part
 //   A  lowFrequencyRejection      TSR.RejectShading's verdict as UpdateHistory read it (1 = history accepted)
 vec4 TsrProbePack(float refineShare, float historyShare, float noiseFiltering, float lowFrequencyRejection)
