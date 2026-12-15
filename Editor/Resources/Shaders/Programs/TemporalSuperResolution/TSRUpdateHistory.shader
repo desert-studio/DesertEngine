@@ -12,8 +12,8 @@ Shader "TSRUpdateHistory"
         // 8-bit validity quantization :1292-1308; the history resurrection :849, :983), adapted: one pixel per lane
         // (no DPV pairs), full precision, a 3x3 input kernel (UE CONFIG_SAMPLES_COUNT 9), no lens distortion, no
         // scene-colour alpha. The resurrection reprojection (UE: written into the field by TSR.RejectShading) is
-        // computed here from the closest depth through ClipToResurrectionClip, with its jacobian by finite
-        // differences of the same projection. One invocation per HISTORY pixel; the history is linear HDR (rgb)
+        // computed here from the representative depth (TSR.ClosestDepth) through ClipToResurrectionClip, with its
+        // jacobian by finite differences of the same projection. One invocation per HISTORY pixel; the history is linear HDR (rgb)
         // with its validity (a: the accumulated weight, 1 = HistorySampleCount samples).
         //
         // Responsive translucency (TemporalUpscalerInputs::ResponsiveAA): the previous weight is held at most 3x
@@ -260,7 +260,11 @@ Shader "TSRUpdateHistory"
             const bool field         = ReprojectionField > 0.5;
 
             // The reprojection field's boundary: which side of the depth edge this history pixel is on picks the
-            // pixel whose reprojection it takes (UE FetchVelocityDilateBoundary, :752-777).
+            // pixel whose reprojection it takes (UE FetchVelocityDilateBoundary, :752-777). The near side takes the
+            // pixel at the dilating offset, as UE; the far side takes the input pixel itself, whose vector is its
+            // representative surface's (TSR.DilateVelocity, Common/TSRCommon.glslh), where UE :776 takes the
+            // opposite neighbour (-offset): in dense grass that neighbour has a nearer blade of its own, and its
+            // dilated vector is a foreign one in most cases.
             ivec2 fetchPixel         = inputPixel;
             vec2  jacobianCoordinate = dInputKOFetch;
             if (field)
@@ -272,13 +276,14 @@ Shader "TSRUpdateHistory"
                     const vec2  boundary    = DecodeReprojectionBoundary(encodedBoundary);
                     const bool  withinBound = IsHistoryPixelWithinOffsetBoundary(dInputKOFetch, boundary,
                                                                                 1.0 / InputToHistoryFactor);
-                    const ivec2 dilate      = withinBound ? offset : -offset;
+                    const ivec2 dilate      = withinBound ? offset : ivec2(0);
                     jacobianCoordinate      = dInputKOFetch - vec2(dilate);
                     fetchPixel              = TsrClampRender(inputPixel + dilate);
                 }
             }
 
-            // The rejection (UE :837-864): the field takes the dilated pixel's bits and the worst of both.
+            // The rejection (UE :837-864): the field takes the dilated pixel's bits and the worst of both (on the far
+            // side both are the input pixel's own).
             const vec4 rawRejection     = texelFetch(HistoryRejectionTexture, inputPixel, 0);
             const vec4 dilatedRejection = texelFetch(HistoryRejectionTexture, fetchPixel, 0);
             float      lowFrequencyRejection      = rawRejection.x;
@@ -302,7 +307,7 @@ Shader "TSRUpdateHistory"
             vec2  jacobianAt                    = jacobianCoordinate;
             if (resurrected)
             {
-                // The resurrection frame's reprojection of this pixel's closest surface, its jacobian by one-pixel
+                // The resurrection frame's reprojection of this pixel's representative surface, its jacobian by one-pixel
                 // finite differences (UE ResurrectionJacobian: the projection's derivative, the depth's ignored).
                 const float depth   = texelFetch(ClosestDepthTexture, inputPixel, 0).r;
                 const vec2  surface = TsrSurfaceUv(inputPixel);

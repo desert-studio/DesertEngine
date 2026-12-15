@@ -12,6 +12,14 @@
 // pixel per lane; the reprojection VECTOR is the dilated NDC velocity itself (TSR.DilatedVelocity, RGBA16F) rather
 // than UE's 16-bit-unorm packed uint.
 //
+// THE REPRESENTATIVE SURFACE (not UE): a render pixel has one reprojection vector, that of the surface its centre
+// shows, and one pass chooses it - TSR.DilateVelocity writes it to TSR.DilatedVelocity and its depth to
+// TSR.ClosestDepth; TSR.DecimateHistory, TSR.RejectShading and TSR.UpdateHistory read them and choose none of their
+// own. It is the closest of the 3x3 (UE), unless the reprojection field resolved the depth edge the dilation
+// crosses and the pixel's centre lies on its far side (IsHistoryPixelWithinOffsetBoundary at the centre): then the
+// pixel's own surface. A history pixel on the near side of that edge takes the pixel at the dilating offset; on the
+// far side, the pixel itself (UE takes the opposite neighbour, which in dense grass shows a nearer blade of its own).
+//
 // THE PARAMETERS, binding 0 of every TSR shader. The C++ side is Graphic::TsrParams (View/TemporalSuperResolution.hpp),
 // offsets pinned there by static_asserts.
 
