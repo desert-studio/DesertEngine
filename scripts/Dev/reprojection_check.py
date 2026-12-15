@@ -24,7 +24,8 @@ Prints:
 Forward shift: how far content sits ahead of its place along the flow, px (a history carried by a vector longer than
 the true one reads positive). The fastest of 3x3 stands in for the closest depth of TSR.DilateVelocity: under a walk
 the nearer surface is the faster one. Pixels counted: moving (the velocity view is not black: the sky at infinity
-does not move under a walk) and under the view's 16 px ceiling, away from the frame border."""
+does not move under a walk) and under the view's 16 px ceiling, away from the frame border. The ceiling is read from
+the PFM itself: the pre-exposure divides it, so the view's full brightness is the plateau of its brightest value."""
 import argparse
 import os
 import sys
@@ -34,7 +35,8 @@ from PIL import Image
 from scipy import ndimage as ndi
 
 VIEW_CEILING = 16.0     # VelocityView.shader: full brightness at 16 render px per frame
-SATURATED = 0.97        # a view brightness over this sits at the ceiling: its length is unknown
+SATURATED = 0.97        # a brightness over this share of the ceiling sits at it: its length is unknown
+PLATEAU = 16            # this many pixels at the brightest value (within 0.1 %) make it the view's ceiling
 KERNEL_RADIUS = 5       # the fitted kernels are (2R+1)^2
 KERNEL_SAMPLES = 120000  # pixels per kernel fit (a random subset of the region, seed 1)
 REGIONS = 4             # equal column strips of the counted pixels' bounding box, left to right
@@ -191,13 +193,19 @@ def check(run, prefix, method, threshold):
     m = KERNEL_RADIUS + 2
     mask = np.zeros((H, W), bool)
     mask[m:H - m, m:W - m] = True
-    mask &= (bright > 0.0) & (bright < SATURATED)
+    ceiling = bright.max()
+    clipped = int((bright >= ceiling * 0.999).sum()) >= PLATEAU
+    mask &= bright > 0.0
+    if clipped:
+        mask &= bright < SATURATED * ceiling
     if mask.sum() < KERNEL_SAMPLES // 10:
         raise Refused(f"{mask.sum()} moving pixels under the view's ceiling: the run has no walk at {prefix}")
 
     scale, still, best = find_scale(a0, b0, vx, vy, mask)
     vx, vy = vx * scale, vy * scale
-    print(f"{run} {prefix}: {mask.mean() * 100:.1f}% of the frame counted (moving, under the view's ceiling)")
+    held = (f"under the view's ceiling {ceiling:.4g} (its plateau of {int((bright >= ceiling * 0.999).sum())} pixels "
+            "left out)" if clipped else "no pixel at the view's ceiling")
+    print(f"{run} {prefix}: {mask.mean() * 100:.1f}% of the frame counted (moving, {held})")
     print(f"scale: view x {scale:.3f} = output px/frame (carry k-1 -> k residual x100 {best * 100:.2f}, "
           f"{still * 100:.2f} unmoved); own speed mean {np.hypot(vx, vy)[mask].mean():.2f} px/frame")
 
