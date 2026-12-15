@@ -62,7 +62,8 @@ def start(log, codes):
     if any(P.load()["features"].get(c, {}).get("stage") != "build" for c in codes):  # a rerun after a red build or
         run("merge", STUDIO + ["merge", *codes])                                     # refused gate is merged already
     build = ["bash", f"{LAND}/.claude/tools/build_land.sh", LAND, log]
-    why = gate(" ".join(build))
+    forced = os.environ.get("BUILD_WHY")  # the gate reads BUILD_WHY from the command line it is shown
+    why = gate((f'BUILD_WHY="{forced}" ' if forced else "") + " ".join(build))
     if why:
         stop(2, "the build is refused: " + why)
     print(f"[land_batch] build: {' '.join(build)}", flush=True)
