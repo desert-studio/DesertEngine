@@ -2,7 +2,7 @@
 """studio_panel.readers - every view of the studio panel, read from the files the tools already write (STUDIO-PANEL
 package B; the protocol is api.Readers, the server calls only snapshot / view / poll / file_allowed / note_job).
 
-Read only: each file keeps its one writer (play_scenario, build_land / build_gate, studio / pipeline, agent_guard,
+Read only: each file keeps its one writer (play_scenario, build_land / build_gate, studio / pipeline, the retired agent_guard,
 notion_board, Windows). The panel writes only under limits.PANEL_HOME: cache/<CODE>.json (history.py) and
 cache/gpu_lock.jsonl (the GPU holder's history - nobody else records it, and a BSOD wipes the memory).
 
@@ -56,7 +56,7 @@ from api import limits  # noqa: E402
 import build_gate  # noqa: E402  (.claude/tools, put on the path by api) the ledger and a build's state, its own rule
 import pipeline  # noqa: E402  the stage chain and the topic outcomes have one home
 
-REPORTS = limits.STUDIO_HOME + "/reports"          # agent_guard.py: <agent id>.md, only for a report over the limit
+REPORTS = limits.STUDIO_HOME + "/reports"          # the retired agent_guard.py: <agent id>.md, only for a report over the limit
 TRANSCRIPTS = os.path.expanduser("~/.claude/projects").replace("\\", "/")  # <project>/<session>/subagents/agent-<id>.jsonl
 SEEN = limits.PANEL_HOME + "/seen.json"            # the server writes it on /api/seen: {"report": [keys], "feed": t}
 LOCK_HISTORY = limits.PANEL_HOME + "/cache/gpu_lock.jsonl"
@@ -993,7 +993,7 @@ def _view_pipeline(w, q):
 def _view_board(w, q):
     b = w.board
     if not b:
-        return {"refused": f"{limits.BOARD_STATE} is not read (no `notion_board.py sync` yet)"}
+        return {"refused": f"{limits.BOARD_STATE} is not there: nothing mirrors the Notion board to a file (read it with `.claude/tools/notion_board.py counts|queue|card`)"}
     status = q.get("status", "")
     cards = [dict(code=c, **v) for c, v in b.get("board", {}).items() if not status or v.get("status") == status]
     cards.sort(key=lambda c: c.get("upd", ""), reverse=True)

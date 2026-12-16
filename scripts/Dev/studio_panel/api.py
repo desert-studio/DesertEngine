@@ -6,7 +6,7 @@ CONTRACT-BREAK line in the package's report). Everything two packages must agree
   1. the HTTP API (routes, JSON shapes) shared by the server (package A), the page (C), the readers (B) and the CLI
      scripts/Dev/oasis.py (A);
   2. the job kinds: what each action RUNS (`command_of`) - the very entry points the lead and the agents call today
-     (play_scenario.py, build_land.sh, ngfx.py, ngfx-ui, studio.py ratchet, frames_triage.py, notion_board.py), so
+     (play_scenario.py, build_land.sh, ngfx.py, ngfx-ui, studio.py ratchet, frames_triage.py), so
      every guard inside them keeps holding - its resource class, and the PreToolUse payload the hook chain of
      .claude/settings.json judges before the job starts (`hook_payload`);
   3. the derived scenario of a view / capture run (`derived_scenario`): the scenario's own lines plus one line in
@@ -73,8 +73,6 @@ KINDS = {
                      "runs": "BUILD_WHY=WHY bash build_land.sh TREE LOG"},
     "triage":       {"cls": "CPU",   "need": ("run", "ref"), "may": (),
                      "runs": "scripts/Dev/frames_triage.py RUN REF"},
-    "board_sync":   {"cls": "CPU",   "need": (), "may": (),
-                     "runs": "notion_board.py sync"},
 }
 AGENT_KINDS = ("scenario", "capture", "passdiff", "triage")  # what an agent may submit; build, ratchet, the Nsight
 #                                                              window and the board are the lead's (A refuses the rest)
@@ -173,8 +171,6 @@ def command_of(kind, params, job_dir):
         env["BUILD_WHY"] = str(p["why"])
     elif kind == "triage":
         argv, cwd = py + [f"{REPO}/scripts/Dev/frames_triage.py", p["run"], p["ref"]], REPO
-    elif kind == "board_sync":
-        argv, cwd = py + [f"{TOOLS}/notion_board.py", "sync"], REPO
     else:
         raise ValueError(f"unknown kind {kind!r}")  # unreachable after validate(): a programming error
     shell = shlex.join(["python" if a == sys.executable else a for a in argv if a != "-u"])
@@ -184,8 +180,7 @@ def command_of(kind, params, job_dir):
 
 
 def hook_payload(shell, job_id, cwd):
-    """The PreToolUse payload the server feeds to every Bash hook of .claude/settings.json before a job starts (the
-    pattern of land_batch.py:43-56) - the JSON Claude Code feeds them for the lead's own Bash call, plus PANEL_JOB_KEY.
+    """The PreToolUse payload the server feeds to every Bash hook of .claude/settings.json before a job starts - the JSON Claude Code feeds them for the lead's own Bash call, plus PANEL_JOB_KEY.
     A hook's `permissionDecision: deny` (or exit code 2) = the job is `refused` with the hook's reason."""
     return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": shell},
             "cwd": cwd, PANEL_JOB_KEY: job_id}

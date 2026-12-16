@@ -253,7 +253,7 @@ function viewNow(main, st) {
     h("span", {class: "disk " + (x.low ? "red" : "")}, `${x.drive} ${Number(x.free_gb).toFixed(1)} ГБ свободно`)))));
 }
 const KIND_RU = {scenario: "прогон", capture: "захват кадра", build: "сборка", passdiff: "сравнение проходов",
-  triage: "разбор прогона", open_capture: "открыть захват", ratchet: "ratchet", board_sync: "доска из Notion"};
+  triage: "разбор прогона", open_capture: "открыть захват", ratchet: "ratchet"};
 function lastText(l) {
   if (!l) return "";
   if (typeof l !== "object") return String(l).slice(0, 90);
@@ -387,8 +387,7 @@ async function viewJobs(main) {
   main.append(h("h2", {}, "Запустить"),
     actForm("scenario", "Прогнать:", {}, [["tree", "дерево", ""], ["scn", "сценарий .scn", ""], ["view", "вид (необяз.)", ""]]),
     actForm("build", "Сборка:", {}, [["tree", "дерево", ""], ["log", "файл лога", ""], ["why", "зачем", ""]]),
-    actForm("ratchet", "Ratchet:", {}, [["tree", "дерево", ""]]),
-    actForm("board_sync", "Доска из Notion:", {}, []));
+    actForm("ratchet", "Ratchet:", {}, [["tree", "дерево", ""]]));
   main.append(h("pre", {class: "log", id: "joblog", hidden: !openLog}, openLog ? openLog.text : ""));
 }
 async function loadLog() {

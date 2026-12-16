@@ -539,9 +539,15 @@ def run(args, out, home, rep):
         rep.note(f"page_now.png {browser.shot(f'{out}/page_now.png')} bytes")
 
         ok = browser.open(page + "#jobs", "document.querySelector('main table tr + tr')")
-        rows = browser.js("[...document.querySelectorAll('main table')[0].querySelectorAll('tr')].slice(1)"
-                          ".map(r => [...r.children].map(c => c.innerText))") or []
-        states = {r[1]: r[4] for r in rows if len(r) > 4}
+        # a row is read by what its cells are (the job number cell, the state cell), not by column position; the page
+        # redraws on every event, so the table is read until both jobs are in it
+        states, end = {}, time.monotonic() + 10
+        while time.monotonic() < end and not (first in states and second in states):
+            rows = browser.js("[...document.querySelectorAll('main table tr')]"
+                              ".map(r => [r.querySelector('td.mono'), r.querySelector('td[class^=\"st-\"]')]"
+                              ".map(c => c ? c.textContent.trim() : ''))") or []
+            states = {r[0]: r[1] for r in rows if len(r) == 2 and r[0]}
+            time.sleep(0.2)
         rep.check(ok and states.get(first, "").startswith("ждёт") and states.get(second) == "в очереди"
                   and not any(v.startswith("идёт") for v in states.values()),
                   f"page_queue: {first} «{states.get(first)}», {second} «{states.get(second)}», need «ждёт…», "
@@ -568,8 +574,14 @@ def run(args, out, home, rep):
             rep.note(f"page_profile.png {browser.shot(f'{out}/page_profile.png')} bytes")
 
         # every started job carries its `hooks:` line: a triage of two runs of the profile code is started for it
-        runs = sorted(glob.glob(f"{limits.SCRATCH}/{code}/frames/scn-*/result.txt"), key=os.path.getmtime)[-2:]
-        if rep.check(len(runs) == 2, f"triage: two runs of {code} to compare ({len(runs)} found)"):
+        # (the profile code when it has two runs, else the code whose second newest run is the newest of all)
+        by_code = {}
+        for r in glob.glob(f"{limits.SCRATCH}/*/frames/scn-*/result.txt"):
+            by_code.setdefault(os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(r)))), []).append(r)
+        pairs = {c: sorted(v, key=os.path.getmtime)[-2:] for c, v in by_code.items() if len(v) >= 2}
+        tcode = code if code in pairs else max(pairs, key=lambda c: os.path.getmtime(pairs[c][0]), default=code)
+        runs = pairs.get(tcode, [])
+        if rep.check(len(runs) == 2, f"triage: two runs of {tcode} to compare ({len(runs)} found)"):
             t0 = time.monotonic()
             status, body = panel.call("POST", "/api/jobs", {"kind": "triage", "after": "", "by": "cli", "agent": "",
                                                             "params": {"run": os.path.dirname(runs[1]),

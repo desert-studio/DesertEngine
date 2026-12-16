@@ -2,8 +2,8 @@
 """Stop hook: when the lead's context passes THRESHOLD, type `/compact` into this session's Terminal tab.
 
 Owner 11-24 (2): 150k was too late; THRESHOLD 130k (a fresh compact already starts at ~75k) and the trigger goes out
-together with lead_watch's «/COMPACT» reminder: lead_watch touches auto_compact.now when it shows the reminder, and
-this hook then types /compact at the end of that turn regardless of THRESHOLD and COOLDOWN.
+with the auto_compact.now flag (once set by the retired lead_watch reminder): this hook then types /compact at the end
+of that turn regardless of THRESHOLD and COOLDOWN.
 `python3 auto_compact.py --now` sets the same flag by hand.
 Owner 11-24 (3): «clear тоже делай ты… мониторь сам что и когда запустить». `--clear` sets auto_compact.clear: at the end of
 the turn the hook types /clear instead (the lead decides: task boundary, slots full, handover written). After either
@@ -18,7 +18,7 @@ COOLDOWN seconds and only after the turn has ended (Stop), a few seconds later s
 Log: limits.STUDIO_HOME/auto_compact.log.  Off switch: touch <that folder>/auto_compact.off
 Windows: console_type.py writes into the input buffer of the claude.exe console (no focus needed, unlike SendKeys).
 Owner 11-27: both machines type /compact, /clear and the continue prompt themselves; the lead tells the owner one line.
-/clear only when the lead asked for it with --clear, after writing the handover (LEAD_PROTOCOL «Контекст лида»).
+/clear only when the lead asked for it with --clear, after writing the handover.
 """
 import json, os, subprocess, sys, time
 
@@ -39,7 +39,7 @@ LOG = os.path.join(HOME, "auto_compact.log")
 NOW = os.path.join(HOME, "auto_compact.now")
 CLEAR = os.path.join(HOME, "auto_compact.clear")
 RESUME = {"/compact": "continue (auto after /compact): pick up the work where it stopped",
-          "/clear": "continue (auto after /clear): the studio digest above is the state; pick up the work where it stopped"}
+          "/clear": "continue (auto after /clear): CLAUDE.md and your memory are the state; pick up the work where it stopped"}
 
 
 def log(msg):

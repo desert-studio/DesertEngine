@@ -9,7 +9,7 @@ count, see that script). 2026-09-24 one editor grew to 13.7 GB of 16 and the ker
 
 Windows (added 2026-09-27 for the render-graph programme, which runs there): the process is put into a Job Object
 with JOB_OBJECT_LIMIT_PROCESS_MEMORY, so the OS itself refuses commits above the ceiling (children inherit the job).
-The guard (agent_guard.py) refused every editor run on Windows because only the macOS wrapper existed.
+The guard of that time refused every editor run on Windows because only the macOS wrapper existed.
 """
 import os
 import subprocess

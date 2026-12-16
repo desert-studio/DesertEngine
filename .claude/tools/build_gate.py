@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PreToolUse gate for builds (owner 2026-11-05: «надо как-то записать оптимизацию в протокол, чтобы не делаем по
-1000 сборок на день»). LEAD_PROTOCOL «Сборка».
+1000 сборок на день»). The lead's entry is `python scripts/Dev/oasis.py build` (CLAUDE.md, Machine).
 
 A build is one call of .claude/tools/build_land.sh <land tree> <log> [scn]. The gate allows it when
   - no build runs in the same tree, and fewer than limits.BUILD_MAX_PARALLEL builds run on the machine (owner 11-28:
@@ -172,18 +172,18 @@ def main():
                          "(кавычки, heredoc, bash -c). Сборка только одной командой: " + form)
         sys.exit(0)  # the command reads, lists or mentions a build; it runs none
     entry = next((m for m in (ENTRY.search("bash " + b) for b in builds) if m), None)
-    if data.get("agent_id"):  # audit 12-08: the lander agent is gone; the lead's land_batch.py asks this gate itself
-        emit("deny", "[build_gate] агенты не собирают (LEAD_PROTOCOL «Сборка»): код + push, сборку делает лид "
-                     "одной сборкой пачки.")
+    if data.get("agent_id"):  # audit 12-08: the lander agent is gone; the build is the lead's, through the Oasis queue
+        emit("deny", "[build_gate] агенты не собирают: свой код проверяет scripts/Dev/check.sh, сборку пачки делает лид "
+                     "(python scripts/Dev/oasis.py build).")
     busy = agents_refusal(load_pipeline(), data.get("agent_id"))
     if busy:
         emit("deny", busy)
     if not entry:
-        emit("deny", "[build_gate] сборка только одной командой: " + form + " (LEAD_PROTOCOL «Сборка»).")
+        emit("deny", "[build_gate] сборка только одной командой: " + form + " - через очередь: python scripts/Dev/oasis.py build.")
     tree, log = norm(entry.group(1)), entry.group(2).strip("\"'")
     if tree != norm(LAND_TREE) and not tree.lower().startswith(norm(LAND_PREFIX).lower()):
         emit("deny", f"[build_gate] собирается только дерево пачки {LAND_TREE} или {LAND_PREFIX}*: ветки агентов сливаются в него, "
-                     "сборка одна на пачку (LEAD_PROTOCOL «Сборка»).")
+                     "сборка одна на пачку (python scripts/Dev/oasis.py build).")
     rows = ledger()
     today = time.strftime("%Y-%m-%d")
     today_rows = [r for r in rows if r.get("day") == today]

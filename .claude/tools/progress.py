@@ -3,14 +3,14 @@
 ONE writer per record (the process that opened it); readers (the panel, build_gate, the lead) only read. A record is a
 JSON file limits.PROGRESS_DIR/<id>.json replaced atomically (os.replace) on every change, so a reader never sees half a
 record. A child process finds its parent through the environment: Record exports PARENT_ENV while it is open, so
-build_land.sh under land_batch.py, play_scenario.py under `studio.py ratchet` link up with no argument. An Oasis job
+play_scenario.py under `studio.py ratchet` links up with no argument. An Oasis job
 exports JOB_ENV (studio_panel/api.command_of), so the page joins a job to the work it started.
 
 Readers derive, never store: "lost" (writer gone, record not ended), the stall, the ETA, the chain tree.
 Time: t_* are wall seconds (time.time) for the page; awake_* are seconds the PC was awake (awake_s), so a deadline or an
 elapsed time never counts a sleep (12-15 23:53-08:08: a 2700 s wall deadline turned a 29701 s sleep into a HANG red).
 
-Writers: land_batch.py (kind land), build_land.sh via the CLI (kind build), studio.py ratchet (kind ratchet),
+Writers: build_land.sh via the CLI (kind build), studio.py ratchet (kind ratchet),
 play_scenario.py (kind scenario). Nothing else writes a record.
 """
 import ctypes

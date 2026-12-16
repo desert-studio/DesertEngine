@@ -3,7 +3,7 @@
 
 Before a job starts, every PreToolUse hook of .claude/settings.json whose matcher takes `Bash` is run as Claude Code
 runs it - its command line through bash, CLAUDE_PROJECT_DIR set, the payload (api.hook_payload: the job's one shell
-line plus the `panel_job` key) on stdin - the pattern of land_batch.py's gate(). A `permissionDecision: deny`, an
+line plus the `panel_job` key) on stdin. A `permissionDecision: deny`, an
 `ask` (a job has nobody to ask), a legacy `decision: block`, `continue: false`, exit code 2, any other failing exit
 code or an answer that is not JSON refuses the job with the hook's own reason; nothing is let through unjudged.
 """
