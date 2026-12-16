@@ -993,7 +993,8 @@ def cmd_digest(_args):
         with open(os.path.join(os.path.dirname(HERE), "PAINS.md"), encoding="utf-8") as f:
             pains = [l[6:].strip() for l in f if l.startswith("- [ ] ")]
         if pains:
-            lines.append(f"  боль №1 из {len(pains)} (.claude/PAINS.md; пока что-то ждёт — делай её): {pains[0][:200]}")
+            lines.append(f"  боли лида: открыто {len(pains)} (.claude/PAINS.md); пока что-то ждёт — делай №1:")
+            lines += [f"    {i}. {p[:180]}" for i, p in enumerate(pains[:3], 1)]
     except OSError:
         lines.append("  .claude/PAINS.md не читается — список болей лида пропал")
     try:

@@ -83,6 +83,7 @@ DOC_BUDGET = {            # path: (lines, characters)
     "CLAUDE.md": (30, 3100),
     ".claude/LEAD_PROTOCOL.md": (144, 12700),
     ".claude/LESSONS.md": (120, 16000),
+    ".claude/PAINS.md": (40, 9000),       # owner 12-16: the lead's pain list; done items leave for git history
     ".claude/skills/desert-engine-architecture/SKILL.md": (40, 4000),
     ".claude/skills/desert-engine-look/SKILL.md": (30, 2500),
     ".claude/GOALS.md": (90, 16000),

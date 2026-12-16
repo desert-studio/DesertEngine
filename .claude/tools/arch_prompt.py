@@ -28,6 +28,11 @@ MEASURED = re.compile(r"\.scn|\d")
 GOAL = (
     "[goal] Похоже на задачу без измеримой цели. Владелец 12-04: лид ведёт сам. Напиши цель сам (навык desert-engine-lead, «Цель»): что видно, сцена и проход камеры, эталон, число и порог, что НЕ входит; владельцу — одна строка «понял так», и сразу запуск. AskUserQuestion — только про то, что видит игрок и нельзя вывести.")
 
+# Owner 12-16: «почему ты безынициативный?» - a repeated pain becomes a PAINS line in the same turn.
+PAIN = re.compile(r"почему ты (не|без)|почему (опять|снова|долго)|опять|снова|сам(ост|о)?|безынициатив|не забудь", re.I)
+PAIN_NOTE = ("[pains] Похоже на боль владельца: в этом же ходе строка в .claude/PAINS.md (цитата → следующее действие); "
+             "боль, сказанная второй раз, закрывается механизмом (хук, скрипт, сценарий), а не обещанием.")
+
 
 def main():
     try:
@@ -39,6 +44,8 @@ def main():
     notes = [REMINDER] if DESIGN.search(prompt) else []
     if TASK.search(prompt) and not MEASURED.search(prompt):
         notes.append(GOAL)
+    if PAIN.search(prompt):
+        notes.append(PAIN_NOTE)
     if notes:
         out = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": " ".join(notes)}}
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))  # Windows stdout is cp1251

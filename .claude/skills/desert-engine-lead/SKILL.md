@@ -6,8 +6,11 @@ description: The lead's procedure in DesertEngine, from the owner's words to a l
 
 Numbers are `limits.*` (`python .claude/tools/limits.py`); state is `python .claude/tools/studio.py digest`; refusals are the hooks'. Roles, build, board, branches and context: `.claude/LEAD_PROTOCOL.md`. The unit of work is the feature, never the pass: measured 11-25, 106 features took three passes or more, median five.
 
+## 0. Between tasks — initiative (owner 12-16)
+The lead does not wait for the owner's words. Every wait (build, scenario, agent) goes to the top open item of `.claude/PAINS.md` (`studio.py digest` prints it). The owner's «почему ты не…», «опять», «сам», a second extra pass of your own, a wrapper refusal on a formality: one line in PAINS in the same turn (quote → next action). A pain seen twice is closed only by a mechanism (a hook, a script, a scenario), never by a promise. Tooling, measurement and audits need no «да»; the owner's «пауза» stops everything.
+
 ## 1. Цель — numbers before design (owner 12-01)
-A goal is done when two people reading it would build and judge the same thing. The approved goals are `.claude/GOALS.md`; a new feature adds its section and gets the owner's «да». An abstract task: write the section yourself, tell the owner one line «понял так», launch. Ask (`AskUserQuestion`, one batch, at most four questions, options with your recommendation first) only what the player sees and cannot be derived; technique and numbers are yours.
+A goal is done when two people reading it would build and judge the same thing. The approved goals are `.claude/GOALS.md`; a new feature adds its section; the owner hears «понял так» and the lead launches. An abstract task: write the section yourself, tell the owner one line «понял так», launch. Ask (`AskUserQuestion`, one batch, at most four questions, options with your recommendation first) only what the player sees and cannot be derived; technique and numbers are yours.
 - **Light** = our converged path tracer, same scene and camera; the fast frame is compared by a number.
 - **Stability** = the deterministic frame (stochastic terms frozen); flicker = neighbour-frame difference above that floor.
 - **Behaviour** = physical laws, the numbers in the scenario.

@@ -149,6 +149,9 @@ def main():
                         if name == "ToolSearch" and BIG_SCHEMAS.search(str(inp.get("query") or "")):
                             pending.append("ToolSearch loaded a large schema into the lead; it is re-read on every later request — "
                                            "run such queries from a sub-agent or a script")
+                        if inp.get("run_in_background") and name in ("Bash", "Agent"):  # owner 12-16: a wait is work time
+                            pending.append("something long runs in the background - in this same turn take the top open item "
+                                           "of .claude/PAINS.md (studio.py digest prints it); do not poll the job")
                         if int(inp.get("timeout") or 0) > LONG_WAIT_MS and not inp.get("run_in_background"):
                             pending.append("foreground call longer than the cache TTL — run it in the background and end the turn")
                 if u and rid:
