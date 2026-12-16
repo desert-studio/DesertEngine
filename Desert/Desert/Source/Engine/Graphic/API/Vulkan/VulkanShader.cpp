@@ -75,6 +75,9 @@ namespace Desert::Graphic::API::Vulkan
     {
         m_Current.store( m_Owned.get(), std::memory_order_release );
         m_ShaderPath = asset->GetMetadata().Filepath;
+        // The landing queue's file -> scenario map reads this line (scripts/Dev/land_queue.py SHADER_USE): one per
+        // shader the run creates - graphics, compute, ray tracing, material - so a shader change selects its scenarios.
+        LOG_INFO( "[ShaderUse] {}", m_ShaderPath.generic_string() );
         m_ShaderName = m_ShaderPath.stem().string();
         if ( !m_PassName.empty() )
             m_ShaderName = std::format( "{}/{}", m_ShaderName, m_PassName );
@@ -89,6 +92,9 @@ namespace Desert::Graphic::API::Vulkan
     {
         m_Current.store( m_Owned.get(), std::memory_order_release );
         m_ShaderPath = asset->GetMetadata().Filepath;
+        // The landing queue's file -> scenario map reads this line (scripts/Dev/land_queue.py SHADER_USE): one per
+        // shader the run creates - graphics, compute, ray tracing, material - so a shader change selects its scenarios.
+        LOG_INFO( "[ShaderUse] {}", m_ShaderPath.generic_string() );
         m_ShaderName = m_ShaderPath.stem().string();
         if ( !m_PassName.empty() )
             m_ShaderName = std::format( "{}/{}", m_ShaderName, m_PassName );
