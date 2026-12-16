@@ -56,6 +56,20 @@ namespace Desert::Graphic::System
     /// The least share of the asked scale the dense radius is shortened to before the reach gives way.
     inline constexpr float kGrassMinDenseShare = 0.25f;
 
+    /// The share of a variety's rows the law's disc may ask for. The GPU row layout (GrassCull RowLayout) reserves
+    /// more than the disc: a whole tile's records once its nearest point is inside the reach, and a fade twin's
+    /// row for every record of a mesh tile whose two LOD eyes may pick different levels. What passes the budget
+    /// is dropped as whole far distance bands, which move with the eye (the far field blinks). Measured
+    /// 12-16 on FIELD_Barn, Foliage High: the layout passed the law's rows by up to 4.6% walking (SMEAR-WALK,
+    /// 195058 of 4194304) and 2.5% standing (GRASS-ROOT); the share leaves twice the walking overshoot.
+    inline constexpr double kGrassLawRowShare = 0.9;
+
+    /// The rows the law's disc may ask for out of @p rowBudget (kGrassLawRowShare).
+    [[nodiscard]] inline std::uint64_t GrassLawRows( const std::uint64_t rowBudget ) noexcept
+    {
+        return static_cast<std::uint64_t>( static_cast<double>( rowBudget ) * kGrassLawRowShare );
+    }
+
     /// The area (cm2) whose instances the law keeps: the dense disc of radius StartCm x @p denseScale and the
     /// thinned ring out to EndCm x @p scale. A law with no thinning (Start >= End, or Start 0) keeps the whole disc.
     [[nodiscard]] inline double GrassKeptAreaCm2( const GrassDistanceLaw& law, const float denseScale,

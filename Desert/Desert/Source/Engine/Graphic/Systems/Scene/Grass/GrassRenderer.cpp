@@ -1203,7 +1203,8 @@ namespace Desert::Graphic::System
             const GrassDistanceLaw law{ .StartCm = authored.StartCullDistance, .EndCm = authored.EndCullDistance };
             const double perCm2 = static_cast<double>( ScaledPlacement( authored, m_Quality ).Density ) * 1.0e-6;
             askedRows += GrassRowsNeeded( law, asked, asked, perCm2 );
-            reach = GrassTighterReach( reach, GrassReachForRowBudget( law, asked, perCm2, plan.RowBudget ) );
+            reach = GrassTighterReach(
+                 reach, GrassReachForRowBudget( law, asked, perCm2, GrassLawRows( plan.RowBudget ) ) );
         }
         reach = GrassReachForSlotBudget( grids, reach, slotBudget );
         framePlan.Quality                   = m_Quality;
