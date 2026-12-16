@@ -662,10 +662,14 @@ def sweep():
         say(f"подметание пропущено: fetch не прошёл ({text[-150:]})")
         return
     cut = time.time() - limits.STALE_BRANCH_H * 3600
-    held = {br for u in Q.units().values() if u["state"] in LIVE for br in u["branches"]}
     s = P.load()
     runs = {r.get("code", "") for r in P.live_runs(s).values()} - {""}
     feats = s["features"]
+    # A queued or training unit holds its package branches and its feature's contract branch (land() archives that
+    # one with the feature's last unit); a feature with a live unit is never dropped by age.
+    live_codes = {u["code"] for u in Q.units().values() if u["state"] in LIVE}
+    held = {br for u in Q.units().values() if u["state"] in LIVE for br in u["branches"]}
+    held |= {feats[c]["branch"] for c in live_codes if feats.get(c, {}).get("branch")}
     trees, path = {}, ""
     for line in out(REPO, "worktree", "list", "--porcelain") or []:
         if line.startswith("worktree "):
@@ -691,6 +695,8 @@ def sweep():
             continue
         owner = next((c for c, f in feats.items() if f.get("stage") not in ("done", "dropped") and (
             name == f.get("branch") or name in {pk.get("branch") for pk in f.get("packages", {}).values()})), "")
+        if owner in live_codes:
+            continue
         if owner:
             if owner not in dropped:
                 dropped.add(owner)
