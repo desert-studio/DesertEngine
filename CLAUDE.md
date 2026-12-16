@@ -17,8 +17,8 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 - What the hooks refuse: `.claude/tools/agent_guard.py` (its self-check line at session start is the list).
 
 ## Build and run
-- One build per batch, by the lead, through `.claude/tools/build_land.sh` (build_gate refuses every other entry); never while the editor runs. Agents never build.
-- Landing: `scripts/Dev/land_dev.sh`; trunk is `dev`, a branch lives a day.
+- Builds via `.claude/tools/build_land.sh` (build_gate refuses others), one per train or hunt; never while the editor runs. Agents never build.
+- Landing: `studio.py accept` queues, `scripts/Dev/lander.py serve` lands (sole `dev` writer); a branch lives a day.
 - Editor: only through a scenario (`.claude/tools/play_scenario.py`), one at a time. Writing and running tests is off until the owner re-enables it; test projects still compile.
 
 ## Hard rules
