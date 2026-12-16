@@ -118,7 +118,7 @@ def main():
                                if isinstance(b, dict) and b.get("type") == "tool_result")
                     if size > BIG_RESULT:
                         pending.append(f"tool result {size//1000}k chars entered the lead context and is re-read on every "
-                                       "later request — print a 3-5 line digest from a script, or give the digging to a haiku agent")
+                                       "later request — print a 3-5 line digest from a script (a hunt across many files goes to an agent)")
                     continue
                 # a new turn begins: close the previous one
                 if st["turn_notify"] and st["turn_tools"] == 0:
@@ -145,7 +145,7 @@ def main():
                             st["turn_dig"] += 1
                             if st["turn_dig"] == DIG_PER_TURN + 1:
                                 pending.append(f"{DIG_PER_TURN}+ reads/searches by the lead in one turn — the lead coordinates; "
-                                               "digging goes to a script that prints a digest or to a haiku Explore agent")
+                                               "cut it with a script that prints a digest; a hunt across many files goes to an agent")
                         if name == "ToolSearch" and BIG_SCHEMAS.search(str(inp.get("query") or "")):
                             pending.append("ToolSearch loaded a large schema into the lead; it is re-read on every later request — "
                                            "run such queries from a sub-agent or a script")
