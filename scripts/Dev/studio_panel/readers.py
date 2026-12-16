@@ -256,6 +256,7 @@ class _Watch:
         self.window_since = {}      # (pid, title, cls, flag) -> when a dialog / iconic window was first seen
         self.power_gap = None       # wall minus awake seconds at the previous tick (a jump = the PC slept)
         self.power_key = None       # (mtime, size) of power.jsonl at its last read
+        self.power_broken = ""      # why lines of that read were skipped: refused every tick until the file changes
         self.sleeps = []            # [api.Sleep] of power.jsonl, oldest first
         self.power_pending = None   # a sleep seen at the wake waiting for its event-log details {"sleep", "asked", "until"}
         self.guard_off = 0
@@ -785,7 +786,13 @@ def _all_sleeps(w):
 
 
 def _during(recs, t0, t1):
-    return [r["id"] for r in recs if r["t_start"] < t1 and (r.get("t_end") or r.get("t_beat") or t1) > t0]
+    """Ids of the records that ran across [t0, t1]. A live record runs to t1: its last beat was written before the
+    sleep, so its beat says nothing about whether the sleep stopped it."""
+    def until(r):
+        if r.get("t_end"):
+            return r["t_end"]
+        return t1 if progress.state_of(r) in LIVE else r.get("t_beat") or r["t_start"]
+    return [r["id"] for r in recs if r["t_start"] < t1 and until(r) > t0]
 
 
 def _step_power(w):
@@ -795,9 +802,9 @@ def _step_power(w):
     key = _mtime(POWER_LOG)
     if key != w.power_key:
         w.power_key = key
-        w.sleeps, broken = _load_sleeps()
-        if broken:
-            raise RuntimeError(broken)
+        w.sleeps, w.power_broken = _load_sleeps()
+    if w.power_broken:
+        raise RuntimeError(w.power_broken)
     now = _now()
     gap = now - progress.awake_s()
     if w.power_gap is None:
@@ -831,7 +838,8 @@ def _step_power(w):
             raise RuntimeError(failed)
         return events
     if hit is not None:
-        sleep = dict(sleep, **{k: hit[k] for k in ("t_sleep", "t_wake", "reason", "wake_source", "caller")})
+        sleep = dict(sleep, **{k: hit[k] for k in ("t_sleep", "t_wake", "reason", "wake_source", "caller")},
+                     during=_during(w.recs.values(), hit["t_sleep"], hit["t_wake"]))
     w.power_pending = None
     _keep_sleep(w, sleep)
     events.append(_event("power", sleep))
