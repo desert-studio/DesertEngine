@@ -91,7 +91,8 @@ function(_desert_runner_Common target)
     target_include_directories(${target} PRIVATE "${DESERT_ROOT}/Editor/Source" "${DESERT_ROOT}/Runtime/Source")
     target_link_libraries(${target} PRIVATE Common ReflectCpp ${DESERT_OPTICK})
     set(_subsystems "${DESERT_ROOT}/Desert/Tests/Common/Subsystems")
-    set(_out "${DESERT_GENERATED_DIR}/Tests/Subsystems")
+    # Per runner: DevTests (DESERT_DEV_SUITES) is a second runner of the same layer, and one file has one rule.
+    set(_out "${DESERT_GENERATED_DIR}/Tests/${target}/Subsystems")
     desert_sources(_files "${_tests_dir}" MATCHING "^Common/Subsystems/Owner/[^/]+\\.hpp$")
     target_sources(${target} PRIVATE ${_files})
     desert_sources(_events "${DESERT_ROOT}/Desert/Common/Source/Common" MATCHING "^Core/Events/[^/]+\\.hpp$")
@@ -140,7 +141,7 @@ function(_desert_runner_Tools target)
         "${_t}/DesertHeaderTool/Source"
         "${_reflected_functions}"
         "${_luau_runtime}")
-    set(_out "${DESERT_GENERATED_DIR}/Tests")
+    set(_out "${DESERT_GENERATED_DIR}/Tests/${target}")
     desert_sources(_function_fixture "${_tests_dir}" MATCHING "^Tools/ReflectedFunctions/Fixture/[^/]+\\.hpp$")
     desert_sources(_luau_fixture "${_tests_dir}" MATCHING "^Tools/LuauRuntime/Fixture/[^/]+\\.hpp$")
     target_sources(${target} PRIVATE ${_function_fixture} ${_luau_fixture})

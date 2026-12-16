@@ -23,15 +23,21 @@ ninja -t inputs "${TARGETS[@]}" 2>"$LOG/inputs.err" | tr '\\' '/' | grep -E '\.(
 # The branch's own sources -> their DEV_CONFIG objects (compile_commands.json: file -> output), only those the targets use.
 base=$(git -C "$DEV_ROOT" merge-base HEAD origin/dev 2>/dev/null || git -C "$DEV_ROOT" rev-parse HEAD)
 { git -C "$DEV_ROOT" diff --name-only "$base"; git -C "$DEV_ROOT" ls-files --others --exclude-standard; } | sort -u > "$LOG/changed.txt"
-python3 - "$DEV_ROOT" "$LOG/changed.txt" "$LOG/objects.txt" "$DEV_CONFIG" > "$LOG/own.txt" <<'EOF'
+python3 - "$(cygpath -m "$DEV_ROOT" 2>/dev/null || echo "$DEV_ROOT")" "$LOG/changed.txt" "$LOG/objects.txt" "$DEV_CONFIG" > "$LOG/own.txt" <<'EOF'
 import json, os, sys
 root, changed, objects, config = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 key = lambda p: os.path.normcase(os.path.normpath(p))
 mine = {key(os.path.join(root, l.strip())) for l in open(changed) if l.strip()}
 wanted = {l.strip() for l in open(objects)}
+multi = any('/' + config + '/' in w for w in wanted)
 for e in json.load(open('compile_commands.json')):
-    out = e.get('output', '').replace('\\', '/')
-    if '/' + config + '/' in out and key(os.path.join(e['directory'], e['file'])) in mine and out in wanted:
+    # ninja names an object relative to the build tree, compile_commands.json by its full path; only a multi-config
+    # tree keeps the configuration in the path (build/cmake/<preset> is single-config).
+    out = e.get('output', '')
+    if os.path.isabs(out):
+        out = os.path.relpath(out, e['directory'])
+    out = out.replace('\\', '/')
+    if ('/' + config + '/' in out or not multi) and key(os.path.join(e['directory'], e['file'])) in mine and out in wanted:
         print(out)
 EOF
 
