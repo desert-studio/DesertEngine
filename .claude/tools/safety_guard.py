@@ -9,7 +9,7 @@ It refuses only what breaks the machine or the repo:
   3. a kill by image name (it kills the owner's own processes too);
   4. a commit carrying assets, generated projects, frames or autosaves;
   5. `sed -i` on a CRLF file (it rewrites every line ending);
-  6. an agent on sonnet, or any launch while the worktree disk is nearly full.
+  6. an agent launch while the worktree disk is nearly full.
 
   python safety_guard.py --self-check   replays one bad call per rule; prints what no longer bites
 """
@@ -78,8 +78,6 @@ def free_gb():
 
 
 def agent_refusal(tin, disk_gb=None):
-    if str(tin.get("model") or "").lower().startswith("sonnet"):
-        return "Агенты — только opus или fable (владелец: никогда sonnet)."
     gb = free_gb() if disk_gb is None else disk_gb
     if gb < limits.MIN_FREE_DISK_GB:
         return f"На диске деревьев свободно {gb:.1f} ГБ < limits.MIN_FREE_DISK_GB ({limits.MIN_FREE_DISK_GB}): сначала место."
@@ -104,7 +102,6 @@ def self_check():
         "agent builds through Oasis": bash("python scripts/Dev/oasis.py build S:/wt/X", agent_id="w"),
         "push of int/*": bash("git push origin int/GRASS-T0"),
         "kill by image name": bash("taskkill /IM Editor.exe /F"),
-        "sonnet agent": {"tool_name": "Agent", "tool_input": {"model": "sonnet", "prompt": "x"}},
     }
     failed = [name for name, data in bad.items() if not decide(data, disk_gb=999)]
     if not decide({"tool_name": "Agent", "tool_input": {"prompt": "x"}}, disk_gb=0):
