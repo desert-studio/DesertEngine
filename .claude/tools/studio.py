@@ -699,14 +699,28 @@ def cmd_ratchet(args):
     _, tracked = P.git(tree, "ls-files", "--", "Scenarios")
     tracked = {f"{tree}/{line.strip()}" for line in tracked.splitlines()}
     scns = [s for s in scns if s in tracked]
+    # Owner 12-16: the ratchet guards what was green, nothing else. A scenario that never passed is an open complaint,
+    # not a regression guard - playing it only costs hours; it blocks nothing, its own fix plays it.
+    green = set()
+    for past in glob.glob(f"{limits.STUDIO_HOME}/ratchet-*.txt"):
+        with open(past, encoding="utf-8", errors="replace") as f:
+            green |= {line.split("\t")[0] for line in f if "\tPASS" in line}
+    scns = [s for s in scns if s[len(tree) + 1:] in green]
+    # A scenario already played on this very build (an interrupted ratchet, a sleep) is not played again.
+    bins = glob.glob(f"{tree}/build/Bin/*/*.exe") + glob.glob(f"{tree}/build/Bin/*/*.dll")
+    built_at = max((os.path.getmtime(b) for b in bins), default=time.time())
     if os.name == "nt":  # the whole suite outlives the idle timeout; a sleeping PC hangs the run (12-01)
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
     rows, red, t_all = [], [], time.time()
     for scn in scns:
         rel, t0 = scn[len(tree) + 1:], time.time()
-        subprocess.run([sys.executable, os.path.join(HERE, "play_scenario.py"), tree, scn], capture_output=True)
         res, when = result_of(scn)
+        if when > built_at and "HANG" not in res:
+            t0 = when
+        else:
+            subprocess.run([sys.executable, os.path.join(HERE, "play_scenario.py"), tree, scn], capture_output=True)
+            res, when = result_of(scn)
         if when < t0:
             res = "FAIL прогон не оставил result.txt (редактор не стартовал?)"
         if not res.startswith("PASS"):
