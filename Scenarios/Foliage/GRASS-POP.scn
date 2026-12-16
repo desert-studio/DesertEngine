@@ -1,0 +1,31 @@
+# GRASS-POP: owner 12-16 «трава все еще подгружается когда подхожу (сильно заметно)». FIELD_Barn meadow, no wind, TAA, eye height, walking forward 8 cm a frame (about 5 m/s at 60 Hz) through the blade LOD ring (LodDistance 500-700 cm, GrassCull.shader:530) and the tile rebuild steps (1/8 of the distance, GrassTileLevels.hpp:76). Each walking pose against the same pose held 32 frames: a stale tile, a late tile or a blade that appears late differs from its held pose; TAA noise does not.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,170,3000
+Когда --subject viewport set Camera.Direction 0.1,-0.12,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 48 --series walk --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид walk_0 walking into the meadow: the grass ahead is already whole, frame 0
+Тогда-вид walk_16 walking: no patch of blades appears, thickens or grows between frames, frame 16
+Тогда-вид walk_32 walking: no ring where blades change shape ahead of the camera, frame 32
+Тогда-вид walk_47 walking: the grass at the feet is as dense as in held_47, frame 47
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,170,3000
+Когда --subject viewport set Camera.Direction 0.1,-0.12,-1
+Когда --subject viewport set Camera.Glide 8
+Когда frames 48 --series held --warmup 30 --hold 32
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид held_0 every walking pose held 32 frames: the reference, all tiles built, frame 0
+Тогда-вид held_47 the held reference at the end of the walk, frame 47
+# Number: posepop (pixels brighter than the held pose by SPARKLE_STEP, median over poses). GRASS-AA-ALL holds TAA in motion at < 5 on tilt poses; a walk with no pop-in holds the same bar.
+Порог walk_47 posepop:walk,held < 5
+Порог held_47 posepop:held,walk < 5
