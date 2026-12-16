@@ -706,6 +706,9 @@ def cmd_ratchet(args):
         with open(past, encoding="utf-8", errors="replace") as f:
             green |= {line.split("\t")[0] for line in f if "\tPASS" in line}
     scns = [s for s in scns if s[len(tree) + 1:] in green]
+    # A knockout (-KO, -KO2 ...) is a hunt's diagnostic: it switches a mechanism off on purpose, so it guards nothing;
+    # 12-16 it was 20 of the ratchet's 67 minutes.
+    scns = [s for s in scns if not re.search(r"-KO\d*$", os.path.splitext(os.path.basename(s))[0])]
     # A scenario already played on this very build (an interrupted ratchet, a sleep) is not played again.
     bins = glob.glob(f"{tree}/build/Bin/*/*.exe") + glob.glob(f"{tree}/build/Bin/*/*.dll")
     built_at = max((os.path.getmtime(b) for b in bins), default=time.time())
