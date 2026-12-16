@@ -57,9 +57,11 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( Texture, CoverageDepthTexture );
             DESERT_SHADER_PARAMETER( StorageTexture, CoverageRecord );
             DESERT_SHADER_PARAMETER( StorageBuffer, Visibility );
+            DESERT_SHADER_PARAMETER( Texture, ViewDepthTexture );
             static constexpr std::array kAll{
-                 RDG::Erase( PointClampSampler ), RDG::Erase( CoveragePayloadTexture ),
-                 RDG::Erase( CoverageDepthTexture ), RDG::Erase( CoverageRecord ), RDG::Erase( Visibility ) };
+                 RDG::Erase( PointClampSampler ),    RDG::Erase( CoveragePayloadTexture ),
+                 RDG::Erase( CoverageDepthTexture ), RDG::Erase( CoverageRecord ),
+                 RDG::Erase( Visibility ),           RDG::Erase( ViewDepthTexture ) };
         };
 
         struct GrassCoverageMergeShaderParameters
@@ -469,12 +471,15 @@ namespace Desert::Graphic
     }
 
     Common::BoolResultStr GrassCoverage::AddClassify( RDG::Builder& graph, const GrassCoverageTargets& targets,
+                                                      const RDG::TextureRef viewDepth,
                                                       const RDG::BufferRef visibilityWords, const uint32_t width,
                                                       const uint32_t height ) const
     {
         const auto extent = CheckCoverageTargets( graph, kClassifyPassName, targets );
         if ( !extent )
             return Common::MakeError( extent.GetError() );
+        if ( const auto valid = CheckViewDepth( graph, kClassifyPassName, viewDepth, extent.GetValue() ); !valid )
+            return valid;
         if ( !visibilityWords.IsValid() )
             return Common::MakeFormattedError( "{}: the grass visibility words are not a buffer of this graph",
                                                kClassifyPassName );
@@ -502,7 +507,9 @@ namespace Desert::Graphic
                       .Storage( GrassCoverageClassifyShaderParameters::CoverageRecord, targets.Record,
                                 RDG::Access::StorageWrite, 0 )
                       .Storage( GrassCoverageClassifyShaderParameters::Visibility, visibilityWords,
-                                RDG::Access::StorageWrite );
+                                RDG::Access::StorageWrite )
+                      .Texture( GrassCoverageClassifyShaderParameters::ViewDepthTexture, viewDepth,
+                                RDG::Access::SampledCompute, RDG::SubresourceRange::All() );
              },
              [pipeline = built.Compute, width, height]( RDG::PassContext& context ) -> Common::BoolResultStr
              {

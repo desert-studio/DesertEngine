@@ -145,10 +145,12 @@ namespace Desert::Graphic
         // (the grass VirtualGeometry::VisibilityBuffer's words of this frame, already cleared: the dominant
         // blade's packed depth and payload, Common/VisibilityBuffer.glslh DesertPackVisibility) and Record; a
         // pixel with no grass sample gets Record 0 and its word stays as cleared. @p width, @p height are the
-        // words' extent and equal the targets' extent.
+        // words' extent and equal the targets' extent. @p viewDepth is the G-buffer's depth after the base pass: a
+        // grass sample behind it is not the grass's (a mesh the raster's seed lacked - a thin fence post, a mesh
+        // small on screen - was drawn in front of it), so it counts for no blade and no share.
         [[nodiscard]] Common::BoolResultStr AddClassify( RDG::Builder& graph, const GrassCoverageTargets& targets,
-                                                         RDG::BufferRef visibilityWords, uint32_t width,
-                                                         uint32_t height ) const;
+                                                         RDG::TextureRef viewDepth, RDG::BufferRef visibilityWords,
+                                                         uint32_t width, uint32_t height ) const;
 
         // "Grass: Coverage Merge": a compute node, the G-buffer's six slots read and written in place as storage
         // images. Per pixel with a grass sample, share = grass samples / Samples: A, B, emissive mix by share (the
