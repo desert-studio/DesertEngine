@@ -141,6 +141,19 @@ PANEL_START_S = 5                     # scripts/Dev/oasis.py waits this long for
 GPU_LOCK = os.path.join(tempfile.gettempdir(), "desert-gpu-run.lock").replace("\\", "/")  # play_scenario's machine-wide lock (fba68bc60)
 AFTMP = os.environ.get("DESERT_AFTMP", "S:/aftmp" if os.name == "nt" else os.path.expanduser("~/aftmp")).replace("\\", "/")  # logs, captures, designs
 MINIDUMP_DIR = "C:/Windows/Minidump"  # one .dmp per bugcheck (12-15: 12:04, 15:37, 18:07); the code is read from System event 1001
+# ---- progress records (STUDIO-PANEL-UX, owner 12-16: «не понятно какая щас сборка ее ход») ----------------------------
+# Inserted in .claude/tools/limits.py right after MINIDUMP_DIR. Every long wrapper step (land_batch.py, build_land.sh,
+# studio.py ratchet, play_scenario.py) writes ONE record of its own (.claude/tools/progress.py); the panel derives
+# «Сейчас» from them. Numbers measured 12-16 on this PC:
+PROGRESS_DIR = os.environ.get("DESERT_PROGRESS_DIR", STUDIO_HOME + "/progress").replace("\\", "/")  # <id>.json per record
+PROGRESS_KEEP_H = 48          # an ended record older than this is deleted by the next record that opens
+STALL_MINUTES = {             # no sign of life (beat, log write, a new run file) for longer = «нет хода» on the page
+    "scenario": 5,            # longest legit silence of 80 editor.logs 95 s (a shader compile), median 5 s
+    "build": 12,              # longest gap between ninja edge ends 510 s (.ninja_log, unity TUs)
+    "chain": 5,               # land/ratchet between children: a merge, a census, a ratchet row write
+}
+SLEEP_GAP_S = 30              # wall time minus awake time (QueryUnbiasedInterruptTime) above this = the PC slept
+PANEL_RECENT_H = 24           # «Недавно» on the page: roots ended within this; older ones only in the history views
 
 
 def table():
