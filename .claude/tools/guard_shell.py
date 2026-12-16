@@ -220,8 +220,10 @@ def script_rule(cmd, cwd):
     has = lambda name: os.path.exists(os.path.join(tree, "scripts", "Dev", name))
     if GIT_PUSH.search(cmd) and "--delete" not in cmd and has("handoff_check.sh"):
         _, head = P.git(tree, "rev-parse", "HEAD")
-        subject = "wip" if WIP_COMMIT.search(cmd) else P.git(tree, "log", "-1", "--format=%s")[1]
-        if head and not subject.lower().startswith("wip") and not os.path.exists(os.path.join(tree, ".cache", "handoff", head + ".ok")):
+        # A hand-in is any wip commit on the branch: review fixes after «wip: <CODE> код готов» push too
+        # (7 engineers in 7 days lost a turn re-wording a fix commit, 12-16).
+        subjects = "wip" if WIP_COMMIT.search(cmd) else P.git(tree, "log", "origin/dev..HEAD", "--format=%s")[1]
+        if head and not any(s.lower().startswith("wip") for s in subjects.splitlines()) and not os.path.exists(os.path.join(tree, ".cache", "handoff", head + ".ok")):
             return ("Push без проверки: нет .cache/handoff/<HEAD>.ok. Сдача агента — коммит с темой «wip: <КОД> код готов» "
                     "(пушится без маркера, лид знает, что ветка ждёт сборки пачки).")
     if DEV_MERGE.search(cmd) and "merge_dev.sh" not in cmd and has("merge_dev.sh"):
