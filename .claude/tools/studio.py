@@ -1073,7 +1073,6 @@ def cmd_digest(_args):
     ready = P.next_work(s)
     if ready:
         lines.append("  к запуску: " + " ".join(ready[:8]))
-    lines.append("  процедура лида (цель, дизайн, пакеты, сборка, посадка, долгая полировка): вызови навык desert-engine-lead")
     print("\n".join(lines))
 
 

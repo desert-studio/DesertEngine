@@ -86,7 +86,6 @@ DOC_BUDGET = {            # path: (lines, characters)
     ".claude/skills/desert-engine-architecture/SKILL.md": (40, 4000),
     ".claude/skills/desert-engine-look/SKILL.md": (30, 2500),
     ".claude/GOALS.md": (90, 16000),
-    ".claude/skills/desert-engine-lead/SKILL.md": (95, 11000),  # audit 12-08: feature + spec + gauntlet, loaded by the lead only
     ".claude/skills/desert-engine-dev/SKILL.md": (72, 8700),
     ".claude/skills/desert-engine-verify/SKILL.md": (70, 7800),
     ".claude/skills/desert-engine-debuggers/SKILL.md": (45, 4800),

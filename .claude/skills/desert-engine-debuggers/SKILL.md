@@ -1,44 +1,27 @@
 ---
 name: desert-engine-debuggers
-description: Which instrument answers which defect in DesertEngine and how to run it here - Nsight Graphics frame capture (CLI + MCP), pixel history, GPU trace, hang stacks, crash minidumps, Vulkan validation - with the traps already paid for. Use before briefing a fixer or architect on any visible, hang, crash or speed defect, and whenever a cause is being guessed from frames or code.
+description: Which instrument names the mechanism of which DesertEngine defect and how to run it here — Nsight capture and passdiff, pixel history, GPU trace, hang stacks, crash dumps, Vulkan validation, Lua probes — with paid-for traps. Use before fixing or designing against any visible, hang, crash or speed defect, and whenever a cause is being guessed.
 ---
 # Instruments first
 
-A defect is fixed after an instrument named its mechanism, never after a guess from frames. Before any fix brief on a visible, hang, crash or speed defect, run the row below and put the artifact path in the brief.
+Fix after an instrument named the mechanism (pass, event, `file:line`, resource, thread), never after a guess from frames: a frame metric says THAT, the instrument says WHERE. Run it on the built tree that shows the defect, through `scripts/Dev/oasis.py` (one GPU program at a time).
 
-The brief says `Дефект: <kind>`; the guard accepts only an instrument of that kind (`.claude/tools/limits.py` DEFECT_KINDS). Not every defect needs the GPU debugger:
+| Defect | Instrument → artifact |
+|---|---|
+| refusal (import, load, asset) | the log line → editor.log / result.txt |
+| logic (camera, pawn, gameplay) | `PawnProbe.report`, `log(...)` in a `Когда lua "…"` step (`print` is not logged) → `[PawnProbe]`/`[Lua]` lines |
+| pixel (wrong colour, missing object) | Nsight capture: pixel history, resource view → `.ngfx-capture` + event id |
+| temporal (flicker, sparkle, ghosting, pop) | capture ≥2 frames in the state the owner sees (camera moving if seen moving: a still capture was bit-identical), passdiff → `first:` = the pass where the change is born |
+| cost | scenario `Мерило` (`gpu <System> <ms>`) + `scripts/Dev/profiler_compare.py`; Nsight GPU trace per pass; PresentMon for pacing |
+| hang | `python .claude/tools/hang_stacks.py <pid>` (a scenario does it itself past a deadline) → hang-stacks.txt, editor-hang.dmp |
+| crash | `Crashes/<id>/crash.txt` + minidump, named in result.txt |
+| validation (pass, barrier, layout) | scenario word `Валидация` (`DESERT_VULKAN_VALIDATION=1`, `vuid <n>` in result.txt); spirv-val for shaders. Read VUIDs only from such a run |
+| build | build log; one file: `scripts/Dev/compile_check.sh`, clangd |
 
-| Дефект | Symptom | Instrument | Artifact | Not needed when |
-|---|---|---|---|---|
-| отказ | import/load/asset refusal | the run's log line | editor.log / result.txt | - (a deterministic refusal line is the instrument) |
-| логика | camera, pawn, gameplay state | lua probe lines (`PawnProbe.report`, `log(...)` in a `Когда lua` step; `print` is not logged) | editor.log with `[PawnProbe]`/`[Lua]` lines | - |
-| пиксель | wrong pixel or colour, missing object in one frame | Nsight capture, pixel history / resource view | `.ngfx-capture` + event id | the log already names a refusal |
-| время | flicker, sparkle, shimmer, ghosting, popping | `ngfx-capture -n 2` in the state the owner sees it (camera moving if it is seen moving: a still capture missed it 12-09), then `ngfx.py passdiff CAP FA FB --region X0 Y0 X1 Y1 --out FILE`, or the word `Захват 2 <scene> X0 Y0 X1 Y1` | headed passdiff; `first:` = pass where the change is born | a scenario metric says THAT, never WHERE |
-| цена | slow frame, a system over budget | scenario `Мерило` (gpu lines in result.txt) + `profiler_compare`; Nsight GPU trace for one pass; PresentMon for frame pacing | result.txt / `.ngfx-gputrace` / presentmon csv | timings are measured alone on the machine |
-| зависание | hang | `python .claude/tools/hang_stacks.py <pid>` (a scenario run, `python scripts/Dev/oasis.py run <TREE> <scn>`, does it itself) | hang-stacks.txt in the run directory | - |
-| падение | CPU crash | `Crashes/<id>/crash.txt` + minidump (a scenario run names it in result.txt) | crash.txt / `.dmp` | - |
-| валидация | new pass, barrier, layout doubt | scenario word `Валидация` (`DESERT_VULKAN_VALIDATION=1`), result.txt `vuid <n>`; shaders: spirv-val | the run's editor.log | VUIDs are read only from a run with `Валидация` |
-| сборка | compile/link error | the build log; one file: `scripts/Dev/compile_check.sh`, clangd | build log | - |
+## Nsight Graphics
+- Capture: `oasis.py capture TREE SCN FRAMES SCENE X0 Y0 X1 Y1`, or scenario word `Захват N <scene.desce> X0 Y0 X1 Y1` (after the editor closes, the tree's Runtime plays the scene under ngfx-capture, then `passdiff-capture.txt` of the first two frames). A raw `ngfx-capture` call is refused.
+- Read: `python .claude/tools/ngfx.py passes|passdiff|call` (stdio ngfx-mcp) or `oasis.py passdiff CAP FA FB X0 Y0 X1 Y1 --out FILE [--grep T]`; GUI: `oasis.py open CAP`. The http MCP `ngfx-workflow` is unreliable; MCP `ngfx_launch_session` fails after dispatch here. Path: `limits.NSIGHT_HOST`.
+- Look at the capture's screenshot first (the first barn capture was the default level).
+- `capture_run` in `.claude/tools/play_scenario.py` holds the paid-for ngfx-capture flags (one-string `--args`; overlay block → `--no-block-on-interfering-application` + stdin `/dev/null`; `--scene`, since `--travel` without `--travel-shot` exits 2; countdown covers loading, 150 s on the barn) — keep them when editing it.
 
-## Nsight Graphics (installed: `C:/Program Files/NVIDIA Corporation/Nsight Graphics 2026.4.1/host/windows-desktop-nomad-x64/`)
-Capture from the CLI, in the background (the MCP `ngfx_launch_session` fails after dispatch on this machine):
-```
-"$NG/ngfx-capture.exe" --no-block-on-interfering-application --no-low-disk-space-check -e '<tree>\build\Bin\Development\Runtime.exe' --wd '<tree>' \
-  --capture-countdown-timer 150000 --terminate-after-capture --no-hud --output-dir 'S:\aftmp\ngfx' -o NAME -n 1 \
-  --args "--project <tree>\\Projects\\Desert\\Desert.deproj --scene Content/Scenes/<Level>.desce" < /dev/null
-```
-Traps already paid for:
-- `--args` takes ONE string; separate tokens are refused as "arguments not expected".
-- Steam (or another overlay) makes it stop and ask: `--no-block-on-interfering-application` and stdin from `/dev/null`.
-- Runtime `--travel` without `--travel-shot` exits with code 2 before the first frame: open a level with `--scene`.
-- The countdown is milliseconds from launch; it must cover the loading screen (150 s is safe on the barn).
-- Look at the capture's screenshot before analysing it: the first barn capture was the default level.
-
-Read a capture with `python .claude/tools/ngfx.py passes|passdiff|call` (stdio ngfx-mcp; the http MCP server `ngfx-workflow` is unreliable here). Nsight path: limits.NSIGHT_HOST.
-
-## Rules
-- `Прибор:` = this artifact's path, `Дефект:` its kind; the guard refuses a missing instrument, one of another kind, a headless passdiff; `Причина:` is one file:line or a quoted pass, never a list.
-- A later try on a pixel, temporal or cost defect brings an instrument taken after the last red acceptance.
-- The instrument runs on the built tree the defect was seen in, by the lead (one GPU program at a time, never beside a build or the editor; guard_shell refuses a second one).
-- A fix brief for a visual defect names the pass and the event the instrument found; "TAA looks unstable" is not a cause.
-- An instrument that does not work on our frame is a defect of the tooling: fix it first, do not fall back to guessing.
+A visual fix names the pass and event found ("TAA looks unstable" is not a cause). Knock-out comes second (`desert-engine-verify`). An instrument that fails on our frame is a tooling defect: fix it, don't guess.
