@@ -77,9 +77,6 @@ const ACT_RU = {  // progress.STATES + the readers' "lost", for an Activity (sel
 const BANNER = {  // api.STALL_KINDS -> the banner colour above a chain card (selftest.py checks the keys)
   sleep: "yellow", silent: "red", dialog: "red", iconic: "red", lost: "grey",
 };
-// the progress kinds that run on the GPU: api.KINDS gives them class GPU (selftest.py checks it); the GPU cell names the
-// holder's chain from the first of them down, «занята: Ратчет LAND-X › Прогон GRASS-FINAL»
-const GPU_KINDS = new Set(["ratchet", "scenario"]);
 const PHASE_RU = {"": "начало", configure: "настройка", build: "компиляция", done: "готово"};
 const SLEPT = /^СОН(\s|$)/;  // a ratchet item cut by a sleep: replayed by studio.py ratchet, never a red
 const PALETTE = ["#6aa8ff", "#5fcf7a", "#f0b53c", "#c792ea", "#4dd0e1", "#ff9e64", "#b0bec5", "#e57373", "#aed581",
@@ -216,16 +213,6 @@ function nodes(root) {  // the tree in pre-order: the root, then each child's su
   walk(root);
   return out;
 }
-function pathTo(roots, id) {  // [root .. the activity `id`], or [] when no chain holds it
-  const find = (a, path) => {
-    const here = path.concat([a]);
-    if (a.id === id) return here;
-    for (const c of a.children || []) { const hit = find(c, here); if (hit.length) return hit; }
-    return [];
-  };
-  for (const r of roots || []) { const hit = find(r, []); if (hit.length) return hit; }
-  return [];
-}
 function isLive(a) { return a.state === "running" || a.state === "waiting"; }
 function shortTitle(a) {  // "посадка A+B" -> "A+B", "ratchet LAND-X" -> "LAND-X", a scenario -> its code
   const t = String(a.title || "");
@@ -281,13 +268,11 @@ function statusLine(st) {
 }
 
 // ---- the strip: the status line, then one plain fact per cell ---------------------------------------------------------
-function gpuText(g) {  // the holder named by its chain; a bare pid only when the lock's pid writes no progress record
+function gpuText(g) {  // the holder named by NowView.gpu.chain; a bare pid only when the lock's pid writes no record
   if (!g || !g.holder) return h("span", {class: "ok"}, "свободна");
   const hold = g.holder;
-  const path = hold.record ? pathTo((snap && snap.chains) || [], hold.record) : [];
-  const from = path.findIndex(a => GPU_KINDS.has(a.kind));
-  const who = path.length ? path.slice(Math.max(0, from)).map(named).join(" › ")
-    : hold.record ? (g.chain || []).join(" › ")
+  if (hold.record && !Array.isArray(g.chain)) return missing("gpu.chain в /api/state");
+  const who = hold.record ? g.chain.join(" › ")
     : hold.lock_pid > 0 ? `прогон без записи хода (pid ${hold.lock_pid})` : "";
   return h("span", {class: "st-waiting"}, `занята: ${[who, ...(hold.programs || [])].filter(Boolean).join(", ")}`);
 }

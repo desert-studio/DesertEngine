@@ -6,7 +6,8 @@ feature has no editor scenario, this script is its scenario. It runs on the buil
 
 0. Everything the panel reads of the studio lives in a temporary STAGE set before the first import: STUDIO_HOME
    (pipeline, guard log, ratchet rows, PANEL_HOME with its power.jsonl), DESERT_PROGRESS_DIR and the build ledger.
-   Only the GPU lock, the disks, the event log (BSODs) and the windows are the machine's own.
+   The dumps folder (limits.MINIDUMP_DIR, no environment key) is pointed at the stage in-process with one dump of
+   6 h ago. Only the GPU lock, the disks and the windows are the machine's own.
 1. A panel server on that PANEL_HOME and port 0, in this process (server.make_server).
 2. The machine's GPU lock (limits.GPU_LOCK) taken with this process's pid - only when nobody holds it - then two
    `scenario` jobs: the first must wait «lock pid <ours>», the second stay queued, no GPU job running.
@@ -573,12 +574,10 @@ def run(args, out, home, rep):
     # the page draws every view of the contract and listens to every topic of it
     lost = sorted(set(api.VIEWS) - page_keys("LABELS"))
     rep.check(not lost, f"page tabs cover api.VIEWS" + (f"; no label for {', '.join(lost)}" if lost else ""))
-    gpu_kinds = {k for k in progress.KINDS if api.KINDS.get(k, {}).get("cls") == "GPU"}
     for what, page, contract in (("job states", page_keys("STATE_RU"), set(api.JOB_STATES)),
                                  ("terminal states", page_set("TERMINAL"), set(api.TERMINAL)),
                                  ("activity states", page_keys("ACT_RU"), set(progress.STATES) | {"lost"}),
-                                 ("stall banners", page_keys("BANNER"), set(api.STALL_KINDS)),
-                                 ("GPU progress kinds", page_set("GPU_KINDS"), gpu_kinds)):
+                                 ("stall banners", page_keys("BANNER"), set(api.STALL_KINDS))):
         rep.check(page == contract, f"page {what} == api" + ("" if page == contract else
                                                              f"; page {sorted(page)}, api {sorted(contract)}"))
     steps = page_pairs("LAND_STEPS")
@@ -646,6 +645,14 @@ def run(args, out, home, rep):
     with open(f"{limits.STUDIO_HOME}/ratchet-selftest0.txt", "w", encoding="utf-8") as f:
         f.write("ratchet selftest0 (the selftest's history rows for the ETA)\n"
                 + "".join(f"{item}\t5.0 мин\tPASS\n" for item in RATCHET_ITEMS))
+    # a BSOD of this morning in the stage's dumps folder: the readers look limits.MINIDUMP_DIR up on every check (it has
+    # no environment key), so the «old BSOD» of page_history exists on a machine that has none
+    limits.MINIDUMP_DIR = f"{STAGE}/minidump"
+    os.makedirs(limits.MINIDUMP_DIR, exist_ok=True)
+    dump = f"{limits.MINIDUMP_DIR}/121626-selftest-01.dmp"
+    with open(dump, "wb") as f:
+        f.write(b"PAGEDU64")
+    os.utime(dump, (t_run - 6 * 3600, t_run - 6 * 3600))
     httpd = server.make_server(home, 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     port = httpd.server_address[1]
@@ -781,7 +788,7 @@ def run(args, out, home, rep):
         chains = Chains(night)
         page_land(rep, out, browser, page, chains)
         page_stall(rep, out, browser, page, chains)
-        page_history(rep, out, browser, page, chains, t_run)
+        page_history(rep, out, browser, page, panel, chains, t_run)
     finally:
         if browser:
             browser.close()
@@ -962,7 +969,7 @@ def page_stall(rep, out, browser, page, chains):
     c.end(night, time.time())
 
 
-def page_history(rep, out, browser, page, chains, t_run):
+def page_history(rep, out, browser, page, panel, chains, t_run):
     """Everything ended: «Недавно» mixes the chains with the Oasis jobs by time; old BSODs raise no alert."""
     c = chains
     log = f"{STAGE}/build_nightly.log"
@@ -979,8 +986,13 @@ def page_history(rep, out, browser, page, chains, t_run):
     alerts = v.get("alerts", [])
     for a in alerts:
         rep.note(f"page_history alert: {a}")
-    rep.threshold("page_history", "stale-bsod-in-alerts",
-                  sum(1 for a in alerts if re.search(r"BSOD|синий экран|bugcheck", a, re.I)), "==", 0)
+    bsod = panel.call("GET", "/api/state")[1].get("bsod") or {}
+    if rep.check(bsod.get("file", "").startswith(limits.MINIDUMP_DIR),
+                 f"page_history: the readers see the stage's BSOD of 6 h ago ({bsod or 'bsod null'})"):
+        rep.threshold("page_history", "stale-bsod-in-alerts",
+                      sum(1 for a in alerts if re.search(r"BSOD|синий экран|bugcheck", a, re.I)), "==", 0)
+    else:
+        rep.note("порог page_history stale-bsod-in-alerts не измерен: на стадии нет старого BSOD")
     kinds = [k for k, _ in v.get("recent", [])]
     rep.note(f"page_history «Недавно»: {kinds}")
     jobs_at = [i for i, k in enumerate(kinds) if k == "job"]
