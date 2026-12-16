@@ -233,6 +233,10 @@ def main():
             f.write(out + "\n")
     with open(os.path.join(out, "scenario.scn"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+    # 12-16: the ratchet tells an old red (red on the batch's dev base too) from a regression by the run's own commit.
+    head = subprocess.run(["git", "-C", tree, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(out, "tree.txt"), "w", encoding="utf-8") as f:
+        f.write(f"{tree}\t{head}\n")
 
     # 11-18: a long tree+code name passed the 104-byte sun_path limit and the editor died at start - a short digest
     sock = os.path.join(tempfile.gettempdir(), "dscn-" + hashlib.sha1(f"{tree}|{code}".encode()).hexdigest()[:12] + ".sock")

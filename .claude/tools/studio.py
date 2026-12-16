@@ -689,6 +689,30 @@ def cmd_topic(args):
         print("[studio] тем нет")
 
 
+def base_red(tree, scn):
+    """The run folder of a red run of SCN played on the batch's dev base (a commit on origin/dev not older than the
+    merge-base of TREE), or "" - the ratchet then counts the red as old, not as this batch's regression (12-16: four
+    reds were triaged by hand against a dev build). Runs record their commit in tree.txt (play_scenario)."""
+    _, base = P.git(tree, "merge-base", "HEAD", "origin/dev")
+    base = base.strip()
+    if not base:
+        return ""
+    stem = os.path.splitext(os.path.basename(scn))[0]
+    scratch = os.environ.get("DESERT_SCRATCH") or os.path.join(os.path.dirname(limits.REPO), "DesertEngine-scratch")
+    for run in sorted(glob.glob(os.path.join(scratch, stem, "frames", "scn-*")), reverse=True):
+        try:
+            with open(os.path.join(run, "tree.txt"), encoding="utf-8") as f:
+                head = f.readline().split("\t")[1].strip()
+            with open(os.path.join(run, "result.txt"), encoding="utf-8", errors="replace") as f:
+                verdict = f.readline()
+        except (OSError, IndexError):
+            continue
+        on_dev = P.git(tree, "merge-base", "--is-ancestor", head, "origin/dev")[0] == 0
+        if on_dev and P.git(tree, "merge-base", "--is-ancestor", base, head)[0] == 0:
+            return run.replace("\\", "/") if not verdict.startswith("PASS") else ""
+    return ""
+
+
 def cmd_ratchet(args):
     if len(args) != 1 or not os.path.isdir(os.path.join(args[0], "Scenarios")):
         refuse("studio.py ratchet TREE — дерево со сборкой и папкой Scenarios/")
@@ -728,6 +752,11 @@ def cmd_ratchet(args):
         if when < t0:
             res = "FAIL прогон не оставил result.txt (редактор не стартовал?)"
         if not res.startswith("PASS"):
+            old = base_red(tree, scn)
+            if old:  # 12-16: red on the batch's own dev base too - an old complaint, not this batch's regression
+                res += f"  (старый красный: на базе dev тоже {old})"
+                rows.append(f"{rel}\t{(time.time() - t0) / 60:.1f} мин\t{res}")
+                continue
             _, last = P.git(tree, "log", "-1", "--format=%h %s", "--", rel)
             red.append(rel)
             res += f"  <- последним сценарий менял: {last[:80]}"
