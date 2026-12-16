@@ -8,6 +8,10 @@ is #32770 (the standard dialog box of any process) or it is the second titled wi
 (guard_shell.GPU_PROGRAMS: a game or the editor that opened a message box of its own class) - the one with an owner
 window (GW_OWNER), the main window has none. Measured 12-15: 0.95 ms.
 
+A window is `iconic` when it is a minimized (IsIconic) top-level window of a GPU program: it presents nothing and a
+scenario step waits on it without a word (STUDIO-PANEL-UX D15, 12-15 MEM-LEDGER scn-1215-232857: 427 s silent, ended
+by "the window has a drawable area again"). Every Window carries both flags.
+
 Windows only: elsewhere `scan()` returns the reason instead of a list, never an empty success.
 """
 import os
@@ -30,6 +34,7 @@ def _user32():
     enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows.argtypes = (enum_proc, wintypes.LPARAM)
     user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user32.IsIconic.argtypes = (wintypes.HWND,)
     user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
     user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
     user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
@@ -66,6 +71,7 @@ def scan():
         return [], "warning windows are listed on Windows only (EnumWindows)"
     from guard_shell import GPU_PROGRAMS  # api.py put .claude/tools on the path; the GPU program list has one home
     ctypes, wintypes, user32, kernel32, enum_proc = _user32()
+    gpu = {p.lower() for p in GPU_PROGRAMS}
     found, names, owned = [], {}, []
 
     def visit(hwnd, _):
@@ -80,14 +86,14 @@ def scan():
         user32.GetClassNameW(hwnd, cls, 256)
         pid = wintypes.DWORD(0)
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        found.append({"pid": int(pid.value), "process": _image(ctypes, wintypes, kernel32, int(pid.value), names),
-                      "title": title.value, "cls": cls.value, "dialog": False})
+        process = _image(ctypes, wintypes, kernel32, int(pid.value), names)
+        found.append({"pid": int(pid.value), "process": process, "title": title.value, "cls": cls.value,
+                      "dialog": False, "iconic": process.lower() in gpu and bool(user32.IsIconic(hwnd))})
         owned.append(bool(user32.GetWindow(hwnd, GW_OWNER)))
         return True
 
     if not user32.EnumWindows(enum_proc(visit), 0):
         return [], f"EnumWindows failed (Win32 error {ctypes.get_last_error()})"
-    gpu = {p.lower() for p in GPU_PROGRAMS}
     titled = {}
     for w in found:
         titled[w["pid"]] = titled.get(w["pid"], 0) + 1

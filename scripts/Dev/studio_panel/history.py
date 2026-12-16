@@ -21,10 +21,16 @@ then `boot:<frame>:<key>` and `startup:<phase>` (seconds). Per-pass cells are se
 
 Also the instrument files of the debug and machine views: Nsight captures and passdiff files (header and `first:`
 line), knock-out runs (<CODE>-KO*) beside their base, PresentMon csv files (frame ms p50 / p99 per file).
+
+And the ETA of a running ratchet (STUDIO-PANEL-UX D8): the median length of each scenario over the ratchet files
+studio.py writes (limits.STUDIO_HOME/ratchet-<head>.txt), a scenario never ratcheted before at the median of the items
+this ratchet already ended. Rows of a hung step (HANG) or a pass cut by a sleep (СОН) say nothing about a length.
 """
+import glob
 import json
 import os
 import re
+import statistics
 import sys
 import threading
 
@@ -478,3 +484,86 @@ def presentmon_summary(path):
     pick = lambda q: round(ms[min(len(ms) - 1, int(q * len(ms)))], 3)
     return {"path": norm(path), "t": t, "frames": len(ms), "p50": pick(0.50), "p99": pick(0.99), "max": round(ms[-1], 3),
             "app": max(apps, key=apps.get) if apps else ""}
+
+
+# ---- the ETA of a ratchet (STUDIO-PANEL-UX D8) ----------------------------------------------------------------------
+RATCHET_FILES = "ratchet-*.txt"   # studio.py ratchet_path: limits.STUDIO_HOME/ratchet-<head>.txt
+RATCHET_MINUTES = re.compile(r"^([0-9.]+) мин$")  # its row: scenario<TAB>N.N мин<TAB>verdict (studio.py cmd_ratchet)
+SLEEP_MARK = "СОН"   # studio.py ratchet: the verdict of a pass the PC slept through (the scenario is played again)
+HANG_MARK = "HANG"   # play_scenario.py: a step that did not answer - the row's length is the deadline, not the scenario
+_ratchet_cache = {}  # ratchet file -> ((mtime, size), {scenario key: [seconds]}); an unchanged file is parsed once
+
+
+def scenario_key(path):
+    """A scenario as both the ratchet rows (tree-relative) and the progress record items name it: from Scenarios/ on."""
+    path = (path or "").replace("\\", "/")
+    at = path.find("Scenarios/")
+    return path[at:] if at >= 0 else path
+
+
+def cut_by_sleep(verdict):
+    """The pass of a ratchet item the PC slept through: neither a red nor an ended item (it is played again)."""
+    return (verdict or "").startswith(SLEEP_MARK)
+
+
+def _says_length(verdict):
+    return not cut_by_sleep(verdict) and HANG_MARK not in (verdict or "")
+
+
+def _ratchet_seconds(path):
+    """{scenario key: [seconds]} of one ratchet file's rows whose verdict says how long the scenario takes."""
+    out = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            cells = line.rstrip("\r\n").split("\t")
+            if len(cells) < 3 or not cells[0].endswith(".scn"):
+                continue  # the head line, a ДОЛГО line
+            m = RATCHET_MINUTES.match(cells[1].strip())
+            if m and _says_length(cells[2]):
+                out.setdefault(scenario_key(cells[0]), []).append(float(m.group(1)) * 60)
+    return out
+
+
+def ratchet_history():
+    """{scenario key: [seconds]} over every ratchet file; a file is re-read only when its (mtime, size) moved (studio.py
+    appends a row after each item)."""
+    paths = {norm(p) for p in glob.glob(f"{limits.STUDIO_HOME}/{RATCHET_FILES}")}
+    for gone in [p for p in _ratchet_cache if p not in paths]:
+        del _ratchet_cache[gone]
+    out = {}
+    for path in sorted(paths):
+        try:
+            st = os.stat(path)
+            key = (st.st_mtime, st.st_size)
+            hit = _ratchet_cache.get(path)
+            if not hit or hit[0] != key:
+                hit = (key, _ratchet_seconds(path))
+                _ratchet_cache[path] = hit
+        except OSError:
+            continue  # deleted between the glob and the read
+        for scn, secs in hit[1].items():
+            out.setdefault(scn, []).extend(secs)
+    return out
+
+
+def ratchet_eta(items, item, item_elapsed_s, done):
+    """Seconds to the end of a ratchet: per item not ended yet, the median of its past rows, else the median of this
+    ratchet's ended items; the running item counts what is left of its median. -1 when an item has neither (a scenario
+    never ratcheted, before the first item of this ratchet ended) or there is no plan. items: the record's plan; item:
+    the running one or ""; done: the record's [{"item", "verdict", "s"}] (s = awake seconds)."""
+    if not items:
+        return -1.0
+    lengths = [d["s"] for d in done if _says_length(d["verdict"])]
+    own = statistics.median(lengths) if lengths else None
+    ended = {scenario_key(d["item"]) for d in done if not cut_by_sleep(d["verdict"])}
+    past = ratchet_history()
+    running = scenario_key(item)
+    total = 0.0
+    for key in (scenario_key(i) for i in items):
+        if key in ended:
+            continue
+        est = statistics.median(past[key]) if past.get(key) else own
+        if est is None:
+            return -1.0
+        total += max(0.0, est - item_elapsed_s) if key == running else est
+    return total
