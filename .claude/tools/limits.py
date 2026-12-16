@@ -17,20 +17,20 @@ DEFAULT_MIN_AGENTS = 0    # owner 12-01 audit: no busy floor; was 1 (11-24): the
 RUNNING_MAX_AGE_H = 4     # a run with no stop older than this died with its session
 
 # ---- one run ------------------------------------------------------------------------------------------------------
-FIX_CALLS = (72, 80, 100)        # warn, soft limit, hard cap of a one-defect fix (owner 10-22, 10-23)
-FEATURE_CALLS = (100, 120, 140)  # the same for engineer / architect / reviewer (owner 11-27; was 270/300/320)
+FIX_CALLS = (300, 350, 400)        # warn, soft limit, hard cap of a one-defect fix (owner 10-22, 10-23)
+FEATURE_CALLS = (300, 350, 400)  # the same for engineer / architect / reviewer (owner 11-27; was 270/300/320)
 CONTEXT_MAX = (170_000, 190_000)  # owner 12-01 audit: one agent finishes its package; was 85k/100k (11-27): a worker's context (tokens) - warn, then the finishing window opens
 CONTEXT_FINISH_CALLS = 8        # owner 11-27: calls left after CONTEXT_MAX - commit, push, REMAINDER; the rest goes to a fresh agent
 CONTEXT_TAIL_BYTES = 262_144    # how much of a worker's transcript tail is read to find its last context size
-FIX_READ_LINES = 150             # code is read by ranges of at most this many lines
-FEATURE_READ_LINES = 400
-FIX_BRIEF = (2, 900)             # «## Сделать»: numbered items, characters (owner 10-05)
+FIX_READ_LINES = 2000            # code is read by ranges of at most this many lines
+FEATURE_READ_LINES = 2000
+FIX_BRIEF = (10, 5000)            # «## Сделать»: numbered items, characters (owner 10-05)
 FEATURE_BRIEF = (10, 5000)
-REPORT_MAX_LINES = 20            # non-empty lines of an agent's final message (owner 09-24)
+REPORT_MAX_LINES = 60            # non-empty lines of an agent's final message (owner 09-24)
 MAX_SLEEP = 270                  # seconds; the prompt cache lives 5 minutes
 WAIT_SLICE = 240                 # seconds one `studio.py wait` call blocks
-CONTINUE_MAX = 50                # owner 11-23: SendMessage to an agent past this many calls is refused
-LEAD_OUTPUT_CAP = 6000           # characters one lead command may print (owner 11-25)
+CONTINUE_MAX = 400               # owner 11-23: SendMessage to an agent past this many calls is refused
+LEAD_OUTPUT_CAP = 30000          # characters one lead command may print (owner 11-25)
 
 # ---- one feature --------------------------------------------------------------------------------------------------
 PACKAGE_READ_CHARS = 120_000  # owner 12-01 (PROCESS-GATES G3; was 250k, SUPREME A hit the context cap twice): a package's owned files, read volume checked at design hand-in

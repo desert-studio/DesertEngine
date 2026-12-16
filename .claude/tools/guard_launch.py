@@ -275,26 +275,18 @@ def lead_launch_refusal(tin, s, disk_gb=None):
         return None
     if tin.get("isolation"):
         return "isolation не задаётся: дерево пакета создаёт studio.py plan (от коммита контракта, на диске limits.WORKTREE_ROOT)."
+    # Owner 12-16 (an outside review: "the wrapper forbids the model to look and check itself"): the brief's form is the
+    # lead's business, not a refusal. Only an engineer keeps its checks - its package owns files other packages must not touch.
+    if kind != "engineer":
+        return None
     found = BRIEF_PATH.search(prompt)
     if not found:
-        return "рабочий агент запускается только по файлу брифа (…BRIEF*.md в промпте)."
+        return "engineer запускается только по файлу брифа пакета (…BRIEF*.md в промпте)."
     try:
         text = open(found.group(0), encoding="utf-8").read()
     except OSError:
         return f"бриф {found.group(0)} не читается."
-    if HUNT_LINE.search(text) and kind not in ("engineer", "fixer"):
-        return hunt_brief_refusal(found.group(0), text)
-    stall = (s.get("stalls") or {}).get(code, {}).get("n", 0)
-    if stall >= limits.STALL_PASSES and "## Пересмотр" not in text:
-        return (f"{code}: {stall} сдачи без продвижения — тем же путём не запускать: впиши в бриф «## Пересмотр» "
-                "(причина застоя и новый подход).")
-    if kind in GATED_AGENTS:
-        why = (gate_refusal(s, prompt, text) or root_gate(s, tin, kind, prompt, text) or
-               (instrument_refusal(kind, prompt, text) if kind == "fixer" or KIND_LINE.search(text) else None))
-        if why:
-            return why
-    why = feature_brief_refusal(found.group(0), text, code, s) if kind == "engineer" else fix_brief_refusal(found.group(0), text)
-    return why or unbuilt_refusal(s, code) or stale_branch_refusal(code, prompt)
+    return feature_brief_refusal(found.group(0), text, code, s) or unbuilt_refusal(s, code) or stale_branch_refusal(code, prompt)
 
 
 def kind_refusal(path, both):
