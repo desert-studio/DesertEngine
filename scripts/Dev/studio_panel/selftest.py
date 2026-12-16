@@ -9,7 +9,7 @@ scenario, this script is its scenario. It runs on the built batch:
    `scenario` jobs: the first must wait «lock pid <ours>», the second stay queued, no GPU job running.
 3. Delay: a submit -> its `job` event, a new run folder with a png under SCRATCH/STUDIO-PANEL-SELFTEST -> a `frame`
    event, both on the SSE stream within limits.PANEL_EVENT_MAX_S.
-4. Bypass: agent_guard.decide on the six direct entry points without `panel_job` denies all six, with it lets them
+4. Bypass: safety_guard.decide on the six direct entry points without `panel_job` denies all six, with it lets them
    pass; every job that started has its `hooks:` line in out.log (a triage job is started for that).
 5. The page in headless Edge (path from the registry's App Paths, driven over the DevTools protocol): page_now,
    page_queue, page_profile (the code with the newest failed `profile:gpu-system` threshold, or --code), each checked
@@ -438,18 +438,14 @@ def run(args, out, home, rep):
     rep.threshold("page_now", "gpu-programs-ms", round(statistics.median(took), 2), "<=", 20)
 
     # the guards: six direct entries without panel_job are denied, with it they pass
-    import agent_guard
+    import safety_guard
     scn = f"{home}/{PROBE_CODE}.scn"
     with open(scn, "w", encoding="utf-8") as f:
         f.write("Тогда probe the selftest's queued scenario: the scheduler must never start it\n")
     passed, refused_with = 0, 0
-    dry, agent_guard.DRY = agent_guard.DRY, True  # judged, not logged: no made-up denies in the guard's real log
-    try:
-        verdicts = [(line, agent_guard.decide(_without_job(line)),
-                     agent_guard.decide(api.hook_payload(line, "jselftest", limits.LAND_TREE)))
-                    for line in direct_entries(scn)]
-    finally:
-        agent_guard.DRY = dry
+    deny = lambda payload: ("deny", why) if (why := safety_guard.decide(payload, disk_gb=999)) else None
+    verdicts = [(line, deny(_without_job(line)), deny(api.hook_payload(line, "jselftest", limits.LAND_TREE)))
+                for line in direct_entries(scn)]
     for line, plain, with_job in verdicts:
         if not (plain and plain[0] == "deny"):
             passed += 1

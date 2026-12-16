@@ -114,14 +114,6 @@ def launch_line(code, letter, pk):
             f'Tree: {pk["tree"]}.")')
 
 
-def instrument_refusal(design):
-    """AUDIT-3 #4: `plan` checks a design with the same function the launch guard uses (guard_launch.instrument_refusal):
-    a defect design (`Дефект:`) rests on an instrument of its kind, new work on a GOALS.md feature (`Фича:`)."""
-    import guard_launch
-    why = guard_launch.instrument_refusal("architect", "", open(design, encoding="utf-8").read())
-    return f"дизайн {design}: {why}" if why else None
-
-
 # Audit 12-08 Н6: what may not ship is checked on the branch at accept, whatever the commit subjects say (the wip hole).
 HANDIN_CODE = re.compile(r"^(Desert|Editor|Runtime|Server|Tools)/.*\.(cpp|hpp|h|inl|mm|glslh|shader|lua)$")
 HANDIN = [(re.compile(p), why) for p, why in (
@@ -183,9 +175,6 @@ def cmd_plan(args):
     errs = P.design_errors(design)
     if errs:
         refuse(f"дизайн {design} не планируется:\n  - " + "\n  - ".join(errs))
-    why = instrument_refusal(design)
-    if why:
-        refuse(why)
     d = P.parse_design(design)
     s = P.load()
     if code in P.in_flight(s):
@@ -897,7 +886,6 @@ def cmd_board(_args):
         json.dump([{"code": x["code"], "status": x["status"], "line": x["line"]} for x in q], f, ensure_ascii=False)
     try:
         notion_board.cmd_apply(path)
-        notion_board.cmd_sync()
     except SystemExit:
         refuse("доска не обновлена (строка notion_board выше); очередь оставлена")
     sent = {(x["code"], x["t"]) for x in q}
