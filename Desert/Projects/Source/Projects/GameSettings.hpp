@@ -17,7 +17,7 @@ namespace Desert::Project
         std::string Company; // the studio, as the credits and the menu show it
 
         // UE Project Settings ▸ Movies. The movies the game plays full screen at launch, in this order, over
-        // its loading and before its first level is shown (Engine/Media/StartupMoviePlayer.hpp). Paths are
+        // its loading and before its first level is shown (Engine/Media/StartupMovieFeed.hpp). Paths are
         // relative to the project directory (`Content/Movies/Intro.webm`).
         std::vector<std::string> StartupMovies;
         bool                     MoviesAreSkippable      = true; // a key or a click ends the current movie

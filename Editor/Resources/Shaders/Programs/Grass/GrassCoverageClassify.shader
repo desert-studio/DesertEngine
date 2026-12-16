@@ -31,6 +31,12 @@ Shader "GrassCoverageClassify"
         {
             uint Words[];
         };
+        // The G-buffer's depth after the base pass (reversed-Z). The raster's seed held only the early-Z's
+        // occluders, so a mesh it lacked (a thin fence post, a wall small on screen) was drawn in front of grass
+        // samples it hides; those samples are not the grass's. Where no such mesh is, this depth is the seed's or
+        // "Grass: Coverage Depth Full"'s farthest grass sample, never nearer than a grass sample.
+        Uniform(5) texture2D ViewDepthTexture;
+        #define ViewDepthTexture sampler2D(ViewDepthTexture, PointClampSampler)
 
         // Does a blade of @p count samples, nearest at @p nearest, rank above one of @p otherCount at @p otherNearest?
         bool Outranks(const uint count, const float nearest, const uint otherCount, const float otherNearest)
@@ -48,11 +54,12 @@ Shader "GrassCoverageClassify"
             uint  payloads[GRASS_COVERAGE_SAMPLES];
             float depths[GRASS_COVERAGE_SAMPLES];
             uint  grassMask = 0u;
+            const float viewDepth = texelFetch(ViewDepthTexture, pixel, 0).r;
             for (int i = 0; i < GRASS_COVERAGE_SAMPLES; ++i)
             {
                 payloads[i] = texelFetch(CoveragePayloadTexture, pixel, i).r;
                 depths[i]   = texelFetch(CoverageDepthTexture, pixel, i).r;
-                if (payloads[i] != kGrassCoverageNone)
+                if (payloads[i] != kGrassCoverageNone && depths[i] >= viewDepth)
                     grassMask |= 1u << uint(i);
             }
             if (grassMask == 0u)

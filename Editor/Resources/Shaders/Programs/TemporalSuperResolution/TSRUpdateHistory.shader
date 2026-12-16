@@ -12,9 +12,14 @@ Shader "TSRUpdateHistory"
         // 8-bit validity quantization :1292-1308; the history resurrection :849, :983), adapted: one pixel per lane
         // (no DPV pairs), full precision, a 3x3 input kernel (UE CONFIG_SAMPLES_COUNT 9), no lens distortion, no
         // scene-colour alpha. The resurrection reprojection (UE: written into the field by TSR.RejectShading) is
-        // computed here from the closest depth through ClipToResurrectionClip, with its jacobian by finite
-        // differences of the same projection. One invocation per HISTORY pixel; the history is linear HDR (rgb)
+        // computed here from the representative depth (TSR.ClosestDepth) through ClipToResurrectionClip, with its
+        // jacobian by finite differences of the same projection. One invocation per HISTORY pixel; the history is linear HDR (rgb)
         // with its validity (a: the accumulated weight, 1 = HistorySampleCount samples).
+        //
+        // THE REBUILD (SMEAR-ROOT, not UE :1158-1162): the input of a texel that does not refine its history is
+        // INTERPOLATED from the frame (Catmull-Rom over 4x4, Common/TSRRebuild.glslh), not taken through UE's bell
+        // widened to 1-2 input pixels - that bell held a walk over dense grass, rejected every frame, at 0.80 of the
+        // converged still's detail.
         //
         // Responsive translucency (TemporalUpscalerInputs::ResponsiveAA): the previous weight is held at most 3x
         // the current one, so the current frame is at least UE's responsive 1/4.
@@ -43,6 +48,8 @@ Shader "TSRUpdateHistory"
         LocalSize(8, 8, 1);
 
         #include <Common/TSRCommon.glslh>
+        #include <Common/TSRRebuild.glslh>
+        #include <Common/TSRDrift.glslh>
 
         // THE CONVERGED HISTORY AT REST (GRASS-AA-ALL D2). A pixel at rest - its output velocity would carry it less
         // than kAntiFlickerRestTravelPixels over a whole cycle, the cycle's own rest bound - weighs the frame at
@@ -53,6 +60,9 @@ Shader "TSRUpdateHistory"
         // against 36.5 at 1/16 (KO3, scn-1210-000645) and the slope to -1.04 against -0.72. Only the frame's weight
         // and the box follow the rule; the rejection clamps (WeightClampingRejection, the speed clamp, the
         // responsive floor) keep UE's count.
+        // THE UNIT OF THE VALIDITY (SMEAR-WALK D4): a validity written at rest counts frames of the rest weight, one
+        // written in motion frames of UE's; CycleTravelTexture's a records which (1 at rest), and the next frame
+        // brings the loaded validity into its own unit, so samples of a walk never weigh four times those of rest.
         const float kConvergedRestWeightScale = 0.25;
         const float kConvergedRestBoxScale    = 4.0;
 
@@ -64,7 +74,7 @@ Shader "TSRUpdateHistory"
         #define SceneColorTexture sampler2D(SceneColorTexture, LinearClampSampler)
         Uniform(3) texture2D ResponsiveAaTexture;          // R8 coverage of responsive translucency, RenderExtent
         #define ResponsiveAaTexture sampler2D(ResponsiveAaTexture, PointClampSampler)
-        Uniform(4) texture2D DilatedVelocityTexture;       // TSR.DilateVelocity: the reprojection vector (NDC)
+        Uniform(4) texture2D DilatedVelocityTexture;       // TSR.DilateVelocity: rg the reprojection vector (NDC), a the vector error (TSRDrift.glslh)
         #define DilatedVelocityTexture sampler2D(DilatedVelocityTexture, PointClampSampler)
         Uniform(5) texture2D HistoryRejectionTexture;      // TSR.RejectShading
         #define HistoryRejectionTexture sampler2D(HistoryRejectionTexture, PointClampSampler)
@@ -78,6 +88,8 @@ Shader "TSRUpdateHistory"
         Uniform(10) utexture2D ReprojectionBoundaryTexture;
         #define ReprojectionBoundaryTexture usampler2D(ReprojectionBoundaryTexture, PointClampSampler)
         Uniform(11) texture2D ResurrectionHistoryTexture;  // the persistent TSR.History.Color.Persistent* frame
+        Uniform(2) utexture2D DepthErrorMovingTexture;     // TSR.DilateVelocity: Common/TSRCommon.glslh DecodeWorldMoving
+        #define DepthErrorMovingTexture usampler2D(DepthErrorMovingTexture, PointClampSampler)
         layout(binding = 12, rgba16f) restrict writeonly uniform image2D HistoryOutTexture;
         #if TSR_WRITE_OUTPUT
         layout(binding = 13, rgba16f) restrict writeonly uniform image2D OutputTexture;
@@ -87,10 +99,15 @@ Shader "TSRUpdateHistory"
         // each ONE persistent image: every pixel loads last frame's value at its own texel and stores this frame's
         // into the same texel. Envelope: r,g the luma box over the last closed cycle, b,a over the open one. Accum:
         // rgb the weighted sum of the open cycle's filtered frames, a the weights (a < 0 broken). Travel: r,g the
-        // box's travel over the closed / open cycle, b 1 while the colour history holds a closed cycle's mean, a 0.
+        // box's travel over the closed / open cycle, b 1 while the colour history holds a closed cycle's mean, a the unit
+        // of the colour history's validity (1: written at rest, kConvergedRestWeightScale; 0: in motion).
         layout(binding = 16, rgba16f) restrict uniform image2D CycleEnvelopeTexture;
         layout(binding = 17, rgba16f) restrict uniform image2D CycleAccumTexture;
         layout(binding = 18, rgba16f) restrict uniform image2D CycleTravelTexture;
+        #if TSR_PROBE == 1
+        // THE PROBE (Common/TSRRebuild.glslh): TsrProbePack of every history texel, for the "TSR Probe" view.
+        layout(binding = TSR_PROBE_BINDING, rgba16f) restrict writeonly uniform image2D ProbeOutTexture;
+        #endif
 
         // 5-tap Catmull-Rom (the 4x4 kernel folded onto bilinear taps, corners dropped).
         const bool kCompensatedHistory = true;
@@ -194,46 +211,81 @@ Shader "TSRUpdateHistory"
         }
 
         // THE INPUT FILTER (UE :1202-1236), one function for both samples of a history pixel (the running path's and
-        // the cycle's): the 3x3 render neighbourhood of @p p, each sample weighed by the kernel of @p factor about the
-        // sample position @p dKO (input pixels from p's centre) and by its tone weight, pre-exposed by @p exposure.
-        // Returns the filtered colour; @p boxMin / @p boxMax are the clamp box of the same samples and @p lumaBox their
-        // luma box (x min, y max).
-        vec3 TsrFilterInput(ivec2 p, vec2 dKO, float factor, float exposure, out vec3 boxMin, out vec3 boxMax,
-                            out vec2 lumaBox)
+        // the cycle's), pre-exposed by @p exposure, about the sample position @p dKO (input pixels from p's centre):
+        //   tight   - the 3x3 of @p p under the bell of InputToHistoryFactor and the tone weight (a refining history);
+        //   soft    - the same 3x3 under the bell of kTsrSoftInputToHistoryFactor (the noise filter);
+        //   rebuilt - Catmull-Rom over the 4x4 from TsrRebuildFirstTap(dKO), in the tone-weighted space, clamped to
+        //             the box (Common/TSRRebuild.glslh);
+        // boxMin / boxMax the clamp box of the 3x3, lumaBox its luma box (x min, y max).
+        struct TsrFilteredInput
         {
-            vec3  filtered       = vec3(0.0);
-            float filteredWeight = 0.0;
-            const vec3 center    = max(texelFetch(SceneColorTexture, p, 0).rgb, vec3(0.0)) * exposure;
-            boxMin               = center;
-            boxMax               = center;
-            lumaBox              = vec2(TsrLuma(center));
-            for (int y = -1; y <= 1; ++y)
+            vec3 tight;
+            vec3 soft;
+            vec3 rebuilt;
+            vec3 boxMin;
+            vec3 boxMax;
+            vec2 lumaBox;
+        };
+
+        TsrFilteredInput TsrFilterInput(ivec2 p, vec2 dKO, float exposure)
+        {
+            vec3  tight       = vec3(0.0);
+            float tightWeight = 0.0;
+            vec3  soft        = vec3(0.0);
+            float softWeight  = 0.0;
+            vec3  rebuildSum  = vec3(0.0);
+            const vec3 center = max(texelFetch(SceneColorTexture, p, 0).rgb, vec3(0.0)) * exposure;
+            TsrFilteredInput result;
+            result.boxMin  = center;
+            result.boxMax  = center;
+            result.lumaBox = vec2(TsrLuma(center));
+            // The 4x4 of the rebuild holds the 3x3 wherever |dKO| < 1. On the frame's first and last pixel the jitter
+            // and the spatial anti-aliasing offset push dKO up to 1.25 past the clamped pixel; there the loop is
+            // widened to the 3x3 and the samples outside the 4x4 weigh 0 in the rebuild (TsrCatmullRom at |d| >= 2).
+            const ivec2 firstTap = TsrRebuildFirstTap(dKO);
+            const ivec2 lo       = min(firstTap, ivec2(-1));
+            const ivec2 hi       = max(firstTap + ivec2(kTsrRebuildTaps - 1), ivec2(1));
+            for (int oy = lo.y; oy <= hi.y; ++oy)
             {
-                for (int x = -1; x <= 1; ++x)
+                for (int ox = lo.x; ox <= hi.x; ++ox)
                 {
-                    const ivec2 offset = ivec2(x, y);
+                    const ivec2 offset = ivec2(ox, oy);
                     const ivec2 q      = p + offset;
-                    // An edge sample is clamped to the border: a duplicate of a sample already counted.
-                    const bool duplicated = any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(RenderSize)));
-                    const vec3 c          = max(texelFetch(SceneColorTexture, TsrClampRender(q), 0).rgb, vec3(0.0)) * exposure;
-                    const float spatial   = duplicated ? 0.0 : TsrSampleWeight(factor, vec2(offset) - dKO, 0.005);
-                    filtered += c * (spatial * TsrHdrWeight(c));
-                    filteredWeight += spatial * TsrHdrWeight(c);
+                    const vec3  c      = max(texelFetch(SceneColorTexture, TsrClampRender(q), 0).rgb, vec3(0.0)) * exposure;
+                    // The rebuild keeps the weight of a sample clamped to the border (its kernel sums to 1 over 4x4).
+                    rebuildSum += TsrRebuildEncode(c) * TsrRebuildWeight(offset, dKO);
+                    if (any(lessThan(offset, ivec2(-1))) || any(greaterThan(offset, ivec2(1))))
+                        continue;
+                    // The bells and the box: an edge sample is clamped to the border, a duplicate of a sample already
+                    // counted.
+                    const bool  duplicated = any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(RenderSize)));
+                    const vec2  d          = vec2(offset) - dKO;
+                    const float hdrWeight  = TsrHdrWeight(c);
+                    const float tightBell  = duplicated ? 0.0 : TsrSampleWeight(InputToHistoryFactor, d, 0.005);
+                    const float softBell   = duplicated ? 0.0 : TsrSampleWeight(kTsrSoftInputToHistoryFactor, d, 0.005);
+                    tight       += c * (tightBell * hdrWeight);
+                    tightWeight += tightBell * hdrWeight;
+                    soft        += c * (softBell * hdrWeight);
+                    softWeight  += softBell * hdrWeight;
                 #if TSR_UPDATE_QUALITY == 0
-                    const bool inBox = !duplicated && (x == 0 || y == 0);
+                    const bool inBox = !duplicated && (offset.x == 0 || offset.y == 0);
                 #else
                     const bool inBox = !duplicated;
                 #endif
                     if (inBox)
                     {
-                        boxMin = min(boxMin, c);
-                        boxMax = max(boxMax, c);
-                        const float l = TsrLuma(c);
-                        lumaBox       = vec2(min(lumaBox.x, l), max(lumaBox.y, l));
+                        result.boxMin  = min(result.boxMin, c);
+                        result.boxMax  = max(result.boxMax, c);
+                        const float l  = TsrLuma(c);
+                        result.lumaBox = vec2(min(result.lumaBox.x, l), max(result.lumaBox.y, l));
                     }
                 }
             }
-            return filteredWeight > 0.0 ? filtered / filteredWeight : center;
+            // The centre sample is never a duplicate and its bell weight is at least 0.005: both sums are positive.
+            result.tight   = tight / tightWeight;
+            result.soft    = soft / softWeight;
+            result.rebuilt = TsrRebuildDecode(rebuildSum, result.boxMin, result.boxMax);
+            return result;
         }
 
         void main()
@@ -251,7 +303,11 @@ Shader "TSRUpdateHistory"
             const bool field         = ReprojectionField > 0.5;
 
             // The reprojection field's boundary: which side of the depth edge this history pixel is on picks the
-            // pixel whose reprojection it takes (UE FetchVelocityDilateBoundary, :752-777).
+            // pixel whose reprojection it takes (UE FetchVelocityDilateBoundary, :752-777). The near side takes the
+            // pixel at the dilating offset, as UE; the far side takes the input pixel itself, whose vector is its
+            // representative surface's (TSR.DilateVelocity, Common/TSRCommon.glslh), where UE :776 takes the
+            // opposite neighbour (-offset): in dense grass that neighbour has a nearer blade of its own, and its
+            // dilated vector is a foreign one in most cases.
             ivec2 fetchPixel         = inputPixel;
             vec2  jacobianCoordinate = dInputKOFetch;
             if (field)
@@ -263,13 +319,14 @@ Shader "TSRUpdateHistory"
                     const vec2  boundary    = DecodeReprojectionBoundary(encodedBoundary);
                     const bool  withinBound = IsHistoryPixelWithinOffsetBoundary(dInputKOFetch, boundary,
                                                                                 1.0 / InputToHistoryFactor);
-                    const ivec2 dilate      = withinBound ? offset : -offset;
+                    const ivec2 dilate      = withinBound ? offset : ivec2(0);
                     jacobianCoordinate      = dInputKOFetch - vec2(dilate);
                     fetchPixel              = TsrClampRender(inputPixel + dilate);
                 }
             }
 
-            // The rejection (UE :837-864): the field takes the dilated pixel's bits and the worst of both.
+            // The rejection (UE :837-864): the field takes the dilated pixel's bits and the worst of both (on the far
+            // side both are the input pixel's own).
             const vec4 rawRejection     = texelFetch(HistoryRejectionTexture, inputPixel, 0);
             const vec4 dilatedRejection = texelFetch(HistoryRejectionTexture, fetchPixel, 0);
             float      lowFrequencyRejection      = rawRejection.x;
@@ -286,13 +343,14 @@ Shader "TSRUpdateHistory"
             const bool resurrected = ResurrectionEnabled > 0.5 && (bits & kRejectionResurrected) != 0u;
 
             // The reprojection vector, corrected by the jacobian across the input pixel (UE :797-834).
-            vec2  velocity                      = texelFetch(DilatedVelocityTexture, fetchPixel, 0).xy;
+            const vec4 dilatedVelocity          = texelFetch(DilatedVelocityTexture, fetchPixel, 0);
+            vec2  velocity                      = dilatedVelocity.xy;
             float reprojectionUpscaleCorrection = 1.0;
             mat2  jacobian                      = mat2(0.0);
             vec2  jacobianAt                    = jacobianCoordinate;
             if (resurrected)
             {
-                // The resurrection frame's reprojection of this pixel's closest surface, its jacobian by one-pixel
+                // The resurrection frame's reprojection of this pixel's representative surface, its jacobian by one-pixel
                 // finite differences (UE ResurrectionJacobian: the projection's derivative, the depth's ignored).
                 const float depth   = texelFetch(ClosestDepthTexture, inputPixel, 0).r;
                 const vec2  surface = TsrSurfaceUv(inputPixel);
@@ -315,6 +373,9 @@ Shader "TSRUpdateHistory"
 
             // The output pixel velocity: the speed clamp, the converged-history rule and the cycle all read it.
             const float outputPixelVelocity = length(velocity * 0.5 * OutputSize);
+            // The vector error of the fetched render pixel (Common/TSRDrift.glslh, TSR.DilateVelocity's .a, render
+            // pixels per frame) in output pixels, by the same ratio of sizes: the drift budget of the blend reads it.
+            const float vectorError = dilatedVelocity.a * (OutputSize.x / RenderSize.x);
             // The converged history at rest (kConvergedRestWeightScale): UE's count and box on a moving pixel.
             const bool  convergedAtRest     = outputPixelVelocity * CycleLength < kAntiFlickerRestTravelPixels;
             const float convergedHysteresis = HistoryHysteresis * (convergedAtRest ? kConvergedRestWeightScale : 1.0);
@@ -324,6 +385,10 @@ Shader "TSRUpdateHistory"
             const bool offScreen = HistoryValid < 0.5 || any(lessThan(prevUv, vec2(0.0))) ||
                                    any(greaterThan(prevUv, vec2(1.0)));
             const bool noHistory = offScreen || (parallaxRejected && !resurrected);
+            // THE CYCLE's histories are kept exactly while the pixel is on screen with a valid history; the travel is
+            // loaded here, before the validity, because its a is the unit the previous validity was written in.
+            const bool keepCycle  = CycleHistoryValid > 0.5 && !offScreen;
+            const vec4 prevTravel = keepCycle ? imageLoad(CycleTravelTexture, pixel) : vec4(0.0);
 
             // THE CYCLE's sample position: the jitter's alone (:135-137), taken before the spatial anti-aliasing offset
             // below moves the running path's position by the history's rejection.
@@ -350,11 +415,19 @@ Shader "TSRUpdateHistory"
                 prevColor    = history.rgb * (resurrected ? ResurrectionPreExposureCorrection : HistoryPreExposureCorrection);
                 prevValidity = history.a;
             }
+            // The previous validity in this frame's unit (kConvergedRestWeightScale): the first frame at rest after
+            // motion counts the walk's samples at the rest weight, the first frame of motion after rest counts the
+            // rest's samples at UE's (up to a full history). Without a kept history the mark is 0 and the validity 0.
+            const bool prevAtRestUnit = prevTravel.a > 0.5;
+            if (convergedAtRest && !prevAtRestUnit)
+                prevValidity *= kConvergedRestWeightScale;
+            else if (!convergedAtRest && prevAtRestUnit)
+                prevValidity = min(prevValidity / kConvergedRestWeightScale, 1.0);
 
             // The kernel and the weights (UE :1102-1170).
             float currentWeight;
             float prevWeight;
-            float kernelInputToHistoryFactor;
+            float refineShare;
             {
                 float minRejectionBlendFactor =
                      RejectionFactorToBlendFactor(min(lowFrequencyRejection, reprojectionUpscaleCorrection));
@@ -375,11 +448,10 @@ Shader "TSRUpdateHistory"
                 float       isRefining               = coarseRejectedPrevWeight < coarseRefiningPrevWeight ? 0.0 : 1.0;
                 isRefining = min(isRefining, clamp(clampedPrevValidity * HistorySampleCount, 0.0, 1.0));
 
-                // Soften the spatial kernel where the input is noisy (UE :1158).
-                const float offScreenInputToHistoryFactor = 1.0 - 0.5 * noiseFiltering;
-                const float kernelLerp = noHistory ? 0.0 : clamp(lowFrequencyRejection * 16.0 - 13.0, 0.0, 1.0) * isRefining;
-                kernelInputToHistoryFactor = mix(offScreenInputToHistoryFactor, InputToHistoryFactor, kernelLerp);
-                const float alignmentFactor = mix(1.0, InputToHistoryFactor, kernelLerp);
+                // How much of the input is one tight sample of a refining history (UE :1160, Common/TSRRebuild.glslh);
+                // the rest is rebuilt from the frame and softened by the noise filter (TsrComposeInput below).
+                refineShare                 = TsrRefineShare(lowFrequencyRejection, isRefining, noHistory);
+                const float alignmentFactor = mix(1.0, InputToHistoryFactor, refineShare);
 
                 const float alignment = TsrSampleWeight(alignmentFactor, dInputKO, 0.0);
                 currentWeight         = alignment * convergedHysteresis;
@@ -390,12 +462,20 @@ Shader "TSRUpdateHistory"
             }
 
             // The filtered input and its clamp box (UE :1202-1236), pre-exposed: the running path's sample, at the
-            // shifted pixel with the rejection-driven kernel.
-            vec3       boxMin;
-            vec3       boxMax;
-            vec2       lumaBox;
-            const vec3 filtered = TsrFilterInput(inputPixel, dInputKO, kernelInputToHistoryFactor, exposure, boxMin, boxMax,
-                                                 lumaBox);
+            // shifted pixel: the tight sample where the history refines, the rebuild (softened by the noise filter)
+            // where it does not.
+            const TsrFilteredInput frameInput = TsrFilterInput(inputPixel, dInputKO, exposure);
+            // The rebuild is for content the camera moves over (SMEAR-WALK); a surface that moves on its own (grass in
+            // the wind) is rejected every frame, and its sharp, jitter-phased rebuild of sub-pixel blades would go
+            // straight into the history (GRASS-ROOT w_47, GRASS-WIND-REBUILD 12-16): it takes the soft bell, as UE
+            // (TSRUpdateHistory.usf :1158-1161).
+            const float worldMoving  = DecodeWorldMoving(texelFetch(DepthErrorMovingTexture, inputPixel, 0).r);
+            const vec3  rebuildInput = mix(frameInput.rebuilt, frameInput.soft, noHistory ? 0.0 : worldMoving);
+            const vec3 filtered = TsrComposeInput(rebuildInput, frameInput.soft, frameInput.tight, noiseFiltering,
+                                                  refineShare);
+            vec3       boxMin   = frameInput.boxMin;
+            vec3       boxMax   = frameInput.boxMax;
+            const vec2 lumaBox  = frameInput.lumaBox;
             // THE CONVERGED BOX: a history as valid as it gets clamps
             // against its box widened up to convergedBoxScale times - the box of one jittered frame moves with the
             // jitter's sample of every sub-pixel blade, and a converged history clamped to it carries that phase
@@ -410,16 +490,15 @@ Shader "TSRUpdateHistory"
             // THE CYCLE SAMPLE (GRASS-FLICKER-TSR50 D1, D2): UE's fully accepted ("refining") history sample - the
             // input about the jitter's own pixel, no spatial anti-aliasing offset, the kernel of InputToHistoryFactor
             // (TSRUpdateHistory.usf :1093-1097, :1160-1164) - and its luma box. Nothing of it reads the history, so
-            // the mean a cycle closes on is a mean of the input. Where the running path took the same position and
-            // kernel (accepted history: no offset, kernelLerp 1) its result is that sample, bit for bit, and is reused.
-            vec3 cycleFiltered = filtered;
+            // the mean a cycle closes on is a mean of the input. Where the running path took the same position (no
+            // spatial anti-aliasing offset) its tight sample is that sample, bit for bit, and is reused.
+            vec3 cycleFiltered = frameInput.tight;
             vec2 cycleLumaBox  = lumaBox;
-            if (cyclePixel != inputPixel || dCycleKO != dInputKO || kernelInputToHistoryFactor != InputToHistoryFactor)
+            if (cyclePixel != inputPixel || dCycleKO != dInputKO)
             {
-                vec3 cycleBoxMin;
-                vec3 cycleBoxMax;
-                cycleFiltered = TsrFilterInput(cyclePixel, dCycleKO, InputToHistoryFactor, exposure, cycleBoxMin, cycleBoxMax,
-                                               cycleLumaBox);
+                const TsrFilteredInput cycleInput = TsrFilterInput(cyclePixel, dCycleKO, exposure);
+                cycleFiltered = cycleInput.tight;
+                cycleLumaBox  = cycleInput.lumaBox;
             }
 
             // The history clamped into the box, as much as the rejection allows (UE :1250-1256).
@@ -449,7 +528,16 @@ Shader "TSRUpdateHistory"
             const float blendPrev      = prevWeight * TsrHdrWeight(blendedPrev);
             const float blendInput     = currentWeight * TsrHdrWeight(filtered);
             const float blendSum       = blendPrev + blendInput;
-            const vec3  result         = blendSum > 0.0 ? (blendedPrev * blendPrev + filtered * blendInput) / blendSum : filtered;
+            const float historyShare   = blendSum > 0.0 ? blendPrev / blendSum : 0.0;
+            const float inputShare     = blendSum > 0.0 ? blendInput / blendSum : 1.0;
+            // THE DRIFT BUDGET (SMEAR-HUNT D2, Common/TSRDrift.glslh): the history keeps at most
+            // TsrDriftHistoryShare(vectorError) of the result, so the content it stores slides at most
+            // kTsrDriftBudgetPixels against the frame; the share it gives up goes to the frame's own rebuilt value,
+            // no other history fetch. A vector error of 0 (a plane, a camera at rest, a rotation) bounds nothing. Off
+            // screen or without a blend the history's share is already 0.
+            const float keptShare      = min(historyShare, TsrDriftHistoryShare(vectorError));
+            const vec3  result         = blendedPrev * keptShare + filtered * inputShare +
+                                         frameInput.rebuilt * (historyShare - keptShare);
             const float validity       = ceil(255.0 * clamp(outputValidity, 0.0, 1.0)) / 255.0;
 
             vec3 linearResult = result / exposure;
@@ -472,10 +560,8 @@ Shader "TSRUpdateHistory"
             // The envelope and the travel are read at the pixel, not reprojected: kept whole only where the pixel is
             // still (AntiFlickerStillness), restarted at this frame's box where it moves.
             const float hold          = AntiFlickerStillness(outputPixelVelocity);
-            const bool  keepCycle     = CycleHistoryValid > 0.5 && !offScreen;
             const vec4  prevEnvelope  = keepCycle ? imageLoad(CycleEnvelopeTexture, pixel) * HistoryPreExposureCorrection
                                                   : frameBox.xyxy;
-            const vec4  prevTravel    = keepCycle ? imageLoad(CycleTravelTexture, pixel) : vec4(0.0);
             const vec4  envelope      = AntiFlickerCycleEnvelope(prevEnvelope, frameBox, CyclePhase);
             const vec2  travel        = AntiFlickerCycleTravel(prevTravel.xy * HistoryPreExposureCorrection, prevEnvelope,
                                                                frameBox, CyclePhase);
@@ -512,6 +598,11 @@ Shader "TSRUpdateHistory"
             }
 
             imageStore(HistoryOutTexture, pixel, vec4(linearResult, validity));
+        #if TSR_PROBE == 1
+            // The shares of this texel under the final blend (Common/TSRRebuild.glslh TsrProbePack): the history's is
+            // the one the blend took after the drift budget.
+            imageStore(ProbeOutTexture, pixel, TsrProbePack(refineShare, keptShare, noiseFiltering, lowFrequencyRejection));
+        #endif
         #if TSR_WRITE_OUTPUT
             imageStore(OutputTexture, pixel, vec4(linearResult, 1.0));
         #endif
@@ -519,7 +610,9 @@ Shader "TSRUpdateHistory"
             // previous frame exactly when the colour history does.
             imageStore(CycleEnvelopeTexture, pixel, AntiFlickerEnvelopeToKeep(envelope, frameBox, hold));
             imageStore(CycleAccumTexture, pixel, cycleAccum);
-            imageStore(CycleTravelTexture, pixel, vec4(AntiFlickerTravelToKeep(travel, hold), closedMark, 0.0));
+            // a: the unit of this frame's validity, the one the weights above were computed in (kConvergedRestWeightScale).
+            imageStore(CycleTravelTexture, pixel,
+                       vec4(AntiFlickerTravelToKeep(travel, hold), closedMark, convergedAtRest ? 1.0 : 0.0));
         }
     }
 }

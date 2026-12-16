@@ -914,8 +914,8 @@ namespace Desert::Graphic
         const bool drawsGrass = meshRenderer->DrawsGrassVisibility() && coverage.IsValid();
         if ( drawsGrass )
         {
-            const Common::BoolResultStr classified =
-                 m_GrassCoverage.AddClassify( graph, coverage, visibility.Words, visibility.Width, visibility.Height );
+            const Common::BoolResultStr classified = m_GrassCoverage.AddClassify(
+                 graph, coverage, targets->Depth, visibility.Words, visibility.Width, visibility.Height );
             if ( !classified )
                 LOG_ERROR( "[SceneRenderer] the grass coverage is not classified: {}", classified.GetError() );
         }

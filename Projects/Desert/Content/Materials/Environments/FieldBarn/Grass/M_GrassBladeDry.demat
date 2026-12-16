@@ -14,7 +14,7 @@
     "Params": [
         {
             "Name": "AlbedoColor",
-            "Value": [0.45, 1.0, 0.6, 1.0]
+            "Value": [0.36, 0.84, 0.45, 1.0]
         },
         {
             "Name": "RoughnessFactor",

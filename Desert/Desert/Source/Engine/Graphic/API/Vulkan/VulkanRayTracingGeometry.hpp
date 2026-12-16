@@ -24,10 +24,11 @@ namespace Desert::Graphic::API::Vulkan
         // out, masked sections' segments non-opaque) from its resident vertex and index buffers. The build is
         // submitted, NOT waited for: barriers on the one graphics queue order it after the geometry's upload and
         // before every later submission (the frame's TLAS build, every ray query); its scratch buffer is freed
-        // once the fence is seen signalled (CommandBufferAllocator::RT_SubmitGraphicThenRelease). Null result
-        // value: the device has
-        // no acceleration structures, the buffers are not resident, or the input has no segment (a skinned mesh,
-        // no triangle) — no BLAS by design. An error: the device can build one and the build failed.
+        // once the fence is seen signalled (CommandBufferAllocator::RT_SubmitGraphicThenRelease). The build is
+        // made with ALLOW_COMPACTION and writes its compacted size into a query; once that same fence is seen
+        // signalled IsCompactionDue, and the renderer that traces it takes RT_Compact. Null result value: the
+        // device has no acceleration structures, the buffers are not resident, or the input has no segment (a
+        // skinned mesh, no triangle) — no BLAS by design. An error: the device can build one and the build failed.
         [[nodiscard]] static Common::ResultStr<std::shared_ptr<VulkanRayTracingGeometry>>
         BuildStatic( const RayTracing::RayTracingMeshInput& input );
 
@@ -46,6 +47,8 @@ namespace Desert::Graphic::API::Vulkan
         {
             return m_DeviceAddress;
         }
+        // The copy COMPACT into storage of the size the build's query answered (RayTracingGeometryResource).
+        [[nodiscard]] Common::ResultStr<RayTracing::RayTracingCompaction> RT_Compact() const override;
         // The storage's ledger row is the one statement of what this BLAS costs (ResourceOwnership::GetBytes).
         [[nodiscard]] uint64_t GetMemoryBytes() const override
         {
@@ -75,12 +78,19 @@ namespace Desert::Graphic::API::Vulkan
         VulkanRayTracingGeometry()                                             = default;
 
     private:
-        VkAccelerationStructureKHR            m_Handle        = VK_NULL_HANDLE;
-        VkBuffer                              m_Storage       = VK_NULL_HANDLE;
-        VmaAllocation                         m_StorageMemory = nullptr;
-        VkDeviceAddress                       m_DeviceAddress = 0;
+        // THE RELOCATABLE STORAGE: the build's, then the compacted copy's (RT_Compact replaces all five at once and
+        // raises the address version). Mutable because a relocation leaves what the structure answers unchanged.
+        mutable VkAccelerationStructureKHR    m_Handle        = VK_NULL_HANDLE;
+        mutable VkBuffer                      m_Storage       = VK_NULL_HANDLE;
+        mutable VmaAllocation                 m_StorageMemory = nullptr;
+        mutable VkDeviceAddress               m_DeviceAddress = 0;
+        mutable ResourceOwnership             m_Ledger; // the storage's row; released with this object
+        // The structure size the storage was made for: the build's estimate, then the compacted size.
+        mutable VkDeviceSize                  m_StructureBytes = 0;
+        // The build's ACCELERATION_STRUCTURE_COMPACTED_SIZE query: read and destroyed by RT_Compact once the
+        // build's completion set IsCompactionDue, else queued on the frame ring by the destructor.
+        mutable VkQueryPool                   m_CompactedSizeQuery = VK_NULL_HANDLE;
         PFN_vkDestroyAccelerationStructureKHR m_Destroy       = nullptr;
-        ResourceOwnership                     m_Ledger; // the storage's row; released with this object
         // What the BLAS was built from (GetMetadataLayout); the mesh holds the buffers as long as it holds this.
         std::vector<RayTracing::RayTracingGeometrySegment> m_Segments;
         VertexBufferRange                                  m_Vertices;

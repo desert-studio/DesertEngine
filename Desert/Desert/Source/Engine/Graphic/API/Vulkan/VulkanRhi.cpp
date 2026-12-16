@@ -17,6 +17,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanShader.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanSwapChain.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanVertexBuffer.hpp>
+#include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
 #include <Engine/ShaderResources/API/Vulkan/VulkanStorageBuffer.hpp>
 #include <Engine/ShaderResources/API/Vulkan/VulkanUniformBuffer.hpp>
@@ -25,6 +26,7 @@
 
 #include <Common/Core/Logger.hpp>
 
+#include <array>
 #include <format>
 
 namespace Desert::Graphic::API::Vulkan
@@ -360,11 +362,42 @@ namespace Desert::Graphic::API::Vulkan
             out += "[AllocLedger] the Vulkan context has no allocator yet; nothing is allocated\n";
             return;
         }
-        const auto& ledger = context->GetVulkanAllocator()->Ledger();
-        out += std::format( "[AllocLedger] {} live allocation(s), {:.2f} MiB\n", ledger.LiveCount(),
-                            static_cast<double>( ledger.LiveBytes() ) / ( 1024.0 * 1024.0 ) );
-        for ( const auto& row : ledger.ByTag() )
-            out += std::format( "[AllocLedger] tag '{}': {} x, {} B\n", row.Tag, row.Count, row.Bytes );
+        // EVERY LIVE ALLOCATION BY NAME (MEM-BUDGET5 D8), not the tag ledger alone: the render graph's names and
+        // the buffers made past both ledgers (upload rings) are in the device's memory as much as a tagged one.
+        // The rows come from the walk that splits the memory window by owner, so the owner totals below are the
+        // window's rows and the sum is the window's "last" when read right after a `frames N` step.
+        const auto byName = context->GetVulkanAllocator()->AllocationsByName();
+        if ( !byName.IsSuccess() )
+        {
+            out += std::format( "[AllocLedger] no allocation was walked: {}\n", byName.GetError() );
+            return;
+        }
+        constexpr double                           MB = 1024.0 * 1024.0;
+        std::array<uint64_t, kMemoryOwnerCount>    ownerBytes{};
+        std::array<std::size_t, kMemoryOwnerCount> ownerCount{};
+        uint64_t                                   sum = 0;
+        for ( const NamedAllocations& row : byName.GetValue() )
+        {
+            out += std::format( "[AllocLedger] {:<56} x{:<6} {:9.1f} MB  {:<12} {}\n", row.Name, row.Count,
+                                static_cast<double>( row.Bytes ) / MB, MemoryOwnerKey( row.Owner ),
+                                AllocationNameClassName( row.Class ) );
+            const auto owner = static_cast<std::size_t>( row.Owner );
+            ownerBytes[owner] += row.Bytes;
+            ownerCount[owner] += row.Count;
+            sum += row.Bytes;
+        }
+        for ( std::size_t owner = 0; owner < kMemoryOwnerCount; ++owner )
+            out += std::format( "[AllocLedger] owner {:<12} x{:<6} {:9.1f} MB\n", kMemoryOwnerKeys[owner],
+                                ownerCount[owner], static_cast<double>( ownerBytes[owner] ) / MB );
+        // Frames 0: no `frames N` step has sampled a counted frame, so there is no "last" to compare with.
+        const MemoryWindow window = MemoryWatch::LastWindow();
+        if ( window.Frames == 0 )
+            out += std::format( "[AllocLedger] sum {:.1f} MB, window last: none (no counted frame was sampled)\n",
+                                static_cast<double>( sum ) / MB );
+        else
+            out +=
+                 std::format( "[AllocLedger] sum {:.1f} MB, window last {:.1f} MB\n",
+                              static_cast<double>( sum ) / MB, static_cast<double>( window.AllocatedLast ) / MB );
     }
 
     void VulkanRhi::BeginSceneOpenMeasure( const std::string_view scene )

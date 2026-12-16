@@ -12,6 +12,16 @@
 // pixel per lane; the reprojection VECTOR is the dilated NDC velocity itself (TSR.DilatedVelocity, RGBA16F) rather
 // than UE's 16-bit-unorm packed uint.
 //
+// THE REPRESENTATIVE SURFACE (not UE): a render pixel has one reprojection vector, that of the surface its centre
+// shows, and one pass chooses it - TSR.DilateVelocity writes it to TSR.DilatedVelocity and its depth to
+// TSR.ClosestDepth; TSR.DecimateHistory, TSR.RejectShading and TSR.UpdateHistory read them and choose none of their
+// own. It is the closest of the 3x3 (UE) where the reprojection field resolved the depth edge the dilation crosses
+// and the pixel's centre lies on its near side; the pixel's own surface where the centre lies on the far side
+// (IsHistoryPixelWithinOffsetBoundary at the centre) and where the field did not resolve the dilation at all (an
+// unresolved dilation is no dilation: offset 0, full boundary - SMEAR-HUNT). Without the field, the closest
+// everywhere. A history pixel on the near side of that edge takes the pixel at the dilating offset; on the far side,
+// the pixel itself (UE takes the opposite neighbour, which in dense grass shows a nearer blade of its own).
+//
 // THE PARAMETERS, binding 0 of every TSR shader. The C++ side is Graphic::TsrParams (View/TemporalSuperResolution.hpp),
 // offsets pinned there by static_asserts.
 
@@ -167,10 +177,17 @@ float DecodeDeviceZError(float prevClosestDeviceZ, uint encodedDeviceZError)
 
 // TSR.DepthErrorMoving (R32UI, written by TSR.DilateVelocity): UE's R8Output slices 1 and 2 (TSRDilateVelocity.usf
 // :390, :399) in one texel. Bits 0-7: the encoded device-Z error (TSR.DecimateHistory reads it); bits 8-15: the
-// IsMovingMask * 255 (TSR.RejectShading reads it).
-uint EncodeDepthErrorMoving(uint encodedDeviceZError, float isMovingMask)
+// IsMovingMask * 255 (TSR.RejectShading reads it); bits 16-23: the world term alone * 255 - the surface's own motion
+// (wind, animation), without the camera's parallax, computed whether or not the flickering heuristic is on
+// (TSR.UpdateHistory reads it: a moving surface takes the soft input, GRASS-WIND-REBUILD 12-16).
+uint EncodeDepthErrorMoving(uint encodedDeviceZError, float isMovingMask, float worldMoving)
 {
-    return (encodedDeviceZError & 0xFFu) | (uint(round(clamp(isMovingMask, 0.0, 1.0) * 255.0)) << 8u);
+    return (encodedDeviceZError & 0xFFu) | (uint(round(clamp(isMovingMask, 0.0, 1.0) * 255.0)) << 8u) |
+           (uint(round(clamp(worldMoving, 0.0, 1.0) * 255.0)) << 16u);
+}
+float DecodeWorldMoving(uint encoded)
+{
+    return float((encoded >> 16u) & 0xFFu) * (1.0 / 255.0);
 }
 uint DecodeEncodedDeviceZError(uint encoded)
 {

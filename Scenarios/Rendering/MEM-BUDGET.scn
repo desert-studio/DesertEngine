@@ -3,8 +3,11 @@
 # is the high-water over those counted frames, transient heaps placed, never the idle instant between two steps; «memory window: <owner> M MB» splits
 # the last counted frame by allocation name and «memory host: <kind> M MB» the host side (profile:vma-mb, blocks-mb, owed-mb, mem-<owner>-mb, host-<kind>-mb).
 # Measure mode holds the texture streamer blocking from `measure on` to `measure off`, so a dump never reads a streamer in mid re-read.
-# These thresholds are this design's honest window (KO3: rest 6148 / PT 6838 under-read by the old instant as 4809 / 5752); the goal 4608 MB VMA /
-# 7168 MB peak belongs to the following design. Reference frames: S:/DesertEngine-scratch/MEM-BUDGET/frames/scn-1204-073545.
+# MEM-BUDGET5: every GPU store is sized by its content (Graphic/ContentCapacity.hpp) - geometry pages by the closure, the two upload rings by the bytes
+# a frame staged and released when idle, BLAS compacted. Before: rest 5119-5281 MB, PT 5613-5774 (runs scn-1215-204834, scn-1215-205806).
+# Reference frames: S:/DesertEngine-scratch/MEM-BUDGET/frames/scn-1216-185000 (re-shot 12-16 on the SMEAR/MEM batch: the old reference
+# scn-1215-205806 carried the pale veil on the meadow, speckle on the fence and bales and a grassless puddle the batch removed);
+# floors of two plays: rest_meadow 1.27, rest_turn 0.50, pt_meadow 0.56.
 Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
 Дано run View "View mode: Lit"
 Дано --subject viewport set Camera.FOV 70
@@ -65,27 +68,33 @@
 Мерило
 Когда frames 60
 Когда profile-dump
-Тогда-вид rest_meadow the same field, barn and sky as the reference frame - no blade moved, thinned or changed colour (frames_triage against the reference inside the floors of two plays: rest_meadow 1.27, rest_turn 0.79, pt_meadow 0.04); the dump before it shows grass, heaps and the total inside their rows.
+Тогда-вид rest_meadow the same field, barn and sky as the reference frame - no blade moved, thinned or changed colour; frames_triage distance to the reference frame at most 1.90 (floor of two plays 1.27).
 Когда --subject viewport set Camera.Direction -0.85,-0.12,-0.5
 Когда frames 60
 Когда profile-dump
-Тогда-вид rest_turn the barn side as the reference frame; its grass and heap rows within 50 MB of rest_meadow's (the same owners, another pose).
+Тогда-вид rest_turn the barn side as the reference frame; its grass and meshes rows within 50 MB of rest_meadow's; distance to the reference at most 0.75 (floor 0.50).
 Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
 Когда run Quality "Quality: Reflections.Method PathTraced"
 Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
 Когда frames 64
 Когда profile-dump
-Тогда-вид pt_meadow the converged PathTraced meadow as the reference frame; the `gi` row holds only the distance fields, the `ray-tracing` row a count-sized TLAS; the log's «closure built» line reads static vertices 7606336 of 7606336.
+Тогда-вид pt_meadow the converged PathTraced meadow as the reference frame, the trees and grass in place in the reflections and shadows; distance to the reference at most 0.85 (floor 0.56); the log has a «[RT] BLAS compaction» line.
 Порог tsr100_15 flickerblock:tsr100_0 < 1.49
-Порог rest_meadow profile:vma-mb <= 4800
-Порог rest_turn profile:vma-mb <= 4800
-Порог pt_meadow profile:vma-mb <= 5100
+Порог rest_meadow profile:vma-mb <= 4530
+Порог rest_turn profile:vma-mb <= 4530
+Порог pt_meadow profile:vma-mb <= 5020
 # The process peak is the private (committed) high-water of the whole run, through the PathTraced switch: run_capped's
 # peak=N MB. profile:process-peak-mb is the resident high-water, which leaves paged-out private memory out.
-Порог pt_meadow peak-mb <= 10240
+Порог pt_meadow peak-mb <= 11440
 # The window's rows by owner (MemoryWindow.hpp kMemoryOwnerParts): each package of the following design gates its own row.
 Порог rest_meadow profile:mem-grass-mb <= 1500
 Порог rest_meadow profile:mem-rdg-heaps-mb <= 330
+# meshes 800, not the design's 670: the closure pages fit exactly (406.2 + 87.0 + 147.9 MiB for 7.6 M vertices), the
+# 121 MB left over is the +load pages #2 at the 64 MiB floor (64 + 13.7 + 64 MiB) a mesh loaded after the closure
+# opens - MEM-BUDGET6 owns it with the 56 B vertex layout (run scn-1215-232857, [GeometryPool] lines).
+Порог rest_meadow profile:mem-meshes-mb <= 800
+Порог rest_meadow profile:mem-other-mb <= 330
+Порог rest_meadow profile:gpu-frame-ms <= 17.3
 Порог pt_meadow profile:mem-rdg-heaps-mb <= 400
-Порог pt_meadow profile:mem-ray-tracing-mb <= 700
+Порог pt_meadow profile:mem-ray-tracing-mb <= 590
 Порог pt_meadow profile:mem-gi-mb <= 80

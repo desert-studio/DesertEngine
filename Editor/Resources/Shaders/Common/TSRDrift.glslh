@@ -1,0 +1,51 @@
+#ifndef TSR_DRIFT_GLSLH
+#define TSR_DRIFT_GLSLH
+
+// TSR DRIFT CONTRACT (SMEAR-HUNT). Include after <Common/TSRCommon.glslh>.
+//
+// A history texel is fetched along one motion vector per render pixel. Where that vector is wrong by `u` pixels per
+// frame for the content of the texel (a blade in front of the ground it shares the 3x3 with, a pixel the
+// reprojection field did not resolve), the content the history keeps slides by `u` every frame it survives. With
+// the history's share of the blend `s` per frame, the mean slide of the stored content is u * s / (1 - s).
+// The contract bounds that slide by one number of output pixels:
+//
+//     s <= B / (B + u)   =>   u * s / (1 - s) <= B,   B = kTsrDriftBudgetPixels
+//
+// Where the vectors of the 3x3 agree with the pixel's own vector and jacobian (a plane, a camera at rest) u is 0,
+// the bound is 1 and the history lives as long as the rest of the chain lets it.
+//
+// The two sides (each in its own file, neither reads the other's code):
+//   TSR.DilateVelocity (writer)  DilatedVelocityTexture.a = the vector error `u` of the render pixel, in RENDER
+//                                pixels per frame: the largest TsrVectorErrorOfNeighbour over the 3x3 of drawn
+//                                velocities. TSR.DecimateHistory passes the channel through unchanged.
+//   TSR.UpdateHistory  (reader)  scales `u` to output pixels (OutputSize.x / RenderSize.x) and keeps the history's
+//                                share of the final blend at or below TsrDriftHistoryShare; the share it frees goes
+//                                to the frame's own rebuilt value, never to another history fetch.
+// The channel carried the parallax speed before; that value and its limit in TSR.UpdateHistory are gone.
+
+#ifndef TSR_COMMON_GLSLH
+#error Common/TSRDrift.glslh needs Common/TSRCommon.glslh included first
+#endif
+
+// The mean slide, in output pixels, the stored history may carry against the frame it is blended with: the largest
+// budget that holds sharp >= 0.92 on the walks of Scenarios/Rendering/SMEAR-WALK.scn together with its flicker
+// gates (at a slide of 0.08-0.21 px the walk reads 0.906-0.931 against the converged frame).
+const float kTsrDriftBudgetPixels = 0.5;
+
+// How far the drawn velocity of a 3x3 neighbour departs from what the centre pixel's own surface predicts for it
+// (own velocity plus the reprojection jacobian over the offset), in the units of the velocities passed in.
+// @p neighbourOffset is the neighbour's offset from the centre in render pixels; a pixel without a jacobian passes
+// mat2(0.0) (the neighbour is then expected to move exactly as the centre does).
+float TsrVectorErrorOfNeighbour(vec2 neighbourVelocity, vec2 ownVelocity, vec2 neighbourOffset, mat2 jacobian)
+{
+    return length(neighbourVelocity - ownVelocity - TsrMulRowJacobian(neighbourOffset, jacobian));
+}
+
+// The largest share of the final blend the history may take for a vector error of @p vectorErrorOutputPixels
+// (output pixels per frame). 1 when the error is 0.
+float TsrDriftHistoryShare(float vectorErrorOutputPixels)
+{
+    return kTsrDriftBudgetPixels / (kTsrDriftBudgetPixels + max(vectorErrorOutputPixels, 0.0));
+}
+
+#endif // TSR_DRIFT_GLSLH

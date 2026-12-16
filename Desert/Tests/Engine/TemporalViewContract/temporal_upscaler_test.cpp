@@ -171,7 +171,7 @@ TEST( TemporalUpscaler, EachMethodSupportsExactlyItsSplits )
     EXPECT_FALSE( tsr.Supports( kSuper ) );
 }
 
-// Mutation: the TAA preset reading an r.TSR.* row, a rejection row left on, or the history on the grid -> red.
+// Mutation: the TAA preset reading an r.TSR.* row other than the reprojection field, a rejection row left on, or the history on the grid -> red.
 TEST( TemporalUpscaler, TaaAndTaauResolveWithTheTaaPreset )
 {
     ::Common::Scalability::ResolvedQuality quality;
@@ -182,7 +182,7 @@ TEST( TemporalUpscaler, TaaAndTaauResolveWithTheTaaPreset )
     EXPECT_EQ( taa.HistoryUpdateQuality, 2 );
     EXPECT_FALSE( taa.ShadingRejectionFlickering );
     EXPECT_EQ( taa.RejectionAntiAliasing, 0 );
-    EXPECT_FALSE( taa.ReprojectionField );
+    EXPECT_EQ( taa.ReprojectionField, ReadTsrQuality( quality ).ReprojectionField );
     EXPECT_FALSE( taa.Resurrection );
     EXPECT_FALSE( taa.ThinGeometryDetection );
     for ( const TemporalMethod method : { TemporalMethod::TAA, TemporalMethod::TAAU } )

@@ -15,8 +15,11 @@ Shader "TSRDilateVelocity"
         // reversed-Z far plane, the sky) is reprojected through the camera, as TemporalAA.shader does, and scatters
         // as every pixel does (UE :423).
         //
+        // The dilated velocity and ClosestDepthTexture are those of the pixel's REPRESENTATIVE SURFACE (main; the
+        // closest of the 3x3 as in UE, or the pixel's own surface where the field did not resolve the dilation or
+        // the centre lies on the far side of a resolved depth edge, not UE).
         // The dilated velocity keeps the scene velocity's z (the device depth's, Common/Velocity.glslh), so the
-        // previous closest depth is ClosestDeviceZ - velocity.z (UE :375) and follows the object's own motion.
+        // previous depth is the representative depth - velocity.z (UE :375) and follows the object's own motion.
         // DepthErrorMovingTexture (Common/TSRCommon.glslh EncodeDepthErrorMoving) holds UE's EncodedDeviceZError
         // (:267, :322: the 3x3's parallax depth error, for TSR.DecimateHistory's depth tolerance) and UE's
         // IsMovingMask (:333-366: how far the surface moved in the world against two pixel radii, and the camera's
@@ -29,9 +32,16 @@ Shader "TSRDilateVelocity"
         // offset to the closest depth and the boundary, UE EncodeReprojectionBoundary); 0 writes both as 0, except
         // with ThinGeometryDetection, where the boundary holds the dilating offset alone (UE
         // CONFIG_THIN_GEOMETRY_EDGE_REPROJECTION, TSRDilateVelocity.usf :325, :393) for TSR.DetectThinGeometry.
+        //
+        // THE VECTOR ERROR (SMEAR-HUNT, not UE): DilatedVelocityTexture's a, always written (with or without the
+        // field) - the writer's side of the drift contract, Common/TSRDrift.glslh: how far the drawn velocities of
+        // the 3x3 depart from what the pixel's own surface predicts for them (TsrVectorErrorOfNeighbour, render
+        // pixels per frame). TSR.DecimateHistory carries it unchanged; TSR.UpdateHistory bounds the history's share
+        // of its blend by it.
         LocalSize(8, 8, 1);
 
         #include <Common/TSRCommon.glslh>
+        #include <Common/TSRDrift.glslh>
         #include <Common/Velocity.glslh>
 
         // Shared sampler states (UE's shared samplers): every input below is a separate texture read through one
@@ -41,7 +51,7 @@ Shader "TSRDilateVelocity"
         #define SceneDepthTexture sampler2D(SceneDepthTexture, PointClampSampler)
         Uniform(2) texture2D VelocityTexture;   // NDC current - previous, RenderExtent
         #define VelocityTexture sampler2D(VelocityTexture, PointClampSampler)
-        layout(binding = 3, rgba16f) restrict writeonly uniform image2D DilatedVelocityTexture; // xyz: NDC velocity
+        layout(binding = 3, rgba16f) restrict writeonly uniform image2D DilatedVelocityTexture; // xyz: NDC velocity, a: vector error, render px/frame
         layout(binding = 4, r32f) restrict writeonly uniform image2D ClosestDepthTexture;       // device depth
         layout(std430, binding = 5) restrict buffer TSRPrevAtomicBuffer
         {
@@ -223,28 +233,54 @@ Shader "TSRDilateVelocity"
             const mat4 clipToPrevClip = PreviousViewProjection * InverseViewProjection;
             // UE FetchAndComputeScreenVelocity (:239-246, :308-315): the closest pixel's drawn velocity, z with it;
             // where nothing drew, the camera's motion of a point at infinity, which stays at depth 0.
-            vec3 velocity = texelFetch(VelocityTexture, closestPixel, 0).xyz;
+            vec3 closestVelocity = texelFetch(VelocityTexture, closestPixel, 0).xyz;
             if (closest <= 0.0)
-                velocity = vec3(DesertCameraVelocityAtInfinity(ndc, clipToPrevClip), 0.0);
-            // UE :375 PrevClosestDeviceZ = ClosestDeviceZ - DilatedScreenVelocity.z.
-            const float prevClosest = clamp(closest - velocity.z, 0.0, 1.0);
+                closestVelocity = vec3(DesertCameraVelocityAtInfinity(ndc, clipToPrevClip), 0.0);
 
-            imageStore(DilatedVelocityTexture, pixel, vec4(velocity, 0.0));
-            imageStore(ClosestDepthTexture, pixel, vec4(closest));
-
+            // THE REPRESENTATIVE SURFACE (SMEAR-WALK-2, SMEAR-HUNT, not UE: UE writes the closest everywhere, :403):
+            // the velocity and depth this pixel's centre is reprojected by (Common/TSRCommon.glslh). The closest of
+            // the 3x3, as in UE, where the field resolved the depth edge the dilation crosses and the centre lies on
+            // its near side. The pixel's own surface where the centre lies on the far side of that edge (the same
+            // IsHistoryPixelWithinOffsetBoundary TSR.UpdateHistory asks for a history pixel, at the centre), and where
+            // the field did not resolve the dilation at all (kFullDilateBoundary: the closest's vector departs from
+            // the own one by less than the anti-alias threshold, or leads off screen) - there the closest's vector
+            // carried the history ahead along the flow of a walk (SMEAR-HUNT D1: the drift grew with the spread of
+            // the 3x3's vectors, +0.18 / +0.43 / +0.55 px), and the encoded offset is 0 with a full boundary, so
+            // TSR.UpdateHistory's history pixels take the pixel itself as well. Without the field the closest,
+            // everywhere. Everything below - the previous depth, the moving mask, the occluder scatter - is of this
+            // surface; the vector error is the 3x3's against the own surface whichever vector is written.
+            vec3  velocity = closestVelocity;
+            float depth    = closest;
             uint  encodedJacobian = 0u;
             uint  encodedBoundary = 0u;
             float parallaxDepthError;
+            for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1; ++x)
+                    s_PixelVelocity[y + 1][x + 1] = TsrNdcToPixelVelocity(
+                         NdcVelocityAt(pixel + ivec2(x, y), s_Depth[y + 1][x + 1], clipToPrevClip));
+            // The own surface's first order about the centre; without the field none (Common/TSRDrift.glslh: the
+            // neighbours are then expected to move exactly as the centre does).
+            mat2 jacobian = mat2(0.0);
             if (ReprojectionField > 0.5)
             {
-                for (int y = -1; y <= 1; ++y)
-                    for (int x = -1; x <= 1; ++x)
-                        s_PixelVelocity[y + 1][x + 1] = TsrNdcToPixelVelocity(
-                             NdcVelocityAt(pixel + ivec2(x, y), s_Depth[y + 1][x + 1], clipToPrevClip));
-                encodedJacobian = EncodeReprojectionJacobian(ComputeReprojectionJacobian(parallaxDepthError));
+                jacobian                  = ComputeReprojectionJacobian(parallaxDepthError);
+                encodedJacobian           = EncodeReprojectionJacobian(jacobian);
                 const vec2 centreVelocity = NdcVelocityAt(pixel, s_Depth[1][1], clipToPrevClip);
-                encodedBoundary =
-                     EncodeReprojectionBoundary(closestOffset, ComputeBoundary(pixel, centreVelocity, velocity.xy));
+                const vec2 boundary       = ComputeBoundary(pixel, centreVelocity, closestVelocity.xy);
+                const bool dilated        = closestOffset != ivec2(0);
+                const bool unresolved     = boundary == kFullDilateBoundary;
+                const bool farSide        = !unresolved &&
+                                     !IsHistoryPixelWithinOffsetBoundary(vec2(0.0), boundary, 1.0 / InputToHistoryFactor);
+                // A resolved edge keeps the closest's offset and boundary: TSR.UpdateHistory's near side and
+                // TSR.DetectThinGeometry read them. An unresolved dilation is no dilation: offset 0, full boundary.
+                encodedBoundary = dilated && unresolved ? EncodeReprojectionBoundary(ivec2(0), kFullDilateBoundary)
+                                                        : EncodeReprojectionBoundary(closestOffset, boundary);
+                if (dilated && (unresolved || farSide))
+                {
+                    // The own drawn velocity with its z, or the sky's camera reprojection at depth 0 (NdcVelocityAt).
+                    depth    = s_Depth[1][1];
+                    velocity = vec3(centreVelocity, depth > 0.0 ? texelFetch(VelocityTexture, pixel, 0).z : 0.0);
+                }
             }
             else
             {
@@ -259,10 +295,44 @@ Shader "TSRDilateVelocity"
             imageStore(ReprojectionJacobianTexture, pixel, uvec4(encodedJacobian));
             imageStore(ReprojectionBoundaryTexture, pixel, uvec4(encodedBoundary));
 
-            // UE :333-366 IsMovingMask. The world term: where the closest surface is now against where the velocity
+            // THE VECTOR ERROR (Common/TSRDrift.glslh, the writer's side): the largest departure of a 3x3 drawn
+            // velocity from the own surface's prediction for it, render pixels per frame. A plane and a camera at
+            // rest give 0.
+            float vectorError = 0.0;
+            for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1; ++x)
+                    vectorError = max(vectorError, TsrVectorErrorOfNeighbour(s_PixelVelocity[y + 1][x + 1],
+                                                                             s_PixelVelocity[1][1], vec2(x, y), jacobian));
+
+            // UE :375 PrevClosestDeviceZ = ClosestDeviceZ - DilatedScreenVelocity.z, of the representative surface.
+            const float prevDepth = clamp(depth - velocity.z, 0.0, 1.0);
+            imageStore(DilatedVelocityTexture, pixel, vec4(velocity, vectorError));
+            imageStore(ClosestDepthTexture, pixel, vec4(depth));
+
+            // UE :333-366 IsMovingMask. The world term: where the representative surface is now against where the velocity
             // says it was (both through the unjittered matrices), over two pixel radii; a point at infinity does
             // not move in the world, a surface that came from infinity did. The parallax term: the camera
             // translation's share of this pixel's own reprojection (UE ThisClip: the centre depth).
+            // UE's world term (moved over two pixel radii) feeds the mask; the surface's own motion from a twentieth
+            // to a quarter of a pixel radius per frame is stored on its own, always: TSR.UpdateHistory takes the soft
+            // input where the surface itself moves - a blade swaying in the wind moves sub-pixel, under UE's term
+            // (GRASS-WIND-REBUILD 12-16). A static surface under a moving camera reads 0 (its velocity is the camera's).
+            float worldMoving = 0.0;
+            float ownMotion   = 0.0;
+            if (depth > 0.0)
+            {
+                worldMoving = 1.0;
+                ownMotion   = 1.0;
+                if (prevDepth > 0.0)
+                {
+                    const vec4  world       = InverseViewProjection * vec4(ndc, depth, 1.0);
+                    const vec4  prevWorld   = PreviousInverseViewProjection * vec4(ndc - velocity.xy, prevDepth, 1.0);
+                    const float pixelRadius = TsrDepthPixelRadius(TsrViewDepth(depth));
+                    const float travel      = length(world.xyz / world.w - prevWorld.xyz / prevWorld.w) / pixelRadius;
+                    worldMoving = clamp(travel * 0.5 - 1.0, 0.0, 1.0);
+                    ownMotion   = smoothstep(0.05, 0.25, travel);
+                }
+            }
             float isMovingMask = 0.0;
             if (EnableFlickeringHeuristic > 0.5)
             {
@@ -271,23 +341,12 @@ Shader "TSRDilateVelocity"
                 const vec4  rotationalPrevClip = RotationalClipToPrevClip * thisClip;
                 const float pixelParallaxVelocity =
                      0.5 * length((rotationalPrevClip.xy / rotationalPrevClip.w - prevClip.xy / prevClip.w) * RenderSize);
-                isMovingMask = clamp(pixelParallaxVelocity * InvFlickeringMaxParallaxVelocity - 0.5, 0.0, 1.0);
-                if (closest > 0.0)
-                {
-                    float worldMoving = 1.0;
-                    if (prevClosest > 0.0)
-                    {
-                        const vec4  world     = InverseViewProjection * vec4(ndc, closest, 1.0);
-                        const vec4  prevWorld = PreviousInverseViewProjection * vec4(ndc - velocity.xy, prevClosest, 1.0);
-                        const float staticWorldRadius = TsrDepthPixelRadius(TsrViewDepth(closest)) * 2.0;
-                        worldMoving = clamp(length(world.xyz / world.w - prevWorld.xyz / prevWorld.w) / staticWorldRadius - 1.0,
-                                            0.0, 1.0);
-                    }
-                    isMovingMask = max(isMovingMask, worldMoving);
-                }
+                isMovingMask = max(clamp(pixelParallaxVelocity * InvFlickeringMaxParallaxVelocity - 0.5, 0.0, 1.0),
+                                   worldMoving);
             }
             imageStore(DepthErrorMovingTexture, pixel,
-                       uvec4(EncodeDepthErrorMoving(EncodeDeviceZError(prevClosest, parallaxDepthError), isMovingMask)));
+                       uvec4(EncodeDepthErrorMoving(EncodeDeviceZError(prevDepth, parallaxDepthError), isMovingMask,
+                                                    ownMotion)));
 
             // UE ScatterClosestOccluder (TSRClosestOccluder.ush :105-112, :148-155; called from TSRDilateVelocity.usf
             // :422 with InputPixelPosToScreenPos): the scatter position is this pixel's CENTRE in the jittered input
@@ -297,7 +356,7 @@ Shader "TSRDilateVelocity"
             // Only the texels the bilinear footprint really weighs are written (UE FinalAdd > 0). Every pixel
             // scatters, the sky too (depth 0 under its camera velocity), so a texel left at 0 is one nothing landed on.
             const vec2  pixelVelocity = TsrNdcToPixelVelocity(velocity.xy);
-            const uint  packed        = PackPrevClosestOccluder(prevClosest, pixelVelocity);
+            const uint  packed        = PackPrevClosestOccluder(prevDepth, pixelVelocity);
             const vec2  prevPixel     = vec2(pixel) - pixelVelocity;
             const ivec2 base          = ivec2(floor(prevPixel));
             const vec2  f             = prevPixel - vec2(base);

@@ -2,6 +2,8 @@
 
 #include <Engine/Audio/ProjectAudioSettingsFile.hpp>
 
+#include <cmath>
+#include <cstdint>
 #include <format>
 
 namespace Desert::Media
@@ -14,8 +16,10 @@ namespace Desert::Media
         if ( !mediaClass.IsSuccess() )
             return mediaClass.GetError();
         // Opus (the only codec of a WebM soundtrack) interleaves in the Vorbis channel order.
-        const std::string error =
-             m_Voice.Start( sampleRate, channels, mediaClass.GetValue(), Audio::ChannelOrder::Vorbis );
+        const auto        ringFrames = static_cast<uint64_t>(
+             std::ceil( static_cast<double>( sampleRate ) * MediaPlayer::kSinkRingSeconds ) );
+        const std::string error      = m_Voice.Start( sampleRate, channels, ringFrames, mediaClass.GetValue(),
+                                                      Audio::ChannelOrder::Vorbis );
         if ( error.empty() )
             return {};
         return std::format( "{} (the media class is MediaClass in {})", error, Audio::kAudioSettingsFileName );
@@ -44,6 +48,21 @@ namespace Desert::Media
     void MediaAudioOutput::Flush()
     {
         m_Voice.Flush();
+    }
+
+    void MediaAudioOutput::MarkEndOfStream()
+    {
+        m_Voice.MarkEndOfStream();
+    }
+
+    uint64_t MediaAudioOutput::Underruns() const
+    {
+        return m_Voice.Underruns();
+    }
+
+    uint64_t MediaAudioOutput::SilentFrames() const
+    {
+        return m_Voice.SilentFrames();
     }
 
     void MediaAudioOutput::SetVolume( float volume )

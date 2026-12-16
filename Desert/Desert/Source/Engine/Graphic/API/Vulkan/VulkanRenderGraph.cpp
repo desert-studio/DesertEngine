@@ -8,6 +8,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanFormat.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRdgTransient.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRenderPassDependencies.hpp>
+#include <Engine/Graphic/API/Vulkan/VulkanUploadRing.hpp>
 #include <Engine/Graphic/RDG/GpuStat.hpp>
 
 #include <Common/Core/Logger.hpp>
@@ -1714,17 +1715,28 @@ namespace Desert::Graphic::API::Vulkan
             m_Slots.resize( static_cast<size_t>( slot ) + 1 );
         m_Slot      = slot;
         Slot& state = m_Slots[slot];
-        // The slot's fence was waited: no copy of its last frame reads these blocks any more. A frame that needed
-        // more than one block gets one block of their total the next time the slot is first allocated from.
-        if ( state.Blocks.size() > 1 )
+        // The slot's fence was waited: no copy of its last frame reads these blocks any more. The decision is on
+        // the bytes that frame staged (measured, not budgeted). The slot keeps its block only when it is the one
+        // block of the decided capacity; otherwise (Grow, Shrink, Release, or a Keep after an overflowed frame)
+        // the blocks go and the frame's first Allocate makes the one block of the capacity.
+        const uint64_t         staged   = state.Staged;
+        const uint64_t         held     = state.Held;
+        const CapacityDecision decision = DecideCapacity( staged, state.Capacity, kRule );
+        if ( state.Blocks.size() != 1 || state.Held != decision.Capacity )
         {
-            uint64_t total = 0;
-            for ( const std::unique_ptr<Block>& block : state.Blocks )
-                total += block->Size;
-            state.Want = total;
             state.Blocks.clear();
+            state.Held = 0;
         }
-        state.Head = 0;
+        // The verdict names in CapacityVerdict's order (Keep is never logged).
+        constexpr std::array<const char*, 4> kVerdicts{ "keep", "grow", "shrink", "release" };
+        constexpr double                     kMiB = 1024.0 * 1024.0;
+        if ( decision.Verdict != CapacityVerdict::Keep )
+            LOG_INFO( "[RDG] upload ring slot {}: staged {:.1f} MB, held {:.1f} MB, {} to {:.1f} MB", slot,
+                      static_cast<double>( staged ) / kMiB, static_cast<double>( held ) / kMiB,
+                      kVerdicts[static_cast<size_t>( decision.Verdict )],
+                      static_cast<double>( decision.Capacity ) / kMiB );
+        state.Head   = 0;
+        state.Staged = 0;
     }
 
     Common::ResultStr<VulkanRdgUploadRing::Span> VulkanRdgUploadRing::Allocate( const uint64_t bytes ) noexcept
@@ -1738,18 +1750,26 @@ namespace Desert::Graphic::API::Vulkan
         Slot& state = m_Slots[m_Slot];
         if ( state.Blocks.empty() || state.Head + size > state.Blocks.back()->Size )
         {
-            // Overflow: a fresh block, twice the last (or the folded size of an earlier overflowed frame).
-            const uint64_t grown =
-                 state.Blocks.empty() ? std::max( state.Want, kFirstBlockBytes ) : state.Blocks.back()->Size * 2;
+            // The frame's first block is exactly the slot's decided capacity when the request fits it, so a Keep
+            // finds the one block of its capacity. An overflow adds the bytes missing to the capacity the rule
+            // gives the frame's content so far (an eighth above it), never a doubling; the next decision of the
+            // slot makes it one block again.
+            const uint64_t wanted  = GrownCapacity( state.Staged + size, kRule );
+            const uint64_t missing = wanted > state.Held ? wanted - state.Held : 0;
+            const uint64_t made    = state.Blocks.empty() && size <= state.Capacity.Capacity
+                                          ? state.Capacity.Capacity
+                                          : std::max( missing, GranuleCeil( size, kRule.Granule ) );
             std::unique_ptr<Block> block;
-            if ( Common::BoolResultStr made = MakeBlock( std::max( grown, size ), block ); !made )
-                return Common::MakeFormattedError<Span>( "{}", made.GetError() );
+            if ( Common::BoolResultStr result = MakeBlock( made, block ); !result )
+                return Common::MakeFormattedError<Span>( "{}", result.GetError() );
             state.Blocks.push_back( std::move( block ) );
+            state.Held += made;
             state.Head = 0;
         }
         Block&     block = *state.Blocks.back();
         const Span span{ block.Buffer, state.Head, block.Mapped + state.Head };
         state.Head += size;
+        state.Staged += size;
         return Common::MakeSuccess( span );
     }
 
@@ -1955,6 +1975,8 @@ namespace Desert::Graphic::API::Vulkan
         m_CompileCache.CountFrame();
         // FPS-UPLOAD-RING: the caller waited the slot's fence, so the slot's staging blocks are free again.
         m_UploadRing.BeginFrameSlot( slot );
+        // The texture stream-in slices count their idle frames on the same frame loop (MEM-BUDGET5 D4).
+        VulkanUploadRing::Get().CountFrame();
         // A framebuffer whose images the pool has destroyed is dead: dropped once per frame (UE: the render target
         // pool's per-frame aging), before a new view could reuse the handle it remembers. A destroyed texture is
         // never in use (pool contract), so neither is its framebuffer. ResolveRenderPass drops a dead one it finds
