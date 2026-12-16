@@ -37,6 +37,7 @@ within limits.SCENARIO_START_S of starting, gets hang-stacks.txt and editor-hang
 Windows) in the run folder, named in result.txt; the hung editor is then stopped instead of waiting out more steps.
 """
 import hashlib
+import json
 import operator
 import re
 import os
@@ -421,7 +422,7 @@ def main():
     if refused and not fail:
         fail = f"editor.log: {refused[:200]}"
     # Thresholds are judged on a run whose steps all answered: a refused step already is the FAIL, its frames are missing.
-    broken = []
+    broken, held, table = [], [], []  # owner 12-16: every number of every run, not just the broken ones
     for name, metric, op, need in ([] if fail else thresholds):
         if name not in dump_at:
             got = f"n/a (no `Тогда {name}` line shot this frame)"
@@ -433,7 +434,10 @@ def main():
                 value = float(said) if m.returncode == 0 else None
             except ValueError:
                 value = None
-            if value is not None and OPS[op](value, float(need)):
+            table.append({"frame": name, "metric": metric, "op": op, "need": float(need), "got": value,
+                          "held": value is not None and OPS[op](value, float(need))})
+            if table[-1]["held"]:
+                held.append(f"ok порог {name} {metric} got {said} need {op} {need}")
                 continue
             got = said if value is not None else f"n/a ({said})"
         broken.append(f"FAIL порог {name} {metric} got {got} need {op} {need}")
@@ -462,7 +466,9 @@ def main():
         except Refused as e:
             fail = res = f"FAIL the measure's GPU table: {e}"
     with open(os.path.join(out, "result.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join([res] + hang_notes + broken + gpu_lines) + "\n")
+        f.write("\n".join([res] + hang_notes + broken + held + gpu_lines) + "\n")
+    with open(os.path.join(out, "thresholds.json"), "w", encoding="utf-8") as f:
+        json.dump(table, f, ensure_ascii=False, indent=1)
     print(f"SCENARIO {code}: {res}")
     for line in broken:
         print(f"  {line}")
