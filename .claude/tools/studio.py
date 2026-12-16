@@ -9,7 +9,9 @@
                                            scenario shoots every «Тогда [кадр]» of the design)
   studio.py built ok|fail [note]           the batch build's verdict for every feature at stage `build`
   studio.py ratchet TREE                   play every scenario of the tree that has a `Порог` step (no agent); the
-                                           verdict goes to limits.STUDIO_HOME/ratchet-<head>.txt
+                                           verdict goes to limits.STUDIO_HOME/ratchet-<head>.txt (a row as each
+                                           scenario ends, the first line ИДЁТ until the verdict; progress record
+                                           `ratchet`; a run the PC slept through is a СОН row and is played again)
   studio.py passed CODE                    acceptance is GREEN -> stage `land`: the feature's scenario result is PASS
                                            and newer than the build, and the ratchet of this head is green
   studio.py failed CODE [note]             acceptance is red: one try on the feature's subject (its scenario path) is
@@ -42,6 +44,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import limits
 import pipeline as P
+import progress  # the progress record of `ratchet` (STUDIO-PANEL-UX)
 
 for _stream in (sys.stdout, sys.stderr):
     _stream.reconfigure(encoding="utf-8")
@@ -442,6 +445,9 @@ def result_of(scn):
         return "", 0
 
 
+RATCHET_RUNNING = "ИДЁТ"  # the first line of a ratchet file whose verdict is not written yet (a run in progress or cut)
+
+
 def ratchet_path(land):
     _, head = P.git(land, "rev-parse", "--short=9", "HEAD")
     return f"{limits.STUDIO_HOME}/ratchet-{head}.txt"
@@ -474,7 +480,7 @@ def green_refusal(feat):
     for scn in d["scenarios"]:
         res, when = result_of(scn)
         if not res:
-            return f"{scn} не сыгран: python .claude/tools/play_scenario.py {land} {scn}"
+            return f"{scn} не сыгран: python scripts/Dev/oasis.py run {land} {scn}"
         if not res.startswith("PASS"):
             return f"{scn}: {res[:160]}"
         if when < built:
@@ -483,6 +489,8 @@ def green_refusal(feat):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             verdict = f.readline().strip()
+        if verdict.startswith(RATCHET_RUNNING):
+            return f"ратчет {path} не окончен ({verdict[:80]}): дождись его или сыграй заново"
         if os.path.getmtime(path) < built:
             return f"ратчет {path} старше сборки: python .claude/tools/studio.py ratchet {land}"
     except OSError:
@@ -739,39 +747,73 @@ def cmd_ratchet(args):
     if os.name == "nt":  # the whole suite outlives the idle timeout; a sleeping PC hangs the run (12-01)
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
-    rows, red, t_all = [], [], time.time()
-    for scn in scns:
-        rel, t0 = scn[len(tree) + 1:], time.time()
-        res, when = result_of(scn)
-        if when > built_at and "HANG" not in res:
-            t0 = when
-            res += "  (уже сыграно на этой сборке)"
-        else:
-            subprocess.run([sys.executable, os.path.join(HERE, "play_scenario.py"), tree, scn], capture_output=True)
-            res, when = result_of(scn)
-        if when < t0:
-            res = "FAIL прогон не оставил result.txt (редактор не стартовал?)"
-        if not res.startswith("PASS"):
-            old = base_red(tree, scn)
-            if old:  # 12-16: red on the batch's own dev base too - an old complaint, not this batch's regression
-                res += f"  (старый красный: на базе dev тоже {old})"
-                rows.append(f"{rel}\t{(time.time() - t0) / 60:.1f} мин\t{res}")
-                continue
-            _, last = P.git(tree, "log", "-1", "--format=%h %s", "--", rel)
-            red.append(rel)
-            res += f"  <- последним сценарий менял: {last[:80]}"
-        rows.append(f"{rel}\t{(time.time() - t0) / 60:.1f} мин\t{res}")
-    minutes = (time.time() - t_all) / 60
-    batch = sorted(c for c, f in P.load()["features"].items() if f["stage"] in ("build", "accept"))
-    head = (f"FAIL {len(red)}/{len(scns)}: {', '.join(red)}; не садятся: {' '.join(batch) or 'пачка без фич'}" if red else
-            f"PASS {len(scns)} scenarios, {minutes:.1f} min")
-    if minutes > limits.RATCHET_MINUTES:
-        rows.append(f"ДОЛГО: {minutes:.1f} мин > limits.RATCHET_MINUTES ({limits.RATCHET_MINUTES}) — набор сыгран целиком, "
-                    "сократи шаги самых долгих сценариев")
     os.makedirs(limits.STUDIO_HOME, exist_ok=True)
     path = ratchet_path(tree)
+    # The verdict line comes last; until then the first line says the ratchet runs, and every row is appended the
+    # moment its scenario ends (12-16: 11 of 62 played, not one row on disk - neither the page nor the lead saw them).
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join([head] + rows) + "\n")
+        f.write(f"{RATCHET_RUNNING}: ратчет из {len(scns)} сценариев не окончен, ниже - сыгранные "
+                f"(pid {os.getpid()})\n")
+    rows, red = [], []
+
+    def row(line):
+        rows.append(line)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    outs = os.path.join(limits.SCRATCH, "ratchet-out")
+    with progress.Record("ratchet", "ratchet " + os.path.basename(tree), tree=tree) as rec:
+        rec.plan([s[len(tree) + 1:] for s in scns])
+        awake_all = progress.awake_s()
+        for k, scn in enumerate(scns, 1):
+            rel = scn[len(tree) + 1:]
+            rec.item(k, rel)
+            res, when = result_of(scn)
+            awake = slept = 0.0
+            if when > built_at and "HANG" not in res:
+                res += "  (уже сыграно на этой сборке)"
+            else:
+                # A run the PC slept through is played once more: its first pass is a СОН row, never a red (12-15: a
+                # 29701 s sleep was a HANG red). The run's output goes to its log, its progress to its own record.
+                log = os.path.join(outs, rel + ".log")
+                os.makedirs(os.path.dirname(log), exist_ok=True)
+                for attempt in (1, 2):
+                    t0, a0 = time.time(), progress.awake_s()
+                    with open(log, "w", encoding="utf-8") as out:
+                        subprocess.run([sys.executable, os.path.join(HERE, "play_scenario.py"), tree, scn],
+                                       stdout=out, stderr=subprocess.STDOUT)
+                    awake = progress.awake_s() - a0
+                    slept = max(0.0, time.time() - t0 - awake)
+                    res, when = result_of(scn)
+                    if when < t0:
+                        res = f"FAIL прогон не оставил result.txt (редактор не стартовал?), вывод: {log}".replace("\\", "/")
+                    if slept <= limits.SLEEP_GAP_S or attempt == 2:
+                        break
+                    row(f"{rel}\t{awake / 60:.1f} мин\tСОН проспано {slept:.0f} с, прогон повторён: {res}")
+                    rec.item_done(rel, f"СОН проспано {slept:.0f} с: {res}", awake, slept)
+                    rec.item(k, rel)
+            if not res.startswith("PASS"):
+                old = base_red(tree, scn)
+                if old:  # 12-16: red on the batch's own dev base too - an old complaint, not this batch's regression
+                    res += f"  (старый красный: на базе dev тоже {old})"
+                else:
+                    _, last = P.git(tree, "log", "-1", "--format=%h %s", "--", rel)
+                    red.append(rel)
+                    res += f"  <- последним сценарий менял: {last[:80]}"
+            row(f"{rel}\t{awake / 60:.1f} мин\t{res}")
+            rec.item_done(rel, res, awake, slept)
+        minutes = (progress.awake_s() - awake_all) / 60
+        batch = sorted(c for c, f in P.load()["features"].items() if f["stage"] in ("build", "accept"))
+        head = (f"FAIL {len(red)}/{len(scns)}: {', '.join(red)}; не садятся: {' '.join(batch) or 'пачка без фич'}" if red
+                else f"PASS {len(scns)} scenarios, {minutes:.1f} min")
+        if minutes > limits.RATCHET_MINUTES:
+            row(f"ДОЛГО: {minutes:.1f} мин > limits.RATCHET_MINUTES ({limits.RATCHET_MINUTES}) — набор сыгран целиком, "
+                "сократи шаги самых долгих сценариев")
+        tmp = path + ".tmp"  # the verdict replaces the running line in one atomic publish
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join([head] + rows) + "\n")
+        os.replace(tmp, path)
+        rec.end("failed" if red else "done", 1 if red else 0, head)
     print(f"[studio] ратчет {head}\n  " + "\n  ".join((red and [r for r in rows if "\tPASS" not in r] or rows[-3:])[:12]) +
           f"\n  весь список: {path}")
     sys.exit(1 if red else 0)

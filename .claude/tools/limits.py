@@ -68,7 +68,6 @@ MAX_BEHIND = 40           # commits behind dev at which a day-old task branch ma
 # ---- build (build_gate.py) ------------------------------------------------------------------------------------------
 BUILD_MIN_MERGES = 1      # 12-01 audit: build after the first hand-in; was 2 (owner 11-05): merge commits since the last good build before the next one
 BUILD_WHY_PER_DAY = 3     # builds a day that may be forced with BUILD_WHY="reason"
-BUILD_RUNNING_S = 300     # a build log without .rc written within this many seconds = a build is running
 BUILD_MAX_PARALLEL = 2    # owner 11-28: two builds may run at once, never more, each in its own tree
 
 # ---- board --------------------------------------------------------------------------------------------------------

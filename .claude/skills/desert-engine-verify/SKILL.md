@@ -22,7 +22,7 @@ Who does what: an engineer writes the scenario and never runs the editor; the le
 Порог      fall_foot mean > 0.18                                        frame, metric, operator, number
 ```
 
-- Played only by `python .claude/tools/play_scenario.py <TREE> <scenario.scn>`. No sleeps: every DesertCtl reply means the step finished and a frame with its result was presented. The first refused step stops the run and shoots `fail.png`.
+- Played only by `python scripts/Dev/oasis.py run <TREE> <scenario.scn>` (one GPU program; a direct `play_scenario.py` is refused). No sleeps: every DesertCtl reply means the step finished and a frame with its result was presented. The first refused step stops the run and shoots `fail.png`.
 - Output: `<scratch>/<CODE>/frames/scn-latest/` with every frame, `index.txt` (frame → what it must show), `result.txt`, `editor.log`.
 - Every «Тогда [кадр]» of the design is a `Тогда` or `Тогда-вид` line with the same frame name; `studio.py merge` refuses a feature whose scenario lacks one.
 - `Порог` is judged by the player after the frames are shot, with the metrics of `scripts/Dev/frames_metric.py`; a red one writes `FAIL порог …` into `result.txt`. A scenario with a `Порог` is replayed on every batch build (`studio.py ratchet`).
@@ -55,7 +55,7 @@ No defect here was found by reading code and guessing. Step one is the instrumen
 4. Build the ground truth when you can (tiny steps, huge budget): it turns "better" into "17 % below the reference instead of 25 % above".
 5. A hypothesis you disproved is a result: write it down where the next run will find it.
 
-Most defects here were two individually correct values that disagreed (a noise tile against a layer thickness, a fade end against a view distance, a C++ mirror against the shader's formula). Ask what the two sides of the change are and state their agreement in code: a `static_assert`, a derived default, a logged warning that names the number (skill `desert-engine-dev`, «Footguns»). Two properties catch whole classes: a bound ("a step cannot scatter more light than its source") and a monotonicity ("more cloud lies above a low sample than a high one").
+Most defects here were two individually correct values that disagreed (a fade end against a view distance, a C++ mirror against the shader's formula). Ask what the two sides of the change are and state their agreement in code: a `static_assert`, a derived default, a logged warning that names the number (skill `desert-engine-dev`, «Footguns»). Two properties catch whole classes: a bound ("a step cannot scatter more light than its source") and a monotonicity ("more cloud lies above a low sample than a high one").
 
 Temporal defect (flicker, smear): first LESSONS.md «12-10 GRASS-AA».
 

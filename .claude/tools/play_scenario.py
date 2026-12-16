@@ -50,6 +50,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import limits
+import progress  # the run's progress record (STUDIO-PANEL-UX): the panel reads the wait, the run folder, step k of n
 REPO = os.path.dirname(os.path.dirname(HERE))
 WIN = os.name == "nt"
 
@@ -157,7 +158,16 @@ def main():
     if os.path.commonpath([tree, scn]) != tree and os.path.commonpath([jobs, scn]) != jobs:
         # 10-28: a .scn from the agent's tree played against the main tree loaded nothing and still printed PASS.
         sys.exit(f"SCENARIO refused: {scn} is not inside the tree {tree} — pass the tree the scenario belongs to")
-    hold = "--hold" in args[2:]
+    title = os.path.relpath(scn, tree) if os.path.commonpath([tree, scn]) == tree else os.path.basename(scn)
+    # The run's one machine-readable progress: its wait, its run folder, step k of n. A refusal (sys.exit) or an
+    # exception inside play() ends the record failed with its text; play() ends it itself on its way out.
+    with progress.Record("scenario", title.replace("\\", "/"), tree=tree) as rec:
+        play(rec, tree, scn, args[2:])
+
+
+def play(rec, tree, scn, extra):
+    """Plays @p scn against @p tree under its progress record @p rec and exits with the run's code."""
+    hold = "--hold" in extra
     code = os.path.splitext(os.path.basename(scn))[0]
     # 12-15: two agents played an editor and a Runtime at once and the PC fell (0x50 at 18:07, 0x3B at 15:37 under
     # parallel editors): one GPU program on the machine, so a run waits for the one alive before it starts.
@@ -165,16 +175,18 @@ def main():
     from guard_shell import gpu_programs_running, process_names
     import atexit
     lock = limits.GPU_LOCK  # one machine, one lock: two waiters never both start; the panel reads the same path
-    waited = time.time()
+    waited = progress.awake_s()  # a sleep while waiting is no wait (12-15: a wall clock turned a sleep into a red)
     while True:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.write(fd, str(os.getpid()).encode())
             os.close(fd)
-            if not gpu_programs_running():
+            others = gpu_programs_running()
+            if not others:
                 atexit.register(os.remove, lock)
                 break
             os.remove(lock)  # a GPU program started outside a scenario: wait for it without holding the lock
+            rec.wait(f"ждёт видеокарту: {', '.join(others)} вне прогона")
         except FileExistsError:
             try:
                 owner = int(open(lock).read().strip() or 0)
@@ -184,11 +196,13 @@ def main():
             if not alive and time.time() - os.path.getmtime(lock) > 30:
                 os.remove(lock)  # its owner died (a crash, a kill) without its exit hook
                 continue
-        if time.time() - waited > 1800:
+            rec.wait(f"ждёт видеокарту: pid {owner}")
+        if progress.awake_s() - waited > 1800:
             sys.exit(f"SCENARIO {code}: refused, another GPU program is still alive after 30 min - one at a time")
         time.sleep(15)
-    if time.time() - waited > 1:
-        print(f"SCENARIO {code}: waited {time.time() - waited:.0f} s for the GPU program alive before it", flush=True)
+    if progress.awake_s() - waited > 1:
+        print(f"SCENARIO {code}: waited {progress.awake_s() - waited:.0f} s for the GPU program alive before it", flush=True)
+    rec.wait("редактор стартует")
     exe = ".exe" if WIN else ""
     # The newest built config: a Debug editor left from September silently failed six scenarios on 11-24.
     built = []
@@ -212,7 +226,9 @@ def main():
         net = os.path.join(tree, "scripts", "Dev", "net_scenario.py")
         if not os.path.isfile(net):
             sys.exit(f"SCENARIO {code}: role lines need {net} - the tree predates NET-SCENARIO-PLAY")
-        sys.exit(subprocess.call([sys.executable, net, tree, scn]))
+        rc = subprocess.call([sys.executable, net, tree, scn])
+        rec.end("done" if rc == 0 else "failed", rc, f"net_scenario.py rc {rc}")
+        sys.exit(rc)
     named = project_line(tree, lines)
     proj, launch = named if named else (os.path.join(tree, "Projects", "Desert", "Desert.deproj"), [])
     for need in (scn, editor, ctl, proj):
@@ -223,6 +239,7 @@ def main():
     framesdir = os.path.join(scratch, code, "frames")
     out = os.path.join(framesdir, "scn-" + time.strftime("%m%d-%H%M%S"))
     os.makedirs(out)
+    rec.set(run_dir=out)
     latest = os.path.join(framesdir, "scn-latest")
     try:
         if os.path.islink(latest):
@@ -288,9 +305,11 @@ def main():
                              env=dict(os.environ, DESERT_SHOT_DIR=out))
         # a wait-idle longer than the step cap (a Debug HLOD approximation build) keeps its own budget
         waited = int(a[1]) if len(a) > 1 and a[0] == "wait-idle" and a[1].isdigit() else 0
-        deadline = time.time() + max(2700, waited + 300)
+        # awake seconds: a sleep of the PC is no silence of the editor (12-15 GRASS-AA-ALL: a 29701 s sleep against a
+        # 2700 s wall deadline was a HANG red while the editor still wrote its log)
+        deadline = progress.awake_s() + max(2700, waited + 300)
         while c.poll() is None:
-            if proc.poll() is not None or time.time() > deadline:
+            if proc.poll() is not None or progress.awake_s() > deadline:
                 c.kill()
                 c.wait()
                 if proc.poll() is None:
@@ -302,11 +321,13 @@ def main():
         return c.returncode == 0, cout.read().strip().splitlines() or [""]
 
     # run_capped may queue the editor for the GPU slot longer than DesertCtl's --wait: wait for the socket itself
-    started = None  # the start deadline runs from the editor's own start, not from the wait in the GPU-slot queue
+    # The start deadline runs from the editor's own start, not from the wait in the GPU-slot queue, in awake seconds;
+    # `started` stays the wall time of that start for newest_crash.
+    started = start_awake = None
     while not os.path.exists(sock) and proc.poll() is None:
         if started is None and os.path.exists(pid_file):
-            started = time.time()
-        if started is not None and time.time() - started > limits.SCENARIO_START_S:
+            started, start_awake = time.time(), progress.awake_s()
+        if start_awake is not None and progress.awake_s() - start_awake > limits.SCENARIO_START_S:
             hang_dump(f"editor opened no control socket in limits.SCENARIO_START_S ({limits.SCENARIO_START_S} s)")
             break
         time.sleep(1)
@@ -317,16 +338,20 @@ def main():
     thresholds = []  # (frame, metric, op, number as written)
     dump_at = {}     # frame -> profile-dump steps answered before it was shot: the dump a profile metric reads
     measuring = False  # a `Мерило` line ran: viewport shots also write their PFM, the run ends with a profile-dump
+    total = sum(1 for l in lines if l.strip() and not l.strip().startswith("#"))
+    k = 0
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        k += 1
         kw, _, rest = line.partition(" ")
         key = kw.lower()
         if key in THEN:
             thens += 1
         if fail:
             continue
+        rec.line(k, total, line)
         if key in VALIDATION:
             continue
         if key in CAPTURE:
@@ -461,6 +486,10 @@ def main():
     else:
         res = f"PASS {steps} steps, {frames}/{thens} frames, {len(thresholds)} thresholds held"
     res += f"; editor.log errors {errs}"
+    # wall time minus awake time since the record opened: the PC slept inside this run (the ratchet replays such a run)
+    slept = (time.time() - rec.rec["t_start"]) - (progress.awake_s() - rec.rec["awake_start"])
+    if slept > limits.SLEEP_GAP_S:
+        res += f"; проспано {slept:.0f} с"
     gpu_lines = []
     if measuring and not fail:  # one `gpu <System> <ms>` per system of the closing dump (frames_metric's parser)
         sys.path.insert(0, os.path.dirname(METRIC))
@@ -479,6 +508,7 @@ def main():
     for line in broken:
         print(f"  {line}")
     print(f"frames: {out}  (look at every one: index.txt says what each must show)")
+    rec.end("failed" if fail or broken else "done", 1 if fail or broken else 0, res)
     sys.exit(1 if fail or broken else 0)
 
 

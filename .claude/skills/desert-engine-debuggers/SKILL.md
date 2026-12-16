@@ -15,8 +15,8 @@ The brief says `Дефект: <kind>`; the guard accepts only an instrument of t
 | пиксель | wrong pixel or colour, missing object in one frame | Nsight capture, pixel history / resource view | `.ngfx-capture` + event id | the log already names a refusal |
 | время | flicker, sparkle, shimmer, ghosting, popping | `ngfx-capture -n 2` in the state the owner sees it (camera moving if it is seen moving: a still capture missed it 12-09), then `ngfx.py passdiff CAP FA FB --region X0 Y0 X1 Y1 --out FILE`, or the word `Захват 2 <scene> X0 Y0 X1 Y1` | headed passdiff; `first:` = pass where the change is born | a scenario metric says THAT, never WHERE |
 | цена | slow frame, a system over budget | scenario `Мерило` (gpu lines in result.txt) + `profiler_compare`; Nsight GPU trace for one pass; PresentMon for frame pacing | result.txt / `.ngfx-gputrace` / presentmon csv | timings are measured alone on the machine |
-| зависание | hang | `python .claude/tools/hang_stacks.py <pid>` (play_scenario does it itself) | hang-stacks.txt in the run directory | - |
-| падение | CPU crash | `Crashes/<id>/crash.txt` + minidump (play_scenario names it in result.txt) | crash.txt / `.dmp` | - |
+| зависание | hang | `python .claude/tools/hang_stacks.py <pid>` (a scenario run, `python scripts/Dev/oasis.py run <TREE> <scn>`, does it itself) | hang-stacks.txt in the run directory | - |
+| падение | CPU crash | `Crashes/<id>/crash.txt` + minidump (a scenario run names it in result.txt) | crash.txt / `.dmp` | - |
 | валидация | new pass, barrier, layout doubt | scenario word `Валидация` (`DESERT_VULKAN_VALIDATION=1`), result.txt `vuid <n>`; shaders: spirv-val | the run's editor.log | VUIDs are read only from a run with `Валидация` |
 | сборка | compile/link error | the build log; one file: `scripts/Dev/compile_check.sh`, clangd | build log | - |
 

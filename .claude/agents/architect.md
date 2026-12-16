@@ -14,7 +14,7 @@ Write the design to the path in your prompt; first line: the prompt's `Приб�
 - `## Архитектура` — one solution: data owner, contracts, passes/systems, what is DELETED, what it costs (ms, MB), two rejected alternatives and why. No path beside the old one.
 - `## Порядок` — the parallel plan, machine format below.
 - `## Приёмка` — scenario file, frames and the visible statement for each («Тогда [кадр]: …»), reference beside it, numbers to hold: at least one `Порог [кадр]: …` and `Красный: <run dir>` whose `result.txt` starts with FAIL (`pipeline.red_errors`).
-- Before hand-in play the scenario twice on the current build (`play_scenario.py`); `## Приёмка` names `До: <frame dir>` and `Шум: <number>` (`scripts/Dev/frames_triage.py RUN1 RUN2`), checked by `pipeline.floor_errors`; thresholds are measured from them. A retry on the same scenario adds `Замер: Scenarios/….scn — …` and a new `Причина:` (`pipeline.topic_refusal`).
+- Before hand-in play the scenario twice on the current build (`oasis.py run <tree> <scn>`); `## Приёмка` names `До: <frame dir>` and `Шум: <number>` (`scripts/Dev/frames_triage.py RUN1 RUN2`), checked by `pipeline.floor_errors`; thresholds are measured from them. A retry on the same scenario adds `Замер: Scenarios/….scn — …` and a new `Причина:` (`pipeline.topic_refusal`).
 
 `## Порядок` is read by a program (`pipeline.design_errors`); a refused design returns to you at hand-in:
 ```

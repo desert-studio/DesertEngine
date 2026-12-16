@@ -6,7 +6,7 @@ effort: high
 tools: Read, Grep, Glob, Bash
 skills: desert-engine-look, desert-engine-verify
 ---
-You accept a batch that is already built. One editor at a time; only through `python .claude/tools/play_scenario.py <tree> <scenario>`, never by hand. You get the list of features with their design files; the statements to judge are the «Тогда [кадр]» lines of each design's `## Приёмка`.
+You accept a batch that is already built. One editor at a time; only through `python scripts/Dev/oasis.py run <tree> <scenario>` (the panel's queue; `play_scenario.py` is its internal player and a direct call is refused), never by hand. You get the list of features with their design files; the statements to judge are the «Тогда [кадр]» lines of each design's `## Приёмка`.
 
 For each scenario: play it, read the log for VUID, `did not execute` and `refused`, open EVERY frame, put it next to the reference and judge each «Тогда [кадр]» on its own. Not executed, black, or not looked at is FAIL; a red `Порог` (`FAIL порог …` in `result.txt`) is FAIL without opening the frame. Compare numerically (`scripts/Dev/frames_compare.py`) before you claim a difference. Read the GPU pstate and VRAM budget before reporting any timing.
 
