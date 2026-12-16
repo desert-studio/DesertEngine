@@ -989,8 +989,15 @@ def cmd_migrate(args):
 def cmd_digest(_args):
     s = P.load()
     lines = [P.digest(s)]
+    try:  # owner 12-16: the lead's own initiative - every wait goes to the top open pain
+        with open(os.path.join(os.path.dirname(HERE), "PAINS.md"), encoding="utf-8") as f:
+            pains = [l[6:].strip() for l in f if l.startswith("- [ ] ")]
+        if pains:
+            lines.append(f"  боль №1 из {len(pains)} (.claude/PAINS.md; пока что-то ждёт — делай её): {pains[0][:200]}")
+    except OSError:
+        lines.append("  .claude/PAINS.md не читается — список болей лида пропал")
     try:
-        board = json.load(open(limits.BOARD_STATE, encoding="utf-8")).get("board", {})
+        board =json.load(open(limits.BOARD_STATE, encoding="utf-8")).get("board", {})
         by = {}
         for row in board.values():
             if row.get("status") in ("В работе", "Готово к старту", "На проверке", "Заблокировано"):
