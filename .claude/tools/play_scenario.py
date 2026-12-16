@@ -474,7 +474,7 @@ def main():
     with open(os.path.join(out, "thresholds.json"), "w", encoding="utf-8") as f:
         json.dump(table, f, ensure_ascii=False, indent=1)
     if broken:
-        red_debug(out, table, broken)
+        red_debug(tree, out, table, broken)
     print(f"SCENARIO {code}: {res}")
     for line in broken:
         print(f"  {line}")
@@ -482,7 +482,7 @@ def main():
     sys.exit(1 if fail or broken else 0)
 
 
-def red_debug(out, table, broken):
+def red_debug(tree, out, table, broken):
     """Owner 12-16: a red run keeps what one fix pass needs, so nobody replays it to learn what moved. debug.md in the
     run folder: the broken thresholds, every threshold against the last green run of the same scenario (its
     thresholds.json), and frames_triage of this run against that green one (which frames changed, by how much)."""
@@ -506,8 +506,16 @@ def red_debug(out, table, broken):
                 was = {(t["frame"], t["metric"]): t["got"] for t in json.load(f)}
         except (OSError, ValueError):
             was = None
-        if was is None:
-            lines.append("- у зелёного прогона нет thresholds.json (снят до 12-16): числа сравнить не с чем")
+        if was is None:  # a green run from before 12-16: its numbers are measured now on its own frames
+            was = {}
+            for t in table:
+                m = subprocess.run([sys.executable, tree_metric(tree), green, t["frame"], t["metric"], "--root", tree],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
+                try:
+                    was[(t["frame"], t["metric"])] = float(m.stdout.strip().splitlines()[-1]) if m.returncode == 0 else None
+                except (ValueError, IndexError):
+                    was[(t["frame"], t["metric"])] = None
+            lines.append("- у зелёного прогона нет thresholds.json (снят до 12-16): его числа посчитаны сейчас по его кадрам")
         for t in table:
             before = was.get((t["frame"], t["metric"])) if was else None
             mark = "ok" if t["held"] else "FAIL"
