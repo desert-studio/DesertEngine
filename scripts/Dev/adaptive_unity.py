@@ -33,12 +33,13 @@ def main():
     parser.add_argument("--base", default="dev")
     args = parser.parse_args()
 
-    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    # DEV_TREE (scripts/Dev/_common.sh): the tree being built, when it is not the one this script lies in.
+    root = os.environ.get("DEV_TREE") or os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     base, err = git_lines(root, "merge-base", "HEAD", args.base)
     if base is None or not base:
         print(f"adaptive_unity: no merge base with {args.base}: {err}", file=sys.stderr)
         return 1
-    changed, err = git_lines(root, "diff", "--name-only", base[0])
+    changed, err = git_lines(root, "diff", "--name-only", "--ignore-submodules=all", base[0])
     if changed is None:
         print(f"adaptive_unity: git diff failed: {err}", file=sys.stderr)
         return 1

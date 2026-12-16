@@ -16,11 +16,11 @@ Fix after an instrument named the mechanism (pass, event, `file:line`, resource,
 | hang | `python .claude/tools/hang_stacks.py <pid>` (a scenario does it itself past a deadline) → hang-stacks.txt, editor-hang.dmp |
 | crash | `Crashes/<id>/crash.txt` + minidump, named in result.txt |
 | validation (pass, barrier, layout) | scenario word `Валидация` (`DESERT_VULKAN_VALIDATION=1`, `vuid <n>` in result.txt); spirv-val for shaders. Read VUIDs only from such a run |
-| build | `bash S:/DesertEngine/scripts/Dev/check.sh` from inside the tree (objects of the branch, first errors, no link); the batch build log; clangd |
+| build | `bash scripts/Dev/check.sh` from inside the tree (objects of the branch, first errors, no link); the batch build log; clangd |
 
 ## Nsight Graphics
 - Capture: `oasis.py capture TREE SCN FRAMES SCENE X0 Y0 X1 Y1`, or scenario word `Захват N <scene.desce> X0 Y0 X1 Y1` (after the editor closes, the tree's Runtime plays the scene under ngfx-capture, then `passdiff-capture.txt` of the first two frames). A raw `ngfx-capture` call is refused.
-- Read: `python .claude/tools/ngfx.py passes|passdiff|call` (stdio ngfx-mcp) or `oasis.py passdiff CAP FA FB X0 Y0 X1 Y1 --out FILE [--grep T]`; GUI: `oasis.py open CAP`. The http MCP `ngfx-workflow` is unreliable; MCP `ngfx_launch_session` fails after dispatch here. Path: `limits.NSIGHT_HOST`.
+- Read: `oasis.py passdiff CAP FA FB X0 Y0 X1 Y1 --out FILE [--grep T]` (the queue runs `.claude/tools/ngfx.py` over stdio ngfx-mcp; calling that file directly is refused); GUI: `oasis.py open CAP`. The http MCP `ngfx-workflow` is unreliable; MCP `ngfx_launch_session` fails after dispatch here. Path: `limits.NSIGHT_HOST`.
 - Look at the capture's screenshot first (the first barn capture was the default level).
 - `capture_run` in `.claude/tools/play_scenario.py` holds the paid-for ngfx-capture flags (one-string `--args`; overlay block → `--no-block-on-interfering-application` + stdin `/dev/null`; `--scene`, since `--travel` without `--travel-shot` exits 2; countdown covers loading, 150 s on the barn) — keep them when editing it.
 

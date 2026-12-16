@@ -15,6 +15,6 @@ Start with `git -C <tree> diff --stat <base>...HEAD`, then read by file and rang
 4. Layers, ownership, one source of truth, no singleton, no content name in a mechanism, no parallel path, replaced path deleted, no TODO/stub/silent fallback.
 5. Lifetimes, threads, CPU/GPU layout agreement (both sides of every binding), barriers, descriptor sets, reversed-Z, refusals as values.
 6. Cost: per-frame allocation or rebuild, bindings; build cost (new include in a widely included header, template in a hot header).
-7. `python scripts/Dev/arch_census.py` shows no rise. If the author's report has no `check.sh` `OK`, run `bash S:/DesertEngine/scripts/Dev/check.sh` from inside the tree yourself (exit 4 = the tree cannot be compiled; say so).
+7. `python scripts/Dev/arch_census.py` shows no rise. If the author's report has no `check.sh` `OK`, run `bash scripts/Dev/check.sh` from inside the tree yourself (the main tree's copy if the tree lacks the file; exit 3 or 4 = nothing was compiled; say so).
 
 Only defects, worst first: `file:line — what breaks, with which input — the fix`; one line per minor; no praise, no restating the diff. Say which of your findings you verified by reading the code path and which are suspicions. Last line `ACCEPT` or `RETURN`.

@@ -22,7 +22,7 @@ ninja -t inputs "${TARGETS[@]}" 2>"$LOG/inputs.err" | tr '\\' '/' | grep -E '\.(
 [ -s "$LOG/objects.txt" ] || { echo "compile_check: no objects for ${TARGETS[*]} (ninja -t inputs: $(head -1 "$LOG/inputs.err"))"; exit 1; }
 # The branch's own sources -> their DEV_CONFIG objects (compile_commands.json: file -> output), only those the targets use.
 base=$(git -C "$DEV_ROOT" merge-base HEAD origin/dev 2>/dev/null || git -C "$DEV_ROOT" rev-parse HEAD)
-{ git -C "$DEV_ROOT" diff --name-only "$base"; git -C "$DEV_ROOT" ls-files --others --exclude-standard; } | sort -u > "$LOG/changed.txt"
+{ git -C "$DEV_ROOT" diff --name-only --ignore-submodules=all "$base" 2>/dev/null; git -C "$DEV_ROOT" ls-files --others --exclude-standard; } | sort -u > "$LOG/changed.txt"
 python3 - "$(cygpath -m "$DEV_ROOT" 2>/dev/null || echo "$DEV_ROOT")" "$LOG/changed.txt" "$LOG/objects.txt" "$DEV_CONFIG" > "$LOG/own.txt" <<'EOF'
 import json, os, sys
 root, changed, objects, config = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -43,7 +43,7 @@ EOF
 
 run_pass() {  # run_pass <name> <object list file>; ninja's -j is the pool's window (pool.sh run sets it)
     [ -s "$2" ] || return 0
-    bash "$DEV_ROOT/scripts/Dev/pool.sh" run --label "compile_check $1" --\
+    bash "$DEV_SCRIPTS/pool.sh" run --label "compile_check $1" --\
         sh -c 'xargs ninja -k 0 -j "$CMAKE_BUILD_PARALLEL_LEVEL" < "$1"' _ "$2" > "$LOG/$1.log" 2>&1
 }
 report() {  # report <pass log>: the first errors, paths relative to the tree
