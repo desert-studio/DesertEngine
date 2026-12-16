@@ -54,6 +54,8 @@ git fetch -q origin
 git push -q origin "HEAD:dev" || { echo "land_dev: push refused"; exit 2; }
 python3 .claude/tools/gen_codemap.py >/dev/null 2>&1 && ! git diff --quiet -- .claude/CODEMAP.md && \
     git commit -q -m "chore(.claude): CODEMAP after landing $*" -- .claude/CODEMAP.md && git push -q origin "HEAD:dev"
-for b in "$@"; do git push -q origin --delete "$b" 2>/dev/null; done
+# The local branch goes too (it is in dev now): 12-16 the repo held 292 landed local branches.
+# A branch still checked out in a worktree is refused by git and stays for that tree's removal.
+for b in "$@"; do git push -q origin --delete "$b" 2>/dev/null; git branch -D -q "$b" 2>/dev/null; done
 echo "land_dev: landed $* on dev at $(git rev-parse --short HEAD) (was $(git rev-parse --short "$base"))"
 exit 0
