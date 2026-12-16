@@ -14,7 +14,7 @@ ones only (`git ls-files -c`) with the directory's extensions: a local untracked
 that other checkouts configure from (a new file is `git add`ed before the script runs).
 
 Exit 0: lists written (or, with --check, every list equals the tree). 1: --check found a stale list (printed);
-land_dev.sh refuses to land then.
+the landing queue (scripts/Dev/lander.py, its checks phase) refuses the train then.
 """
 import re
 import subprocess
@@ -64,8 +64,9 @@ INPUT_DIRS = {
 }
 HEADER = (
     "# Written by scripts/Dev/sources_sync.py from git; never edited by hand. A file added or removed in this\n"
-    "# directory: run `python scripts/Dev/sources_sync.py` and commit this list with the change (land_dev.sh\n"
-    "# refuses a list that differs from the tree). Read by desert_sources() (cmake/DesertWorkspace.cmake).\n"
+    "# directory: run `python scripts/Dev/sources_sync.py` and commit this list with the change (the landing queue\n"
+    "# scripts/Dev/lander.py refuses a list that differs from the tree). Read by desert_sources()\n"
+    "# (cmake/DesertWorkspace.cmake).\n"
 )
 
 
