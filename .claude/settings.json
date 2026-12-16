@@ -93,6 +93,10 @@
           },
           {
             "type": "command",
+            "command": "python3 S:/DesertEngine-scratch/QA/qa_inbox.py"
+          },
+          {
+            "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/tools/wrapper_lint.py\" --quiet-ok"
           },
           {
