@@ -67,7 +67,7 @@ MAX_BEHIND = 40           # commits behind dev at which a day-old task branch ma
 
 # ---- build (build_gate.py) ------------------------------------------------------------------------------------------
 BUILD_MIN_MERGES = 1      # 12-01 audit: build after the first hand-in; was 2 (owner 11-05): merge commits since the last good build before the next one
-BUILD_WHY_PER_DAY = 3     # builds a day that may be forced with BUILD_WHY="reason"
+BUILD_WHY_PER_DAY = 12    # 12-16 audit: the Oasis queue and the pool are the limit, 3 a day refused real work; was 3. builds a day that may be forced with BUILD_WHY="reason"
 BUILD_MAX_PARALLEL = 2    # owner 11-28: two builds may run at once, never more, each in its own tree
 
 # ---- board --------------------------------------------------------------------------------------------------------

@@ -4,7 +4,7 @@ description: How a change is proven in DesertEngine — .scn scenarios and frame
 ---
 # Proof
 
-A tonemapper reduced to identity, radiance 5000× too large, a cloud shadow marching the far side of the planet, an empty sky at 50 % coverage: all shipped built and reviewed, each a minute's work for anyone who opened a frame. What changes the screen is proven by an opened frame beside the reference.
+A tonemapper reduced to identity, radiance 5000× too large, a cloud shadow marching the far side of the planet, an empty sky at 50 % coverage: all shipped built and reviewed, each a minute's work for anyone who opened a frame. What changes the screen is proven by an opened frame beside the reference. What does not (math, serialization, migration, parsers, containers, net) is proven by a unit suite: `bash scripts/Dev/check.sh --suite <Suite>` builds and runs it (one line per suite, failed names printed). Either proof is written red first and never loosened to pass.
 
 ## Scenario
 `Scenarios/<Subsystem>/<CODE>.scn`, committed with the code; `#` comments, first one is the title.

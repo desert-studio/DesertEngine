@@ -4,7 +4,8 @@ repo's protections; the process rules it replaced are in git history, agent_guar
 
 It refuses only what breaks the machine or the repo:
   1. a GPU program, a build, a capture or the ratchet started outside Oasis (one GPU program at a time; the PC fell
-     9 times with two), and a build asked by an agent;
+     9 times with two), and a build asked by an agent (its own compile and unit suites: scripts/Dev/check.sh,
+     which holds the GPU lock itself);
   2. a push of int/* (a batch branch stays local);
   3. a kill by image name (it kills the owner's own processes too);
   4. a commit carrying assets, generated projects, frames or autosaves;

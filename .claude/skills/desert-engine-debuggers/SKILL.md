@@ -16,7 +16,7 @@ Fix after an instrument named the mechanism (pass, event, `file:line`, resource,
 | hang | `python .claude/tools/hang_stacks.py <pid>` (a scenario does it itself past a deadline) → hang-stacks.txt, editor-hang.dmp |
 | crash | `Crashes/<id>/crash.txt` + minidump, named in result.txt |
 | validation (pass, barrier, layout) | scenario word `Валидация` (`DESERT_VULKAN_VALIDATION=1`, `vuid <n>` in result.txt); spirv-val for shaders. Read VUIDs only from such a run |
-| build | build log; one file: `scripts/Dev/compile_check.sh`, clangd |
+| build | `bash scripts/Dev/check.sh` in the tree (objects of the branch, first errors, no link); the batch build log; clangd |
 
 ## Nsight Graphics
 - Capture: `oasis.py capture TREE SCN FRAMES SCENE X0 Y0 X1 Y1`, or scenario word `Захват N <scene.desce> X0 Y0 X1 Y1` (after the editor closes, the tree's Runtime plays the scene under ngfx-capture, then `passdiff-capture.txt` of the first two frames). A raw `ngfx-capture` call is refused.

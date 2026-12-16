@@ -4,19 +4,29 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 
 ## Layout
 - `Desert/` — modules (`Common`, `CoreReflection`, `Schema`, `PhysicsCore`, `Audio`, `Net`, `Water`, `Landscape`, `Hair`, `Destruction`, `VFX`, `UI`, `TextCore`, `Render2DCore`) and the engine `Desert/Desert`. Layers: Common → modules → engine → `Editor/`, `Runtime/`, `Server/`.
-- `Editor/Resources/Shaders/` — `.shader` programs, `.glslh`. `Projects/` — content. `Scenarios/` — `.scn` acceptance scripts. `scripts/Dev/` — land, build, census. `Tools/` — header tool, DesertCtl, migrators.
-- Code map: `.claude/CODEMAP.md` (regenerated on every landing by `land_dev.sh`) — read it before searching the tree.
-- Skills: `desert-engine-dev` (conventions), `desert-engine-architecture`, `desert-engine-verify` (scenarios, frames), `desert-engine-debuggers` (Nsight), `desert-engine-look`.
+- `Editor/Resources/Shaders/` — `.shader` programs, `.glslh`. `Projects/` — content. `Scenarios/` — `.scn` acceptance scripts. `scripts/Dev/` — check, land, build, census. `Tools/` — header tool, DesertCtl, migrators.
+- Code map: `.claude/CODEMAP.md` (regenerated on every landing); a symbol: `scripts/Dev/sym.sh <Name>`.
+- Skills, loaded when the work needs them: `desert-engine-dev` (conventions), `desert-engine-architecture`, `desert-engine-verify` (scenarios, frames, timing), `desert-engine-debuggers` (which instrument names a cause), `desert-engine-look` (judging a picture, goals in `.claude/GOALS.md`).
 
-## Build and run
-- Everything that holds the GPU or builds goes through Oasis: `python scripts/Dev/oasis.py run|capture|passdiff|build|wait ...`. One GPU program at a time; a build never beside one (the PC has crashed 9 times).
-- Agents code in their own worktree and push; the lead merges into a local `int/*` branch and builds once. Landing: `scripts/Dev/land_dev.sh`; trunk is `dev`; `int/*` is never pushed.
-
-## Hard rules (enforced by `.claude/tools/safety_guard.py`)
-- No TODO, stub, silent fallback, legacy path, new singleton or content name in a mechanism.
-- One source of truth per value; centimetres; migrate serialized data in the files, at once.
-- No exceptions in tasks or destructors; errors are values.
+## Machine (the PC has crashed 9 times — these are refused by hooks)
+- One GPU program at a time, and no build beside it. GPU runs and full builds go through the Oasis queue: `python scripts/Dev/oasis.py run|capture|passdiff|build|wait ...`.
+- Compile and unit tests of your own tree: `bash scripts/Dev/check.sh` / `check.sh --suite <Suite>` (waits for the GPU itself; exit 3 = stayed busy).
+- Kill by PID, never by image name. Never `sed -i` on a CRLF file. `int/*` branches are local, never pushed.
 - Never commit frames, generated projects (`*.vcxproj*`), `Editor/Resources/Assets/`, `ThirdParty/*` extras, autosaves.
-- Never kill a process by image name. Never `sed -i` on a CRLF file.
 
-Old process documents (lead protocol, lessons, pains) are in `.claude/archive/` for reference only.
+## How work flows
+Pick the lightest path that fits; the judgment is yours.
+- **Small change** (one cause, a few files): do it yourself in a worktree under `S:/wt` — no agents, no design. Subagents cost a context hand-off each way; use them for parallel independent work or a fresh-eyes check, not as a ritual.
+- **Feature, look complaint, rework**: `architect` writes one design with packages over disjoint files → one `engineer` per package in parallel, each in its own worktree → `reviewer` (has not seen the author's reasoning) per branch → merge into one local `int/*` tree, one `oasis.py build`, `acceptance` judges the frames → `scripts/Dev/land_dev.sh` lands on `dev`.
+- **Proof before the fix**: a defect gets a red scenario step or a failing unit test first, then the change turns it green. Non-visual logic (math, serialization, migration, parsers, containers, net) is proven by a unit suite; what changes the screen — by an opened frame beside its reference. A red check is fixed, never disabled, loosened or skipped.
+- **The author verifies its own work**: whoever wrote the code compiles it (`check.sh`) and plays its scenario before handing in. "Done" means compiled and seen; otherwise the hand-in says exactly what was not checked and why.
+- **Land small and often**: a branch joins `dev` the day it is accepted; unlanded branches and stale worktrees are debt — land or drop them before starting more.
+- Model per task is your choice (haiku … fable); the agent files carry defaults.
+
+## Code rules
+- No TODO, stub, silent fallback, legacy path beside the new one, new singleton, or content name in a mechanism.
+- One source of truth per value; centimetres; serialized data is migrated in the files, in the same branch.
+- No exceptions in tasks or destructors; errors are values (`Common::ResultStr`).
+- No new dependency or fourth config file without the owner's yes.
+
+`.claude/archive/` holds the retired process documents — history, not instructions.

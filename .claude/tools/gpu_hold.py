@@ -1,6 +1,7 @@
 """Hold the machine GPU lock (limits.GPU_LOCK) for a build outside Oasis: a build and a GPU program never run together.
 
-  python gpu_hold.py acquire <pid>   wait until no scenario holds the lock and no GPU program is alive, then write <pid>
+  python gpu_hold.py acquire <pid> [wait_s]   wait (limits.GPU_HOLD_WAIT_S, or wait_s) until no scenario holds the lock
+                                              and no GPU program is alive, then write <pid>
   python gpu_hold.py release <pid>   remove the lock if <pid> holds it
 
 The lock protocol is play_scenario.py's: a lock whose owner pid is dead for > 30 s is stale. A scenario waiting on
@@ -41,9 +42,9 @@ def remove():
     os.remove(LOCK)
 
 
-def acquire(pid):
+def acquire(pid, wait_s=limits.GPU_HOLD_WAIT_S):
     t0 = time.monotonic()
-    while time.monotonic() - t0 < limits.GPU_HOLD_WAIT_S:
+    while True:
         try:
             fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.write(fd, str(pid).encode())
@@ -59,8 +60,10 @@ def acquire(pid):
                 remove()
                 continue
             print(f"gpu_hold: waiting for pid {o}", flush=True)
+        if time.monotonic() - t0 + POLL_S > wait_s:
+            break
         time.sleep(POLL_S)
-    print(f"gpu_hold: GPU still busy after {limits.GPU_HOLD_WAIT_S} s", flush=True)
+    print(f"gpu_hold: GPU still busy after {wait_s} s", flush=True)
     return 1
 
 
@@ -71,6 +74,8 @@ def release(pid):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("acquire", "release"):
+    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("acquire", "release"):
         sys.exit(__doc__)
-    sys.exit((acquire if sys.argv[1] == "acquire" else release)(int(sys.argv[2])))
+    if sys.argv[1] == "release":
+        sys.exit(release(int(sys.argv[2])))
+    sys.exit(acquire(int(sys.argv[2]), *(int(a) for a in sys.argv[3:])))
