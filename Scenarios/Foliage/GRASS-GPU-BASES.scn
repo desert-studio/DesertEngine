@@ -1,0 +1,71 @@
+# GRASS-GPU-BASES: grass id lists sized by the row budget with GPU bucket firsts, every mesh variety on the visibility buffer, TSR at rest still calm, the process peak through PathTraced within dev + 10 %.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид tsr100_0 TSR 100 %, still camera, wind off, shot 0: the meadow, barn and sky as TSR-REST's tsr100_0; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_1 TSR 100 %, still camera, wind off, shot 1: the meadow, barn and sky as TSR-REST's tsr100_1; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_2 TSR 100 %, still camera, wind off, shot 2: the meadow, barn and sky as TSR-REST's tsr100_2; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_3 TSR 100 %, still camera, wind off, shot 3: the meadow, barn and sky as TSR-REST's tsr100_3; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_4 TSR 100 %, still camera, wind off, shot 4: the meadow, barn and sky as TSR-REST's tsr100_4; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_5 TSR 100 %, still camera, wind off, shot 5: the meadow, barn and sky as TSR-REST's tsr100_5; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_6 TSR 100 %, still camera, wind off, shot 6: the meadow, barn and sky as TSR-REST's tsr100_6; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_7 TSR 100 %, still camera, wind off, shot 7: the meadow, barn and sky as TSR-REST's tsr100_7; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_8 TSR 100 %, still camera, wind off, shot 8: the meadow, barn and sky as TSR-REST's tsr100_8; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_9 TSR 100 %, still camera, wind off, shot 9: the meadow, barn and sky as TSR-REST's tsr100_9; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_10 TSR 100 %, still camera, wind off, shot 10: the meadow, barn and sky as TSR-REST's tsr100_10; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_11 TSR 100 %, still camera, wind off, shot 11: the meadow, barn and sky as TSR-REST's tsr100_11; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_12 TSR 100 %, still camera, wind off, shot 12: the meadow, barn and sky as TSR-REST's tsr100_12; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_13 TSR 100 %, still camera, wind off, shot 13: the meadow, barn and sky as TSR-REST's tsr100_13; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_14 TSR 100 %, still camera, wind off, shot 14: the meadow, barn and sky as TSR-REST's tsr100_14; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 1
+Тогда-вид tsr100_15 TSR 100 %, still camera, wind off, shot 15: the meadow, barn and sky as TSR-REST's tsr100_15; every mesh grass variety (flowers, tufts) drawn, none missing against TSR-REST's frame
+Когда frames 30
+Когда profile-dump
+Тогда-вид mem_raster the raster meadow after the TSR series: the same frame as tsr100_15; profile-dump before it: device-local MB of the grass id lists sized by RowBudget
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда frames 64
+Когда profile-dump
+Тогда-вид pt_meadow GI and Reflections PathTraced after 64 frames: the converged meadow with the grass in the TLAS (shadows and GI of the near grass present); profile-dump before it; the process peak through the switch
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+Порог tsr100_15 flickerblock:tsr100_0 < 1.49
+Порог pt_meadow peak-mb <= 12552
+Порог pt_meadow log-count:stays in the masked depth prepass == 0
+Порог pt_meadow log-count:mesh instances past the visibility buffer == 0
+Порог pt_meadow log-count:than a visibility word addresses == 0

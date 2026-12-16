@@ -62,7 +62,7 @@ namespace Desert::Assets
     // level-0 texels in class c; the last class: 8 texels of the level, a 16x anisotropic pixel). Trilinear and
     // anisotropic filtering average such taps, so a value under the clip at every tap stays under it. Per class c
     // the union of the mask's levels 0..c (the last class: every level) - the vertex stage picks the class by the coarsest level the blade can
-    // sample on screen (Vertex_GrassBlade.glslh BladeHullSide). A band no texel reaches is empty (lo > hi).
+    // sample on screen (GrassBladeHull.glslh BladeRowHullOf). A band no texel reaches is empty (lo > hi).
     inline constexpr uint32_t kGrassCardHullBands   = 8;
     inline constexpr uint32_t kGrassCardHullClasses = 4;
     struct GrassCardHull

@@ -58,10 +58,13 @@
 #include <Engine/Graphic/GpuDriven/GpuSceneRegistry.hpp>
 #include <Engine/Graphic/GpuDriven/InstanceCulling.hpp>
 #include <Engine/Graphic/GpuDriven/InstanceCullValidation.hpp>
+#include <Engine/Graphic/View/SunVisibilityResolve.hpp>
 #include <Engine/Graphic/View/DepthOfField.hpp>
 #include <Engine/Graphic/View/MotionBlur.hpp>
+#include <Engine/Graphic/View/GrassCoverage.hpp>
 #include <Engine/Graphic/View/SpatialUpscale.hpp>
 #include <Engine/Graphic/View/TemporalUpscaler.hpp>
+#include <Common/Core/Logger.hpp>
 #include <Engine/Core/ViewBudget.hpp>
 #include <Engine/Core/WorldParameterInstance.hpp>
 #include <Engine/Graphic/Environment/SceneEnvironment.hpp>
@@ -138,6 +141,7 @@
 #include <Engine/Graphic/Systems/Scene/Translucency/RayTracedTranslucency.hpp>
 #include <Engine/Graphic/Systems/Scene/Mesh/ForwardPrepassStats.hpp>
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
+#include <Engine/Graphic/API/UnreadRelease.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
 #include <Engine/Graphic/GlobalIllumination/GITracing.hpp>
 #include <Engine/Graphic/PrimitiveReadout.hpp>
@@ -233,6 +237,7 @@ namespace Desert::Graphic
         void                                   Resize( const uint32_t width, const uint32_t height ) override;
         void                                   ResizeRenderTargets( ViewExtent render ) override;
         void                                   ResetTemporalHistory() override;
+        void                                   SettleExposure() override;
         void                                   ReleaseWorldResources() override;
         [[nodiscard]] const ViewExtent&        GetViewExtent() const override
         {
@@ -272,6 +277,9 @@ namespace Desert::Graphic
         {
             return m_Systems.VolumetricCloud ? &m_Systems.VolumetricCloud->LastMarchCounters() : nullptr;
         }
+        // The GI cache getters below read pointers only the game thread changes - BeginScene's transition
+        // (ReleaseUnread, MakeReadGICaches) and ReleaseWorldResources, both with the render task joined - never a
+        // view task: a reader on the game thread between frames sees the cache the next frame records with.
 #if DESERT_DEV_INSTRUMENTS
         [[nodiscard]] const GlobalIllumination::ScreenProbeMissReasons* GetScreenProbeMissReasons() const override
         {
@@ -621,14 +629,20 @@ namespace Desert::Graphic
         // sharpen after any resolve (View/SpatialUpscale.hpp). Each owns its compute pipeline, like the above.
         SpatialUpscale m_SpatialUpscale;
         Sharpen        m_Sharpen;
+        // GRASS-COVERAGE: the grass's coverage of a pixel counted inside the frame (View/GrassCoverage.hpp ORDER IN
+        // A FRAME; AddFrameGrassVisibility / AddFrameGrassVisibilityResolve). Owns the pipelines of its nodes, like
+        // the above; no state between frames.
+        GrassCoverage m_GrassCoverage;
+        // GRASS-AA-PAR: the sun's screen visibility between its estimators (the contact march, the screen mask)
+        // and the deferred lighting, reconstructed over the neighbours' sample sets (View/SunVisibilityResolve.hpp).
+        // Owns its two compute pipelines, like the above; no state between frames.
+        SunVisibilityResolve m_SunVisibility;
         // MR2: the view's motion blur (View/MotionBlur.hpp) and this frame's settings (BeginScene).
         std::unique_ptr<MotionBlur> m_MotionBlur = std::make_unique<MotionBlur>();
         MotionBlurSettings          m_MotionBlurSettings;
         // MR3: the view's depth of field (View/DepthOfField.hpp) and this frame's settings (BeginScene).
         std::unique_ptr<DepthOfField> m_DepthOfField = std::make_unique<DepthOfField>();
         DepthOfFieldSettings          m_DepthOfFieldSettings;
-        // ViewInputs::Quality: SCAL1 AntiAliasing.TemporalQuality, read with the rest of the quality (BeginScene).
-        TemporalAAQuality m_TemporalAAQuality = TemporalAAQuality::Medium;
         // GetViewFrame's answer: the ViewFrame OnUpdate's BeginFrame returned, set and cleared by OnUpdate's
         // CurrentViewFrameScope so no exit path leaves it pointing at a finished frame.
         const ViewFrame* m_CurrentViewFrame = nullptr;
@@ -1039,6 +1053,22 @@ namespace Desert::Graphic
         // (TemporalUpscalerInputs::OpaqueLuma).
         OverlayTargets AddFrameTemporal( RDG::Builder& graph, FrameTextures& textures, const ViewFrame& frame,
                                          RDG::TextureRef exposure, RDG::TextureRef opaqueLuma );
+        // THE TSR PROBE VIEW (DeferredDebugMode::TSRProbe): whether this frame's temporal method draws its probe in
+        // place of its output (TemporalUpscalerInputs::Probe). AddFrameTemporal then adds nothing after it that
+        // changes that picture - no sharpen, depth of field or motion blur; above 100 % the SSAA downsample still
+        // brings it to the output. Only an implementation that HasProbe() has one: under a vendor method or none
+        // the view is refused by name every frame, as the Reflections view is. @p temporal: a method runs.
+        [[nodiscard]] bool TsrProbeRuns( const bool temporal ) const
+        {
+            if ( m_DebugView.DeferredDebug != DeferredDebugMode::TSRProbe )
+                return false;
+            if ( temporal && m_TemporalUpscaler->HasProbe() )
+                return true;
+            LOG_ERROR( "[SceneRenderer] {}: TSR Probe view: {} has no probe; the view shows TSR, TAA and TAAU only",
+                       m_ViewResources.GetName(),
+                       temporal ? m_TemporalUpscaler->DebugName() : std::string_view( "no temporal method" ) );
+            return false;
+        }
         // AutoExposure's build-time step (Prepare advances its ping-pong), taken before the temporal node so that
         // node and the exposure nodes agree on which image is last frame's: returns the imported previous
         // adapted luminance ("AutoExposure.Previous"); invalid when no exposure runs this frame.
@@ -1231,8 +1261,7 @@ namespace Desert::Graphic
         // GetEnvironmentIdentity().
         [[nodiscard]] uint64_t PathTracingSceneHash( const GlobalIllumination::GIFramePayload& giFrame,
                                                      uint64_t environment, uint64_t emissive,
-                                                     const CloudShadowUniforms& cloudShadow,
-                                                     const glm::vec4&           grassLens ) const;
+                                                     const CloudShadowUniforms& cloudShadow ) const;
         // THE SCENE'S EMISSIVE TRIANGLE LIST in this frame's graph (RayTracing::EmissiveLights.hpp): built from
         // this frame's TLAS instances and segment records (a built m_RayTracingScene), each segment's emission
         // estimated from its material's effective row; m_EmissiveLights keeps the static part on the GPU and
@@ -1287,6 +1316,21 @@ namespace Desert::Graphic
         // Whether this frame updates and reads the world radiance cache: the GI pipeline (m_GIPipeline) runs it —
         // either tracer — on the Deferred path (its reader is the deferred composite).
         [[nodiscard]] bool RadianceCacheRuns() const;
+        // THE TRANSITION GIVES BACK BEFORE IT CREATES (MEM-BUDGET4 D1, D4). BeginScene, after the frame's methods
+        // are resolved: what they do not read - the GI caches, the surface cache's view of them, the raster
+        // shadows when PathTraced, the path tracer's targets when not - is released and destroyed at once
+        // (Graphic::ReleaseUnreadNow), then the host heap trimmed; one log line with what each owner gave back.
+        // Nothing to give back: no join, no idle. Then makes the GI caches the frame reads (MakeReadGICaches).
+        void ReleaseUnread();
+        // ReleaseUnread's release, for the owners it found held and unread (each flag: that owner drops).
+        void ReleaseNow( bool dropCache, bool dropScreenProbes, bool dropIrradianceField, bool dropVirtualShadows,
+                         bool dropCascades, bool dropPathTracer );
+        // A transition's host heap trim (Common::Memory::TrimHostHeap) and its one log line: @p what was released.
+        void TrimAndLogRelease( std::string_view what, const UnreadRelease& released );
+        // Makes the GI caches the frame's methods read (RadianceCacheRuns), on the game thread after ReleaseUnread:
+        // the view task only reads them (AddFrameTracedGIUpdate). A cache that fails to initialize refuses its
+        // methods (RefuseProgramMethods), as a program failure does.
+        void MakeReadGICaches();
         // The screen probe gather runs this frame with its short-range AO: its contact occlusion replaces SSAO,
         // which is then not computed at all (UE: SSAO is off under Lumen, r.Lumen.DiffuseIndirect.SSAO 0).
         [[nodiscard]] bool ScreenProbeAOReplacesSSAO() const;
@@ -1612,8 +1656,13 @@ namespace Desert::Graphic
         // @p frame: the view whose lens the composite applies (LENS-POST: Panini's FOV, the grain's frame seed).
         void AddFrameTonemap( RDG::Builder& graph, FrameTextures& textures, RDG::TextureRef source,
                               const ViewFrame& frame );
-        void AddFrameFXAA( RDG::Builder& graph, FrameTextures& textures );
-        void AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures );
+        // GRASS-COVERAGE D9: FXAA / SMAA on the HDR scene colour at the render extent, before the spatial upscale
+        // and the SSAA downsample (AddFrameTemporal). @p sceneColor: the scene colour; the result is its
+        // anti-aliased copy, a graph transient of the same extent and format. Error (named) when the renderer is
+        // missing or not ready.
+        [[nodiscard]] Common::ResultStr<RDG::TextureRef> AddFrameFXAA( RDG::Builder& graph, RDG::TextureRef sceneColor );
+        [[nodiscard]] Common::ResultStr<RDG::TextureRef> AddFrameSMAA( RDG::Builder& graph, FrameTextures& textures,
+                                                                       RDG::TextureRef sceneColor );
         // The backdrop pyramid the UI samples (invalid when the blur is not recorded this frame).
         RDG::TextureRef AddFrameBackdropBlur( RDG::Builder& graph, FrameTextures& textures,
                                               const std::vector<RDG::TextureRef>& sceneColor );
@@ -1845,6 +1894,10 @@ namespace Desert::Graphic
                                    std::string_view program, std::string_view error );
         void RefuseProgramMethods( std::span<const Common::Scalability::ShadowMethod> methods,
                                    std::string_view program, std::string_view error );
+        // The ReSTIR final gather's programs (ScreenProbeGather::EnsureReSTIRPrograms on m_GIPipeline), asked where
+        // the final gather was chosen: false when one did not build - ReSTIR is refused by name on the FinalGather
+        // axis (one ERROR line, RefuseProgramMethods' rule) and the next BeginScene gathers with the screen probes.
+        [[nodiscard]] bool EnsureReSTIRGatherPrograms();
         // The DeferredLightingRenderer's refused Shadows programs (its Refusals) through RefuseProgramMethods.
         void RefuseShadowPrograms( const ProgramRefusals& deferred );
         // The path tracer (@p program: "PathTracer" or "EmissiveLightList", static storage) could not be brought
@@ -1967,9 +2020,9 @@ namespace Desert::Graphic
         float m_ScreenProbeTemporalMaxFrames     = 10.0f;
         float m_ScreenProbeTemporalMaxFastUpdate = 0.9f; // 0..1
         bool  m_ScreenProbeSpatialFilter         = true;
-        // The traced GI's final gather is the ReSTIR one (Scalability GlobalIllumination.FinalGather = ReSTIR on
-        // the hardware tracer, GlobalIllumination::ReSTIRGatherRuns; ScreenProbeGatherInputs::ReSTIR), refreshed
-        // each BeginScene.
+        // The traced GI's final gather is the ReSTIR one (ReSTIRGathers( m_RenderMethods ): Scalability
+        // GlobalIllumination.FinalGather = ReSTIR on the hardware tracer, its programs not refused -
+        // ResolveFinalGather; ScreenProbeGatherInputs::ReSTIR), refreshed each BeginScene.
         bool m_ReSTIRGather = false;
         // The surface cache's radiosity on the async compute queue (Scalability
         // GlobalIllumination.SurfaceCacheAsyncRadiosity, SurfaceCacheRenderer::IndirectLightingInputs::Async),
@@ -1999,7 +2052,7 @@ namespace Desert::Graphic
         LocalWindSources   m_LocalWind;
         LocalWindSources   m_PrevLocalWind;
         // Foliage.GrassCullDistanceScalePercent (and the density), read in BeginScene; the scene view's frame
-        // carries the lens it makes (ViewFrame::GrassLens, OnUpdate).
+        // carries the lens made of it for the grass generator (ViewFrame::GrassLens, OnUpdate).
         System::GrassQuality m_GrassQuality;
         float                m_SunContactShadowLength              = 0.0f;
         bool                 m_SunContactShadowLengthInWorldSpace  = false;

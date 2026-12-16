@@ -1,17 +1,28 @@
-// Surface cell pass: THE VISIBILITY BUFFER RESOLVE (GRASS-VIS, MeshRenderer "Grass: Visibility Resolve"; UE 5 Nanite's
-// material pass over VisBuffer64, NaniteVertexFactory.ush FetchNaniteMaterialPixelParameters + the base pass PS).
-// Two triangles per tile holding the variety's rows (Vertex_GrassBlade.glslh's resolve branch; FPS-GRASS-RESOLVE
-// tiles, Common/VisibilityTiles.glslh - a tile it misses runs no fragment) into the G-buffer: a pixel
-// whose word (Common/VisibilityBuffer.glslh) names a row of THIS variety (Blade.Visibility.x, + its capacity) rebuilds
-// the blade triangle that won it - from the blade's setup record (FPS-GRASS-RESOLVE-2, "Grass: Blade Setup": the
-// raster's BladeCurveAt with its wind, evaluated once a blade; BladeCurvePoint places the corners) - takes the perspective-correct barycentrics of the pixel centre, evaluates the surface ONCE and
-// writes the texel through the G-buffer's one writer (GBufferOutputs.glslh). No depth is written here
-// (FPS-GRASS-RESOLVE, UE Nanite's material pass): the pass's depth target is the material depth
-// ("Grass: Visibility Material Depth", Common/VisibilityTiles.glslh DesertVisibilityMaterialDepth), tested EQUAL
-// against the section's own value before this stage runs, so another section's pixel and a pixel a nearer mesh
-// holds never reach it; the words' depth reaches the G-buffer depth through "Grass: Visibility Depth
-// Post-Occlusion". The row checks below stay as the guard of the bounds they index. Texture LOD: the analytic gradient of UV0 across one pixel (g_DesertVisibilityUVdx / dy, read by
-// SurfaceTypes.glslh SurfaceSampleMaterial) - a quad of this pass spans several blades, its implicit derivatives
+// Surface cell pass: THE VISIBILITY BUFFER RESOLVE (GRASS-VIS, GRASS-COVERAGE; MeshRenderer "Grass: Visibility
+// Resolve"; UE 5 Nanite's material pass over VisBuffer64, NaniteVertexFactory.ush FetchNaniteMaterialPixelParameters
+// + the base pass PS; C. Crassin et al., "Aggregate G-Buffer Anti-Aliasing", I3D 2015: a pixel's samples shaded as a
+// few aggregates). Two triangles per tile holding the section's rows (Vertex_GrassBlade.glslh's resolve branch;
+// FPS-GRASS-RESOLVE tiles, Common/VisibilityTiles.glslh - a tile it misses runs no fragment). A pixel whose word
+// (Common/VisibilityBuffer.glslh, written by "Grass: Coverage Classify": the DOMINANT blade of the pixel's coverage
+// samples) names a row of THIS section reads the pixel's coverage record ("Grass.CoverageRecord",
+// Common/GrassCoverage.glslh: the samples the dominant blade owns, the second blade and its samples). Each of the
+// two is rebuilt from its own payload - the blade from its setup record (FPS-GRASS-RESOLVE-2, "Grass: Blade Setup":
+// the raster's BladeCurveAt with its wind; BladeCurvePoint places the corners), the mesh grass from its section's
+// rows and its mesh's buffers - and shaded ONCE at the centre of its own samples (GrassCoverageCentroid: the
+// perspective-correct barycentrics, the material's texture coordinates and their analytic gradients are taken
+// there, so the shaded point is on the blade even where the pixel centre is not). The second is shaded only when
+// its row is this section's as well (the same row check as the dominant's); the two texels mix by their sample
+// counts (GrassCoverageSecondWeight, GBufferOutputs.glslh DesertGBufferTexelMix: the shading word, velocity and thin
+// mark stay the dominant's) and go through the G-buffer's one writer into the grass's OWN surface
+// (Graphic::GrassSurfaceLayout, the G-buffer's six slots and formats; "Grass: Coverage Merge" mixes it into the
+// G-buffer by the share of samples the grass owns). A second blade another section owns is weight 0 here: the
+// dominant stands for it. The virtual-geometry main below reads no record (its cell is a pass of its own on
+// Graphic::GBufferLayout). No depth is written here (FPS-GRASS-RESOLVE, UE Nanite's material pass): the pass's depth
+// target is the material depth ("Grass: Visibility Material Depth", Common/VisibilityTiles.glslh
+// DesertVisibilityMaterialDepth), tested EQUAL against the section's own value before this stage runs, so another
+// section's pixel and a pixel a nearer mesh holds never reach it. The row checks below stay as the guard of the
+// bounds they index. Texture LOD: the analytic gradient of UV0 across one pixel (g_DesertVisibilityUVdx / dy, read
+// by SurfaceTypes.glslh SurfaceSampleMaterial) - a quad of this pass spans several blades, its implicit derivatives
 // would not be the surface's.
 #include <Common/MaterialTransport.glslh>
 #define DESERT_VISIBILITY_READ_ONLY // the resolve reads the words (and its vertex stage the tiles), writes none
@@ -24,8 +35,9 @@ layout( std430, binding = 17 ) readonly buffer InstanceTransforms
 };
 #endif
 #ifdef DESERT_SURFACE_INSTANCE_IDS
-// The camera's list of ids (GPU-COST-22, as Vertex_GrassBlade.glslh): a row names a SLOT of it (the raster wrote
-// Visibility.x + its instance index), the slot the blade's row of InstanceTransforms.
+// The camera's list of ids (GPU-COST-22, as Vertex_GrassBlade.glslh): GRASS-VISROWS, a row names a LAW ROW (the
+// raster wrote Visibility.x + its id less the variety's first row); the mesh resolve checks against the list that
+// the slot its setup record names holds that very row this frame.
 layout( std430, binding = 18 ) readonly buffer GpuInstanceIds
 {
     uint instanceIds[];
@@ -35,7 +47,8 @@ layout( std430, binding = 18 ) readonly buffer GpuInstanceIds
 #include <Mesh/Surface/GrassBlade.glslh>
 // FPS-GRASS-RESOLVE-2: the view's blade setup records (Programs/Grass/GrassBladeSetup.shader, "Grass: Blade Setup"),
 // in GrassRenderer::CommitBladeSetup's buffer: each drawn blade's curve now and one wind step before - the raster's wind, local
-// wind, gust and deformation field already applied - its width, card and strip level, at its raster-stream row.
+// wind, gust and deformation field already applied - its width, card and strip level, at its law row of the view's
+// rows (GRASS-MEM: record Lists.w + law row, one an instance, never one a raster-stream row).
 // The rebuild reads it instead of the transform, the ids and the field. FPS-GRASS-BLADE-SETUP-BIND: as the bound
 // block GrassBladeSetupRecords (GrassBlade.glslh GRASS_BLADE_SETUP_BINDING, the raster's own declaration), bounded
 // by its length - never by the address a per-frame shape copy held (Lists.yz, retired by a growth of the records).
@@ -95,9 +108,11 @@ vec3 VisibilityBarycentrics( const vec4 c0, const vec4 c1, const vec4 c2, const 
     return w / ( w.x + w.y + w.z );
 }
 
-// A guard, not the rebuild: the pixel centre the raster covered lies in the triangle rebuilt through the raster's own
-// projection and viewport (DesertPixelToJitteredNdc) up to float rounding, so its barycentrics are held to the
-// triangle - an interpolant (the blade's height share, the material's root occlusion) never extrapolates past a vertex.
+// A guard, not the rebuild: the point a resolve shades lies in the triangle rebuilt through the raster's own
+// projection and viewport (DesertPixelToJitteredNdc) up to float rounding - the virtual geometry's pixel centre - or
+// on another triangle of the same blade (a grass resolve's centre of the blade's samples, Common/GrassCoverage.glslh
+// GrassCoverageSameBlade: one row's triangles are one surface), so its barycentrics are held to the triangle - an
+// interpolant (the blade's height share, the material's root occlusion) never extrapolates past a vertex.
 vec3 VisibilityInside( const vec3 b )
 {
     const vec3 c = max( b, vec3( 0.0 ) );
@@ -139,25 +154,54 @@ vec3 VisibilityUnitTurn( const vec3 v0, const vec3 v1, const vec3 v2, const vec3
     return ( dv - u * dot( u, dv ) ) / length( v );
 }
 
-#ifdef DESERT_SURFACE_PATH_GrassBlade
-void main()
+#ifndef DESERT_SURFACE_VIRTUAL_GEOMETRY
+// THE PIXEL'S COVERAGE (GRASS-COVERAGE): the record "Grass: Coverage Classify" wrote ("Grass.CoverageRecord",
+// RG32_UINT, Graphic::kGrassCoverageRecord), read by texel. The two grass resolves are compiled with
+// GRASS_COVERAGE_SAMPLES, the frame's sample count (GrassCoverageTargets::Samples), so the masks mean the raster's
+// samples. Slot 15: beside the grass blocks (13, 14), free in the two grass resolve cells as those are (the forward
+// pass's lighting slots are not in them; InstanceTransforms 17, GpuInstanceIds 18, the scene-read range from 25).
+// Bound by name (GrassCoverageRecordTexture) as a sampled image; read without a sampler.
+#extension GL_EXT_samplerless_texture_functions : require
+// The cell's default permutation (its registration compile, the descriptor layouts reflected from it) is the
+// High count; every frame acquires the cell in MeshRenderer::GrassCoverageVariant at the frame's count, and
+// the layouts do not depend on the count.
+#ifndef GRASS_COVERAGE_SAMPLES
+#define GRASS_COVERAGE_SAMPLES 8
+#endif
+#include <Common/GrassCoverage.glslh>
+#define GRASS_COVERAGE_RECORD_BINDING 15
+layout( binding = GRASS_COVERAGE_RECORD_BINDING ) uniform utexture2D GrassCoverageRecordTexture;
+
+// The pixel's coverage record, its dominant blade the payload of the pixel's word (@p row, @p triangle).
+GrassCoverageRecord GrassCoverageRecordAt( const ivec2 pixel, const uint row, const uint triangle )
 {
-    float depth;
-    uint  row, triangle;
-    if ( !DesertReadVisibility( ivec2( gl_FragCoord.xy ), depth, row, triangle ) )
-        discard;
-    // The variety owns rows [x, x + w) (GrassRenderer::PrepareVariety): the mesh grass's rows follow in the same
-    // stream (GRASS-VIS-MESH-1), so a row past w is another section's, never this blade's - the ids' length is
-    // no bound (a list's buffer may hold more than the variety's rows).
+    return GrassCoverageRecordUnpack( texelFetch( GrassCoverageRecordTexture, pixel, 0 ).rg,
+                                      GrassCoveragePayloadOf( row, triangle ) );
+}
+#endif
+
+#ifdef DESERT_SURFACE_PATH_GrassBlade
+// THE BLADE OF @p payload SHADED AT THE CENTRE OF ITS SAMPLES @p mask (GrassCoverageCentroid): the texel the
+// G-buffer's writer would write for it (GBufferOutputs.glslh DesertGBufferTexelOf). False when the payload's row is
+// not this variety's or its setup record is not bound this frame: no blade of this section to shade.
+bool BladeCoverageTexel( const uint payload, const uint mask, out DesertGBufferTexel texel )
+{
+    texel               = DesertGBufferTexel( vec4( 0.0 ), vec4( 0.0 ), uvec2( 0u ), vec4( 0.0 ), vec4( 0.0 ), 0.0 );
+    const uint row      = GrassCoverageRowOf( payload );
+    const uint triangle = GrassCoverageTriangleOf( payload );
+    // The variety owns rows [x, x + w) (GrassRenderer::PrepareVariety; GRASS-VISROWS: w = its RowBudget, row x + i
+    // the blade of law row i): the mesh grass's rows follow in the same stream (GRASS-VIS-MESH-1), so a row past w
+    // is another section's, never this blade's.
     if ( row < Blade.Visibility.x || row - Blade.Visibility.x >= Blade.Visibility.w )
-        discard;
-    const uint instance = row - Blade.Visibility.x;
-    // FPS-GRASS-RESOLVE-2: the blade's setup record, at its raster-stream row (a row a word names was drawn, so
-    // "Grass: Blade Setup" wrote it this frame). No records this frame (Lists.y 0) or a row past the bound records
-    // (FPS-GRASS-BLADE-SETUP-BIND: never read): no blade pixel to rebuild.
-    if ( Blade.Lists.y == 0u || row >= uint( BladeSetupRows.length() ) )
-        discard;
-    const GrassBladeSetupData setup = BladeSetupRows[row];
+        return false;
+    // FPS-GRASS-RESOLVE-2: the blade's setup record, at its law row of the view's setup records (GRASS-MEM:
+    // Lists.w the variety's first; a row a sample names was drawn, so the cull wrote its record this frame). No
+    // records this frame (Lists.y 0) or a record past the bound ones (FPS-GRASS-BLADE-SETUP-BIND: never read): no
+    // blade pixel to rebuild.
+    const uint record = Blade.Lists.w + ( row - Blade.Visibility.x );
+    if ( Blade.Lists.y == 0u || record >= uint( BladeSetupRows.length() ) )
+        return false;
+    const GrassBladeSetupData setup = BladeSetupRows[record];
     const uint                segments = max( BladeSetupSegments( setup ), 1u );
     vec2                      corner[3];
     BladeTriangleCorners( segments, triangle, corner[0], corner[1], corner[2] );
@@ -174,20 +218,21 @@ void main()
     for ( int k = 0; k < 3; ++k )
     {
         const BladePoint full = BladeCurvePoint( curve, width, corner[k].x, corner[k].y );
-        hullSide[k] = BladeHullSideOf( cardIndex, width, full, corner[k].x, corner[k].y, rowSpan );
-        point[k]    = BladeHullPointOf( width, full, corner[k].x, hullSide[k] );
+        const vec2       hull = BladeRowHullOf( cardIndex, width, full, corner[k].x, corner[k].y, rowSpan );
+        hullSide[k] = BladeRowSide( hull, corner[k].x );
+        point[k]    = BladeHullPointOf( width, full, corner[k].x, hull );
         previous[k] = BladeHullPointOf( width, BladeCurvePoint( prevCurve, width, corner[k].x, corner[k].y ),
-                                        corner[k].x, hullSide[k] )
+                                        corner[k].x, hull )
                            .Position;
         jittered[k] = cameraUB.JitteredViewProjection * vec4( point[k].Position, 1.0 );
     }
 
-    // The pixel centre and its two neighbours in NDC through the raster's own viewport (DesertPixelToJitteredNdc: its
+    // The centre of the blade's samples in NDC through the raster's own viewport (DesertPixelToJitteredNdc: its
     // origin and flipped y, one pixel PixelToNdc.xy), so UV0's gradient across one pixel is analytic.
-    const vec2 ndc   = DesertPixelToJitteredNdc( gl_FragCoord.xy );
+    const vec2 ndc   = DesertPixelToJitteredNdc( gl_FragCoord.xy + GrassCoverageCentroid( mask ) );
     const vec2 pixel = cameraUB.PixelToNdc.xy;
     const vec3 b     = VisibilityInside( VisibilityBarycentrics( jittered[0], jittered[1], jittered[2], ndc ) );
-    // The barycentrics' change across one pixel, taken AT the pixel (UE Nanite CalculateTriangleDerivatives): UV0's
+    // The barycentrics' change across one pixel, taken AT the point (UE Nanite CalculateTriangleDerivatives): UV0's
     // gradient and the TBN's turn both read it (FPS-GRASS-RESOLVE-4, as the Instanced path).
     vec3 dbdx, dbdy;
     VisibilityBarycentricDerivatives( jittered[0], jittered[1], jittered[2], b, pixel, dbdx, dbdy );
@@ -223,7 +268,7 @@ void main()
                s2 = jittered[2].xy / jittered[2].w;
     const bool frontFacing = ( ( s1.x - s0.x ) * ( s2.y - s0.y ) - ( s2.x - s0.x ) * ( s1.y - s0.y ) ) > 0.0;
 
-    // The vertex stage's interpolants (Vertex_GrassBlade.glslh), at this pixel.
+    // The vertex stage's interpolants (Vertex_GrassBlade.glslh), at this point.
     SurfaceInput i = DesertSurfaceInput( position, n, uv0, mat3( right, along, n ), vec2( BladeSetupClump( setup ), t ), vec4( 1.0 ),
                                          frontFacing );
 #ifdef DESERT_SURFACE_WEATHER
@@ -233,11 +278,30 @@ void main()
     const SurfaceOutput s = EvaluateSurface( i );
 #endif
     const vec3 prevPosition = b.x * previous[0] + b.y * previous[1] + b.z * previous[2];
-    DesertWriteGBuffer( i, s, cameraUB.ViewProjection * vec4( position, 1.0 ),
-                        cameraUB.PrevViewProjection * vec4( prevPosition, 1.0 ), 0.0,
-                        ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_CONTACT_SHADOW ) == 0u, true,
-                        ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT ) != 0u,
-                        ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_DECALS ) == 0u );
+    texel = DesertGBufferTexelOf( i, s, cameraUB.ViewProjection * vec4( position, 1.0 ),
+                                  cameraUB.PrevViewProjection * vec4( prevPosition, 1.0 ), 0.0,
+                                  ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_CONTACT_SHADOW ) == 0u, true,
+                                  ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT ) != 0u,
+                                  ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_DECALS ) == 0u );
+    return true;
+}
+
+void main()
+{
+    float depth;
+    uint  row, triangle;
+    if ( !DesertReadVisibility( ivec2( gl_FragCoord.xy ), depth, row, triangle ) )
+        discard;
+    const GrassCoverageRecord coverage = GrassCoverageRecordAt( ivec2( gl_FragCoord.xy ), row, triangle );
+    DesertGBufferTexel        texel;
+    if ( !BladeCoverageTexel( coverage.DominantPayload, coverage.DominantMask, texel ) )
+        discard;
+    // The second blade, when this variety owns its row too: mixed by the two blades' sample counts.
+    const float        secondWeight = GrassCoverageSecondWeight( coverage );
+    DesertGBufferTexel second;
+    if ( secondWeight > 0.0 && BladeCoverageTexel( coverage.SecondPayload, coverage.SecondMask, second ) )
+        texel = DesertGBufferTexelMix( texel, second, secondWeight );
+    DesertWriteGBufferTexel( texel );
 }
 #elif defined( DESERT_SURFACE_VIRTUAL_GEOMETRY )
 // THE VIRTUAL GEOMETRY RESOLVE (VG-SW-RASTER; UE 5 Nanite's FetchNaniteMaterialPixelParameters): a pixel the
@@ -342,58 +406,69 @@ void main()
 // own index and vertex buffers): the row names a slot of the section's list and a block of 128 triangles of the
 // level and submesh it drew (GrassMeshVisibility.glslh); the triangle's three vertices are fetched from the mesh's
 // buffers and placed by the same InstancedWorldPosition and wind the raster drew them with
-// (Vertex_Instanced.glslh), then interpolated at the pixel centre as that stage's interpolants would be.
-void main()
+// (Vertex_Instanced.glslh), then interpolated at the centre of the card's samples as that stage's interpolants would
+// be. A masked card's cut is in its samples already (the raster's GrassCoverageAlphaMask): no mask is read here.
+
+// THE CARD OF @p payload SHADED AT THE CENTRE OF ITS SAMPLES @p mask (GrassCoverageCentroid): the texel the
+// G-buffer's writer would write for it (GBufferOutputs.glslh DesertGBufferTexelOf). False when the payload's row is
+// not this section's or its slot, setup record, submesh or vertices were not drawn under it this frame.
+bool MeshCoverageTexel( const uint payload, const uint mask, out DesertGBufferTexel texel )
 {
-    float depth;
-    uint  row, triangle;
-    if ( !DesertReadVisibility( ivec2( gl_FragCoord.xy ), depth, row, triangle ) )
-        discard;
-    const uint perInstance = MeshRows.Visibility.y;
-    if ( perInstance == 0u || row < MeshRows.Visibility.x )
-        discard;
-    const uint local = row - MeshRows.Visibility.x;
-    const uint slot  = local / perInstance;
-    if ( slot >= MeshRows.Slots.x )
-        discard; // another section's row
-    const uint inside = local - slot * perInstance;
-#ifdef DESERT_SURFACE_INSTANCE_IDS
-    // CPU-GRASS-POOL-6: the section's slot in the shared ids pool is the camera list's first (Slots.y) + slot.
+    texel               = DesertGBufferTexel( vec4( 0.0 ), vec4( 0.0 ), uvec2( 0u ), vec4( 0.0 ), vec4( 0.0 ), 0.0 );
+    const uint row      = GrassCoverageRowOf( payload );
+    const uint triangle = GrassCoverageTriangleOf( payload );
+    // GRASS-GPU-BASES (the raster's rule, Vertex_Instanced.glslh GrassMeshVisibilityRow, run backwards): this
+    // frame's GrassMeshSectionRows (GrassCull's FIRSTS) - a row outside the rows the section was given is another
+    // section's or none - then the level b whose rows hold it (Base), the slot's index nth in level b and the
+    // row inside its block, the slot FirstSlot[b] + nth.
+    GrassMeshSectionRows section;
+    if ( !GrassMeshSectionRowsOf( section ) || row < section.Rows.x || row - section.Rows.x >= section.Rows.y ||
+         row >= section.Rows.z )
+        return false;
+    const uint level       = GrassMeshLevelOfRow( section, row );
+    const uint base        = GrassMeshLevelWord( section.Base, level );
+    const uint perInstance = GrassMeshLevelWord( MeshRows.LevelRows, level );
+    if ( perInstance == 0u || row < base )
+        return false;
+    const uint nth    = ( row - base ) / perInstance;
+    const uint inside = ( row - base ) - nth * perInstance;
+    const uint slot   = GrassMeshLevelWord( section.FirstSlot, level ) + nth;
+    // CPU-GRASS-POOL-6: the section's slot in the shared ids pool is the camera list's first, Slots.y, + slot; the
+    // list names the instance's row of InstanceTransforms there, the variety's law row past Instances.x.
     const uint idSlot = MeshRows.Slots.y + slot;
+#ifdef DESERT_SURFACE_INSTANCE_IDS
     if ( idSlot >= uint( instanceIds.length() ) )
-        discard;
+        return false;
     const uint instance = instanceIds[idSlot];
 #else
-    const uint instance = slot;
+    const uint instance = idSlot;
 #endif
+    if ( instance < MeshRows.Instances.x || instance - MeshRows.Instances.x >= MeshRows.Slots.x )
+        return false; // another variety's instance: no row of this section
+    const uint lawRow       = instance - MeshRows.Instances.x;
     const uint prevInstance = instance + floatBitsToUint( m_PushConstants.WindB.w );
     if ( instance >= uint( transforms.length() ) || prevInstance >= uint( transforms.length() ) )
-        discard;
+        return false;
     const mat4 model     = transforms[instance];
     const mat4 prevModel = transforms[prevInstance];
-    // FPS-GRASS-MESH-SETUP: the instance's setup record ("Grass: Mesh Setup", GrassBladeSetup.shader
-    // SetUpMeshInstance), at the slot's first row: its wind sway now and one step before and its LOD level, written
-    // this frame for every slot the raster drew (a row a word names was drawn). No records this frame (address 0):
-    // no mesh pixel to rebuild, as the blade's resolve. FPS-GRASS-BLADE-SETUP: one record an instance for all the
-    // variety's sections, Slots.z the row of its slot 0 (GrassRenderer.cpp MeshSetupSection).
-    // FPS-GRASS-MESH-SETUP-5: in the bound block (GrassMeshSetup), Slots.w = 0 no records; a row past the bound
-    // buffer is never read.
-    if ( MeshRows.Slots.w == 0u || MeshRows.Slots.z >= uint( MeshSetupRecords.length() ) ||
-         slot >= uint( MeshSetupRecords.length() ) - MeshRows.Slots.z )
-        discard;
-    const GrassMeshSetupData setup = MeshSetupRecords[MeshRows.Slots.z + slot];
-    // GRASS-MESH-RESOLVE-LOST: only a record written for THIS slot (Info.y = slot + 1, SetUpMeshInstance) and a
-    // level the section has. A row holding another record (a blade's Frame words, another variety's, never
-    // written) gave an unbounded level whose level x w + s wrapped onto another submesh's range: its indices plus
-    // this submesh's VertexOffset fetched past the mesh's vertex buffer by address (VK_ERROR_DEVICE_LOST in
-    // "Grass: Mesh Visibility Resolve", FIELD_Barn TURN).
-    // FPS-GRASS-MESH-SETUP-2: the level that steers every fetch below is this section's own (the raster's rule over
-    // ITS table, GrassMeshVisibilityLevel), never the record's: a record only supplies the sway, and is used only
-    // when it says the very slot and level this section's table gives. Was: level = Info.x, so a record written
-    // for another view, frame or variety layout chose the Ranges (index list) the vertex fetch followed.
-    const uint level = GrassMeshVisibilityLevel( slot );
-    if ( setup.Info.y != slot + 1u || setup.Info.x != level )
-        discard;
+    // FPS-GRASS-MESH-SETUP: the instance's setup record ("Grass: Mesh Setup", GrassCull SetUpMeshSlot), at its law
+    // row: its wind sway now and one step before and its level, written this frame for every slot the raster drew
+    // (a row a sample names was drawn). FPS-GRASS-BLADE-SETUP: one record an instance for all the variety's
+    // sections, Slots.z the record of its law row 0 (GRASS-MEM: VarietyGpu::SetupFirst). FPS-GRASS-MESH-SETUP-5: in
+    // the bound block (GrassMeshSetup), Slots.w = 0 no records (GrassMeshSectionRowsOf refused); a row past the
+    // bound buffer is never read.
+    const uint records = GrassMeshSetupRecordCount();
+    if ( MeshRows.Slots.z >= records || lawRow >= records - MeshRows.Slots.z )
+        return false;
+    const GrassMeshSetupData setup = GrassMeshSetupRecord( MeshRows.Slots.z + lawRow );
+    // GRASS-MESH-RESOLVE-LOST, FPS-GRASS-MESH-SETUP-2: only a record written THIS frame for this law row (Info.z =
+    // row + 1), this very slot (Info.y = slot + 1) and the level this frame's rows give it (Info.x = b, the bucket
+    // its append took). The level that steers every fetch below is the rows' own, never the record's: a record of
+    // another view, frame or variety layout (a blade's Frame words, another variety's, never written) would choose
+    // a Ranges (index list) whose indices plus this submesh's VertexOffset fetch past the mesh's vertex buffer by
+    // address (VK_ERROR_DEVICE_LOST in "Grass: Mesh Visibility Resolve", FIELD_Barn TURN).
+    if ( setup.Info.z != lawRow + 1u || setup.Info.y != slot + 1u || setup.Info.x != level )
+        return false;
 
     // This section's submesh whose rows hold `inside` at the level the slot was drawn with.
     const uint count   = min( MeshRows.Visibility.w, GRASS_MESH_VISIBILITY_MAX_SUBMESHES );
@@ -414,10 +489,10 @@ void main()
         }
     }
     if ( submesh >= count )
-        discard;
+        return false;
     const uint primitive = ( ( inside - range.z ) << kVisTriangleBits ) + triangle;
     if ( primitive >= range.y )
-        discard;
+        return false;
 
     // The triangle's vertices (Desert::Vertex: position 0, normal 12, tangent 24, bitangent 36, UV 48; the streams:
     // RGBA8 colour 0, UV1 4), placed as the raster placed them.
@@ -449,7 +524,7 @@ void main()
         const uint meshIndex =
              GrassMeshUint( GrassMeshAddressAdd( indexAddress, ( range.x + primitive * 3u + uint( k ) ) * 4u ) );
         if ( meshIndex >= MeshRows.Submeshes[submesh].y )
-            discard;
+            return false;
         const uint index = meshIndex + MeshRows.Submeshes[submesh].x;
         const uvec2 at     = GrassMeshAddressAdd( vertexAddress, index * vertexStride );
         const uvec2 stream = GrassMeshAddressAdd( streamAddress, index * streamStride );
@@ -473,11 +548,11 @@ void main()
         }
     }
 
-    // The pixel centre and its two neighbours in NDC, as the blade's resolve: UV0's gradient across one pixel.
-    const vec2 ndc   = DesertPixelToJitteredNdc( gl_FragCoord.xy );
+    // The centre of the card's samples in NDC, as the blade's resolve: UV0's gradient across one pixel.
+    const vec2 ndc   = DesertPixelToJitteredNdc( gl_FragCoord.xy + GrassCoverageCentroid( mask ) );
     const vec2 pixel = cameraUB.PixelToNdc.xy;
     const vec3 b     = VisibilityInside( VisibilityBarycentrics( jittered[0], jittered[1], jittered[2], ndc ) );
-    // The barycentrics' change across one pixel, taken AT the pixel (UE Nanite CalculateTriangleDerivatives): UV0's
+    // The barycentrics' change across one pixel, taken AT the point (UE Nanite CalculateTriangleDerivatives): UV0's
     // gradient and the TBN's turn both read it (FPS-GRASS-RESOLVE-4: no second and third VisibilityBarycentrics at
     // the neighbours' centres, which on an edge-on triangle can lie past its plane's vanishing line).
     vec3 dbdx, dbdy;
@@ -505,7 +580,7 @@ void main()
                s2 = jittered[2].xy / jittered[2].w;
     const bool frontFacing = ( ( s1.x - s0.x ) * ( s2.y - s0.y ) - ( s2.x - s0.x ) * ( s1.y - s0.y ) ) > 0.0;
 
-    // The vertex stage's interpolants (Vertex_Instanced.glslh's full cell), at this pixel.
+    // The vertex stage's interpolants (Vertex_Instanced.glslh's full cell), at this point.
     SurfaceInput i = DesertSurfaceInput( position, n, uv0, mat3( t, bt, n ), secondUV, tint, frontFacing );
 #ifdef DESERT_SURFACE_WEATHER
     i.ObjectScaleUp       = length( mat3( model )[1] );
@@ -515,10 +590,29 @@ void main()
 #endif
     const vec3 prevPosition = b.x * previous[0] + b.y * previous[1] + b.z * previous[2];
     const float moved       = prevModel != model ? 1.0 : 0.0;
-    DesertWriteGBuffer( i, s, cameraUB.ViewProjection * vec4( position, 1.0 ),
-                        cameraUB.PrevViewProjection * vec4( prevPosition, 1.0 ), moved,
-                        ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_CONTACT_SHADOW ) == 0u, true,
-                        ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT ) != 0u,
-                        ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_DECALS ) == 0u );
+    texel = DesertGBufferTexelOf( i, s, cameraUB.ViewProjection * vec4( position, 1.0 ),
+                                  cameraUB.PrevViewProjection * vec4( prevPosition, 1.0 ), moved,
+                                  ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_CONTACT_SHADOW ) == 0u, true,
+                                  ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_EMISSION_IS_LIGHT ) != 0u,
+                                  ( m_PushConstants.PrimitiveFlags & DESERT_PRIMITIVE_FLAG_NO_DECALS ) == 0u );
+    return true;
+}
+
+void main()
+{
+    float depth;
+    uint  row, triangle;
+    if ( !DesertReadVisibility( ivec2( gl_FragCoord.xy ), depth, row, triangle ) )
+        discard;
+    const GrassCoverageRecord coverage = GrassCoverageRecordAt( ivec2( gl_FragCoord.xy ), row, triangle );
+    DesertGBufferTexel        texel;
+    if ( !MeshCoverageTexel( coverage.DominantPayload, coverage.DominantMask, texel ) )
+        discard;
+    // The second card, when this section owns its row too: mixed by the two cards' sample counts.
+    const float        secondWeight = GrassCoverageSecondWeight( coverage );
+    DesertGBufferTexel second;
+    if ( secondWeight > 0.0 && MeshCoverageTexel( coverage.SecondPayload, coverage.SecondMask, second ) )
+        texel = DesertGBufferTexelMix( texel, second, secondWeight );
+    DesertWriteGBufferTexel( texel );
 }
 #endif

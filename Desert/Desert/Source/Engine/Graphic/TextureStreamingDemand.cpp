@@ -14,8 +14,9 @@
 namespace Desert::Graphic
 {
     /// One thread's notes, in two halves by epoch parity: a note writes the half of the epoch it published in
-    /// Writing, the take merges the half of the epoch it closed. Cache-line aligned: two workers' Writing words
-    /// never share a line.
+    /// Writing, the take merges the half of the epoch it closed. ViewOpened is the same hand-over's view mark:
+    /// NoteWarmups sets its half when a view opens a frame, the take reads and clears the half it closed.
+    /// Cache-line aligned: two workers' Writing words never share a line.
     struct alignas( 64 ) TextureDemandBuffer
     {
         static constexpr uint64_t kIdle = std::numeric_limits<uint64_t>::max();
@@ -23,6 +24,7 @@ namespace Desert::Graphic
         std::atomic<uint64_t>                              Writing{ kIdle };
         std::atomic<bool>                                  Claimed{ false };
         std::vector<std::pair<Common::AssetHandle, float>> Halves[2];
+        bool                                               ViewOpened[2] = { false, false };
     };
 
     /// AN INSTANCED FIELD'S BOUNDS TREE (UE's ISM cluster tree): a median-split hierarchy over the instances'
@@ -300,12 +302,11 @@ namespace Desert::Graphic
         return *lease.Buffer;
     }
 
-    void TextureStreamingDemand::Append( const std::span<const Common::AssetHandle> assets,
-                                         const float                                screenPixels )
+    template <typename Write> void TextureStreamingDemand::WriteEpoch( Write&& write )
     {
         TextureDemandBuffer& buffer = LocalBuffer();
         // Publish the epoch, then confirm it is still current: a take that advanced it in between either sees
-        // this Writing and waits, or is seen here and the note moves to the new epoch.
+        // this Writing and waits, or is seen here and the write moves to the new epoch.
         uint64_t epoch = m_Epoch.load( std::memory_order_seq_cst );
         for ( ;; )
         {
@@ -315,11 +316,20 @@ namespace Desert::Graphic
                 break;
             epoch = now;
         }
-        auto& half = buffer.Halves[epoch & 1u];
-        for ( const Common::AssetHandle& asset : assets )
-            if ( static_cast<uint64_t>( asset ) != 0 )
-                half.emplace_back( asset, screenPixels );
+        write( buffer, static_cast<uint32_t>( epoch & 1u ) );
         buffer.Writing.store( TextureDemandBuffer::kIdle, std::memory_order_release );
+    }
+
+    void TextureStreamingDemand::Append( const std::span<const Common::AssetHandle> assets,
+                                         const float                                screenPixels )
+    {
+        WriteEpoch(
+             [assets, screenPixels]( TextureDemandBuffer& buffer, const uint32_t half )
+             {
+                 for ( const Common::AssetHandle& asset : assets )
+                     if ( static_cast<uint64_t>( asset ) != 0 )
+                         buffer.Halves[half].emplace_back( asset, screenPixels );
+             } );
     }
 
     void TextureStreamingDemand::Note( const Material* material, const float screenPixels )
@@ -357,6 +367,10 @@ namespace Desert::Graphic
     void TextureStreamingDemand::NoteWarmups( const void* world, const Geometry::LODView& view,
                                               const uint32_t viewHeight, const float mipBias )
     {
+        // The view opens its frame for the take first, on every call: the streamer's clock counts the takes a
+        // view drew in, whether or not a warmup asks anything of this world.
+        WriteEpoch( []( TextureDemandBuffer& buffer, const uint32_t half ) { buffer.ViewOpened[half] = true; } );
+
         std::vector<std::shared_ptr<WarmupAsk>> asks;
         {
             const std::lock_guard<std::mutex> lock( m_WarmupsLock );
@@ -378,11 +392,12 @@ namespace Desert::Graphic
         }
     }
 
-    const std::unordered_map<Common::AssetHandle, float>& TextureStreamingDemand::TakeFrame()
+    TextureDemandFrame TextureStreamingDemand::TakeFrame()
     {
         std::lock_guard<std::mutex> lock( m_BuffersLock );
         const uint64_t              taken = m_Epoch.fetch_add( 1, std::memory_order_seq_cst );
         m_Demand.clear();
+        bool viewDrew = false;
         for ( const auto& buffer : m_Buffers )
         {
             // A note still writing the taken epoch is a handful of appends away.
@@ -395,7 +410,10 @@ namespace Desert::Graphic
                 wanted        = std::max( wanted, pixels );
             }
             half.clear();
+            bool& opened = buffer->ViewOpened[taken & 1u];
+            viewDrew     = viewDrew || opened;
+            opened       = false;
         }
-        return m_Demand;
+        return TextureDemandFrame{ m_Demand, viewDrew };
     }
 } // namespace Desert::Graphic

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 
@@ -24,6 +25,7 @@
 #include <Engine/Core/Window.hpp>
 #include <Engine/Core/DisplaySettings.hpp>
 #include <Engine/Core/FramePacer.hpp>
+#include <Engine/Core/MainThreadKeepAlive.hpp>
 #include <Engine/Core/Device.hpp>
 
 #include <Engine/Core/WindowCloseGate.hpp>
@@ -41,6 +43,8 @@ namespace Desert::Core
 {
     class StartupProgress;
     struct StartupPhaseSpec;
+    class BootCoverHost;
+    class LoadingPresenter;
 } // namespace Desert::Core
 
 namespace Desert::Engine
@@ -48,7 +52,8 @@ namespace Desert::Engine
     struct ApplicationInfo
     {
         std::string Title;
-        // Window mode, size, VSync and frame rate limit at creation. The packaged game passes its
+        // Window mode, size, VSync and frame rate limit at creation; VSync joins machine.json's pacing through
+        // Settings::ResolvePresentPacing before the swapchain is created. The packaged game passes its
         // Settings::GameUserSettings::Display (Runtime/Source/Main.cpp); the editor states its own.
         DisplaySettings Display;
         // false = THIS APPLICATION DRAWS ITS OWN TITLE BAR, and the OS is asked for no frame at all. The
@@ -56,9 +61,15 @@ namespace Desert::Engine
         // so the system bar above it was a second title bar over the same window); the packaged Runtime
         // leaves it true, because a game has no menu bar to put there and would lose the close button.
         bool Decorated = true;
-        // false = the window is created hidden and the application shows it itself (Window::Show). The
-        // editor does, from behind its splash; see WindowSpecification::Visible.
+        // true = THE APPLICATION SHOWS THE WINDOW ITSELF, BEHIND THE BOOT COVER (Core/BootCover.hpp): the project's
+        // authored loading screen is composed on a worker and the window goes on screen with it already painted.
+        // false = the host shows it (Window::Show): the editor does, from behind its splash. Every window is
+        // created hidden either way (WindowSpecification).
         bool Visible = true;
+        // THE PROCESS START (Core::StartupClock, a steady_clock; the host stamps it first thing in main): the boot
+        // cover's FirstPictureMs counts from it. Unset with Visible = true is said as a warning and the cover counts
+        // from the Application's constructor, which hides what the process spent before it.
+        std::optional<std::chrono::steady_clock::time_point> ProcessStart;
         // THIS HOST'S machine.json (Common::Settings::MachineSettings). Loaded by the Application BEFORE the
         // device is created, because the device reads it (HideRayTracing, NO-RT); QualityBoot::Start later starts
         // the quality from the store already loaded and refuses a different path. The editor's is beside
@@ -213,6 +224,9 @@ namespace Desert::Engine
         /// of the three points in the loop where a frame can fail, so that the loop stops at whichever one
         /// discovers the loss rather than carrying on to the next.
         NO_DISCARD bool EndRunOnDeviceLoss( const char* stage );
+        // Boot step 6c: the held cover's picture and progress go to the loading presenter, which is held to skip
+        // frames; the cover paints until the presenter presents, then is released (LOADING-GAP-3 D6).
+        void HandCoverToPresenter();
 
     private:
         void AttachLayer( std::unique_ptr<Common::Layer> layer );
@@ -255,6 +269,22 @@ namespace Desert::Engine
         std::shared_ptr<Window> m_Window;
         float                   m_ExcludedSeconds = 0.0f; // ExcludeFromNextTimestep, consumed by the next frame
         FramePacer              m_FramePacer;
+
+    private:
+        // THE BOOT COVER (Core/BootCoverHost.hpp): made with the window when ApplicationInfo::Visible, null for a
+        // host that shows the window itself. Lives the Application's whole life - a layer still asks it for the
+        // paint gap after it is released. Declared after m_Window so that it dies first - it holds the window.
+        std::unique_ptr<Core::BootCoverHost> m_BootCover;
+        // THE LOADING PRESENTER (Core/LoadingPresenter.hpp): made right after the swapchain (boot step 6b), it
+        // presents every loading screen on its own thread. Released and destroyed first in ~Application, before
+        // the renderer and the device stop; declared after m_Window so that it could never outlive it anyway.
+        // m_OuterLoadingPresenter is the thread's ApplicationLoadingPresenter() before this one was installed.
+        std::unique_ptr<Core::LoadingPresenter> m_LoadingPresenter;
+        Core::LoadingPresenter*                 m_OuterLoadingPresenter = nullptr;
+        // The main thread's keep-alive (MainThreadKeepAlive.hpp): installed once the window exists, its hooks the
+        // window's KeepAlive and the cover's PaintDue. Declared after both so that it dies first - the hooks hold
+        // the raw window and the raw cover.
+        std::optional<Core::KeepAliveScope> m_KeepAlive;
     };
 
     Application* CreateApplicaton( int argc, char** argv );

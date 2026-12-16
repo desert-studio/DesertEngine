@@ -169,7 +169,12 @@ namespace Desert::Graphic::SurfaceCache
         // origins of every view of the scene this frame (UE: the Lumen scene update's ViewOrigins, up to
         // MAX_LUMEN_VIEW_ORIGINS): a card's distance - its resolution and its capture priority - is the nearest
         // viewer's, so the cards in front of a second viewport are captured as those of the first. Never empty.
-        [[nodiscard]] SceneFrame Update( std::span<const SceneGroup> groups, std::span<const glm::vec3> viewers );
+        // @p schedulePhase: the view's NoiseIndex (ViewFrame, periodic over the temporal cycle and 0 at a history
+        // reset) - the direct lighting budget's rotation follows it, so the pages relit in a frame repeat with the
+        // jitter and the frame noise and a replay from one pose relights in the same order. m_Frame stays the
+        // clock of the instances' SeenFrame and the captures' ages.
+        [[nodiscard]] SceneFrame Update( std::span<const SceneGroup> groups, std::span<const glm::vec3> viewers,
+                                         uint32_t schedulePhase );
         // The lit layers no longer hold the scene's light (a significant change of the directional lights,
         // GlobalIllumination::InvalidatesLightingHistory): the next Update relights every visible page in its
         // frame instead of one in DirectLightingUpdateFactor (UE: the scene lighting's full relight).
@@ -279,9 +284,10 @@ namespace Desert::Graphic::SurfaceCache
         void TakeGroup( const SceneGroup& group, HeldGroup& held );
         void RemoveInstance( std::unordered_map<uint64_t, Instance>::iterator it );
         // THE GPU RECORDS of the scene as it stands (Update): every card, page and mesh-cards record, compact, the
-        // page copies of this frame's captures and the visible pages by physical page for the lighting budget.
+        // page copies of this frame's captures and the visible pages by physical page for the lighting budget:
+        // a page is relit when its physical page % @p lightingFactor == @p lightingPhase.
         void BuildRecords( const std::map<const CardMip*, uint32_t>& captured, uint64_t lightingFactor,
-                           SceneFrame& frame );
+                           uint64_t lightingPhase, SceneFrame& frame );
 
         void                   PlaceCards( Instance& instance ) const;
         void                   FreeMip( CardMip& mip );

@@ -6,12 +6,9 @@
 #include <Engine/ECS/System/System.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Engine/Gameplay/CharacterMoveStep.hpp>
+#include <Engine/Gameplay/PawnControl.hpp>
 #include <Engine/Input/LocalPlayerInput.hpp>
 #include <Engine/Physics/CharacterControllerComponent.hpp>
-
-#include <glm/geometric.hpp>
-
-#include <cmath>
 
 namespace Desert::Input
 {
@@ -20,8 +17,10 @@ namespace Desert::Input
                                        const glm::vec3& worldMove )
     {
         Net::InputStep input;
+        // The move direction rides Move alone (none: zero, and the step keeps the body's facing); Yaw is the
+        // pawn's control yaw, the aim the body turns to when it does not orient to movement.
         input.Move = { worldMove.x, worldMove.y, worldMove.z };
-        input.Yaw  = glm::length( worldMove ) > 1e-4f ? std::atan2( -worldMove.x, -worldMove.z ) : 0.0f;
+        input.Yaw  = ECS::CharacterMovement::ControlRotationOf( scene.GetRegistry(), entity ).Yaw;
         // The possessed pawn reads the local player's devices (UE: only the controlled pawn's input component).
         if ( entity != entt::null && entity == scene.GetPlayerPawn() )
             if ( auto* scripts = scene.FindSystem<Core::ScriptHostSystem>() )

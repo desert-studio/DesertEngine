@@ -35,6 +35,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -64,7 +65,9 @@ namespace Desert::Graphic::System
         inline constexpr uint32_t kGrassTileClusters =
              ( kGrassTileCells / kGrassGroupSize ) * ( kGrassTileCells / kGrassGroupSize );
         inline constexpr uint32_t kGrassTileHeaderWords   = 32u + kGrassTileClusters * 8u;
-        inline constexpr uint32_t kGrassTileRecordBytes   = 3u * sizeof( glm::uvec4 );
+        // MEM-BUDGET2 D11: two uvec4 (Common/GrassTileRecord.glslh GrassPackRecord: the root as unorm16 of its
+        // cluster's root box, halves, unorm16 and snorm16 draws).
+        inline constexpr uint32_t kGrassTileRecordBytes   = 2u * sizeof( glm::uvec4 );
         inline constexpr uint32_t kGrassTileFeedbackWords = 4u;
         inline constexpr uint32_t kGrassTileModeInit      = 0u;
         inline constexpr uint32_t kGrassTileModeFree      = 1u;
@@ -72,25 +75,34 @@ namespace Desert::Graphic::System
         inline constexpr uint32_t kGrassTileModeAllocate  = 3u;
         inline constexpr uint32_t kGrassTileModeWrite     = 4u;
         static_assert( kGrassTileCells % kGrassGroupSize == 0u, "a tile is whole thread groups of cells" );
-        // UE grass.MaxCreatePerFrame: the tiles a variety builds in one frame, nearest first (the rest wait). A
-        // build is two passes of one thread per cell; the view settles within N / 64 frames of N tiles.
+        // UE grass.MaxCreatePerFrame: THE WALKING QUOTA - the tiles a variety builds in one frame while the eye
+        // moves without a jump, nearest first (the rest wait, a tile with no slot to take is dropped,
+        // GrassRenderer::UpdateTiles). A build is two passes of one thread per cell. It bounds a frame's work, not
+        // how long the view takes to settle: that bound is kGrassSettleFrames.
         inline constexpr uint32_t kGrassTileBuildsPerFrame = 64u;
+        // GRASS-CUT-SETTLE D3: THE SETTLE BOUND - the frames a variety takes to build every tile that draws short
+        // after the eye's last jump (a cut, a teleport), whatever the content and the cull radius. UpdateTiles
+        // latches a quota of ceil(short tiles / kGrassSettleFrames), at least kGrassTileBuildsPerFrame, and holds
+        // it until no short tile is left (VarietyGpu::TileBuildQuota).
+        inline constexpr uint32_t kGrassSettleFrames = 8u;
+        static_assert( kGrassSettleFrames > 0u, "the settle bound divides the short tiles" );
+        // GRASS-STABLE (UE grass.MaxInstancesPerComponent: a fixed ceiling per component): a tile keeps at most
+        // one record per cell, so its kept count (GrassTileRecord.glslh Kept) never passes this.
+        inline constexpr uint32_t kGrassTileMaxRecords = kGrassTileCells * kGrassTileCells;
         // GRASS-VRAM-BUDGET-1, THE POOL'S SEGMENTS (GrassLayout.hpp kGrassTileSegmentPages); a tile holds at most
         // kGrassTileMostPages.
-        inline constexpr uint32_t kGrassTileMostPages    = kGrassTileCells * kGrassTileCells / kGrassTilePageRecords;
+        inline constexpr uint32_t kGrassTileMostPages = kGrassTileMaxRecords / kGrassTilePageRecords;
+        static_assert( kGrassTileMaxRecords % kGrassTilePageRecords == 0u, "a tile is whole pages of records" );
         inline constexpr uint64_t kGrassTilePageBytes    = uint64_t{ kGrassTilePageRecords } * kGrassTileRecordBytes;
         inline constexpr uint64_t kGrassTileSegmentBytes = kGrassTilePageBytes * kGrassTileSegmentPages;
         static_assert( kGrassTileSegmentBytes <= UINT32_MAX );
-        // UE r.Streaming.PoolSize, a pool's ceiling inside the device's budget: the share of the device-local budget
-        // every variety's tile pools together may hold.
-        inline constexpr double kGrassTilePoolBudgetShare = 0.1;
         // @p pages rounded up to whole segments.
         inline constexpr uint32_t SegmentPages( const uint32_t pages )
         {
             return ( pages + kGrassTileSegmentPages - 1u ) / kGrassTileSegmentPages * kGrassTileSegmentPages;
         }
 
-        // CPU-GRASS-POOL-2: tile (x, z)'s cell of a ring grid @p side cells wide (VarietyGpu::TileRing).
+        // CPU-GRASS-POOL-2: tile (x, z)'s cell of a ring grid @p side cells wide (VarietyGpu::TileRings).
         inline uint32_t RingCell( const int32_t x, const int32_t z, const uint32_t side )
         {
             const auto wrap = [side]( const int32_t v )
@@ -123,19 +135,25 @@ namespace Desert::Graphic::System
         // GpuInstanceBucket: count, first, capacity, and a mesh level's half screen size (bit pattern; 0 for a blade).
         inline constexpr uint32_t kBucketWords = 4u;
         // GRASS-VIS: CameraArgs' words per bucket after its bucket table (GrassGenerate.shader CameraArgs):
-        // candidates appended, candidates frozen, phase 1's drawn, phase 2's appended.
+        // candidates appended, candidates frozen, phase 1's drawn, phase 2's appended. GRASS-MEM: the candidates
+        // are ONE list a variety (each names its bucket), so the first two words are the variety's and live in
+        // bucket 0's (GrassCull.shader CullInstance, FinalizeCamera); the other buckets' pairs stay 0.
         inline constexpr uint32_t kPhaseWords = 4u;
         // GRASS-VIS-7: Feedback's words per variety past its bucket counts (GrassCull.shader FinalizeFull): the
         // written mark, the full list's drawn count, the camera's phase-1 drawn count, phase 2's appended count.
         // GPU-COST-21: then one drawn count per cascade view's list (GrassCull.shader FinalizeCascades).
-        // GRASS-CULL-COST-3: then the law's slots handed out this law generation, uncapped (GrassCull.shader
-        // kFeedbackLawWord; Instances is sized from it).
-        inline constexpr uint32_t kFeedbackLawWord   = 4u + kGrassCascadeLists;
-        inline constexpr uint32_t kFeedbackTailWords = kFeedbackLawWord + 1u;
+        // GRASS-STABLE: then the records of the culled tiles dropped past the variety's RowBudget this frame (the
+        // far edge, GrassCull.shader kFeedbackDroppedWord). The words are STATS under the variety table's
+        // StatsMark - the profiler's drawn counts and the log's dropped rows; nothing is sized or gated by them.
+        inline constexpr uint32_t kFeedbackDroppedWord = 4u + kGrassCascadeLists;
+        // GRASS-GPU-BASES: then the mesh instances FIRSTS cut past the view's mesh range (GrassMeshSectionRows
+        // Rows.w summed over the variety's sections, GrassCull.shader kFeedbackCutWord) - the log's cut, a stat.
+        inline constexpr uint32_t kFeedbackCutWord   = kFeedbackDroppedWord + 1u;
+        inline constexpr uint32_t kFeedbackTailWords = kFeedbackCutWord + 1u;
         // FPS-GRASS-VIS, THE RASTER'S CENSUS (UE's GPU-culling stats per LOD): past the tail, one word per bucket -
         // the camera's phase-1 drawn instances of it (GrassCull.shader kFeedbackCameraWord), priced in triangles
         // by the bucket's strip level or LOD (BucketTriangles). A variety's feedback is 2 x buckets + the tail.
-        inline constexpr uint32_t kFeedbackCameraWord = kFeedbackLawWord + 1u;
+        inline constexpr uint32_t kFeedbackCameraWord = kFeedbackTailWords;
 
         // The triangles one instance of bucket @p bucket draws: a blade's strip level (submesh b = bucket b), a
         // mesh's LOD level over every submesh (its base range where it has no chain).
@@ -155,7 +173,9 @@ namespace Desert::Graphic::System
              kGrassCascadeLists == MeshRenderer::kCascadeViews &&
                   kGrassCascadeLists == GrassDrawCounters::kCascadeViews && kGrassCascadeLists == 8u,
              "GrassCull.shader VarietyCascadePlanes[48] and FinalizeCascades' eight views are sized by it" );
-        // A camera candidate's two uvec4 (GrassGenerate.shader Candidates): its sphere and its row of Instances.
+        // A camera candidate's two uvec4 (GrassCull.shader CullInstance): its sphere, and its row of Instances
+        // with its bucket. GRASS-MEM (UE Nanite: one candidate buffer a view, never one per list): a variety holds
+        // RowBudget of them - a law row is a candidate at most once a frame.
         inline constexpr uint32_t kCandidateBytes = 32u;
         // GPU-COST-22: one slot of the camera's list or a cascade's (GrassGenerate.shader CameraIds / CascadeIds,
         // the vertex stages' GpuInstanceIds): the row of Instances it draws. An instance's mat4 lies in Instances
@@ -174,8 +194,9 @@ namespace Desert::Graphic::System
         // from an earlier frame (VarietyGpu::CameraKey); GrassCull gives the row no camera cull groups.
         inline constexpr uint32_t kRowCameraHeld = 4u;
         // GrassVarietyRows.glslh kGrassChunkHeader / kGrassChunkWords (the chunk contract): Chunks' header (x = the
-        // chunks, one per tile slot and cluster, y = the law's slots handed out, z = the room, w = their law
-        // generation; GrassCull writes y and w) and the words of one chunk.
+        // chunks, one per tile slot and cluster, y = the records dropped for want of room, z = the room, w = the layout's
+        // generation; GrassCull writes y and w) and the words of one chunk. A tile build or free is a new
+        // VarietyGpu::Generation (TileVersion -> FrameKey), so the held cascade lists never see a reused row.
         inline constexpr uint32_t kChunkHeaderWords = 4u;
         // GRASS-CULL-COST-3: words 10..25 are the camera cull's law words (the generation, the kept box, the codes,
         // the first slot of Instances).
@@ -195,6 +216,10 @@ namespace Desert::Graphic::System
         // GrassCull.shader's modes (Hzb.w).
         // 0, the dispatch, has no pass of its own (FPS-GRASS-CULL-COST): CommitFrame uploads it.
         inline constexpr uint32_t kCullModeCameraCull     = 1u;
+        // GRASS-GPU-BASES (UE 5 InstanceCulling: count, prefix, write): mode 1 counts the buckets and its last
+        // group lays the firsts out (FIRSTS); mode 8 appends the counted records at those firsts and lays the mesh
+        // sections' rows out (its last group).
+        inline constexpr uint32_t kCullModeCameraAppend = 8u;
         // 2, the camera cull's finalize, has no pass of its own (FPS-GRASS-CULL-COST): mode 1's last group runs it.
         inline constexpr uint32_t kCullModePostOcclusion = 3u;
         inline constexpr uint32_t kCullModePostFinalize  = 4u;
@@ -298,17 +323,6 @@ namespace Desert::Graphic::System
             const double hi = outer + 1.5 * cell + moved;
             return static_cast<uint32_t>( std::ceil( 3.14159265 * ( hi * hi - lo * lo ) / ( cell * cell ) ) );
         }
-        // A bucket's capacity rounded up to the next power of sqrt(2). The lens changes every frame while a scope
-        // zooms, and an exact capacity would reallocate the variety's buffers on every one of those frames; on the
-        // steps it reallocates about seven times across a 90-to-12-degree zoom and never wastes more than 41 %.
-        inline uint32_t CapacityStep( uint32_t needed )
-        {
-            if ( needed == 0u )
-                return 0u;
-            const double step = std::exp2( 0.5 * std::ceil( 2.0 * std::log2( static_cast<double>( needed ) ) ) );
-            return std::max( needed, static_cast<uint32_t>( std::ceil( step ) ) );
-        }
-
         // UE FGrassBuilderBase: SqrtMaxInstances = sqrt(Extent^2 * GrassDensity / 1000 / 1000), i.e. one instance
         // per (1e6 / Density) cm^2 - the grid cell's side.
         inline float CellSizeCm( const GrassPlacement& placement )
@@ -318,14 +332,196 @@ namespace Desert::Graphic::System
 
         // The variety's placement under the view's Foliage quality (UE: grass.DensityScale x GrassDensity before
         // FGrassBuilderBase sizes its grid, grass.CullDistanceScale x the Start / End cull distances): fewer, larger
-        // cells, and the thinning and the end pulled in by the same factor.
+        // cells. The one place the distance law's two scales become centimetres (GRASS-AA-FINISH D1,
+        // GrassDistanceLaw.hpp GrassReach): the reach (EndCullDistance) x CullDistanceScale, the dense radius
+        // (StartCullDistance) x CullDistanceScale x DenseShare - a frame whose rows do not pay for the asked dense
+        // radius thins from nearer the eye and still stands out to its reach (GrassRenderer::AssignRowBudgets).
         inline GrassPlacement ScaledPlacement( const GrassPlacement& authored, const GrassQuality& quality )
         {
             GrassPlacement placement = authored;
             placement.Density *= quality.DensityScale;
-            placement.StartCullDistance *= quality.CullDistanceScale;
+            placement.StartCullDistance *= quality.CullDistanceScale * quality.DenseShare;
             placement.EndCullDistance *= quality.CullDistanceScale;
             return placement;
+        }
+
+        // The farthest a blade's scatter and clump pull carry it from its cell @p cell cm wide (a mesh stays in
+        // its cell): the nearest clump point lies within the 3x3 clump cells around the blade, at most 2 * sqrt(2)
+        // cells off, and scatter carries the blade up to 2 * Scatter grid cells before that.
+        inline double ScatterReach( const GrassVarietyDraw& variety, const double cell )
+        {
+            if ( !variety.Blade )
+                return 0.0;
+            return 2.0 * 1.41421356 * variety.Blade->ClumpSize * variety.Blade->ClumpPull +
+                   2.0 * variety.Blade->Scatter * cell;
+        }
+        // The farthest an instance is jittered from its cell's centre, in cells (GrassGenerate's p.Cull.w).
+        inline float PlacementJitterCells( const GrassPlacement& placement )
+        {
+            return std::clamp( placement.PlacementJitter, 0.0f, 0.99f ) * 0.5f;
+        }
+        // How far an instance can lie outside its cell @p cell cm wide: its jitter, a blade's scatter and clump
+        // pull - the band past the radius a variety's tiles are kept for (GrassTileLevels.hpp GrassTileLevelSpan).
+        inline float TileStrayCm( const GrassVarietyDraw& variety, const GrassPlacement& placement,
+                                  const float cell )
+        {
+            return static_cast<float>( static_cast<double>( PlacementJitterCells( placement ) * cell ) +
+                                       ScatterReach( variety, cell ) );
+        }
+
+        // GRASS-STABLE, THE VIEW'S ROW BUDGET (UE r.Nanite.MaxVisibleClusters: a fixed capacity per view, never
+        // sized by a read-back; LandscapeGrass grass.MaxInstancesPerComponent): the rows of Instances (one mat4
+        // each) every variety one view draws shares, a function of the Foliage tier alone. The instances a field
+        // holds scale with the tier's cells per area and the disc's area - DensityScale x CullDistanceScale^2 - so
+        // the one source is the rows at the authored quality: High (80 %, 100 %) holds 4 194 304 rows (256 MB),
+        // Medium (60 %, 75 %) 1 769 472, Low (30 %, 50 %) 393 216, Cinematic (100 %, 150 %) 11 796 480. Rounded
+        // to the nearest whole grain (the percentages arrive as floats: 0.8f is not 0.8) so a tier's budget is one
+        // stable number, at least one grain. GrassCull drops the culled tiles past it, farthest first (the far
+        // edge), and counts them (kFeedbackDroppedWord).
+        inline constexpr uint64_t kGrassRowsAtAuthoredQuality = 5'242'880u;
+        inline constexpr uint64_t kGrassRowBudgetGrain        = 65'536u;
+        inline uint32_t           ViewRowBudget( const GrassQuality& quality )
+        {
+            const double scale = std::max( 0.0, static_cast<double>( quality.DensityScale ) ) *
+                                 static_cast<double>( quality.CullDistanceScale ) *
+                                 static_cast<double>( quality.CullDistanceScale );
+            const auto grains = std::max<uint64_t>(
+                 1u,
+                 static_cast<uint64_t>( std::llround( static_cast<double>( kGrassRowsAtAuthoredQuality ) * scale /
+                                                      static_cast<double>( kGrassRowBudgetGrain ) ) ) );
+            // A storage buffer's 4 GB of mat4 rows bounds any tier.
+            return static_cast<uint32_t>( std::min<uint64_t>( grains * kGrassRowBudgetGrain,
+                                                              uint64_t{ UINT32_MAX } / sizeof( glm::mat4 ) ) );
+        }
+        static_assert( kGrassRowsAtAuthoredQuality * 4u / 5u == 4'194'304u, "High holds 4 194 304 rows" );
+
+        // MEM-BUDGET2 D10, THE TILE POOLS' CEILING (UE grass.MaxInstancesPerComponent x the components a view
+        // holds: a count of the content at the Foliage tier, never a share of the card): the records every
+        // variety's tile pool together may hold, by Foliage tier, keyed by the tier's view rows (ViewRowBudget's
+        // four tiers). Low holds the 64 segments' worth it builds (measured, 4 194 304 records); Medium, High and
+        // Cinematic the 238 segments' worth High sat on (15 597 568 records), the ceiling every tier above Low had -
+        // no measurement sets Medium or Cinematic apart from it. A quality between the tiers takes the next
+        // tier's. The pools hold it whatever the video memory grants: they declare it as both their minimum and
+        // their desired bytes (GrassRenderer::m_TilePoolBudget, GpuMemoryBudget), and its grant never caps them
+        // (GRASS-TAA-ZERO D9: a live grant made two plays of one scene differ).
+        struct GrassTilePoolTier
+        {
+            uint64_t ViewRows; // ViewRowBudget at the tier
+            uint64_t Records;  // the tile pools' ceiling there
+        };
+        inline constexpr uint64_t kGrassSegmentRecords = uint64_t{ kGrassTileSegmentPages } * kGrassTilePageRecords;
+        inline constexpr std::array<GrassTilePoolTier, 4> kGrassTilePoolCeilings{ {
+             { kGrassRowsAtAuthoredQuality * 3u / 10u / 4u, 64u * kGrassSegmentRecords },        // Low (30 %, 50 %)
+             { kGrassRowsAtAuthoredQuality * 6u / 10u * 9u / 16u, 238u * kGrassSegmentRecords }, // Medium (60 %, 75 %)
+             { kGrassRowsAtAuthoredQuality * 4u / 5u, 238u * kGrassSegmentRecords },            // High (80 %, 100 %)
+             { kGrassRowsAtAuthoredQuality * 9u / 4u, 238u * kGrassSegmentRecords } } }; // Cinematic
+        static_assert( kGrassTilePoolCeilings[0].ViewRows == 393'216u &&
+                            kGrassTilePoolCeilings[1].ViewRows == 1'769'472u &&
+                            kGrassTilePoolCeilings[3].ViewRows == 11'796'480u,
+                       "the tiers' rows are ViewRowBudget's" );
+        static_assert( kGrassTilePoolCeilings[2].Records == 15'597'568u &&
+                            kGrassTilePoolCeilings[0].Records == 4'194'304u,
+                       "High: 238 segments of records, Low: 64" );
+        inline uint64_t TilePoolCeilingRecords( const GrassQuality& quality )
+        {
+            const uint64_t rows = ViewRowBudget( quality );
+            for ( const GrassTilePoolTier& tier : kGrassTilePoolCeilings )
+                if ( rows <= tier.ViewRows )
+                    return tier.Records;
+            return kGrassTilePoolCeilings.back().Records;
+        }
+
+        // GRASS-AA-FINISH-A-FIX1 / GRASS-REACH-SLOTS, THE TILE SLOTS' BUDGET (Ghost of Tsushima / UE: the grass
+        // holds a fixed memory budget, and the reach is what it pays for). A variety's tile pool keeps a slot for
+        // every resident tile of any level (GrassRenderer::UpdateTiles) and holds as many as GrassTileLevelSlots
+        // counts (GrassTileLevels.hpp); a slot costs its most pages' words and its header (GrassTileWords), its
+        // clusters' chunks and its node (GrassChunks) and its share of the segment table (8 bytes a segment of
+        // kGrassTileSegmentPages pages, rounded up to a byte): 2397 bytes, whatever its level. A variety's pools
+        // round up by at most a segment's words, the words' and the chunks' header and a table word, and each of
+        // its three ranges by the pools' 256-byte alignment (GrassBufferPools kPoolAlignment). The slots grow with
+        // the density times the dense radius squared and the logarithm of the reach, as the rows do, so their
+        // bytes are a fixed share of the view's rows: 128 bytes a row, High's 4 194 304 rows -> 512 MB of
+        // GrassChunks, GrassTileWords and GrassTileSegments. Without a ceiling the asked reach through
+        // FIELD_Barn's 70-degree lens made 1.41 GB of chunks and 0.59 GB of words with tiles of one level and ran
+        // the device out of memory (scn-1210-144337). The slots are paid after the rows, at the reach the rows
+        // paid for, the dense radius shortened first (AssignRowBudgets, GrassDistanceLaw.hpp
+        // GrassReachForSlotBudget).
+        inline constexpr uint64_t kGrassTileSlotBytes =
+             uint64_t{ kGrassTileMostPages + kGrassTileHeaderWords + kGrassTileClusters * kChunkWords +
+                       kTileNodeWords } *
+                  4u +
+             ( sizeof( uint64_t ) * kGrassTileMostPages + kGrassTileSegmentPages - 1u ) / kGrassTileSegmentPages;
+        static_assert( kGrassTileSlotBytes == 2397u,
+                       "a slot: 16 page words, 160 header words, 16 chunks of 26 words, "
+                       "a node of 7, a byte of segment table" );
+        inline constexpr uint64_t kGrassTileVarietyBytes =
+             uint64_t{ 1u + kGrassTileSegmentPages + kChunkHeaderWords } * 4u + sizeof( uint64_t ) + 3u * 256u;
+        inline constexpr uint64_t kGrassTileSlotBytesPerViewRow = 128u;
+        static_assert( kGrassTilePoolCeilings[2].ViewRows * kGrassTileSlotBytesPerViewRow == uint64_t{ 512u }
+                                                                                                  << 20u,
+                       "High's tile slots hold 512 MB" );
+        // The slots @p varieties varieties' tile pools may hold together at @p quality (the paid one,
+        // RowBudgetQuality): ViewRowBudget x kGrassTileSlotBytesPerViewRow bytes.
+        inline uint64_t ViewTileSlotBudget( const GrassQuality& quality, const std::size_t varieties )
+        {
+            const uint64_t bytes = uint64_t{ ViewRowBudget( quality ) } * kGrassTileSlotBytesPerViewRow;
+            const uint64_t fixed = uint64_t{ varieties } * kGrassTileVarietyBytes;
+            return bytes > fixed ? ( bytes - fixed ) / kGrassTileSlotBytes : 0u;
+        }
+
+        // GRASS-MEM, THE VIEW'S TRACED ROWS (UE r.RayTracing.Culling.Radius, RayTracingInstanceCulling: the
+        // instances that enter the TLAS are culled by a ray-tracing radius of its own and the TLAS is sized by
+        // the ones that pass - never by the raster's capacity, as Nanite's MaxVisibleClusters is raster-only): the
+        // TLAS rows every variety one view traces shares, the same at every Foliage tier (the radius is the ray
+        // tracer's, not the field's). A TLAS row costs 64 bytes of instance buffer and about 183 of the
+        // structure (measured: 1532.6 MB for 8 388 608 rows), and both round the view's rows up to a power of two
+        // (VulkanRayTracingScene), so 524 288 traced rows beside up to as many CPU rows are 1 048 576 rows:
+        // 64 MB + 191.6 MB, where the raster's 4 194 304 rows at High made 8 388 608 (512 MB + 1532.6 MB).
+        inline constexpr uint32_t kGrassTraceRowBudget = 524'288u;
+        // THE NEAR DISC EVERY VARIETY TRACES: the traced disc is about the field eye (the centre of the camera's
+        // tile, FieldEye), which the camera stands up to half a tile's diagonal from, so a variety's traced rows
+        // first cover the disc that reaches kGrassTraceNearCells cells past the camera wherever it stands in the
+        // tile (VarietyTraceNearRows) - a sparse variety's small share of the budget alone left the camera
+        // outside its disc. The rest of the budget is shared after them (GrassRenderer::AssignRowBudgets).
+        inline constexpr uint32_t kGrassTraceNearCells = kGrassTileCells / 2u;
+        // The ray-tracing cull radius of a variety (cm, about the field eye, in the ground plane as RingCapacity
+        // counts): the largest whose disc holds at most @p traceRows records - RingCapacity( 0, radius ) x
+        // @p rowsPerCell <= traceRows, inverted - so every record GrassCull keeps inside it has a TLAS row and the
+        // cut is the radius alone, never the order the lists were appended in. 0: no cell fits. A variety whose
+        // traced rows are its whole @p rowBudget traces every record of its list: no radius.
+        inline float TraceRadius( const uint32_t traceRows, const uint32_t rowBudget, const uint32_t rowsPerCell,
+                                  const double cell, const double moved )
+        {
+            if ( traceRows >= rowBudget )
+                return std::numeric_limits<float>::max();
+            const double cells = static_cast<double>( traceRows / std::max( rowsPerCell, 1u ) );
+            return static_cast<float>(
+                 std::max( 0.0, cell * std::sqrt( cells / 3.14159265 ) - 1.5 * cell - moved ) );
+        }
+
+        // A variety's weight in the view's row budget: the instances its whole disc can hold under the Foliage
+        // tier at the authored lens (every cell within EndCullDistance kept, RingCapacity) - what the generator
+        // could keep, never what it kept last frame, so a variety's share depends on the tier and the plan's set
+        // of varieties alone (a zooming lens does not move it). 0: the variety places nothing.
+        inline uint32_t VarietyRowWeight( const GrassVarietyDraw& variety, const GrassQuality& quality )
+        {
+            const GrassPlacement p = ScaledPlacement( variety.Placement, quality );
+            if ( !( p.Density > 0.0f ) || !( p.EndCullDistance > 0.0f ) )
+                return 0u;
+            const double cell = CellSizeCm( p );
+            return RingCapacity( 0.0, p.EndCullDistance, cell, ScatterReach( variety, cell ) );
+        }
+        // GRASS-MEM: the records of a variety's near traced disc (kGrassTraceNearCells): the disc about the field
+        // eye of half a tile's diagonal + kGrassTraceNearCells cells, a mesh's counted twice (a record of a mesh
+        // with levels may sit in two buckets, its fade twin) - TraceRadius of them is at least that radius.
+        inline uint32_t VarietyTraceNearRows( const GrassVarietyDraw& variety, const GrassQuality& quality )
+        {
+            const GrassPlacement p = ScaledPlacement( variety.Placement, quality );
+            if ( !( p.Density > 0.0f ) || !( p.EndCullDistance > 0.0f ) )
+                return 0u;
+            const double cell = CellSizeCm( p );
+            const double reach = cell * ( kGrassTileCells * 0.70710678 + kGrassTraceNearCells );
+            return ( variety.Blade ? 1u : 2u ) * RingCapacity( 0.0, reach, cell, ScatterReach( variety, cell ) );
         }
 
         // The view's four side planes (Gribb-Hartmann on the unjittered ViewProjection), normalised; the near and
@@ -433,15 +629,23 @@ namespace Desert::Graphic::System
         };
 
         inline constexpr uint64_t kBladeSetupRecordBytes = 64u; // GrassBlade.glslh GrassBladeSetupData
+        // The setup buffer's records of the view's law rows (one a row of @p viewRowBytes, at least one): the mesh
+        // sections' GrassMeshSectionRows records follow them (PrepareVariety reserves, CommitBladeSetup sizes).
+        inline uint64_t SetupViewRecords( const uint64_t viewRowBytes )
+        {
+            return std::max<uint64_t>( viewRowBytes / kBladeSetupRecordBytes, 1u );
+        }
 
         // FPS-GRASS-BLADE-SETUP, ONE MESH SETUP A VARIETY (UE 5 Nanite: instance data is per instance, never per
         // material bin): a mesh variety's setup record - the instance's wind sway now and before, its LOD level -
         // is the same for every section (the sections share the camera list, its bucket firsts and the level
-        // records; the sway reads only the instance's origin and the wind). It is set up once, at slot s of the
-        // FIRST TABLED section's rows (Visibility.x + s: that section owns capacity x perInstance >= capacity
-        // rows, and no other record lies there), and every section's resolve reads it there (Slots.z: that row in
-        // the bound setup buffer, FPS-GRASS-MESH-SETUP-5). Was: one setup row per section, each writing the same record into its own rows - the mesh
-        // setup's threads and writes times the section count. The section count when none is tabled.
+        // records; the sway reads only the instance's origin and the wind). It is set up once, with the
+        // FIRST TABLED section's levels and submeshes (the cull row's Visibility; GRASS-GPU-BASES: the bucket
+        // firsts are the GPU's, FIRSTS), at the variety's own record (GRASS-MEM: VarietyGpu::SetupFirst + its law row of the view's
+        // setup records - one record an instance, never a section's raster-stream rows), and every section's
+        // resolve reads it there (Slots.z: that record in the bound setup buffer, FPS-GRASS-MESH-SETUP-5). Was:
+        // one setup row per section, each writing the same record into its own rows - the mesh setup's threads and
+        // writes times the section count. The section count when none is tabled.
         inline size_t MeshSetupSection( const std::vector<uint8_t>& tabled )
         {
             for ( size_t s = 0u; s < tabled.size(); ++s )
@@ -531,9 +735,16 @@ namespace Desert::Graphic::System
         float                   Cell = 0.0f, Lens = 0.0f, Radius = 0.0f, KeepShare = 0.0f, LodDistance = 0.0f;
         float                   FarLodDistance = 0.0f, BoundsRadius = 0.0f, BoundsHeight = 0.0f, SnowDepth = 0.0f;
         float                   SmallDistance = 0.0f; // a blade's small bucket's start (GrassCull p.Lod.w)
-        double                  Moved    = 0.0;
-        uint32_t                Capacity = 0u, Buckets = 0u, Records = 0u;
+        uint32_t                Buckets = 0u, Records = 0u;
         uint64_t                FieldRevision = 0u;
+        // GRASS-STABLE, PrepareFrame's (render thread, before PrepareVariety): the variety's fixed share of the
+        // view's row budget - ViewRowBudget x its VarietyRowWeight over the plan's (VarietyGpu::RowBudget) - and
+        // where it starts in the view's one range of rows (the prefix of the shares before it).
+        uint32_t RowBudget = 0u;
+        uint32_t RowBase   = 0u;
+        // GRASS-MEM, PrepareFrame's too: the variety's rows of the view's traced rows (kGrassTraceRowBudget) -
+        // its near disc's first, then its share of the rest (AssignRowBudgets); at most RowBudget.
+        uint32_t TraceRows = 0u;
         // PlanVariety's, on a task: the params and the tile build's inputs (UpdateTiles).
         GrassParamsGpu        Params{};
         std::vector<uint32_t> TilePlacement;

@@ -6,15 +6,15 @@
             "AREF": 1,
             "LGHT": 1,
             "PPRO": 1,
-            "SCNE": 77,
+            "SCNE": 81,
             "UNIT": 1,
             "WPAR": 14
         },
         "Dependencies": [
             "0987b34baece1a37e6f3e932edfde3ee", "0d8e27be1e6cbdd2bd4cdb498911c6bb", "0e67a9bfdff1b3cd7ed50e27dadc465e", "29c0297bfae66c14e7be6532e7ce1963", "3484bb954b28686f2f2c225c75dd9798", "3a128cc7205aa269d0fbaca6e09d04a0", "40bbdf25c81a389070d22ca642d72521", "4179fa72563a1de20aa8d5c9ed952532",
-            "544896472e3f0608af9d146f1c8cdf2b", "55d64d107f0770cf65fbc9d9748069a8", "6831a5786cc03c9521fd4e6f326f9e3c", "68ed858c29df507b310b98fa8035a3c1", "6d3a1f0e2b8c4e579a41c7d25e0b3f18", "6fc7758ca71aaf424936be96d961d61e", "832ac365bb3184684c6bf2c2044555d0", "89f24c160b149347c112214c4f1582bf",
-            "90535c2b9bef7d5d5acdf65b0668a0b1", "96b9613ab6105e2d4bf851bc19dbba55", "a1673396e31e144dceb4cbfad89d941c", "a2057248f4f9e4544442314944bed9a5", "bd014cc93e0decb975a67d81baac6278", "c1182528c70676f549e0667952d8daea", "c39ddb7d5965f1c080b50b71c51a6db6", "c5bd58b3033eb92bc9197a05839026b0",
-            "cadb04bde225c774a2597971f3d3a5db", "cd18c58242cd665c07470eccd72ba91d", "cdd32b25ecbf02877d37a24a5dba1e82", "e977b5bdbe6e5389a90775fb8551f535", "eaf8fb2f7d02639251cf1e3d8b9509e7", "ef6e7c4e137113f552595c56bedcb909", "f1310680ea846d17141c59441b901b55"
+            "544896472e3f0608af9d146f1c8cdf2b", "55d64d107f0770cf65fbc9d9748069a8", "6831a5786cc03c9521fd4e6f326f9e3c", "68ed858c29df507b310b98fa8035a3c1", "696ef13e06794f81abb420103958e9ca", "6d3a1f0e2b8c4e579a41c7d25e0b3f18", "6fc7758ca71aaf424936be96d961d61e", "832ac365bb3184684c6bf2c2044555d0",
+            "89f24c160b149347c112214c4f1582bf", "90535c2b9bef7d5d5acdf65b0668a0b1", "96b9613ab6105e2d4bf851bc19dbba55", "a1673396e31e144dceb4cbfad89d941c", "a2057248f4f9e4544442314944bed9a5", "bd014cc93e0decb975a67d81baac6278", "c1182528c70676f549e0667952d8daea", "c39ddb7d5965f1c080b50b71c51a6db6",
+            "c5bd58b3033eb92bc9197a05839026b0", "cadb04bde225c774a2597971f3d3a5db", "cd18c58242cd665c07470eccd72ba91d", "cdd32b25ecbf02877d37a24a5dba1e82", "e977b5bdbe6e5389a90775fb8551f535", "eaf8fb2f7d02639251cf1e3d8b9509e7", "ef6e7c4e137113f552595c56bedcb909", "f1310680ea846d17141c59441b901b55"
         ]
     },
     "SceneName": "FIELD_Barn",
@@ -44,8 +44,8 @@
                 "ShadowSlopeBias": 2.0,
                 "ShadowCascadeBiasDistribution": 1.0,
                 "CascadeSplitLambda": 0.6000000238418579,
-                "ContactShadowLength": 0.05000000074505806,
-                "ContactShadowLengthInWorldSpace": false,
+                "ContactShadowLength": 16.0,
+                "ContactShadowLengthInWorldSpace": true,
                 "ContactShadowCastingIntensity": 1.0,
                 "ContactShadowNonCastingIntensity": 0.0,
                 "VolumetricScatteringIntensity": 1.0
@@ -214,14 +214,13 @@
                     "ManualExposureEV100": 0.0,
                     "WhitePoint": 8.0,
                     "AutoExposure": true,
-                    "AutoExposureKey": 0.18000000715255737,
                     "AutoExposureLowPercent": 0.0,
                     "AutoExposureHighPercent": 95.0,
                     "AutoExposureSpeedUp": 1.5,
                     "AutoExposureSpeedDown": 1.5,
                     "AutoExposureMinEV100": -2.6438562870025635,
                     "AutoExposureMaxEV100": 6.0,
-                    "AutoExposureBias": 0.0,
+                    "AutoExposureBias": -0.5,
                     "AutoExposureCurveKeyCount": 0,
                     "AutoExposureCurveEV100": [0.0, 0.0, 0.0, 0.0],
                     "AutoExposureCurveBias": [0.0, 0.0, 0.0, 0.0],
@@ -309,6 +308,14 @@
                 "Radius": 1000.0,
                 "Gustiness": 0.5,
                 "GustSize": 2000.0
+            },
+            "Script": {
+                "Scripts": [
+                    {
+                        "ScriptKey": "assets:Scripts/World/WindToggle.lua",
+                        "Props": []
+                    }
+                ]
             }
         },
         {
@@ -361,6 +368,21 @@
             "Translation": [1800.0, 560.1993408203125, -3500.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
+            "Collider": {
+                "Shape": 3,
+                "HalfExtents": [50.0, 50.0, 50.0],
+                "Radius": 50.0,
+                "HalfHeight": 50.0,
+                "Axis": 1,
+                "Center": [0.0, 0.0, 0.0]
+            },
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "BlockAll"
+            },
             "StaticMesh": {
                 "MeshHandle": {
                     "Guid": "6831a5786cc03c9521fd4e6f326f9e3c",
@@ -821,7 +843,7 @@
                 "FogInscatteringLuminance": [0.44699999690055847, 0.6380000114440918, 1.0],
                 "SkyAtmosphereAmbientContributionColorScale": [1.0, 1.0, 1.0],
                 "FogMaxOpacity": 1.0,
-                "StartDistance": 0.0,
+                "StartDistance": 5000.0,
                 "FogCutoffDistance": 0.0,
                 "SecondFogDensity": 0.0,
                 "SecondFogHeightFalloff": 0.20000000298023224,
@@ -1388,6 +1410,13 @@
             "Translation": [0.0, 0.0, 0.0],
             "Rotation": [0.0, 0.0, 0.0],
             "Scale": [1.0, 1.0, 1.0],
+            "RigidBody": {
+                "Type": 0,
+                "Mass": 1.0,
+                "Friction": 0.5,
+                "Restitution": 0.10000000149011612,
+                "CollisionProfile": "BlockAll"
+            },
             "InstancedStaticMesh": {
                 "MeshPath": "assets:Environments/FieldBarn/Meshes/boulder_01/boulder_01.stmesh",
                 "MeshGuid": "0d8e27be1e6cbdd2bd4cdb498911c6bb",
@@ -1662,6 +1691,17 @@
             },
             "ProceduralFoliageField": {
                 "Owner": 8180000000000014
+            }
+        },
+        {
+            "id": 9200314146209650001,
+            "siblingIndex": 47,
+            "Tag": "PlayerStart",
+            "Translation": [-600.0, 192.0, 1800.0],
+            "Rotation": [0.0, 0.0, 0.0],
+            "Scale": [1.0, 1.0, 1.0],
+            "PlayerStart": {
+                "Tag": ""
             }
         },
         {
@@ -1951,8 +1991,8 @@
         "RenderingPath": 1,
         "Gravity": 981.0,
         "DefaultPawn": {
-            "Guid": "",
-            "Path": ""
+            "Guid": "696ef13e06794f81abb420103958e9ca",
+            "Path": "assets:Prefabs/Pawn_Player.deprefab"
         },
         "PlayerController": {
             "Guid": "",
@@ -1960,11 +2000,25 @@
         },
         "RespawnDelay": 3.0,
         "WorldParameters": "",
-        "SplashSprite": {
-            "Guid": "",
-            "Path": ""
-        },
-        "SplashDuration": 0.0,
-        "SplashFade": 0.4000000059604645
+        "LoadingScreen": {
+            "Override": true,
+            "Screen": {
+                "Background": {
+                    "Guid": "311ab5e88b24b915933135fdc4c5a493",
+                    "Path": "assets:UI/Loading/BarnDusk.detex"
+                },
+                "Logo": {
+                    "Guid": "abc43f4d1adad4645fec6aa9be35fc57",
+                    "Path": "assets:UI/Loading/Logo.detex"
+                },
+                "Accent": [0.9300000071525574, 0.7099999785423279, 0.3799999952316284, 1.0],
+                "Progress": 0,
+                "ShowStage": 1,
+                "Tips": ["W A S D moves you; the mouse looks around.", "Hold Shift to sprint across the open sand.", "Space jumps - dune crests are easier to cross at a run.", "Press Esc to open the menu and change the settings.", "Walk into the barn on the field to travel to FIELD_Barn.", "Dunes drift with the wind: the ridges you see change with the light.", "The sun sets in the west - the long shadows point the way back east.", "Every scene can show its own loading screen; this one is the project's."],
+                "TipSeconds": 6.0,
+                "FadeOut": 0.4000000059604645,
+                "MinimumSeconds": 0.0
+            }
+        }
     }
 }

@@ -95,9 +95,10 @@ namespace Desert::Editor
         {
             return m_Content.Loading();
         }
-        // The active scene's reflection captures are still being written for the first time
-        // (ReflectionCaptureRenderer::FirstFillPending): the reveal and a capture's first frame wait for them.
-        [[nodiscard]] bool ReflectionCapturesFilling() const;
+        /// The world's content still arriving for the active scene (Assets::ContentWorkNow: reads, pipelines,
+        /// texture moves, the reflection captures' first fill), the one definition the reveal, a capture's first
+        /// frame and the runtime's ContentGate share. Main thread.
+        [[nodiscard]] Assets::ContentWork WorldContentWork() const;
         [[nodiscard]] bool Revealed() const
         {
             return m_Revealed;
@@ -172,8 +173,8 @@ namespace Desert::Editor
         // scene.stream: the textures streaming, counted on the main thread into m_Stream.
         [[nodiscard]] ::Desert::Core::LiveSource StreamSource() const;
         // Per presented frame until the reveal: begins scene.stream once the scene's content has settled, and
-        // names what the reveal still waits for.
-        void ReportRevealWait( const Splash::RevealState& state );
+        // names what the reveal still waits for (each part of @p work still outstanding).
+        void ReportRevealWait( const Splash::RevealState& state, const Assets::ContentWork& work );
         // At the reveal (or, with no splash, when it would have been): the progress's table, and the history the
         // next start weighs its phases by.
         void FinishStartup();
@@ -181,6 +182,7 @@ namespace Desert::Editor
         void ShowContentLine( const Assets::ContentProgressLine& line );
         // Every condition the splash hand-over depends on, for Splash::MayReveal.
         [[nodiscard]] Splash::RevealState CurrentRevealState() const;
+        [[nodiscard]] Splash::RevealState RevealStateFor( const Assets::ContentWork& work ) const;
         // THM-FIXB: the kinds of the project that get no picture, said once when the window is shown.
         static void ReportUnproducedThumbnailKinds();
 

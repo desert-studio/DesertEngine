@@ -43,9 +43,10 @@ namespace Desert::Graphic
             out.Device = device->QueryMemory();
         }
 
-        out.Ledger  = ResourceLedger::Take();
-        out.Process = Common::Utils::ReadProcessFootprint();
-        out.Bindless = ReadBindless();
+        out.Ledger    = ResourceLedger::Take();
+        out.Process   = Common::Utils::ReadProcessFootprint();
+        out.Bindless  = ReadBindless();
+        out.Allocator = ReadAllocatorTotals();
 
         return out;
     }
@@ -58,8 +59,10 @@ namespace Desert::Graphic
         {
             out.Device = device->QueryMemory();
         }
-        out.Process  = Common::Utils::ReadProcessFootprint();
-        out.Bindless = ReadBindless();
+        out.Process   = Common::Utils::ReadProcessFootprint();
+        out.Bindless  = ReadBindless();
+        // Three sums the allocator keeps anyway: the memory window's per-frame sample (MEM-BUDGET2 D1).
+        out.Allocator = ReadAllocatorTotals();
 
         // AND NO `ResourceLedger::Take()` HERE, ON PURPOSE. See the declaration: a locked walk over
         // every live device object, once a frame, for two fields the watch does not track.

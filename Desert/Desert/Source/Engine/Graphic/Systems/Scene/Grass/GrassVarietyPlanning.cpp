@@ -89,8 +89,7 @@ namespace Desert::Graphic::System
         const float             farLodDistance = plan.FarLodDistance;
         const float             boundsRadius   = plan.BoundsRadius;
         const float             boundsHeight   = plan.BoundsHeight;
-        const double            moved          = plan.Moved;
-        const uint32_t          capacity       = plan.Capacity;
+        const uint32_t          rowBudget      = plan.RowBudget;
         const uint32_t          buckets        = plan.Buckets;
         const uint32_t          records        = plan.Records;
         const uint64_t          fieldRevision  = plan.FieldRevision;
@@ -101,7 +100,7 @@ namespace Desert::Graphic::System
         params.Camera            = glm::vec4( eye, radius );
         gpu.ShadowLod.ThinOrigin = eye; // CSM-SCROLL-3: a cascade thins its blades from the field eye too
         params.Cull   = glm::vec4( p.StartCullDistance * lens, radius, cell,
-                                   std::clamp( p.PlacementJitter, 0.0f, 0.99f ) * 0.5f );
+                                   PlacementJitterCells( p ) );
         params.Range = glm::vec4( p.AllowedDensityRange.x, p.AllowedDensityRange.y, p.MaxScaleWeightAttenuation,
                                   boundsRadius );
         const uint32_t flags =
@@ -110,12 +109,11 @@ namespace Desert::Graphic::System
         params.ScaleX  = glm::vec4( p.ScaleX, static_cast<float>( p.Scaling ), std::bit_cast<float>( flags ) );
         params.ScaleY  = glm::vec4( p.ScaleY, boundsHeight, 0.0f );
         params.ScaleZ  = glm::vec4( p.ScaleZ, 0.0f, keepShare );
-        params.Info    = glm::uvec4( variety.Layer, capacity, static_cast<uint32_t>( submeshes.size() ),
+        params.Info    = glm::uvec4( variety.Layer, rowBudget, static_cast<uint32_t>( submeshes.size() ),
                                      static_cast<uint32_t>( variety.Key * 0x9E3779B97F4A7C15ull >> 32 ) );
         params.Buckets = glm::uvec4( buckets, static_cast<uint32_t>( GpuInstanceArgsOffset( records ) / 4u ), 0u, 0u );
         // A blade's cards' widths (the vertex stage's: Height x du / dv x the instance's width scale) and their
-        // mean, the mean blade's width at the ScaleX range's middle (GrassBladeMeanWidth - the ground's far cover
-        // measures its floor by the same, LandscapeECSSystem::EmitGrass).
+        // mean, the mean blade's width at the ScaleX range's middle (GrassBladeMeanWidth).
         static_assert( sizeof( GrassParamsGpu::CardWidths ) / sizeof( glm::vec4 ) * 4u == kGrassBladeMaxCards );
         float meanBladeWidth = 0.0f;
         if ( variety.Blade )
@@ -148,8 +146,7 @@ namespace Desert::Graphic::System
         // floor and the pixel shader runs about once per covered pixel instead of up to four times (quad
         // overshade of sub-pixel strips; GRASS-VIS-9, GPU-COST-18). 0 - no floor: none authored, an
         // orthographic lens, no render extent.
-        // GrassFloorDistance through the view's lens (ViewFrame::GrassLens, made once per view by SceneRenderer):
-        // the ground's far cover reads its D by the same two (CameraUB::GrassLens).
+        // GrassFloorDistance through the view's lens (ViewFrame::GrassLens, made once per view by SceneRenderer).
         float floorDistance = 0.0f;
         if ( variety.Blade )
             floorDistance = GrassFloorDistance( meanBladeWidth, variety.Blade->MinScreenWidth, fieldLens );
@@ -248,9 +245,9 @@ namespace Desert::Graphic::System
         placement.push_back( static_cast<uint32_t>( fieldRevision >> 32u ) );
         plan.TileThin = { std::bit_cast<uint32_t>( params.Cull.x ), std::bit_cast<uint32_t>( params.Cull.y ),
                           std::bit_cast<uint32_t>( params.Spread.w ) };
-        // How far an instance can lie outside its cell: its jitter (Cull.w cells), a blade's scatter and clump
-        // pull.
-        const auto stray = static_cast<float>( static_cast<double>( params.Cull.w * cell ) + moved );
+        // How far an instance can lie outside its cell. The tile slots - the pool's (UpdateTiles) and the view's
+        // budget (AssignRowBudgets) - are counted by GrassTileLevelSlots from Cull.x, the radius and this stray.
+        const float stray = TileStrayCm( variety, p, cell );
         plan.Stray = stray;
         plan.Eye   = eye;
     }
@@ -280,7 +277,6 @@ namespace Desert::Graphic::System
         gpu.FrameKey.assign( sizeof( GrassParamsGpu ) / sizeof( uint32_t ), 0u );
         std::memcpy( gpu.FrameKey.data(), &params, sizeof( GrassParamsGpu ) );
         gpu.FrameKey.push_back( gpu.TileVersion );
-        gpu.FrameKey.push_back( gpu.Capacity );
         // The pool's identity: a new pool is a new generation (UpdateTiles).
         gpu.FrameKey.push_back( gpu.PoolGeneration );
         // CPU-GRASS-POOL-5: the rows' and records' identity - the build and their ranges. CPU-GRASS-POOL-8: their
@@ -297,6 +293,9 @@ namespace Desert::Graphic::System
                            gpu.FrameKey.begin() +
                                 static_cast<std::ptrdiff_t>( sizeof( GrassParamsGpu ) / sizeof( uint32_t ) ) );
         gpu.LawKey.push_back( gpu.PoolGeneration );
+        // GRASS-MEM: the traced list's sphere stands about the field eye - the law's, so the list moves only when
+        // the law's generation does and holds with the full list it is cut from (its radius: PrepareVariety).
+        gpu.TraceSphere = glm::vec4( plan.Eye, gpu.TraceSphere.w );
         // LOD-DITHER-GRASS-SIDE: the law's two LOD eyes (a mesh's levels and its fade twins are selected at them).
         for ( int k = 0; k < 2; ++k )
         {
@@ -307,7 +306,7 @@ namespace Desert::Graphic::System
         // The rows' room too: a range handed out anew may land on the freed one's offset, and every new range
         // changes the room. CPU-GRASS-POOL-1: and its offset in the pool; a remade pool, which moves every range
         // after this key is taken, is a new generation by the pool's Epoch (WriteVarietyTable).
-        gpu.LawKey.push_back( gpu.LawCapacity );
+        gpu.LawKey.push_back( gpu.RowBudget );
         gpu.LawKey.push_back( static_cast<uint32_t>( gpu.Instances.Offset ) );
         gpu.LawKey.push_back( static_cast<uint32_t>( gpu.Instances.Offset >> 32u ) );
         for ( const uint64_t identity : { gpu.Builds, gpu.Args.Offset } ) // the Epoch: CommitListPools

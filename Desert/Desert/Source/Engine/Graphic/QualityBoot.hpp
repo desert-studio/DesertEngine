@@ -12,7 +12,10 @@
 //      the device reads HideRayTracing); Start refuses a path other than the one loaded;
 //   3. a machine that never chose a quality and has no recommendation valid for this device / driver / table runs
 //      the GPU benchmark once (UE RunHardwareBenchmark on a first launch; Engine/Core/GpuBenchmark.hpp) and caches
-//      the answer in machine.json (Recommended) — not in a ThisProcess run;
+//      the answer in machine.json (Recommended). A ThisProcess run never benchmarks and starts every group on High
+//      (MachineSettings::HighSelection), whatever machine.json holds: a benchmark timed under load would pick a
+//      different preset each run (UE automation runs start on a fixed scalability set); a scenario sets any other
+//      level explicitly;
 //   4. Scalability::QualityState::Initialize on the device's CapabilityCatalog, with machine.json as its Saver;
 //   5. subscribe the one global push the sampler path reads (RenderConfig::TextureFilter / AnisotropyLevel) and
 //      apply it once for the starting resolution.

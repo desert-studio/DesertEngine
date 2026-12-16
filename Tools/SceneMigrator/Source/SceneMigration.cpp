@@ -6023,6 +6023,17 @@ namespace Desert::Migration
             else
                 report.Refused = std::format( "{}: {}", scene.SceneName, moved.GetError() );
         }
+        // Scene-only: the settings block's part of the v81 step (the engine's chain sees the records only).
+        if ( report.Refused.empty() && statedSceneVersion < Core::kSceneVersionLoadingScreen )
+        {
+            report.LoadingScreenRaised = true;
+            report.LoadingScreen       = Core::MigrateLoadingScreenV80ToV81( scene.Settings, scene.SceneName );
+            if ( !report.LoadingScreen.Refused.empty() )
+            {
+                report.Refused = RefusedWhole( scene.SceneName, report.LoadingScreen.Refused );
+                return report;
+            }
+        }
         if ( report.Refused.empty() )
             RunEngineUpgrade( scene.Header, scene.Entities, Core::UpgradeTarget::Scene, assetsRoot, scene.SceneName,
                               report );

@@ -1,0 +1,349 @@
+#ifndef TEMPORAL_ANTI_FLICKER_GLSLH
+#define TEMPORAL_ANTI_FLICKER_GLSLH
+//
+// Temporal anti-flicker of the engine's one temporal history chain (TSR, and TAA / TAAU through it: GRASS-TAA-ZERO):
+// the moire error below (TSR.RejectShading), the cycle envelope and THE CYCLE ACCUMULATOR at the end
+// (TSR.UpdateHistory). The per-pixel flickering history of a temporal accumulator and the moire error it widens
+// the shading-rejection box by, so a detail that oscillates under the jitter (sub-pixel grass, far leaves) keeps its
+// history instead of being rejected every frame. Ported line for line from UE 5.8
+// Engine/Shaders/Private/TemporalSuperResolution/TSRShadingAnalysis.ush ComputeMoireError :215-491; the constants
+// are UE's (:229-232, :240; TSRColorSpace.ush kMoireLumaToChannel :46) and the count thresholds are UE's
+// TemporalSuperResolution.cpp TotalVariationCountInvThreshold (the RejectShading pass setup).
+//
+// The neighbourhood convolutions of ComputeMoireError (AnnihilateMutuallySingleChannel3x3, Blur3x3, MinMax3x3,
+// Median3x3, MaxRMinG3x3, ClampPlus3x3, Max3x3(Max3x3)) belong to the pass, which holds its tile its own way
+// (TSRRejectShading.shader: a shared-memory tile); every per-pixel step between them is here, in UE's order.
+// Everything is in UE's shading-measurement colour space (SMCS: the guide colour squared) except the stored
+// flickering luma, which is in the guide space (GCS) as UE stores it.
+//
+// The history (RGBA16F here, R8G8B8A8 in UE; the encodings are UE's, so the quantisation of the count is too):
+//   x the flickering luma (GCS), y the gradient * 127/255 + 127/255, z the total variation, w the count / 20.
+
+const float kMoireLumaToChannel                    = 3.0;        // UE TSRColorSpace.ush :46
+const float kAntiFlickerMinBlendFinal              = 0.05;       // UE :229 MinBlendFinal
+const float kAntiFlickerMoireEncodingError         = 1.0 / 127.0; // UE :230 MoireEncodingError
+const float kAntiFlickerMaxPrevTotalVariationCount = 20.0;       // UE :231 MaxPrevTotalVariationCount
+const float kAntiFlickerValidGeometryGradient      = 0.00007;    // UE :232 ValidGeometryGradientThreshold
+const float kAntiFlickerInputLumaEncodingError     = 0.5 / 255.0; // UE :240 InputLumaEncodingError
+
+// A history with nothing in it: flickering 0, gradient 0, no variation.
+const vec4 kAntiFlickerResetHistory = vec4(0.0, 127.0 / 255.0, 0.0, 0.0);
+
+struct AntiFlickerHistory
+{
+    float Flickering;          // SMCS
+    float Gradient;
+    float TotalVariation;
+    float TotalVariationCount;
+};
+
+float AntiFlickerSafeRcp(float x)
+{
+    return x > 0.0 ? 1.0 / x : 0.0;
+}
+
+// UE TemporalSuperResolution.cpp TotalVariationCountInvThreshold: x the default region, y a thin-geometry region
+// (three times the period).
+vec2 AntiFlickerCountInvThresholds(float flickeringFramePeriod)
+{
+    return vec2(1.0 - pow(1.0 - kAntiFlickerMinBlendFinal, flickeringFramePeriod),
+                1.0 - pow(1.0 - kAntiFlickerMinBlendFinal, 3.0 * flickeringFramePeriod));
+}
+
+// UE :261-270: unpack the reprojected history; the variation and its count decay by (1 - MinBlendFinal) and are
+// discarded on a moving pixel (@p isStatic 0).
+AntiFlickerHistory AntiFlickerUnpackHistory(vec4 prevMoireHistory, float isStatic)
+{
+    AntiFlickerHistory h;
+    h.Flickering          = prevMoireHistory.x * prevMoireHistory.x; // GCSToSMCS
+    h.Gradient            = prevMoireHistory.y * (255.0 / 127.0) - 1.0;
+    h.TotalVariation      = prevMoireHistory.z * (1.0 - kAntiFlickerMinBlendFinal) * isStatic;
+    h.TotalVariationCount =
+         prevMoireHistory.w * kAntiFlickerMaxPrevTotalVariationCount * (1.0 - kAntiFlickerMinBlendFinal) * isStatic;
+    return h;
+}
+
+// UE :236-257 InputLumaModification: how much the luma the flicker is measured from (@p inputLuma, SMCS) differs
+// from the colour the accumulator receives. @p opaqueSMCS is the colour before the translucency, @p composedSMCS
+// after it (the same colour when the pass has no separate translucency); @p translucencyAlpha its coverage
+// complement (UE OriginalTranslucencyInput[3]: 1 = no translucency).
+float AntiFlickerInputLumaModification(float inputLuma, vec3 opaqueSMCS, vec3 composedSMCS, float translucencyAlpha)
+{
+    const vec3  moireWeights       = vec3(1.0 / kMoireLumaToChannel); // UE kMoireSMCSWeights
+    const float sceneColorLuma     = dot(opaqueSMCS, moireWeights);
+    const float translucencyChange = dot(abs(opaqueSMCS - composedSMCS), moireWeights);
+    float       modification       = 0.0;
+    modification = max(modification, abs(inputLuma - sceneColorLuma) - kAntiFlickerInputLumaEncodingError);
+    modification = max(modification, translucencyChange);
+    modification = max(modification, 1.0 - translucencyAlpha);
+    return modification;
+}
+
+// UE :336-370, the single-channel MeasureRejection after its convolutions: the filtered input / history at the
+// pixel, the (thin-geometry-relaxed) 3x3 box of the filtered input and the 3x3 box size of the annihilated input.
+// RejectShadingMode is UE's default r.TSR.ShadingRejection.Mode 1 (stability): no total-variation clamp error.
+// Returns x RawClampedEnergy, y RawRejection, z Delta.
+vec3 AntiFlickerRawRejection(float filteredInput, float filteredHistory, float filteredBoxMin, float filteredBoxMax,
+                             float inputC2BoxSize, float quantizationError, float filteringWeight)
+{
+    float clampError = quantizationError;
+    clampError       = max(clampError, inputC2BoxSize * (filteringWeight * 0.25));
+    clampError       = clampError + quantizationError;
+
+    filteredBoxMin = filteredBoxMin - clampError;
+    filteredBoxMax = filteredBoxMax + clampError;
+
+    const float boxSize = inputC2BoxSize * filteringWeight + quantizationError * (2.0 * filteringWeight);
+
+    const float clampedFilteredHistory = clamp(filteredHistory, filteredBoxMin, filteredBoxMax);
+    const float delta                  = max(abs(filteredInput - filteredHistory), boxSize);
+    const float rawClampedEnergy       = abs(clampedFilteredHistory - filteredHistory);
+    const float rawRejection           = clamp(1.0 - max(rawClampedEnergy, 0.0) / delta, 0.0, 1.0);
+    return vec3(rawClampedEnergy, rawRejection, delta);
+}
+
+// UE :372-401: simulate TSRUpdateHistory on the luma with the rejection measured above (@p filteredClampedEnergy
+// and @p rejectionClampBlend from MaxRMinG3x3(Median3x3)), then remove from the gradient how much the luma was
+// modified after its measurement (@p filteredInputLumaModification, Blur3x3 of InputLumaModification).
+// @p clampedPrevFlickering is ClampPlus3x3(PrevFlickeringHistory, InputLuma). Returns the current gradient.
+float AntiFlickerCurrentGradient(float inputLuma, float prevFlickering, float clampedPrevFlickering,
+                                 float filteredClampedEnergy, float delta, float rejectionClampBlend,
+                                 float filteredInputLumaModification, out float finalFlickeringGCS)
+{
+    const float rejectionBlendFinal = clamp(1.0 - max(filteredClampedEnergy, 0.0) / delta, 0.0, 1.0);
+
+    const float finalPrevFlickering = mix(clampedPrevFlickering, prevFlickering, rejectionClampBlend);
+    const float finalBlendFinal     = max(1.0 - rejectionBlendFinal, kAntiFlickerMinBlendFinal);
+    const float finalFlickering     = inputLuma * finalBlendFinal - finalPrevFlickering * (finalBlendFinal - 1.0);
+    const float ghostingHistory =
+         inputLuma * kAntiFlickerMinBlendFinal - prevFlickering * (kAntiFlickerMinBlendFinal - 1.0);
+    const float currentGradient = finalFlickering - ghostingHistory;
+
+    finalFlickeringGCS = sqrt(max(finalFlickering, 0.0)); // SMCSToGCS
+    // UE clamp(g * +inf, -1, 1): the sign.
+    return sign(currentGradient) * max(abs(currentGradient) - filteredInputLumaModification, 0.0);
+}
+
+// UE :408-442: whether the gradient flipped its sign beyond the encoding error (a thin-geometry pixel's small
+// gradients count, UE r.TSR.ThinGeometryDetection.AntiFlickering), and the variation it adds.
+// @p relaxation: the thin-geometry relaxation factor past its 1/127 cut, 0 without thin geometry.
+// Returns GradientVariation; @p isFlicker 1 or 0.
+float AntiFlickerGradientVariation(float currentGradient, float prevGradient, float relaxation, bool cameraCut,
+                                   out float isFlicker, out bool thinGeometryRegion)
+{
+    const bool gradientsAreSameSign = currentGradient * prevGradient > 0.0;
+    bool       gradientsAreWithinError =
+         abs(currentGradient) < kAntiFlickerMoireEncodingError || abs(prevGradient) < kAntiFlickerMoireEncodingError;
+
+    const bool isPotentialGeometryFlickering = relaxation > 0.0;
+    const bool anyGradient                   = abs(currentGradient) > kAntiFlickerValidGeometryGradient ||
+                             abs(prevGradient) > kAntiFlickerValidGeometryGradient;
+    thinGeometryRegion      = isPotentialGeometryFlickering && anyGradient && gradientsAreWithinError;
+    gradientsAreWithinError = thinGeometryRegion ? false : gradientsAreWithinError;
+
+    isFlicker = (gradientsAreSameSign || gradientsAreWithinError || cameraCut) ? 0.0 : 1.0;
+    return min(abs(prevGradient), abs(currentGradient)) * isFlicker;
+}
+
+// UE :449-490: accumulate this frame's variation (@p contribution = Max3x3(Max3x3(GradientVariation, IsFlicker))),
+// quantise the count to the history's bit depth, and derive the moire error. Returns the new history; @p moireError
+// is what the rejection box is widened by.
+vec4 AntiFlickerAccumulate(AntiFlickerHistory prev, float currentGradient, float isFlicker, vec2 contribution,
+                           bool isDisoccluded, bool thinGeometryRegion, vec2 countInvThresholds,
+                           float finalFlickeringGCS, float inputLumaModification, float isStatic,
+                           out float moireError)
+{
+    const float prevBlendedGradient = prev.Gradient * (kAntiFlickerMinBlendFinal - 1.0) * (isFlicker - 1.0);
+
+    float newGradient            = prevBlendedGradient + currentGradient;
+    float newTotalVariation      = prev.TotalVariation + contribution.x;
+    float newTotalVariationCount = prev.TotalVariationCount + contribution.y;
+
+    // Discard all moire history on parallax disocclusion.
+    newGradient            = isDisoccluded ? 0.0 : newGradient;
+    newTotalVariation      = isDisoccluded ? 0.0 : newTotalVariation;
+    newTotalVariationCount = isDisoccluded ? 0.0 : newTotalVariationCount;
+
+    // Quantise total variation and count to the history bit depth so the variation does not drift over time.
+    const float quantizedCount = floor(newTotalVariationCount * (255.0 / kAntiFlickerMaxPrevTotalVariationCount)) *
+                                 (kAntiFlickerMaxPrevTotalVariationCount / 255.0);
+    newTotalVariation = newTotalVariation * quantizedCount * AntiFlickerSafeRcp(newTotalVariationCount);
+
+    const float countInvThreshold = thinGeometryRegion ? countInvThresholds.y : countInvThresholds.x;
+    const float countFadeIn       = clamp(newTotalVariationCount * countInvThreshold - 0.5, 0.0, 1.0);
+
+    moireError = (abs(newTotalVariation * AntiFlickerSafeRcp(newTotalVariationCount)) +
+                  newTotalVariationCount * kAntiFlickerMoireEncodingError) *
+                 countFadeIn;
+    // A moving object rarely makes a moire pattern under the jitter: its moire error is discarded, so it never
+    // ghosts as the environment's shadows move across it.
+    moireError = clamp(moireError * isStatic - inputLumaModification, 0.0, 1.0);
+
+    return vec4(finalFlickeringGCS, newGradient * (127.0 / 255.0) + 127.0 / 255.0, newTotalVariation,
+                quantizedCount / kAntiFlickerMaxPrevTotalVariationCount);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// THE CYCLE ENVELOPE (TAA-CYCLE). The range a pixel oscillates over is the range of ONE TEMPORAL CYCLE: the jitter
+// and every per-frame noise repeat together every CycleLength frames (ViewFrame::NoiseCycleLength), so a pixel at
+// rest shows its whole range once per cycle and again in the next, up to the frame noise that does not recur
+// (kAntiFlickerRestExcursion below). The envelope is therefore held per cycle,
+// not released per frame: x, y the lowest / highest luma of the clamp box over the LAST CLOSED cycle, z, w over the
+// OPEN cycle so far (phase 0 moves the open range to the closed one and starts a new one), in the colour space of
+// the box it widens. A release per frame cannot serve the rest test: released by 1 / CycleLength, the envelope has
+// decayed by about JitterSequenceLength / CycleLength of its range (11 / 33 at TAAU 87 %) when a jitter phase's peak
+// recurs, so that peak lies outside it every cycle and no jittered pixel would ever be at rest.
+//
+// Output pixels of motion: below kAntiFlickerStillPixels a pixel is still (the envelope holds over the cycle), from
+// 2 x it is moving (UE bIsStatic false: the envelope restarts at the frame's box).
+const float kAntiFlickerStillPixels = 0.25;
+// AT REST (the cycle accumulator): the pixel travels less than this many output pixels over a whole cycle. A pixel
+// at rest outputs its closed cycle's mean unfiltered at the one texel the reprojection lands in, so a pixel that
+// travels further would step, and its cycle mean would be smeared along its motion (still at 0.25 px / frame would
+// travel 8 px over a cycle of 32).
+const float kAntiFlickerRestTravelPixels = 0.125;
+// The box of a pixel at rest recurs with its jitter phase, but the envelope is stored in half floats while the box
+// is computed in floats: a recurring bound may stand out of its stored self by the half-float rounding (2^-11
+// relative), allowed twice over.
+const float kAntiFlickerHalfEncodingError = 1.0 / 1024.0;
+// The frame noise of a pixel at rest does NOT recur with the cycle: the jitter and the noise seeds do, the GI's
+// accumulators run past it, so the extremes of one cycle wander against the last one's. Held to the exact range,
+// pixels left it every frame and each lost the rest of its cycle and the whole next one to the running path: the
+// meadow at rest kept 0.171 / 255 of flicker, and WHICH pixels held differed from play to play, so a replayed pan
+// differed by more than 8 / 255 at 2 % of its pixels (TAA-CYCLE scn-1202-202404).
+//
+// The unit of that noise is the box's TRAVEL over the closed cycle: the closed range's width less the narrowest box
+// of that cycle - how far the box's ends moved with the jitter phase. The range's width itself is no unit - it is
+// mostly the contrast of the neighbourhood, and a share of it would hold a blade over a dark gap through any
+// darkening. A box within this share of the travel past either end of the closed range is the noise (for a box that
+// moves whole, the 33 values of a Gaussian noise span about 4.2 sigma, so half the travel is about 2 sigma past the
+// cycle's extreme, 4 from its mean); a larger excursion is a change of the shading. The travel includes the box's
+// recurring motion with the jitter phase, so a change of the shading under half of it reaches the pixel when the
+// cycle closes, not the same frame.
+//
+// THE STORED TRAVEL (GRASS-ZERO D1). The travel is measured over the history alone, never from this frame's box: a
+// box that moves at one end only (a blade over a black gap) shows no travel on the frame it sets a record, and with
+// a travel judged from that frame it left rest there (the meadow at rest kept 0.038 / 255, TAA-CYCLE
+// scn-1202-212429). The travel history (TSR.History.CycleTravel, beside the envelope, linear and pre-exposed as it)
+// holds x the CLOSED cycle's travel, which the rest test reads, and y the OPEN cycle's travel so far, its running
+// max: the open range's width less the narrowest box since phase 0 (AntiFlickerCycleTravel). Phase 0 closes y into
+// x as the envelope closes its open range, so x and the envelope's closed range always describe the same cycle. A
+// shading change of this frame cannot widen the allowance it is judged by.
+const float kAntiFlickerRestExcursion = 0.5;
+
+// 1 still, 0 moving, linear between: the weight the cycle hold is kept and applied with.
+float AntiFlickerStillness(float velocityPixels)
+{
+    return clamp(2.0 - velocityPixels / kAntiFlickerStillPixels, 0.0, 1.0);
+}
+
+// The envelope this frame from the reprojected one @p prevEnvelope (xy closed, zw open), this frame's box @p box
+// (x min, y max) and @p cyclePhase (0 .. CycleLength - 1, TsrParams::CyclePhase): phase 0 closes the open
+// cycle into xy and opens a new one at the box; any other phase widens the open range by the box.
+vec4 AntiFlickerCycleEnvelope(vec4 prevEnvelope, vec2 box, float cyclePhase)
+{
+    if (cyclePhase < 0.5)
+        return vec4(prevEnvelope.zw, box);
+    return vec4(prevEnvelope.xy, min(prevEnvelope.z, box.x), max(prevEnvelope.w, box.y));
+}
+
+// What the envelope history keeps for the next frame: the cycle hold, or this frame's box where @p hold is 0.
+vec4 AntiFlickerEnvelopeToKeep(vec4 envelope, vec2 box, float hold)
+{
+    return mix(box.xyxy, envelope, hold);
+}
+
+// The travel this frame (THE STORED TRAVEL) from the reprojected travel @p prevTravel (x closed, y open), the
+// reprojected envelope @p prevEnvelope (before this frame), this frame's box @p box and @p cyclePhase. The open
+// travel is the open range's width less the narrowest box since phase 0; that box is recovered from last frame's
+// open width and travel, so one channel carries it. Phase 0 closes the open travel into x and opens a new cycle at
+// the box (travel 0); any other phase keeps x and takes the running max of y. A history that was reset reads
+// @p prevEnvelope = box.xyxy and @p prevTravel = 0: a cycle of one box.
+vec2 AntiFlickerCycleTravel(vec2 prevTravel, vec4 prevEnvelope, vec2 box, float cyclePhase)
+{
+    const float prevOpenWidth = prevEnvelope.w - prevEnvelope.z;
+    if (cyclePhase < 0.5)
+        return vec2(max(prevTravel.y, 0.0), 0.0);
+    const float narrowestBox = min(max(prevOpenWidth - prevTravel.y, 0.0), box.y - box.x);
+    const float openWidth    = max(prevEnvelope.w, box.y) - min(prevEnvelope.z, box.x);
+    return vec2(prevTravel.x, max(max(openWidth - narrowestBox, 0.0), prevTravel.y));
+}
+
+// What the travel history keeps for the next frame: the travel where the envelope keeps its hold, none (a cycle of
+// one box, as the envelope's box.xyxy) where it restarts.
+vec2 AntiFlickerTravelToKeep(vec2 travel, float hold)
+{
+    return travel * hold;
+}
+
+// Whether a pixel is AT REST for the cycle accumulator (TSRUpdateHistory.shader THE CYCLE): it travels under
+// kAntiFlickerRestTravelPixels over a cycle of @p cycleLength frames at @p velocityPixels per frame, the responsive
+// mask leaves it whole (@p responsive 0), and this frame's box @p frameBox lies inside @p closedRange, the range the
+// pixel showed over its last closed cycle (AntiFlickerCycleEnvelope's xy), within kAntiFlickerRestExcursion of
+// @p closedTravel, the box's travel over that same cycle (AntiFlickerCycleTravel's x: THE STORED TRAVEL), and the
+// range's half-float encoding. A box further out is a shading change, which reaches the pixel through the running
+// path the same frame; a change inside reaches it when the cycle closes.
+bool AntiFlickerCycleRest(vec2 closedRange, float closedTravel, vec2 frameBox, float velocityPixels,
+                          float cycleLength, float responsive)
+{
+    const float excursion = kAntiFlickerRestExcursion * max(closedTravel, 0.0) +
+                            kAntiFlickerHalfEncodingError * max(abs(closedRange.x), abs(closedRange.y));
+    return velocityPixels * cycleLength < kAntiFlickerRestTravelPixels && responsive <= 0.0 &&
+           frameBox.x >= closedRange.x - excursion && frameBox.y <= closedRange.y + excursion;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// THE CYCLE ACCUMULATOR (TAA-CYCLE, GRASS-FLICKER-SRC): the hold, the accumulation and the close of one temporal
+// cycle (TSRUpdateHistory.shader THE CYCLE, under every method the chain resolves). A pixel
+// at rest (AntiFlickerCycleRest plus the resolve's own terms) through a whole cycle closes it into the exact mean of
+// one sample sequence; that mean stands as its history and output until the next cycle closes. The accumulator is a
+// history of the resolve's own (linear and pre-exposed as its colour history): rgb the sum of weight x filtered over
+// the open cycle, a the sum of the weights. The broken state: no weight, a < 0 - a frame not at rest, a reset or a
+// rejection breaks it until the next phase 0.
+const vec4 kAntiFlickerCycleBroken = vec4(0.0, 0.0, 0.0, -1.0);
+
+// The colour a pixel at rest on a closed cycle holds: the closed mean of its own history texel (read unresampled,
+// at the one texel it stands on), brought to this frame's pre-exposure; no clip, no blend.
+vec3 AntiFlickerCycleHold(vec3 closedMean, float preExposureCorrection)
+{
+    return max(closedMean * preExposureCorrection, vec3(0.0));
+}
+
+// The accumulator this frame. @p atRest: the resolve's rest test; @p prevAccum: last frame's accumulator (only read
+// past phase 0 with @p cycleHistoryValid, the caller may pass kAntiFlickerCycleBroken otherwise); @p filtered: this
+// frame's filtered input, weighted by @p weight (the weight the resolve's running mean gives the current frame, so the
+// closed mean is the quantity the running mean converges to: no brightness step between rest and motion). Phase 0
+// opens it at a pixel at rest; every later frame at rest adds to an unbroken one; anything else breaks it. A frame
+// weighs at most @p cycleCapacity / CycleLength, so more than one cycle's weight is no longer one cycle: a phase that
+// stands frozen between 0 and CycleLength - 1 (FrameDeterminism::FrozenNoiseIndex) breaks the accumulator there
+// instead of summing without bound.
+vec4 AntiFlickerCycleAccumulate(bool atRest, vec4 prevAccum, vec3 filtered, float weight, float cyclePhase,
+                                float cycleHistoryValid, float cycleCapacity, float preExposureCorrection)
+{
+    if (!atRest)
+        return kAntiFlickerCycleBroken;
+    if (cyclePhase < 0.5)
+        return vec4(filtered * weight, weight);
+    if (cycleHistoryValid > 0.5 && prevAccum.a > 0.0 && prevAccum.a + weight <= cycleCapacity)
+        return vec4(prevAccum.rgb * preExposureCorrection + filtered * weight, prevAccum.a + weight);
+    return kAntiFlickerCycleBroken;
+}
+
+// The last phase (@p cyclePhase == @p cycleLength - 1) closes an unbroken accumulator: an unbroken one at that phase
+// was opened at phase 0 and added to at every phase since, so it holds the whole cycle. Returns true with its mean in
+// @p mean (the resolve's target: TSR holds it at once, the screen-probe temporal ramps to it over the next cycle,
+// ScreenProbeTemporal.glslh THE RAMP), and consumes the accumulator (the next frame is phase 0 and opens a new one);
+// false leaves both as they are.
+bool AntiFlickerCycleClose(inout vec4 cycleAccum, float cyclePhase, float cycleLength, out vec3 mean)
+{
+    mean = vec3(0.0);
+    if (cyclePhase > cycleLength - 1.5 && cycleAccum.a > 0.0)
+    {
+        mean       = cycleAccum.rgb / cycleAccum.a;
+        cycleAccum = kAntiFlickerCycleBroken;
+        return true;
+    }
+    return false;
+}
+
+#endif // TEMPORAL_ANTI_FLICKER_GLSLH

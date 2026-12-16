@@ -332,7 +332,7 @@ namespace Desert::Editor::LiveCoding
             }
             const auto     compileStart = std::chrono::steady_clock::now();
             const unsigned parallel     = std::max( 1u, std::thread::hardware_concurrency() / 4 );
-            Common::ResultStr<std::vector<CompileResult>> ran = RunCompilers( jobs, parallel, cancel );
+            Common::ResultStr<std::vector<CompileResult>> ran = RunCompilers( jobs, index.CompilerEnvironment(), parallel, cancel );
             if ( !ran )
             {
                 return Common::MakeError<Result>( ran.GetError() );

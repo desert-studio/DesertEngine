@@ -58,7 +58,12 @@ namespace Desert::Graphic::ShaderProtocols
         ub.SunDirection              = frame.SunDirection;
         ub.PreExposure               = frame.PreExposure;
         ub.PrevPreExposure           = frame.PrevPreExposure;
-        ub.FrameIndexMod8            = static_cast<float>( frame.NoiseIndex % 8u );
+        // The temporal phase and its cycle, one source (ViewFrame::NoiseIndex, NoiseCycleLength): NoiseIndex is
+        // already reduced modulo the cycle, so the phase is exact in a float.
+        ub.TemporalPhase             = static_cast<float>( frame.NoiseIndex );
+        ub.TemporalCycle.x           = static_cast<float>( frame.NoiseCycleLength );
+        ub.TemporalCycle.y           = 1.0f / static_cast<float>( frame.NoiseCycleLength );
+        ub.TemporalCycle.z           = static_cast<float>( frame.JitterSequenceLength );
         ub.CasterWindOrigin          = frame.CasterWindOrigin;
         ub.CasterWindRing            = frame.CasterWindRing;
         ub.GrassLens                 = frame.GrassLens;

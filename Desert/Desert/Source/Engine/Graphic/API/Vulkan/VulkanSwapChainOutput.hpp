@@ -2,6 +2,7 @@
 
 #include <Common/Core/ResultStr.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanFrameLoop.hpp>
+#include <Engine/Graphic/SwapchainAcquire.hpp>
 
 #include <vulkan/vulkan.h>
 #include <condition_variable>
@@ -36,12 +37,16 @@ namespace Desert::Graphic::API::Vulkan
         // The frame boundary (Window::PrepareNextFrame, before any of the frame is recorded): a requested rebuild
         // (EVT-2c resize, an OUT_OF_DATE acquire or present) is applied here and nowhere later, so no frame ever
         // records against a swapchain that changed under it. Acquires nothing.
+        // Not while the loading presenter holds the swapchain: it applies the request itself, between its presents,
+        // and one still pending at its Release is applied by the next boundary.
         void ApplyFrameBoundaryRebuild();
         // LATE ACQUIRE (PRESENT-COST; UE: the viewport's back buffer is resolved at the final pass). Called when
         // the frame's last pass imports the back buffer (VulkanRendererAPI::ImportBackBuffer), after the scene
         // update and the scene's graphs were recorded, so the CPU never waits on the display before it has built
         // the frame. Acquires the frame slot's back buffer, signalling the slot's ImageAcquired semaphore; the
         // slot's fence was waited at the end of the previous frame, so the semaphore's previous wait has
+        // completed. Refused (false, logged) while the loading presenter holds the swapchain: a frame then imports no
+        // back buffer (Core::LoadingPresenter's rule).
         // completed. Once per frame: a second call while an image is held returns true. False when no image is
         // held for this frame: OUT_OF_DATE (the rebuild is requested for the next frame boundary, never applied
         // mid-frame, the frame already recorded against this swapchain) or a failure (logged).
@@ -67,6 +72,18 @@ namespace Desert::Graphic::API::Vulkan
         // ON THE SUBMIT THREAD: a taken image whose frame was not submitted (nothing signals RenderComplete) is
         // not presented; it is counted as issued (the run ends on the failure that caused it).
         void AbandonPresent( const VulkanPresentRequest& request );
+
+        // THE LOADING PRESENTER'S PAIR (VulkanSwapChain::AcquireForPresenter / PresentForPresenter, while it holds the
+        // swapchain): the same external synchronisation as the frame's acquire and the submit thread's present
+        // (m_PresentMutex, and every image handed to the submit thread presented first), with the caller's
+        // semaphores instead of a frame slot's. OUT_OF_DATE / SUBOPTIMAL request the rebuild the presenter applies
+        // between its presents (ApplyPresenterRebuild).
+        [[nodiscard]] Common::ResultStr<Graphic::AcquireStatus> AcquireForPresenter( VkSemaphore imageAcquired,
+                                                                                    uint32_t&   imageIndex );
+        [[nodiscard]] Common::BoolResultStr PresentForPresenter( uint32_t imageIndex, VkSemaphore renderComplete );
+        // ON THE PRESENTER THREAD, between two presents: a pending rebuild, once every image the frames handed to
+        // the submit thread was presented. True when rebuilt.
+        [[nodiscard]] Common::ResultStr<bool> ApplyPresenterRebuild();
 
         Common::ResultStr<VkResult> Init();
 
@@ -94,7 +111,7 @@ namespace Desert::Graphic::API::Vulkan
         std::vector<Semaphores> m_FrameSemaphores;
 
         // THE SWAPCHAIN'S EXTERNAL SYNCHRONISATION (vkAcquireNextImageKHR on the frame's thread, vkQueuePresentKHR
-        // on the submit thread): both hold m_PresentMutex, and an acquire first waits until every taken image
+        // on the submit thread, both on the loading presenter's thread while it holds): both hold m_PresentMutex, and an acquire first waits until every taken image
         // was presented (m_PresentsIssued == m_PresentsTaken). A rebuild runs with the submit thread drained.
         std::mutex              m_PresentMutex;
         std::condition_variable m_PresentIssued;

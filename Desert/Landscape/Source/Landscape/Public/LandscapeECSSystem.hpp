@@ -246,23 +246,17 @@ namespace Desert::ECS
         double                                                            m_WindSeconds     = 0.0;
         double                                                            m_PrevWindSeconds = 0.0;
         std::unordered_set<std::string>                                   m_WarnedGrass;
-        // GRASS-FIELD: per root, per grass layer (by LayerName), the far cover its grass types give the ground
+        // GRASS-FIELD: per root, per grass layer (by LayerName), the cover its grass types give the ground
         // (TerrainInstance::GrassCover*): EmitGrass derives it from the varieties it resolves, the tile rows of
-        // the next frame carry it to the landscape's shading (Common/LandscapeGrassCover.glslh).
+        // the next frame carry it to the landscape's shading (Common/LandscapeGrassCover.glslh). GRASS-DOME: the
+        // understory of the layer's grass at every distance - the thinning of the blades with distance belongs
+        // to the grass generator alone, so no term of it is copied here.
         struct GrassCoverValues
         {
             glm::vec4 Cover{ 0.0f }; // rgb = the blades' mean albedo, a = leaf area index at full weight
             glm::vec4 Light{ 0.0f }; // rgb = the blade material's SubsurfaceColor, a = its roughness
-            glm::vec4 Range{ 0.0f }; // x/y = Start/EndCullDistance (cm), z = the lowest weight that grows grass
-            // GRASS-VIS-16: the blades' mean width per MinScreenWidth pixel (cm / px; 0 = no screen-width floor),
-            // the view-independent half of the floor's distance D (Graphic::System::GrassFloorDistance).
-            float FloorWidth = 0.0f;
-            // GPU-COST-29: the share of the layer's leaf area that is blades, whose survivors widen; the rest is
-            // meshes, which shrink out instead (GrassFieldShare.glslh GrassFieldCoverageOf).
-            float WidenShare = 1.0f;
-            // GRASS-SHADOW-1: the mesh varieties' bounding radius about the root at their mean scale (cm, weighted
-            // by leaf area; 0 = no mesh variety), the view-independent half of their far LOD distance.
-            float FarLodRadius = 0.0f;
+            // x = the lowest weight that grows grass, y = the canopy's opacity (subsurface density), zw unused.
+            glm::vec4 Growth{ 0.0f };
         };
         std::unordered_map<uint64_t, std::unordered_map<std::string, GrassCoverValues>> m_GrassCover;
 

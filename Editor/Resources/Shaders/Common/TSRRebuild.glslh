@@ -1,0 +1,138 @@
+#ifndef TSR_REBUILD_GLSLH
+#define TSR_REBUILD_GLSLH
+//
+// TSR (Graphic::TemporalSuperResolution) - how TSR.UpdateHistory builds a history texel out of ONE frame, and what
+// it publishes about that texel for the "TSR Probe" view. The contract of SMEAR-ROOT: TSRUpdateHistory.shader
+// (package A) and TemporalSuperResolution.cpp + Debug/TSRProbeView.shader (package C) meet only here.
+//
+// Include AFTER <Common/TSRCommon.glslh> (TsrLuma :36, TsrHdrWeight :70, TsrSampleWeight :77).
+//
+// THE REBUILD. A history texel that is not refining its history (no history, a rejected history, a history that
+// stopped refining) takes its colour from the frame alone. UE builds it with the same positive bell that feeds a
+// refining texel, widened to a radius of 1-2 input pixels (TSRUpdateHistory.usf :1158-1162, :1187) - a low-pass:
+// the frame after a cut holds 0.828 of the converged still's detail, a walk over grass 0.80. Here that texel is
+// INTERPOLATED: Catmull-Rom (Keys 1981, a = -0.5) over the 4x4 input samples around it, in the tone-weighted space
+// the bell already sums in (c * TsrHdrWeight(c)), decoded and clamped to the box of the 3x3 neighbourhood - the
+// kernel the history itself is resampled with (UE :962-964), so a rebuilt texel and a reprojected one carry the
+// same band.
+//
+// The three inputs of one texel and their mix (TsrComposeInput):
+//   tight   - the bell at InputToHistoryFactor over the 3x3 (UE :1187 at KernelInputToHistoryLerp 1): one jittered
+//             sample of a refining history;
+//   soft    - the bell at kTsrSoftInputToHistoryFactor over the 3x3 (UE :1158 at NoiseFiltering 1): the noise filter
+//             of TSR.SpatialAntiAliasing;
+//   rebuilt - the interpolation below.
+//   input = mix(mix(rebuilt, soft, noiseFiltering), tight, refineShare)
+//
+// THE PROBE. In the TSR_PROBE == 1 variant of the program TSR.UpdateHistory also stores TsrProbePack(...) per
+// history texel into
+//     layout(binding = TSR_PROBE_BINDING, rgba16f) restrict writeonly uniform image2D ProbeOutTexture;
+// declared by TSRUpdateHistory.shader itself under #if TSR_PROBE == 1. The C++ side (TsrUpdateHistoryLayout) owns
+// the target "TSR.Probe" (history size, RGBA16F), binds it at that slot of that variant only, and "TSR.ProbeView"
+// (Programs/Debug/TSRProbeView.shader) writes TsrProbeColour of it as the chain's output. The variant is cooked
+// and dispatched by the define TSR_PROBE of the Update program (TsrPassDefines::Update); with TSR_PROBE 0 the
+// program has no probe image, no store and no cost.
+//   editor command   "View mode: TSR Probe"                     (Graphic::DeferredDebugMode::TSRProbe)
+//   scenario line    Когда run View "View mode: TSR Probe"
+//
+#ifndef TSR_COMMON_GLSLH
+#error Common/TSRRebuild.glslh is included after Common/TSRCommon.glslh
+#endif
+
+// --- the probe variant -------------------------------------------------------------------------------------------
+#ifndef TSR_PROBE
+#define TSR_PROBE 0
+#endif
+// The slot after CycleTravelTexture (18) in TsrUpdateHistoryLayout; free since the cycle's bindings 19-21 went
+// (TemporalSuperResolutionLayout.hpp :48).
+#define TSR_PROBE_BINDING 19
+
+// --- the rebuild kernel --------------------------------------------------------------------------------------------
+// Input samples per axis of the rebuild: offsets TsrRebuildFirstTap(dKO) .. + kTsrRebuildTaps - 1 from the input
+// pixel p of the texel. The 3x3 of the bells and of the clamp box (offsets -1..1) is always inside that footprint.
+const int kTsrRebuildTaps = 4;
+
+// The bell of the noise filter: a radius of 2 input pixels (UE OffScreenInputToHistoryFactor at NoiseFiltering 1).
+const float kTsrSoftInputToHistoryFactor = 0.5;
+
+// Keys' cubic convolution kernel, a = -0.5 (Catmull-Rom): interpolating (1 at 0, 0 at +-1 and +-2), partition of
+// unity over four consecutive samples, negative between 1 and 2.
+float TsrCatmullRom(float x)
+{
+    x = abs(x);
+    if (x < 1.0)
+    {
+        return (1.5 * x - 2.5) * x * x + 1.0;
+    }
+    if (x < 2.0)
+    {
+        return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+    }
+    return 0.0;
+}
+
+// dKO: the texel's position relative to the input sample of pixel p, in input pixels (the same dKO the bell takes,
+// TSRUpdateHistory.shader TsrFilterInput). The first of the four samples per axis.
+ivec2 TsrRebuildFirstTap(vec2 dKO)
+{
+    return ivec2(floor(dKO)) - ivec2(1);
+}
+
+// The weight of the input sample at integer offset `offset` from p. Over the 4x4 footprint the weights sum to 1; a
+// sample outside the frame is fetched clamped to the border and KEEPS its weight (the bell drops it instead).
+float TsrRebuildWeight(ivec2 offset, vec2 dKO)
+{
+    const vec2 d = vec2(offset) - dKO;
+    return TsrCatmullRom(d.x) * TsrCatmullRom(d.y);
+}
+
+// The space the rebuild interpolates in: the tone weight of the bell made a reversible map (TsrLuma is linear, so
+// luma(encoded) = luma / (1 + luma)). preExposed >= 0.
+vec3 TsrRebuildEncode(vec3 preExposed)
+{
+    return preExposed * TsrHdrWeight(preExposed);
+}
+
+// sum = the weighted sum of TsrRebuildEncode over the footprint; boxMin / boxMax = the box of the 3x3 neighbourhood
+// TsrFilterInput already returns, BEFORE it is widened by convergedBoxScale. The clamp bounds the negative lobes:
+// the result never leaves the range of the samples around the texel.
+vec3 TsrRebuildDecode(vec3 sum, vec3 boxMin, vec3 boxMax)
+{
+    const vec3 colour = sum / max(1.0 - TsrLuma(sum), 1.0 / 4096.0);
+    return clamp(colour, boxMin, boxMax);
+}
+
+// --- the mix ---------------------------------------------------------------------------------------------------------
+// How much of the texel's input is one tight jittered sample of a refining history (UE KernelInputToHistoryLerp,
+// TSRUpdateHistory.usf :1160). The one owner of the 16 / 13 ramp: UpdateHistory's kernel, its alignment factor
+// (mix(1.0, InputToHistoryFactor, share)) and the probe all read it from here.
+float TsrRefineShare(float lowFrequencyRejection, float isRefining, bool noHistory)
+{
+    return noHistory ? 0.0 : clamp(lowFrequencyRejection * 16.0 - 13.0, 0.0, 1.0) * isRefining;
+}
+
+vec3 TsrComposeInput(vec3 rebuilt, vec3 soft, vec3 tight, float noiseFiltering, float refineShare)
+{
+    return mix(mix(rebuilt, soft, noiseFiltering), tight, refineShare);
+}
+
+// --- the probe ---------------------------------------------------------------------------------------------------
+// One history texel of TSR.Probe:
+//   R  1 - refineShare            the share of the texel's input that is rebuilt from the frame alone
+//   G  historyShare               the history's share of the blend that stores the texel, after the drift budget
+//                                 (TsrDriftHistoryShare, Common/TSRDrift.glslh) took its part
+//   B  noiseFiltering             the share of the soft bell inside the rebuilt part
+//   A  lowFrequencyRejection      TSR.RejectShading's verdict as UpdateHistory read it (1 = history accepted)
+vec4 TsrProbePack(float refineShare, float historyShare, float noiseFiltering, float lowFrequencyRejection)
+{
+    return vec4(1.0 - refineShare, historyShare, noiseFiltering, lowFrequencyRejection);
+}
+
+// What the view shows: red = rebuilt from one frame, green = history kept, blue = noise filter. A PNG of the view
+// holds the three shares x 255.
+vec3 TsrProbeColour(vec4 probe)
+{
+    return clamp(probe.rgb, vec3(0.0), vec3(1.0));
+}
+
+#endif // TSR_REBUILD_GLSLH

@@ -1,0 +1,68 @@
+# GRASS-CUT-SETTLE: after a camera cut inside measure mode the editor settles within a bounded number of
+# uncounted frames and the settled view is as still as a view that never cut.
+# Reference: tsr100_15 flickerblock:tsr100_0 = 0.0027205 (RENDER-AUDIT-KO-FAR, scn-1204-111458); threshold = 2x.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Когда frames 15
+Мерило
+Когда frames 60
+Когда --subject viewport set Camera.Direction -0.85,-0.12,-0.5
+Когда --subject viewport set Camera.Position 1500,250,1200
+Когда frames 1
+Тогда-вид cut_0 the barn side on the very first frame after the cut, shot by an editor that has already settled: the grass field is whole up to the horizon, no empty bands or bare tiles, and no trace of the previous view (no second horizon, no shadow or halo where the old view had one), brightness as on cut_60
+Порог cut_0 settle:after-cut <= 30
+Когда frames 44
+Тогда-вид cut_45 the same view, the first shot of the still block
+Когда frames 1
+Тогда-вид cut_46 the settled view, still block shot 1
+Когда frames 1
+Тогда-вид cut_47 the settled view, still block shot 2
+Когда frames 1
+Тогда-вид cut_48 the settled view, still block shot 3
+Когда frames 1
+Тогда-вид cut_49 the settled view, still block shot 4
+Когда frames 1
+Тогда-вид cut_50 the settled view, still block shot 5
+Когда frames 1
+Тогда-вид cut_51 the settled view, still block shot 6
+Когда frames 1
+Тогда-вид cut_52 the settled view, still block shot 7
+Когда frames 1
+Тогда-вид cut_53 the settled view, still block shot 8
+Когда frames 1
+Тогда-вид cut_54 the settled view, still block shot 9
+Когда frames 1
+Тогда-вид cut_55 the settled view, still block shot 10
+Когда frames 1
+Тогда-вид cut_56 the settled view, still block shot 11
+Когда frames 1
+Тогда-вид cut_57 the settled view, still block shot 12
+Когда frames 1
+Тогда-вид cut_58 the settled view, still block shot 13
+Когда frames 1
+Тогда-вид cut_59 the settled view, still block shot 14
+Когда frames 1
+Тогда-вид cut_60 the same view, the last shot of the still block: the barn side, its shadow on the ground, the sky; the grass stands as still as on the reference tsr100_15 (S:/DesertEngine-scratch/RENDER-AUDIT-KO-FAR/frames/scn-1204-111458)
+Порог cut_60 flickerblock:cut_45 < 0.00544

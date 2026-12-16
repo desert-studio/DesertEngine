@@ -1,0 +1,157 @@
+# GRASS-COVERAGE: the meadow of FIELD_Barn under a camera raised 0.04 deg a frame (0.78 render px at 87 %, 0.90 px at 100 %: never a whole pixel), no wind: None, FXAA, SMAA, TAA against the same poses held 32 frames under TAA, at the level, at 100 % and at an explicit 77 % (the palette offers 33/50/58/67/77/100/150/200; the level's 87 is covered above), then the Runtime.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series tnone --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид tnone_15 None at the level's render scale (100 % for a method with no history): blades and seed heads keep their shape and brightness from frame to frame, no pixel of a blade flips
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series tfxaa --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид tfxaa_15 FXAA, the same poses: the same, no blade flashing
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series tsmaa --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид tsmaa_15 SMAA, the same poses: the same
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series ttaa --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид ttaa_15 TAA, the same poses: the same
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series tref --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид tref_15 TAA, every pose held 32 frames: the reference without aliasing
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series n100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид n100_15 None at 100 % render scale, the step 0.90 px: the same calm blades as at 87 %
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series r100 --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид r100_15 TAA at 100 %, every pose held 32 frames: the reference of n100
+Когда run Quality "Quality: Resolution.Percent 77"
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series x77f --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид x77f_15 FXAA at an explicit 77 % render scale: antialiased before the upscale, edges smooth, no blade flashing
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series x77r --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид x77r_15 TAA at 77 %, every pose held 32 frames: the reference of x77f
+Когда run Quality "Quality: Resolution.Percent Level"
+# [cost] the GPU cost at the gated view, TAA: the Foliage system stays under 3.77 ms (2.770 before, +1.0 ms ceiling).
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Мерило
+Когда profile-dump
+Когда frames 16 --series cost --warmup 200
+Тогда-вид cost_15 TAA, the meadow at rest from the camera 0,250,2500 looking 0.15,-0.15,-1: the same grass, nothing missing
+Когда runtime-burst rtnone Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa None --sway 1,30 --step 0.0333
+Тогда-вид rtnone_15 Runtime, None, the camera swayed 1 px a frame, no wind: blades and seed heads keep their shape and brightness from frame to frame
+Когда runtime-burst rtfxaa Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa FXAA --sway 1,30 --step 0.0333
+Тогда-вид rtfxaa_15 Runtime, FXAA, the same sway: the same, no blade flashing
+Порог tnone_15 flickermovedmatched:tnone_0,r100 < 1.0
+Порог tnone_15 posepop:tnone,r100 < 5
+Порог tfxaa_15 flickermovedmatched:tfxaa_0,r100 < 1.0
+Порог tfxaa_15 posepop:tfxaa,r100 < 5
+Порог tsmaa_15 flickermovedmatched:tsmaa_0,r100 < 1.0
+Порог tsmaa_15 posepop:tsmaa,r100 < 5
+Порог ttaa_15 flickermovedmatched:ttaa_0,tref < 1.0
+Порог ttaa_15 posepop:ttaa,tref < 5
+Порог n100_15 flickermovedmatched:n100_0,r100 < 1.0
+Порог n100_15 posepop:n100,r100 < 5
+Порог x77f_15 flickermovedmatched:x77f_0,x77r < 1.0
+Порог x77f_15 posepop:x77f,x77r < 5
+Порог tnone_15 sharp > 36
+Порог n100_15 sharp > 36
+Порог tnone_15 shiftmean:tnone_0 > 0.5
+Порог tref_15 shiftmean:tref_0 > 0.5
+Порог n100_15 shiftmean:n100_0 > 0.5
+Порог rtnone_15 flickermovedat:rtnone_0,20 < 2.2
+Порог rtfxaa_15 flickermovedat:rtfxaa_0,20 < 2.2
+Порог rtnone_15 shiftmean:rtnone_0 > 0.5
+Порог cost_15 profile:gpu-system:Foliage < 3.77

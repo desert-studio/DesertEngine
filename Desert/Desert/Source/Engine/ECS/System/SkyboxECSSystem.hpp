@@ -39,6 +39,7 @@ namespace Desert::ECS
         Graphic::SkyLook look;
         look.RotationDegrees = skybox.Rotation;
         look.Intensity       = skybox.Intensity;
+        look.LightingScale   = skybox.LightingScale;
         look.Tint            = skybox.Tint;
         return look;
     }

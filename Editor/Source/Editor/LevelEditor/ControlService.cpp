@@ -24,6 +24,8 @@
 #include "Editor/Core/Selection/ModelingState.hpp"
 #include "Editor/Core/Selection/ModelingStateProperties.hpp"
 #include "Editor/Panels/Foliage/FoliageToolProperties.hpp"
+#include "Editor/Panels/FileExplorer/MigrateDialog.hpp"
+#include "Editor/Import/SourceScene.hpp"
 #include "Editor/Core/Selection/ViewportMode.hpp"
 #include "Editor/Core/Selection/SelectionManager.hpp"
 #include "Editor/Core/Selection/UIPreview.hpp"
@@ -52,6 +54,7 @@
 #include <Engine/Graphic/DrawCounters.hpp>
 #include <array>
 #include <Engine/Graphic/GeometryPool.hpp>
+#include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/GpuDriven/DrawCommandCache.hpp>
 #include <Engine/Core/CameraEntityView.hpp>
 #include <Engine/Core/Scene.hpp>
@@ -78,9 +81,10 @@
 #include <glm/gtc/quaternion.hpp>
 #include <Common/Json/Json.hpp>
 #include <Engine/Core/Serialize/WorldPartitionRules.hpp>
-#include <Engine/Core/Serialize/WorldPartitionStreamingPerformance.hpp>
 #include <Engine/ECS/System/PhysicsBodyLifetime.hpp>
 #include <format>
+#include <string_view>
+#include <utility>
 #include <Engine/ECS/CameraComponent.hpp>
 #include <Engine/ECS/DirectionLightComponent.hpp>
 #include <Engine/ECS/PrefabComponent.hpp>
@@ -95,14 +99,21 @@
 #include <Engine/Graphic/Systems/Scene/Shadows/VirtualShadowMap.hpp>
 #include <Engine/Graphic/Systems/Scene/PathTracing/PathTracer.hpp>
 #include <Engine/Graphic/Neural/NeuralRadianceCache.hpp>
+#include <Engine/Runtime/ResourceRegistry.hpp>
+#include <Engine/Runtime/Services/Texture/TextureService.hpp>
 
 namespace Desert::Editor
 {
     namespace
     {
-        // The census entries only the frame itself decides, written when it is announced (OnFramePresented's
-        // noteAfterFrame): a frame being built cannot know them, so the window capture's expectation leaves them
-        // out (RecordWindowCaptureIfDue).
+        // The census entries only the frame itself decides. THEIR OWNER IS THE LAST BUILT FRAME and their one
+        // writer is its announcement (OnFramePresented's noteAfterFrame); SampleFrameQuiescence carries them over
+        // into each fresh census unchanged and never writes them. A frame being built cannot know them, so the
+        // window capture's expectation leaves them out (RecordWindowCaptureIfDue).
+        // THE GUARANTEE: a raised entry keeps the census unsettled, so MeasureHoldsFrame is false and the next
+        // frame IS built (off the count, clock held) - the only frame that can lower it. A census that erased them
+        // before the frame read as settled, held every frame, and the entry raised again on each interface-only
+        // present: the measure never settled after a camera cut (GRASS-CUT-SETTLE D1, D2).
         constexpr Control::PendingWork kDecidedByTheFrame[] = {
              Control::PendingWork::Displacement, Control::PendingWork::SubsurfaceHistory,
              Control::PendingWork::MaterialPipelines, Control::PendingWork::GrassInstances };
@@ -427,8 +438,37 @@ namespace Desert::Editor
     //   OnFramePresented                        judge the frame; take the shot; release the reply
     // =============================================================================================
 
+    namespace
+    {
+        // MEM-BUDGET2 D1/D3: the ONE allocator walk of a `frames` step, split by owner (MemoryOwnerOf), closing the
+        // memory window the step's counted frames sampled. A failed walk ends the window with no split and says
+        // why: the dump then prints that no window closed, never rows of zeros.
+        void CloseMemoryWindow()
+        {
+            const Common::ResultStr<std::array<uint64_t, Graphic::kMemoryOwnerCount>> owners =
+                 Graphic::ReadAllocatorOwners();
+            if ( !owners.IsSuccess() )
+            {
+                LOG_ERROR( "[Control] memory window not closed: {}", owners.GetError() );
+                Graphic::MemoryWatch::DiscardWindow();
+                return;
+            }
+            Graphic::MemoryWatch::CloseWindow( owners.GetValue() );
+        }
+    } // namespace
+
     void ControlService::ServiceChannel()
     {
+        // THE MEMORY WINDOW CLOSES FIRST (MEM-BUDGET2 D1), on the update after a `frames` step's last counted frame:
+        // that frame's transients are still placed (nothing uncounted was built since), its sample is in the window
+        // (Renderer::WaitFrameSlot ran before this update), and the walk's milliseconds land on no counted frame's
+        // capture - the profiler closes the capture on this frame's BeginFrame. Before every request, so a dump read
+        // on this update sees the closed window.
+        if ( m_MemoryWindowClosing )
+        {
+            m_MemoryWindowClosing = false;
+            CloseMemoryWindow();
+        }
         // THE CHANNEL'S CLOCK ADVANCES WHEN AN UPDATE BEGINS TO BUILD A FRAME, NOT WHEN ONE IS PRESENTED
         // (FRAME-SLOT-1): m_FrameIndex is the serial of the frame this update builds, read by every arm below
         // and carried by that frame's presented notification (EditorLayer::CaptureFramePresented). In today's loop
@@ -463,19 +503,32 @@ namespace Desert::Editor
         // - so `frames N` is exactly N steps of the camera and of the world's clock (DrivenPreviewCounting)
         // whatever the runner's poll cost between steps. An idle frame between two requests moves neither: a
         // camera that stepped on them gave two plays of one pan different frames (GRASS-T0 D1). Inside a frame
-        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up.
+        // burst the two advance once per pose (Common::FrameBurst::AdvancesOn) and hold through the warm-up; a
+        // Play the channel drives takes its fixed step on the same frames, and outside Play every frame of the
+        // burst, warm-up included, is one fixed step of the frame's timestep (DrivenFrameSeconds).
         m_FrameCounted  = m_FramesUntil.has_value();
         m_FrameAdvances = m_FrameCounted;
         if ( m_Burst && m_FrameCounted )
             if ( const std::optional<uint32_t> frame = BurstFrameOf( m_FrameIndex ) )
+            {
                 m_FrameAdvances = m_Burst->Burst.AdvancesOn( *frame );
+                // The pre-exposure follows the adapted luminance one frames-in-flight read-back later
+                // (SceneRenderer: ScenePreExposure's source).
+                if ( m_Burst->Burst.SettlesExposureOn( *frame, EngineContext::GetInstance().GetMaxFramesInFlight() ) )
+                    SettleBurstExposure();
+            }
+        // Only the editor camera is driven from here; in Play the pose is the world's step (DrivenFrameSeconds).
         if ( m_FrameAdvances )
             if ( ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera() )
                 m_CameraDrive.Step( *camera );
         if ( !m_Measure )
             return;
         // An uncounted frame of an editor still settling (streaming, compiling) is built off the count with the
-        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for.
+        // clock held, so the wait a shot needs can end; said once per stretch, with what it waits for. An
+        // unsettled census never holds the frame (MeasureHoldsFrame), but this count reads the census of the
+        // update before, while the hold reads the one sampled during this update: the stretch's last update may
+        // find the fresh census settled and be held. So the N of "settled after N" is the number of uncounted
+        // frames built, or that number plus one.
         const bool settling = !m_FrameCounted && !m_FrameQuiescence.Settled();
         if ( settling && !m_MeasureSettling )
             LOG_INFO( "[Control] measure: the editor is not settled ({}); uncounted frames render with the clock "
@@ -532,16 +585,103 @@ namespace Desert::Editor
             return reply;
         if ( !burst.Error.empty() )
             return Control::Response::Failure( reply.Id(), burst.Error );
+        // A series is the views of the one scene CutBurstViews cut: Play entered or left on the way swaps the
+        // active scene, and images of two scenes, the second never cut, are no series.
+        const auto& activeScene = m_Workspace.ActiveScene();
+        if ( burst.CutScene.expired() || burst.CutScene.lock() != activeScene )
+            return Control::Response::Failure(
+                 reply.Id(), std::format( "the series '{}' changed scene before its last pose (Play entered or "
+                                          "left); its images are not one view's consecutive poses.",
+                                          burst.Burst.Series ) );
         if ( burst.Written != burst.Burst.Poses )
             return Control::Response::Failure(
                  reply.Id(),
                  std::format( "the series '{}' ended with {} of its {} images written; the log has the "
                               "frames that had no copy.",
                               burst.Burst.Series, burst.Written, burst.Burst.Poses ) );
+        // In a Play the channel drives every pose is ONE fixed step of the world (DrivenFrameSeconds), and the
+        // world's clock counts the steps it took. A step the scene held back (SceneWorkspace: Play's time stops
+        // while streaming waits for the cell under the camera) leaves two images of one pose, and a frozen series
+        // reads calm in every flicker metric: refused, never handed over as consecutive steps. Outside Play there
+        // is no world clock to check: every frame of the burst took the fixed step and the preview clock counts
+        // poses.
+        if ( burst.PlayClockAtStart )
+        {
+            const double step  = static_cast<double>( ShotOptions::PlayStepSeconds );
+            const double asked = static_cast<double>( burst.Burst.Poses ) * step;
+            const auto   now   = PlaySimulatedSeconds();
+            if ( !now )
+                return Control::Response::Failure(
+                     reply.Id(), std::format( "the series '{}' began in Play and Play ended before its last pose; its "
+                                              "images are not {} consecutive steps of the world.",
+                                              burst.Burst.Series, burst.Burst.Poses ) );
+            const double moved = *now - *burst.PlayClockAtStart;
+            if ( moved < asked - 0.5 * step || moved > asked + 0.5 * step )
+                return Control::Response::Failure(
+                     reply.Id(),
+                     std::format( "the series '{}' moved Play's clock by {:.4f} s where its {} poses step {:.4f} s: a "
+                                  "step was held (streaming waits for the cell under the camera) or taken twice; "
+                                  "its images are not consecutive steps of the world.",
+                                  burst.Burst.Series, moved, burst.Burst.Poses, asked ) );
+        }
         rfl::Generic::Object payload;
         payload["series"] = rfl::Generic( burst.Burst.Series );
         payload["images"] = rfl::Generic( static_cast<int64_t>( burst.Written ) );
         return Control::Response::Success( reply.Id(), std::move( payload ) );
+    }
+
+    namespace
+    {
+        // The refusal of whatever addresses the active scene's views when there is no scene.
+        constexpr std::string_view NoSceneReason = "there is no scene, so there is no view to address.";
+
+        // THE ONE WALK OVER THE ACTIVE SCENE'S VIEWS: the renderer of every view whose camera @p feeds accepts.
+        template <typename Feeds, typename Apply>
+        void ForEachViewRenderer( SceneWorkspace& workspace, Feeds&& feeds, Apply&& apply )
+        {
+            if ( const auto& scene = workspace.ActiveScene() )
+                for ( size_t view = 0; view < scene->GetViewCount(); ++view )
+                    if ( feeds( scene->GetViewCamera( view ).get() ) )
+                        if ( auto* renderer = scene->GetViewRenderer( view ) )
+                            apply( *renderer );
+        }
+
+        // Every view of the active scene, whatever camera feeds it: a frame burst's views, in the editor and
+        // in Play alike (CutBurstViews, SettleBurstExposure).
+        template <typename Apply>
+        void ForEachRenderer( SceneWorkspace& workspace, Apply&& apply )
+        {
+            ForEachViewRenderer(
+                 workspace, []( const ::Desert::Core::Camera* ) { return true; }, std::forward<Apply>( apply ) );
+        }
+
+        // Only the views @p camera feeds: a placed pose of the editor camera (CutViewsOf).
+        template <typename Apply>
+        void ForEachRendererOf( SceneWorkspace& workspace, const ::Desert::Core::EditorCamera& camera,
+                                Apply&& apply )
+        {
+            ForEachViewRenderer(
+                 workspace, [&camera]( const ::Desert::Core::Camera* viewCamera )
+                 { return viewCamera == &camera; }, std::forward<Apply>( apply ) );
+        }
+    } // namespace
+
+    ControlService::StreamingBlock::StreamingBlock( Runtime::TextureService& textures, uint32_t& holders )
+        : m_Textures( &textures ), m_Holders( &holders )
+    {
+        if ( ( *m_Holders )++ == 0 )
+            m_Textures->SetStreamingBlocking( true );
+    }
+
+    ControlService::StreamingBlock::StreamingBlock( StreamingBlock&& other ) noexcept
+        : m_Textures( std::exchange( other.m_Textures, nullptr ) ), m_Holders( std::exchange( other.m_Holders, nullptr ) )
+    {
+    }
+
+    ControlService::StreamingBlock::~StreamingBlock()
+    {
+        if ( m_Textures != nullptr && --( *m_Holders ) == 0 )
+            m_Textures->SetStreamingBlocking( false );
     }
 
     void ControlService::CutViewsOf( const ::Desert::Core::EditorCamera& camera )
@@ -551,11 +691,22 @@ namespace Desert::Editor
         // histories reprojected from the old pose are reset. Without it the temporal history of the pose before
         // (a far view seconds away) was reprojected into the new one and settled over seconds as a pale block with
         // a straight edge (GRASS-SETTLE p21). A camera a person flies is never cut.
-        if ( const auto& scene = m_Workspace.ActiveScene() )
-            for ( size_t view = 0; view < scene->GetViewCount(); ++view )
-                if ( scene->GetViewCamera( view ).get() == &camera )
-                    if ( auto* renderer = scene->GetViewRenderer( view ) )
-                        renderer->ResetTemporalHistory();
+        ForEachRendererOf( m_Workspace, camera, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
+    }
+
+    void ControlService::CutBurstViews()
+    {
+        // A FRAME BURST STARTS: every view of the active scene is cut as a placed pose cuts its views. The series
+        // belongs to the scene's views, not to the editor camera, so a Play view (the pawn's camera entity) is
+        // cut the same way (GRASS-SPARKLE D2: a burst in Play was refused for want of an editor camera).
+        ForEachRenderer( m_Workspace, []( auto& renderer ) { renderer.ResetTemporalHistory(); } );
+    }
+
+    void ControlService::SettleBurstExposure()
+    {
+        // A FRAME BURST'S WARM-UP ENDS (Common::FrameBurst::SettlesExposureOn): every view of the active scene
+        // lands its eye adaptation on what this frame measures, as CutBurstViews finds them; nothing else resets.
+        ForEachRenderer( m_Workspace, []( auto& renderer ) { renderer.SettleExposure(); } );
     }
 
     void ControlService::ServiceRequest()
@@ -730,9 +881,25 @@ namespace Desert::Editor
 
     std::optional<float> ControlService::DrivenFrameSeconds() const
     {
-        if ( !m_ControlSocket.IsListening() || !PlaySimulatedSeconds() )
+        if ( !m_ControlSocket.IsListening() )
             return std::nullopt;
-        return m_AdvanceUntil ? ShotOptions::PlayStepSeconds : 0.0f;
+        if ( m_Play.InPlayMode() )
+        {
+            if ( !PlaySimulatedSeconds() )
+                return std::nullopt;
+            // A frame burst steps Play on the frames it steps the camera drive on - ServiceChannel's one verdict,
+            // a pose's first frame (Common::FrameBurst::AdvancesOn) - so a burst's images are consecutive steps of
+            // the world. FinishBurst refuses the series whose steps the world did not take.
+            return ( m_AdvanceUntil || ( m_Burst && m_FrameAdvances ) ) ? ShotOptions::PlayStepSeconds : 0.0f;
+        }
+        // Outside Play the world's clock is the preview clock (DrivenPreviewCounting), but the frame's step still
+        // drives what integrates time above it - the auto exposure adapts by it (SceneRenderer, AEAverage). Every
+        // frame of a frame burst, warm-up included, takes the one fixed step, so the exposure path of a replay is
+        // a function of its frames and never of the wall clock: two plays of one burst took two paths and stored
+        // two pictures (GRASS-FLICKER-RESIDUE D5). Without a burst the caller keeps its own step.
+        if ( m_Burst )
+            return ShotOptions::PlayStepSeconds;
+        return std::nullopt;
     }
 
     std::optional<bool> ControlService::DrivenPreviewCounting() const
@@ -746,6 +913,8 @@ namespace Desert::Editor
 
     bool ControlService::MeasureHoldsFrame() const
     {
+        // Held only on a settled census, and the census carries the last built frame's own verdict on the entries
+        // it decides (kDecidedByTheFrame): a frame that left any of them raised is followed by a built frame.
         return m_Measure && !m_FrameCounted && DrivenPreviewCounting().has_value() && m_FrameQuiescence.Settled();
     }
 
@@ -759,27 +928,12 @@ namespace Desert::Editor
 
     std::optional<double> ControlService::PlaySimulatedSeconds() const
     {
-        if ( !m_Play.InPlayMode() )
-            return std::nullopt;
-        const auto scene = m_Workspace.ActiveScene();
-        if ( !scene )
-            return std::nullopt;
-        const auto* system = scene->FindSystem<ECS::PhysicsECSSystem>();
-        const auto* world  = system != nullptr ? system->GetPhysicsWorld() : nullptr;
-        if ( world == nullptr )
-            return std::nullopt;
-        return world->GetSimulatedSeconds();
+        return m_Play.SimulatedSeconds();
     }
 
     bool ControlService::PlayWaitsBehindOverlay() const
     {
-        if ( !m_Play.InPlayMode() )
-            return false;
-        const auto scene = m_Workspace.ActiveScene();
-        if ( !scene )
-            return false;
-        const auto* wait = scene->GetRegistry().try_ctx<::Desert::Core::WorldStreamingWait>();
-        return wait != nullptr && wait->Assessment.Blocks();
+        return m_Play.WaitsBehindStreaming();
     }
 
     void ControlService::SampleFrameQuiescence( const bool startupLoading, const bool reflectionCapturesFilling,
@@ -842,6 +996,7 @@ namespace Desert::Editor
         {
             m_FramesUntil.reset();
             ::Common::Profiling::Profiler::Get().EndCapture(); // a dump after the wait reads exactly its frames
+            m_MemoryWindowClosing = true;                      // and the memory window its frames sampled
         }
         quiescence.Set( Control::PendingWork::FrameCount, m_FramesUntil.has_value() );
         // THE SAME PICTURE THE --shot GATE WAITS FOR (ShotRecordGate): a frame drawn while the reflection
@@ -881,6 +1036,10 @@ namespace Desert::Editor
         // after it.
         quiescence.Set( Control::BackgroundWork::HLODBuild, hlodBuild );
         quiescence.Set( Control::BackgroundWork::LiveCoding, liveCoding );
+        // The entries the frame decides are not this sampler's to write (kDecidedByTheFrame): the last built
+        // frame's announcement owns them, so they cross into the fresh census as that frame left them.
+        for ( const Control::PendingWork work : kDecidedByTheFrame )
+            quiescence.Set( work, m_FrameQuiescence.Get( work ) );
         m_FrameQuiescence = quiescence;
     }
 
@@ -945,8 +1104,9 @@ namespace Desert::Editor
         }
         // The clock is not advanced here: ServiceChannel advances it when the next update begins its frame.
         // THE FRAME IS JUDGED BY ITS OWN CENSUS (@p built, OVERLAP-ON-3) plus the four entries the frame itself
-        // decides, below. The channel's live census takes those four as well, as it always has (`state`,
-        // RecordWindowCaptureIfDue): in the serial loop the two are one value.
+        // decides, below. This is their ONLY writer (kDecidedByTheFrame): the channel's live census takes them
+        // here and keeps them through every SampleFrameQuiescence until the next built frame is announced
+        // (`state`, RecordWindowCaptureIfDue, MeasureHoldsFrame read them there).
         Control::EditorQuiescence judged = built.Quiescence;
         // The world behind the loading overlay is still arriving (SampleFrameQuiescence): its after-the-frame
         // entries describe what the dim hides.
@@ -1662,16 +1822,35 @@ namespace Desert::Editor
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Value[0] );
                 else
                 {
-                    // A FRAME BURST (Common::FrameBurst, UE Movie Render Queue): the editor camera's views are cut
+                    // A FRAME BURST (Common::FrameBurst, UE Movie Render Queue): the active scene's views are cut
                     // as a placed pose cuts them, then every frame of the burst is counted - none renders between
-                    // two of them - so two plays of one burst give the same images.
-                    ::Desert::Core::EditorCamera* camera = m_Workspace.ActiveEditorCamera();
-                    if ( camera == nullptr )
-                        return Control::Response::Failure( request.Id, NoEditorCameraReason() );
-                    CutViewsOf( *camera );
-                    m_Burst       = RunningBurst{ *request.Burst, m_FrameIndex };
+                    // two of them - so two plays of one burst give the same images. It needs a scene, not the
+                    // editor camera: in Play the pose is the world's fixed step and the view the game's.
+                    if ( !m_Workspace.ActiveScene() )
+                        return Control::Response::Failure( request.Id, std::string( NoSceneReason ) );
+                    // In Play a pose is one fixed step of the world's clock (DrivenFrameSeconds); a Play without
+                    // one would run the series on the wall clock and hand over images that are no steps at all.
+                    const std::optional<double> playClock = PlaySimulatedSeconds();
+                    if ( m_Play.InPlayMode() && !playClock )
+                        return Control::Response::Failure(
+                             request.Id,
+                             "a series in Play steps the world's clock once per pose, and this Play has "
+                             "none to step (the scene has no running physics world)." );
+                    // From the cut on, the texture streamer settles every move before a frame is drawn
+                    // (StreamingBlock), so a replay samples the mips its own frames asked for (GRASS-FLICKER-CYCLE
+                    // D7: the quiescence wait holds only uncounted frames, and every burst frame is counted).
+                    CutBurstViews();
+                    m_Burst.reset(); // the old owner lets the streamer go before the new one holds it
+                    Runtime::TextureService& textures = *Runtime::ResourceRegistry::GetTextureService();
+                    m_Burst.emplace( RunningBurst{ *request.Burst, m_FrameIndex, playClock,
+                                                   m_Workspace.ActiveScene(),
+                                                   StreamingBlock{ textures, m_StreamingHolders } } );
                     m_FramesUntil = m_FrameIndex + static_cast<uint64_t>( request.Burst->TotalFrames() );
                 }
+                // MEM-BUDGET2 D1: the memory window of these counted frames, both forms - the renderer's frame
+                // sample folds the allocator's sums into it, the update after the last one closes it with the split.
+                Graphic::MemoryWatch::OpenWindow();
+                m_MemoryWindowClosing = false;
                 // CLOUD-MARCH-COST-4: the wait is also the profiler's frame-exact capture, so a profile-dump
                 // after it averages these frames (a whole 360-frame turn), not the last 0.5 s bucket.
                 ::Common::Profiling::Profiler::Get().BeginCapture();
@@ -1687,6 +1866,19 @@ namespace Desert::Editor
                 // goes to editor.log; the reply only says it was written.
                 ProfilerWindow::DumpProfilerToLog( m_Workspace.PrimaryRenderer(), m_Workspace.ActiveScene().get() );
                 return Control::Response::Success( request.Id );
+            }
+
+            case Control::Op::FrameLog:
+                // UE CSV profiler's named capture; the rows are the Play session's frame log (FrameLogRecorder).
+                return Control::Response::From( request.Id,
+                                                m_Play.FrameLog().Apply( request.LogAction, request.Segment ) );
+
+            case Control::Op::LwcProbe:
+            {
+                const auto id = ControlEntityId( request.Entity );
+                if ( !id )
+                    return Control::Response::Failure( request.Id, id.GetError() );
+                return Control::Response::From( request.Id, m_Play.ProbeLwc( id.GetValue() ) );
             }
 
             case Control::Op::Lua:
@@ -1740,12 +1932,7 @@ namespace Desert::Editor
                 // or relative to it), or an absolute path.
                 std::filesystem::path asset( request.Path );
                 if ( asset.is_relative() )
-                {
-                    const auto first = asset.begin();
-                    asset            = ( first != asset.end() && *first == "Content" )
-                                            ? Common::Constants::Path::ASSETS_PATH / asset.lexically_relative( "Content" )
-                                            : Common::Constants::Path::ASSETS_PATH / asset;
-                }
+                    asset = Common::Constants::Path::ASSETS_PATH / Control::ProtocolDetail::AssetKeyOf( request.Path );
                 if ( std::error_code ec; !std::filesystem::is_regular_file( asset, ec ) )
                     return Control::Response::Failure( request.Id,
                                                        std::format( "spawn: no asset file '{}'", asset.generic_string() ) );
@@ -1816,6 +2003,54 @@ namespace Desert::Editor
                 if ( const auto saved = m_SceneFiles.SaveOpenSceneAs( request.SceneName ); !saved )
                     return Control::Response::Failure( request.Id, saved.GetError() );
                 return Control::Response::Success( request.Id );
+            }
+            case Control::Op::Migrate:
+            {
+                // The Content Browser's one migrate path (MigrateDialog.hpp MigrateAsset): plan, execute a plan with
+                // no refusal, one [AssetMigrate] line in the log; a refusal answers with that line as the error.
+                const auto migrated = MigrateAsset( request.MigrateAsset, request.MigrateTarget );
+                if ( !migrated )
+                    return Control::Response::Failure( request.Id, migrated.GetError() );
+                Common::Json::Object payload;
+                payload["report"] = Common::Json::Value( migrated.GetValue() );
+                return Control::Response::Success( request.Id, std::move( payload ) );
+            }
+            case Control::Op::ImportScene:
+            {
+                // The one scene import (SourceScene.hpp ImportSourceScene: read, build, one [SceneImport] line,
+                // the stored report for an unchanged source); a refusal answers with its reason as the error.
+                SourceSceneBuildOptions options;
+                options.DefaultPawn = request.ImportPawn;
+                const auto imported = ImportSourceScene( request.ImportSource, request.ImportScene, options );
+                if ( !imported )
+                    return Control::Response::Failure( request.Id, imported.GetError() );
+                const SourceSceneReport& report = imported.GetValue();
+                const auto               count  = []( const uint64_t value )
+                { return Common::Json::Value( static_cast<int64_t>( value ) ); };
+                const auto subjects = []( const std::vector<SourceSceneNote>& notes )
+                {
+                    Common::Json::Value::Array named;
+                    named.reserve( notes.size() );
+                    for ( const auto& note : notes )
+                        named.push_back( Common::Json::Value( note.Subject + ": " + note.Reason ) );
+                    return Common::Json::Value( std::move( named ) );
+                };
+                Common::Json::Object payload;
+                payload["sourceInstances"] = count( report.Source.Instances );
+                payload["sourceObjects"]   = count( report.Source.Objects );
+                payload["sourceMeshes"]    = count( report.Source.UniqueMeshes );
+                payload["sourceTriangles"] = count( report.Source.Triangles );
+                payload["instances"]       = count( report.InstancesWritten );
+                payload["objects"]         = count( report.ObjectsWritten );
+                payload["meshes"]          = count( report.MeshesWritten );
+                payload["materials"]       = count( report.MaterialsWritten );
+                payload["textures"]        = count( report.TexturesWritten );
+                payload["fields"]          = count( report.FoliageFields );
+                payload["colliding"]       = count( report.CollidingMeshes );
+                payload["upToDate"]        = Common::Json::Value( report.UpToDate );
+                payload["excluded"]        = subjects( report.Excluded );
+                payload["approximated"]    = subjects( report.Approximated );
+                return Control::Response::Success( request.Id, std::move( payload ) );
             }
 
             case Control::Op::NnCheck:
@@ -1935,9 +2170,10 @@ namespace Desert::Editor
     std::string ControlService::NoEditorCameraReason() const
     {
         if ( !m_Workspace.ActiveScene() )
-            return "there is no scene, so there is no view to address.";
-        return "the active view has no camera to address: it is neither the editor's fly camera nor, in Play, "
-               "a camera entity the player looks through. Open a scene view, or leave Play ('Action' / 'Stop').";
+            return std::string( NoSceneReason );
+        return "the active view has no camera this command can address: it addresses the editor's fly camera "
+               "(in Play only the pose and the lens of the camera entity the player looks through, never a glide, "
+               "spin or tilt). Open a scene view, or leave Play ('Action' / 'Stop').";
     }
 
     // `selection set SunElevation|SunAzimuth <deg>`: the Details direction widget's two numbers, through the same
@@ -2237,6 +2473,13 @@ namespace Desert::Editor
                     renderer->ReleaseWorldResources();
             }
             m_Measure               = request.MeasureOn;
+            // MEM-BUDGET2 D2: the streamer blocks from `measure on` to `measure off` (StreamingBlock), so the
+            // textures ReleaseWorldResources dropped above are streamed back whole before the next frame draws,
+            // and a dump between two `frames` steps never reads a streamer in mid re-read.
+            if ( !m_Measure )
+                m_MeasureStreaming.reset();
+            else if ( !m_MeasureStreaming )
+                m_MeasureStreaming.emplace( *Runtime::ResourceRegistry::GetTextureService(), m_StreamingHolders );
             m_MeasureSettling = false;
             m_MeasureSettlingFrames = 0;
             LOG_INFO( "[Control] measure {} ({} view(s))", m_Measure ? "on" : "off", scene->GetViewCount() );

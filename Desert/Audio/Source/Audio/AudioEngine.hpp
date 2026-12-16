@@ -62,18 +62,23 @@ namespace Desert::Audio
         // Stops + destroys every voice, managed and one-shot.
         void StopAll();
 
-        // The miniaudio engine, for a producer that streams its own PCM into the mix. nullptr without a device.
-        ma_engine* GetNativeEngine();
-        // The sound group of @p soundClass, for such a producer. nullptr without a device or when AudioMix does
-        // not hold the class (logged with the GUID). The pointer dies on the next MixChange::Classes: a producer
-        // compares AudioMix::Version() and asks again.
-        ma_sound* GetClassGroup( const SoundClassId& soundClass );
+        // True once the output device is open (opens it on first ask); false when miniaudio failed to start.
+        [[nodiscard]] bool HasDevice();
 
         // Per-frame housekeeping: reclaims finished one-shots.
         void Update();
 
     private:
+        friend class StreamingVoice; // streams its own PCM into the mix through the native engine and a class group
+
         AudioEngine();
+
+        // The miniaudio engine. nullptr without a device.
+        ma_engine* GetNativeEngine();
+        // The sound group of @p soundClass. nullptr without a device or when AudioMix does not hold the class
+        // (logged with the GUID). The pointer dies on the next MixChange::Classes: the caller compares
+        // AudioMix::Version() and asks again.
+        ma_sound* GetClassGroup( const SoundClassId& soundClass );
 
         struct Impl;
         std::unique_ptr<Impl> m_Impl;

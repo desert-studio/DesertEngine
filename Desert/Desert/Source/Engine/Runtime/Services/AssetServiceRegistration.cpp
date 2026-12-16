@@ -5,6 +5,7 @@
 #include <Engine/Assets/ContentRegistry.hpp>
 #include <Engine/Assets/MaterialAsset.hpp>
 #include <Engine/Assets/Mesh/MeshAsset.hpp>
+#include <Engine/Assets/Mesh/StaticMeshAsset.hpp>
 #include <Engine/Assets/Skybox/SkyboxAsset.hpp>
 #include <Engine/Assets/TextureAsset.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
@@ -16,6 +17,7 @@
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Geometry/MeshLOD.hpp>
 #include <Engine/Graphic/GeometryPool.hpp>
+#include <Engine/Graphic/GeometryPoolSpan.hpp>
 
 #include <algorithm>
 #include <array>
@@ -207,16 +209,21 @@ namespace Desert::Runtime
         }
 
         // THE POOL IS SIZED FOR THE CLOSURE BEFORE ITS FIRST MESH IS BUILT (FIELD-MEM): one reservation of the
-        // geometry the read-but-unbuilt meshes will upload (vertices per arena, indices with the static LOD chain:
-        // baked levels as cooked, generated ones at their targets), so the builds that follow add no page.
-        // Meshes already built (shared with the scene before) upload nothing and are not counted.
-        void ReserveClosureGeometry( const MeshService&                                      meshes,
-                                     const std::vector<Assets::ContentRegistry::ClosureRow>& closure )
+        // geometry the read-but-unbuilt meshes will upload (vertices per arena; indices with the static LOD chain
+        // - baked levels as cooked, generated ones at their targets - and a virtual-geometry mesh's cluster words,
+        // which StaticMesh writes right after its indices in the same span, MEM-BUDGET D13), so the builds that
+        // follow add no page. Meshes already built (shared with the scene before) upload nothing and are not
+        // counted. Returns the index elements reserved (0: nothing reserved).
+        uint64_t ReserveClosureGeometry( const MeshService&                                      meshes,
+                                         const std::vector<Assets::ContentRegistry::ClosureRow>& closure )
         {
             std::array<uint64_t, Graphic::kGeometryArenaCount> vertices{};
-            uint64_t                                            indices = 0;
-            std::vector<Assets::AssetHandle>                    seen    = meshes.BuiltHandles();
-            std::size_t                                         counted = 0;
+            uint64_t                                            indices      = 0; // the meshes' index spans
+            uint64_t                                            baseIndices  = 0;
+            uint64_t                                            chainIndices = 0;
+            uint64_t                                            clusterWords = 0;
+            std::vector<Assets::AssetHandle>                    seen         = meshes.BuiltHandles();
+            std::size_t                                         counted      = 0;
             for ( const auto& row : closure )
             {
                 if ( !IsMeshKind( row.Kind ) || std::find( seen.begin(), seen.end(), row.Handle ) != seen.end() )
@@ -225,33 +232,58 @@ namespace Desert::Runtime
                 const Assets::MeshAsset* asset = meshes.GetAsset( row.Handle );
                 if ( asset == nullptr )
                     continue; // its read failed: the build refuses it by name, nothing is uploaded
-                const bool skinned = asset->IsSkinned();
-                auto&      arena   = vertices[static_cast<std::size_t>(
-                     skinned ? Graphic::GeometryArena::Skinned : Graphic::GeometryArena::Static )];
+                // ONE ALLOCATION PER MESH (GeometryPool::RT_Allocate): its vertices, and its indices with its
+                // cluster words, each take a span rounded to the pool's granule (GeometryPoolSpan.hpp) - the sum
+                // of those spans is what the pool takes, so it is what is reserved.
+                const bool                  skinned   = asset->IsSkinned();
+                const Graphic::GeometryArena arenaKind = skinned ? Graphic::GeometryArena::Skinned
+                                                                 : Graphic::GeometryArena::Static;
+                uint64_t                    meshVertices = 0;
+                uint64_t                    meshIndices  = 0;
+                uint64_t                    meshWords    = 0;
                 for ( const Submesh& submesh : asset->GetSubmeshes() )
                 {
-                    arena += submesh.VertexCount;
-                    indices += submesh.IndexCount;
-                    uint64_t chainIndices = 0;
+                    meshVertices += submesh.VertexCount;
+                    meshIndices += submesh.IndexCount;
+                    baseIndices += submesh.IndexCount;
+                    uint64_t chain = 0;
                     if ( !submesh.LodChainCooked )
-                        chainIndices = Geometry::AutoLODIndexTarget( submesh.IndexCount, Geometry::UnbakedLODChain() );
+                        chain = Geometry::AutoLODIndexTarget( submesh.IndexCount, Geometry::UnbakedLODChain() );
                     else
                         for ( const auto& level : submesh.BakedLODs )
-                            chainIndices += level.size() * 3;
-                    indices += chainIndices;
+                            chain += level.size() * 3;
+                    chainIndices += chain;
+                    meshIndices += chain;
                     // A skinned level carries its own vertex copies (SkinnedMesh::GetSkinnedLODs): about one per
                     // triangle of the level (a closed surface has half as many vertices as triangles).
                     if ( skinned )
-                        arena += chainIndices / 3u;
+                        meshVertices += chain / 3u;
                 }
+                // Every submesh's cluster DAG as StaticMesh stages it: its VertexRefs, then its Triangles (a
+                // static mesh is a StaticMeshAsset, MeshFactory::CreateStatic).
+                if ( !skinned )
+                    for ( const Geometry::ClusterDag& dag :
+                          static_cast<const Assets::StaticMeshAsset*>( asset )->GetClusterDags() )
+                        meshWords += dag.VertexRefs.size() + dag.Triangles.size();
+                clusterWords += meshWords;
+                vertices[static_cast<std::size_t>( arenaKind )] +=
+                     Graphic::GeometryVertexSpan( arenaKind, meshVertices );
+                indices += Graphic::GeometryIndexSpan( meshIndices, meshWords );
                 ++counted;
             }
             if ( counted == 0 )
-                return;
+                return 0;
             const std::string what = std::format( "{} mesh(es)", counted );
+            LOG_INFO( "[GeometryPool] closure of {}: {} index elements = the spans of {} submesh + {} LOD chain + {} "
+                      "cluster words",
+                      what, indices, baseIndices, chainIndices, clusterWords );
             if ( const auto reserved = Graphic::GeometryPool::Get().RT_Reserve( what, vertices, indices );
                  !reserved.IsSuccess() )
+            {
                 LOG_ERROR( "[GeometryPool] RT_Reserve for {} refused: {}", what, reserved.GetError() );
+                return 0;
+            }
+            return indices;
         }
     } // namespace
 
@@ -294,14 +326,26 @@ namespace Desert::Runtime
             }
         }
         outcome.Rows = all.size();
-        if ( meshes != nullptr )
-            ReserveClosureGeometry( *meshes, all );
+        const uint64_t reservedIndices = meshes != nullptr ? ReserveClosureGeometry( *meshes, all ) : 0;
 
         // A rig arrives with its mesh, so the skinned ones may have become buildable only now.
         if ( meshes != nullptr )
             for ( const auto& row : closure )
                 if ( IsMeshKind( row.Kind ) )
                     outcome.DrawableMeshes += meshes->GetNow( row.Handle ) != nullptr ? 1 : 0;
+        // The reserve against the use once the closure is built; geometry the reservation missed shows as a
+        // "page +load" line before this one.
+        if ( reservedIndices != 0 )
+        {
+            const Graphic::GeometryPoolStats pool     = Graphic::GeometryPool::Get().GetStats();
+            constexpr auto                   kStatic  = static_cast<std::size_t>( Graphic::GeometryArena::Static );
+            constexpr auto                   kSkinned = static_cast<std::size_t>( Graphic::GeometryArena::Skinned );
+            LOG_INFO( "[GeometryPool] closure built: {} index elements reserved, {} of {} used in the pool; "
+                      "static vertices {} of {}, skinned vertices {} of {}; {} page(s)",
+                      reservedIndices, pool.IndicesUsed, pool.IndexCapacity, pool.VerticesUsed[kStatic],
+                      pool.VertexCapacity[kStatic], pool.VerticesUsed[kSkinned], pool.VertexCapacity[kSkinned],
+                      pool.Pages );
+        }
         return outcome;
     }
 

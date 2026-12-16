@@ -41,7 +41,7 @@
 #include <Engine/Graphic/View/DepthOfField.hpp>
 #include <Engine/Graphic/View/MotionBlur.hpp>
 #include <Engine/Graphic/View/SpatialUpscale.hpp>
-#include <Engine/Graphic/View/TemporalAA.hpp>
+#include <Engine/Graphic/View/TemporalUpscaler.hpp>
 #include <Engine/Graphic/Clouds/CloudAuthoredPayload.hpp>
 #include <Engine/Graphic/Clouds/CloudEnvironmentBake.hpp>
 #include <Engine/Graphic/Clouds/CloudMaterialValues.hpp>
@@ -1715,7 +1715,7 @@ TEST_F( ShaderCacheKeyShaderRoot, TheTerrainKeepsPerDrawDataOutOfItsSharedUnifor
             const auto& block = compiler.get_type( resource.base_type_id );
             ASSERT_FALSE( block.member_types.empty() );
             const uint32_t stride = compiler.type_struct_member_array_stride( block, 0 );
-            EXPECT_EQ( stride, 1232u ) << "the GLSL TerrainInstance and the C++ TerrainInstance disagree";
+            EXPECT_EQ( stride, 1136u ) << "the GLSL TerrainInstance and the C++ TerrainInstance disagree";
             found = true;
         }
         EXPECT_TRUE( found ) << "the vertex stage no longer reads TerrainInstances";
@@ -3270,23 +3270,14 @@ namespace
     }
 } // namespace
 
-// TAA1-B. TemporalAALayout() and SupersampleResolveLayout() are hand-written so the pass validates its binding
-// block at declare time without a device. They are a second statement of what the shaders declare, so this pins
-// them to the real reflection: a slot renamed, retyped, added or dropped in either .shader (or in either layout)
-// goes red here instead of at the first frame's record-time resolve. Every TAA_QUALITY variant the renderer
-// compiles (TemporalAA::PipelineFor: 0, 1, 2) is checked, since a variant could #if a resource out.
+// TAA1-B. SupersampleResolveLayout() (and the spatial upscale's and the sharpen's below) are hand-written so the
+// pass validates its binding block at declare time without a device. They are a second statement of what the
+// shaders declare, so this pins them to the real reflection: a slot renamed, retyped, added or dropped in a .shader
+// (or in its layout) goes red here instead of at the first frame's record-time resolve. TAA and TAAU have no
+// shader of their own: they resolve through the TSR chain (GRASS-TAA-ZERO).
 TEST( ShaderCacheKey, TemporalUpscalerLayoutsMatchTheShippedShadersReflection )
 {
     using Desert::Graphic::API::Vulkan::MakeShaderBindingLayout;
-
-    const auto taa = ShaderPath( "TemporalAA/TemporalAA.shader" );
-    for ( int quality = 0; quality < 3; ++quality )
-    {
-        const auto reflection = ReflectComputeVariant( taa, { { "TAA_QUALITY", std::to_string( quality ) } } );
-        ExpectSameLayout( MakeShaderBindingLayout( reflection, "TemporalAA" ),
-                          *Desert::Graphic::TemporalAALayout(),
-                          std::format( "TemporalAA TAA_QUALITY={}", quality ) );
-    }
 
     const auto resolve = ShaderPath( "TemporalAA/SupersampleResolve.shader" );
     ExpectSameLayout( MakeShaderBindingLayout( ReflectComputeVariant( resolve, {} ), "SupersampleResolve" ),

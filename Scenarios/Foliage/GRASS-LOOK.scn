@@ -1,0 +1,32 @@
+# GRASS-LOOK: the FIELD_Barn meadow against the photo reference (Wikimedia Commons dandelion meadows, S:/aftmp/DESIGN-GRASS-LOOK.md): sun shade between the blades, a dark tail, green hue, saturation - the scene as it is authored, automatic exposure
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 240
+Тогда-вид look the meadow as authored: dark gaps between the blades, saturated green, bright only on sun-facing tips
+Когда frames 8
+Тогда-вид look2 the same still view 8 frames later: no change a viewer can see
+Когда run View "View mode: Albedo"
+Когда frames 40
+Тогда-вид albedo the blades' albedo: green, red below green
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure false
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 0.25
+Когда run View "View mode: Shadow Factor"
+Когда frames 60
+Тогда-вид shade the sun's shadow factor at EV100 0.25 (white 227): about a fifth of the meadow is in blade shade, at every distance
+Когда run View "View mode: Lit"
+Порог look mean < 104
+Порог look mean > 85
+Порог look below:50#0,0.45,1,1 >= 7.7
+Порог look p5#0,0.45,1,1 <= 43
+Порог look sat#0,0.45,1,1 >= 0.53
+Порог look greenred#0,0.45,1,1 >= 1.13
+Порог shade below:166#0,0.45,1,1 >= 12
+Порог shade below:166#0,0.45,1,1 <= 25
+Порог look2 flicker:look < 0.75

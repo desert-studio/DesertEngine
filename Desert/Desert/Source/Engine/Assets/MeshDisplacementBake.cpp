@@ -10,7 +10,6 @@
 #include <Engine/Assets/Serialization/MeshBinary.hpp>
 #include <Engine/Assets/Shader/ShaderAsset.hpp>
 #include <Engine/Assets/TextureSourceAsset.hpp>
-#include <Engine/Core/ShaderCompiler/ShaderPreprocess/ShaderPreprocessor.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -71,13 +70,13 @@ namespace Desert::Assets
                          "template '{}' of material '{}' could not be read: {}",
                          shader->GetMetadata().Filepath.generic_string(),
                          asset->GetMetadata().Filepath.generic_string(), loaded.GetError() );
-                auto meta = Core::Preprocess::ShaderPreprocess::ParseProgramMetaForPass(
-                     shader->GetShaderContent(), shader->GetMetadata().Filepath.parent_path(), "" );
+                // The template's own answer (ShaderAsset::ProgramMeta): parsed once per loaded text, not per resolve.
+                const auto& meta = shader->ProgramMeta();
                 if ( !meta.IsSuccess() )
                     return Common::MakeFormattedError<MaterialChain>(
                          "template '{}' of material '{}': {}", shader->GetMetadata().Filepath.generic_string(),
                          asset->GetMetadata().Filepath.generic_string(), meta.GetError() );
-                chain.Meta = meta.ExtractValue();
+                chain.Meta = meta.GetValue();
                 return Common::MakeSuccess( std::move( chain ) );
             }
             return Common::MakeFormattedError<MaterialChain>(

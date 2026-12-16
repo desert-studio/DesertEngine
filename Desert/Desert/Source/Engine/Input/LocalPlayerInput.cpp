@@ -182,6 +182,14 @@ namespace Desert::Input
     {
         ResetPlay();
         m_Keys.clear();
+        m_FrameWheel = 0.0f;
+        m_Gamepad    = GamepadState{};
+    }
+
+    void LocalPlayerInput::SetFrameDevices( const float wheelDelta, const GamepadState& gamepad )
+    {
+        m_FrameWheel += wheelDelta;
+        m_Gamepad = gamepad;
     }
 
     void LocalPlayerInput::InputKey( const Input::InputKey& key, const bool pressed )
@@ -221,10 +229,12 @@ namespace Desert::Input
             const auto it = m_Keys.find( KeyStateId( key ) );
             return it != m_Keys.end() && ( it->second.Down || it->second.PressedThisFrame );
         };
-        const RawInputFrame frame = SampleRawInput(
+        RawInputFrame frame = SampleRawInput(
              m_Subsystem.MappedKeys(), mouseDelta,
              [&]( Common::KeyCode k ) { return heldThisFrame( Input::InputKey::Of( k ) ); },
              [&]( Common::MouseButton b ) { return heldThisFrame( Input::InputKey::Of( b ) ); } );
+        frame.WheelDelta = std::exchange( m_FrameWheel, 0.0f );
+        frame.Gamepad    = m_Gamepad;
         m_Subsystem.Tick( frame, deltaSeconds );
     }
 

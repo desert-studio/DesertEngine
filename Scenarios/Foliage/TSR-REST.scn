@@ -1,0 +1,219 @@
+# TSR-REST: TSR at 100 % at a still camera must be calmer than TAA at 100 % (16 shots each, wind off). Closed by S:/aftmp/DESIGN-GRASS-FLICKER-RESIDUE.md: tsr100_15 rests through the shared rest test alone (no TSR-only rejection, parallax or resurrection term), on cycle histories kept as single images and a power-of-two pre-exposure.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид taa100_0 TAA 100 %, shot 0
+Когда frames 1
+Тогда-вид taa100_1 TAA 100 %, shot 1
+Когда frames 1
+Тогда-вид taa100_2 TAA 100 %, shot 2
+Когда frames 1
+Тогда-вид taa100_3 TAA 100 %, shot 3
+Когда frames 1
+Тогда-вид taa100_4 TAA 100 %, shot 4
+Когда frames 1
+Тогда-вид taa100_5 TAA 100 %, shot 5
+Когда frames 1
+Тогда-вид taa100_6 TAA 100 %, shot 6
+Когда frames 1
+Тогда-вид taa100_7 TAA 100 %, shot 7
+Когда frames 1
+Тогда-вид taa100_8 TAA 100 %, shot 8
+Когда frames 1
+Тогда-вид taa100_9 TAA 100 %, shot 9
+Когда frames 1
+Тогда-вид taa100_10 TAA 100 %, shot 10
+Когда frames 1
+Тогда-вид taa100_11 TAA 100 %, shot 11
+Когда frames 1
+Тогда-вид taa100_12 TAA 100 %, shot 12
+Когда frames 1
+Тогда-вид taa100_13 TAA 100 %, shot 13
+Когда frames 1
+Тогда-вид taa100_14 TAA 100 %, shot 14
+Когда frames 1
+Тогда-вид taa100_15 TAA 100 %, shot 15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 200
+Тогда-вид tsr100_0 TSR 100 %, shot 0: the grass at rest on TSR High is as sharp as on TAA beside it (taa100_0), without the soft veil of run scn-1206-212901
+Когда frames 1
+Тогда-вид tsr100_1 TSR 100 %, shot 1
+Когда frames 1
+Тогда-вид tsr100_2 TSR 100 %, shot 2
+Когда frames 1
+Тогда-вид tsr100_3 TSR 100 %, shot 3
+Когда frames 1
+Тогда-вид tsr100_4 TSR 100 %, shot 4
+Когда frames 1
+Тогда-вид tsr100_5 TSR 100 %, shot 5
+Когда frames 1
+Тогда-вид tsr100_6 TSR 100 %, shot 6
+Когда frames 1
+Тогда-вид tsr100_7 TSR 100 %, shot 7
+Когда frames 1
+Тогда-вид tsr100_8 TSR 100 %, shot 8
+Когда frames 1
+Тогда-вид tsr100_9 TSR 100 %, shot 9
+Когда frames 1
+Тогда-вид tsr100_10 TSR 100 %, shot 10
+Когда frames 1
+Тогда-вид tsr100_11 TSR 100 %, shot 11
+Когда frames 1
+Тогда-вид tsr100_12 TSR 100 %, shot 12
+Когда frames 1
+Тогда-вид tsr100_13 TSR 100 %, shot 13
+Когда frames 1
+Тогда-вид tsr100_14 TSR 100 %, shot 14
+Когда frames 1
+Тогда-вид tsr100_15 TSR 100 %, shot 15
+Порог tsr100_15 flickerblock:tsr100_0 < 0.1
+Порог taa100_15 flickerblock:taa100_0 < 2
+# Moving camera and wind: every block below is ONE burst (`frames 16 --series <stem>`, Common/Core/FrameBurst.hpp) - the views are cut, the warm-up renders at the start pose, then 16 consecutive frames on a fixed step, so the blocks of a pair share the trajectory and the clock.
+# Glide (Camera.Glide 2.69, wind off). refglide (the last block: the longest step) is the reference of the glide: the same trajectory path-traced, 32 frames per pose; TAA is gated against it (flickerexcess). A moving camera's flickerblock is mostly true motion and the picture's sharpness, so TSR is gated against TAA on the same glide with the travel removed and at equal sharpness (flickermovedmatched, below). The taa100glide lines print TAA's numbers beside TSR's.
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series taa100glide --warmup 200
+Тогда-вид taa100glide_0 TAA 100 %, gliding camera, pose 0
+Тогда-вид taa100glide_1 TAA 100 %, gliding camera, pose 1
+Тогда-вид taa100glide_2 TAA 100 %, gliding camera, pose 2
+Тогда-вид taa100glide_3 TAA 100 %, gliding camera, pose 3
+Тогда-вид taa100glide_4 TAA 100 %, gliding camera, pose 4
+Тогда-вид taa100glide_5 TAA 100 %, gliding camera, pose 5
+Тогда-вид taa100glide_6 TAA 100 %, gliding camera, pose 6
+Тогда-вид taa100glide_7 TAA 100 %, gliding camera, pose 7
+Тогда-вид taa100glide_8 TAA 100 %, gliding camera, pose 8
+Тогда-вид taa100glide_9 TAA 100 %, gliding camera, pose 9
+Тогда-вид taa100glide_10 TAA 100 %, gliding camera, pose 10: the grass on TAA's glide is sharp, as in run scn-1206-212901, not blurred as in scn-1206-224501
+Тогда-вид taa100glide_11 TAA 100 %, gliding camera, pose 11
+Тогда-вид taa100glide_12 TAA 100 %, gliding camera, pose 12
+Тогда-вид taa100glide_13 TAA 100 %, gliding camera, pose 13
+Тогда-вид taa100glide_14 TAA 100 %, gliding camera, pose 14
+Тогда-вид taa100glide_15 TAA 100 %, gliding camera, pose 15: at the picture sharpness of 2af2d3b4d the TAA series shimmers no more than it did then
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 16 --series tsr100glide --warmup 200
+Тогда-вид tsr100glide_0 TSR 100 %, gliding camera, pose 0
+Тогда-вид tsr100glide_1 TSR 100 %, gliding camera, pose 1
+Тогда-вид tsr100glide_2 TSR 100 %, gliding camera, pose 2
+Тогда-вид tsr100glide_3 TSR 100 %, gliding camera, pose 3
+Тогда-вид tsr100glide_4 TSR 100 %, gliding camera, pose 4
+Тогда-вид tsr100glide_5 TSR 100 %, gliding camera, pose 5
+Тогда-вид tsr100glide_6 TSR 100 %, gliding camera, pose 6
+Тогда-вид tsr100glide_7 TSR 100 %, gliding camera, pose 7
+Тогда-вид tsr100glide_8 TSR 100 %, gliding camera, pose 8
+Тогда-вид tsr100glide_9 TSR 100 %, gliding camera, pose 9
+Тогда-вид tsr100glide_10 TSR 100 %, gliding camera, pose 10
+Тогда-вид tsr100glide_11 TSR 100 %, gliding camera, pose 11
+Тогда-вид tsr100glide_12 TSR 100 %, gliding camera, pose 12
+Тогда-вид tsr100glide_13 TSR 100 %, gliding camera, pose 13
+Тогда-вид tsr100glide_14 TSR 100 %, gliding camera, pose 14
+Тогда-вид tsr100glide_15 TSR 100 %, gliding camera, pose 15: on TSR's glide the grass ripples no more than in TAA's series of the same path
+# Wind (the scene's wind source at its own speed, still camera): TSR must not flicker more than TAA under it (+10 %).
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series taawind --warmup 200
+Тогда-вид taawind_0 TAA 100 %, wind on, still camera, pose 0
+Тогда-вид taawind_1 TAA 100 %, wind on, still camera, pose 1
+Тогда-вид taawind_2 TAA 100 %, wind on, still camera, pose 2
+Тогда-вид taawind_3 TAA 100 %, wind on, still camera, pose 3
+Тогда-вид taawind_4 TAA 100 %, wind on, still camera, pose 4
+Тогда-вид taawind_5 TAA 100 %, wind on, still camera, pose 5
+Тогда-вид taawind_6 TAA 100 %, wind on, still camera, pose 6
+Тогда-вид taawind_7 TAA 100 %, wind on, still camera, pose 7
+Тогда-вид taawind_8 TAA 100 %, wind on, still camera, pose 8
+Тогда-вид taawind_9 TAA 100 %, wind on, still camera, pose 9
+Тогда-вид taawind_10 TAA 100 %, wind on, still camera, pose 10
+Тогда-вид taawind_11 TAA 100 %, wind on, still camera, pose 11
+Тогда-вид taawind_12 TAA 100 %, wind on, still camera, pose 12
+Тогда-вид taawind_13 TAA 100 %, wind on, still camera, pose 13
+Тогда-вид taawind_14 TAA 100 %, wind on, still camera, pose 14
+Тогда-вид taawind_15 TAA 100 %, wind on, still camera, pose 15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 16 --series tsrwind --warmup 200
+Тогда-вид tsrwind_0 TSR 100 %, wind on, still camera, pose 0
+Тогда-вид tsrwind_1 TSR 100 %, wind on, still camera, pose 1
+Тогда-вид tsrwind_2 TSR 100 %, wind on, still camera, pose 2
+Тогда-вид tsrwind_3 TSR 100 %, wind on, still camera, pose 3
+Тогда-вид tsrwind_4 TSR 100 %, wind on, still camera, pose 4
+Тогда-вид tsrwind_5 TSR 100 %, wind on, still camera, pose 5
+Тогда-вид tsrwind_6 TSR 100 %, wind on, still camera, pose 6
+Тогда-вид tsrwind_7 TSR 100 %, wind on, still camera, pose 7
+Тогда-вид tsrwind_8 TSR 100 %, wind on, still camera, pose 8
+Тогда-вид tsrwind_9 TSR 100 %, wind on, still camera, pose 9
+Тогда-вид tsrwind_10 TSR 100 %, wind on, still camera, pose 10
+Тогда-вид tsrwind_11 TSR 100 %, wind on, still camera, pose 11
+Тогда-вид tsrwind_12 TSR 100 %, wind on, still camera, pose 12
+Тогда-вид tsrwind_13 TSR 100 %, wind on, still camera, pose 13
+Тогда-вид tsrwind_14 TSR 100 %, wind on, still camera, pose 14
+Тогда-вид tsrwind_15 TSR 100 %, wind on, still camera, pose 15
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 16 --series refglide --hold 32 --warmup 30
+Тогда-вид refglide_0 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 0
+Тогда-вид refglide_1 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 1
+Тогда-вид refglide_2 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 2
+Тогда-вид refglide_3 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 3
+Тогда-вид refglide_4 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 4
+Тогда-вид refglide_5 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 5
+Тогда-вид refglide_6 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 6
+Тогда-вид refglide_7 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 7
+Тогда-вид refglide_8 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 8
+Тогда-вид refglide_9 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 9
+Тогда-вид refglide_10 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 10
+Тогда-вид refglide_11 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 11
+Тогда-вид refglide_12 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 12
+Тогда-вид refglide_13 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 13
+Тогда-вид refglide_14 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 14
+Тогда-вид refglide_15 the glide path-traced, 32 frames per pose: the converged meadow at the glide's pose, pose 15
+Когда --subject viewport set Camera.Glide 0
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Level"
+# Gates of the glide at equal sharpness (design S:/aftmp/DESIGN-GRASS-IDEAL-ROOT.md D1, D2, D5). BFECC (78c047fa1) lifted TAA's glide sharpness from 21.1 to 41.1 and its flickerblock from 14.870 to 22.691: the same series blurred to 21.1 reads 17.135, so TAA's ceiling is stated at the old sharpness (flickerblockat) and the sharpness itself is gated beside it. TSR's glide over TAA's at equal sharpness (flickermovedmatched): 0.193 at base (High history 100 %), 1.347 on dev while High held a 200 % history (bicubic instrument); with the band-limited compensation (S:/aftmp/DESIGN-GRASS-IDEAL-ROOT-2.md) 0.5390 on scn-1207-105617 where the bicubic one read 0.4563 under 0.47, so the gate is 0.47 x 0.5390 / 0.4563 = 0.555 -> 0.56, the same margin. TSR at rest: sharp 54.2 at base, 44.2 with the 200 % history's soft resolve. The wind gate is TAA's wind number + 10 %.
+Порог refglide_15 mean > 2
+Порог tsr100glide_15 flickermovedmatched:tsr100glide_0,taa100glide <= 0.56
+Порог taa100glide_11 flickerexcess:taa100glide_1,refglide < 0
+Порог taa100glide_15 flickerblockat:taa100glide_0,21.1 < 17.9
+Порог tsrwind_15 flickerblock:tsrwind_0 < 1.12
+Порог tsr100_0 sharp > 50
+Порог taa100glide_10 sharp > 35

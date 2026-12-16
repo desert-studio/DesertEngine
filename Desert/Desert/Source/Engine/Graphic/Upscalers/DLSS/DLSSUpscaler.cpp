@@ -86,7 +86,7 @@ namespace Desert::Graphic
                       .PushConstantBytes = ShaderPush::BlockSize::Of<ShaderPush::DLSSRRGuides>().Bytes() } );
             return layout;
         }
-        // What the post chain reads after the temporal resolve (TemporalAA's output is the same).
+        // What the post chain reads after the temporal resolve (the engine's temporal chain writes the same).
         constexpr auto        kOutputFormat = Core::Formats::ImageFormat::RGBA16F;
         constexpr const char* kDlssOutputName = "DLSS.Output";
 
@@ -545,6 +545,12 @@ namespace Desert::Graphic
                  "{}: {} histories given, HistoryDescs declares none", DebugName(), inputs.History.size() );
         if ( !inputs.Exposure.IsValid() )
             return missing( "Exposure" );
+        // The composite's scale over Exposure.g (TemporalUpscalerInputs::ExposureScale): Streamline is handed the
+        // multiplier this frame is tonemapped with, so a frame without one is refused, never given a stand-in.
+        if ( !( inputs.ExposureScale > 0.0f ) )
+            return Common::MakeFormattedError<TemporalUpscalerOutputs>(
+                 "{}: the exposure scale is {}, not above zero (TemporalUpscalerInputs::ExposureScale)", DebugName(),
+                 inputs.ExposureScale );
         if ( inputs.Quality == nullptr )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>(
                  "{}: no resolved quality was given (the preset of each DLSS mode is a Scalability row)",
@@ -572,7 +578,8 @@ namespace Desert::Graphic
             return Common::MakeFormattedError<TemporalUpscalerOutputs>( "{}: {}", DebugName(),
                                                                         applied.GetError() );
 
-        const Common::ResultStr<RDG::TextureRef> exposure = m_Exposure.AddPass( graph, inputs.Exposure );
+        const Common::ResultStr<RDG::TextureRef> exposure =
+             m_Exposure.AddPass( graph, inputs.Exposure, inputs.ExposureScale );
         if ( !exposure )
             return Common::MakeFormattedError<TemporalUpscalerOutputs>( "{}: {}", DebugName(),
                                                                         exposure.GetError() );

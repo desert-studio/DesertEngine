@@ -91,10 +91,9 @@ namespace Desert::Graphic
         int                                   RenderScalePercent = 100; // ResolvedQuality RenderScalePercent
         Common::Scalability::PathAntiAliasing AntiAliasing; // ResolveAntiAliasingForPath( resolved, path )
         Common::Scalability::Upscaler         Upscaler = Common::Scalability::Upscaler::None;
-        TemporalAAQuality                     Quality  = TemporalAAQuality::Medium;
         // The renderer's resolved quality (SceneRenderer m_Quality), outliving BeginFrame. Required whenever the
-        // frame has a temporal upscaler: ITemporalUpscaler::HistoryDescs reads its own rows from it (TSR: the
-        // history screen percentage). BeginFrame refuses a temporal frame without it, naming the upscaler.
+        // frame has a temporal upscaler: ITemporalUpscaler::HistoryDescs reads its own rows from it (the chain:
+        // its method's quality, TemporalQualityOf - the history screen percentage). BeginFrame refuses a temporal frame without it, naming the upscaler.
         const Common::Scalability::ResolvedQuality* Scalability = nullptr;
         float TextureMipBias = 0.0f; // ResolvedQuality Textures.MipBias / 100: material samplers, mips coarser
 
@@ -128,7 +127,7 @@ namespace Desert::Graphic
     inline constexpr Core::Formats::ImageFormat kVelocityFormat = ViewTargetFormats::kVelocity;
 
     // RDG-FAULT1 fit. Velocity lost to a fault (every geometry pass that wrote it removed) is read as Black = zero
-    // motion: the TAA resolve then treats each pixel as static and its neighbourhood clamp still bounds the error
+    // motion: the temporal chain then treats each pixel as static and its neighbourhood clamp still bounds the error
     // — a defined picture, which is the FaultDefault rule. The history is a NEXT-frame input: losing its writer
     // must not let the next frame blend stale contents, so it is InvalidateHistory and the view resets
     // (PassFault).
@@ -216,16 +215,36 @@ namespace Desert::Graphic
             BackfaceDiffuseIndirect, // rgb = irradiance / pi from -N, a = 1
             Guide,                   // xyz = world normal, w = frames accumulated (UE NumFramesAccumulated) plus
                    // the foliage flag (UE bHasBackfaceDiffuse; SPPackGuideW, ScreenProbeTemporal)
+            // THE REST CYCLE (ViewFrame.hpp RestCycle, Common/TemporalAntiFlicker.glslh THE CYCLE ACCUMULATOR):
+            // the open cycle of a pixel at rest and the bounds of its last closed one, in a view whose rest cycle
+            // is active (Cycle()). The rest scalar is the luminance of this frame's diffuse plus rough specular
+            // BEFORE the blend with the history. Length 0: 1x1 placeholders the shader never touches.
+            CycleDiffuse,  // rgb = the diffuse summed over the open cycle, a = the frames summed (-1 = the cycle
+                           // is broken, kAntiFlickerCycleBroken)
+            CycleSpecular, // rgb = the rough specular summed over the open cycle, a = the closed cycle's lower
+                           // bound
+            CycleBackface, // rgb = the backface diffuse summed over the open cycle, a = the closed cycle's upper
+                           // bound (lower > upper = no closed cycle)
+            CycleOpen,     // rg = the open cycle's lower and upper bounds
             TextureCount
         };
         using Refs = std::array<RDG::TextureRef, TextureCount>;
 
-        // One texture of the set at @p extent (the G-buffer's): kGIFinalGather, the guide kGIFinalGatherGuide.
-        [[nodiscard]] static RDG::TextureDesc Desc( Texture texture, ViewExtent extent );
+        // One texture of the set at @p extent (the G-buffer's): kGIFinalGather, the guide kGIFinalGatherGuide;
+        // the cycle textures RGBA16F (CycleOpen RG16F) at @p extent while @p cycle is active, 1x1 at Length 0.
+        [[nodiscard]] static RDG::TextureDesc Desc( Texture texture, ViewExtent extent, RestCycle cycle );
+
+        // The view's rest cycle of this frame (RestCycleOf, set by SceneViewState::BeginFrame before the graph is
+        // built): the shape of the cycle textures CreateCurrent makes and the cycle the temporal filter runs
+        // (ScreenProbeParamsPayload::Temporal.zw).
+        void                    SetRestCycle( RestCycle cycle );
+        [[nodiscard]] RestCycle Cycle() const;
 
         // Last frame's set at @p extent, registered into @p graph as "ScreenProbes.<name>.Previous"; every ref
         // invalid when there is none (first frame, Reset, a frame without the temporal pass or with it lost to a
-        // fault, another extent). At most one call per graph, before CreateCurrent.
+        // fault, another extent, or an active rest cycle whose length the last set was not made with - the cycle
+        // it carries is another view's: a change of the temporal method). At most one call per graph, before
+        // CreateCurrent.
         [[nodiscard]] Refs RegisterPrevious( RDG::Builder& graph, ViewExtent extent );
         // This frame's set: transients of @p graph ("ScreenProbes.<name>") extracted into the view for the next
         // frame. At most one call per graph.
@@ -303,6 +322,9 @@ namespace Desert::Graphic
         bool                                                          m_HasPrevious  = false;
         bool                                                          m_Created      = false;
         std::vector<uint32_t>                                         m_WriterPasses; // cleared each frame
+        RestCycle                                                     m_Cycle; // this frame's (SetRestCycle)
+        uint32_t m_CurrentCycleLength  = 0; // the rest cycle length CreateCurrent made this frame's set with
+        uint32_t m_PreviousCycleLength = 0; // ... and the previous set's
 
         // [slot][Reservoir]
         std::array<std::array<RDG::ExternalTexture, ReservoirCount>, 2> m_ReservoirSlots;
@@ -346,8 +368,8 @@ namespace Desert::Graphic
     {
         RDG::TextureDesc Desc;
         HistoryLifetime  Lifetime = HistoryLifetime::Pair;
-        // Graph names of the two sides as registered each frame, e.g. "TAA.History" (written this frame) and
-        // "TAA.History.Previous" (read this frame). Both static strings (the graph keeps a view while building),
+        // Graph names of the two sides as registered each frame, e.g. "TSR.History" (written this frame) and
+        // "TSR.History.Previous" (read this frame). Both static strings (the graph keeps a view while building),
         // non-empty and different from each other and from every other history's names —
         // SceneViewState::BeginFrame refuses an upscaler whose descs break that, naming it: two externals under
         // one name make every graph dump, fault report and capture ambiguous about which side a pass touched.
@@ -452,9 +474,9 @@ namespace Desert::Graphic
         }
 
         // After Builder::Execute succeeded. Commits the frame BeginFrame returned as the previous one, advances
-        // the jitter index modulo its length, swaps the history pairs, ends the motion frame. If @p report lists a
-        // Current history as lost, the next BeginFrame resets with PassFault (logged once per view by the
-        // reporter RDG-FAULT1 already owns, not here).
+        // the temporal cycle (noise and jitter) modulo its length, swaps the history pairs, ends the motion frame.
+        // If @p report lists a Current history as lost, the next BeginFrame resets with PassFault (logged once per
+        // view by the reporter RDG-FAULT1 already owns, not here).
         void EndFrame( const RDG::ExecuteReport& report );
 
         // The view is torn down or re-targeted to an unrelated output: drops the history memory and the motion
@@ -472,7 +494,7 @@ namespace Desert::Graphic
         uint64_t        m_PendingCameraIdentity   = 0; // the camera of m_Pending (written by BeginFrame)
         bool            m_FrameOpen               = false; // a BeginFrame succeeded and its EndFrame has not run
         bool            m_PendingFaultReset       = false;
-        uint32_t        m_JitterIndex             = 0;
+        uint64_t        m_NoiseIndex = 0; // THE TEMPORAL CYCLE: next NoiseIndex, wraps at NoiseCycleLength
         TemporalHistory m_History;
         Geometry::TemporalLODState m_TemporalLOD; // the view's dithered LOD transition (BeginFrame)
         std::shared_ptr<ITemporalUpscalerHistory> m_UpscalerHistory;

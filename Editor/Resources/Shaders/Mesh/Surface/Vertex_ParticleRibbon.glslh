@@ -14,6 +14,7 @@
 // ScaledUniformly), TileByDistance = length from the head / UVTileDistance (UE TiledOverRibbonLength); V = 0 / 1
 // across the width.
 #include <Common/CameraUB.glslh>
+#include <Common/Velocity.glslh>
 #include <Common/VFXRandom.glslh>
 #include <Common/ParticleDrawLayout.glslh>
 
@@ -116,13 +117,18 @@ void main()
     v_Surface.VertexColor   = colour;
     v_Surface.ObjectScaleUp = 1.0;
     v_Surface.TBN           = mat3( tangent, -side, facing );
-#ifndef DESERT_SURFACE_CLIP_FROM_PIXEL // a G-buffer cell takes its clip position from the pixel (SurfaceTypes.glslh)
-    v_Surface.Clip          = cameraUB.ViewProjection * vec4( worldPos, 1.0 );
-#endif
     // The particle's own motion (UE Particles.Previous.Position): this end moved back by its particle's
     // displacement since the tick drawn last frame; the side vector is this frame's.
     const vec3 prevWorldPos = worldPos + ( ParticlePreviousWorldPosition( at ) - position );
+#ifdef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // A G-buffer cell's clip position is its pixel's (SurfaceTypes.glslh): its velocity travels as ONE interpolant,
+    // the unjittered motion of both ends formed by one route (Common/Velocity.glslh DesertClipMotion).
+    v_Surface.ClipMotion    = DesertClipMotion( cameraUB.ViewProjection, cameraUB.PrevViewProjection,
+                                                vec4( worldPos, 1.0 ), vec4( prevWorldPos, 1.0 ) );
+#else
+    v_Surface.Clip          = cameraUB.ViewProjection * vec4( worldPos, 1.0 );
     v_Surface.PrevClip      = cameraUB.PrevViewProjection * vec4( prevWorldPos, 1.0 );
+#endif
     // The object-motion flag (Common/Velocity.glslh DesertVelocity w): a particle moves on its own.
     v_Surface.ObjectMoved = 1.0;
 

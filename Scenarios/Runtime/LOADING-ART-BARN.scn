@@ -1,0 +1,28 @@
+# LOADING-ART-BARN: key-art candidates for the FIELD_Barn loading screen (owner 12-07: «пусть дизайнер сразу придумает
+# для field barn заставку для runtime»). The art is the level itself, shot in the engine at golden hour from eye height
+# in the meadow; the lead picks one, grades it (vignette, a darker lower third for the tips) and imports it as
+# Content/UI/Loading/BarnDusk.detex. Shots only; no thresholds.
+Дано run Scene "Open Scene FIELD_Barn.desce"
+Дано run View "View mode: Lit"
+Дано run Entity "Sun"
+Дано --subject viewport set Camera.FOV 55
+# Low warm sun behind the camera's left shoulder: the barn face lit, long shadows across the grass.
+Дано --subject selection set SunElevation 7
+Дано --subject selection set SunAzimuth 20
+Когда --subject viewport set Camera.Position -350,170,3600
+Когда --subject viewport set Camera.Direction 0.08,0.0,-1
+Тогда-вид a_front_lit the barn centred-left at eye height across the meadow, warm low sun on its face, long grass shadows, sky in the upper half
+# Backlit: the sun low behind the barn, rim light on the grass tips.
+Когда --subject selection set SunAzimuth 200
+Тогда-вид b_backlit the barn as a dark shape against a bright low sun, grass tips rim-lit
+# Side light, a three-quarter view of the barn from the meadow.
+Когда --subject selection set SunAzimuth 110
+Когда --subject viewport set Camera.Position -1800,140,2800
+Когда --subject viewport set Camera.Direction 0.45,0.02,-1
+Тогда-вид c_three_quarter the barn three-quarter from low in the grass, side light, flowers in the foreground
+# Dusk: the sun just under the horizon line.
+Когда --subject selection set SunElevation 2
+Когда --subject selection set SunAzimuth 200
+Когда --subject viewport set Camera.Position -350,120,4200
+Когда --subject viewport set Camera.Direction 0.08,0.03,-1
+Тогда-вид d_dusk the barn small on the horizon under an orange-violet dusk sky, the meadow dark in front

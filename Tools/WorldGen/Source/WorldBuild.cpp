@@ -6,7 +6,9 @@
 #include <Common/Json/Document.hpp>
 #include <Common/Json/Json.hpp>
 
+#include <Engine/Core/Serialize/WorldPartitionConversion.hpp>
 #include <LandscapeCore/Public/LandscapeEditLayers.hpp>
+#include <LandscapeCore/Public/LandscapeFrame.hpp>
 #include <Landscape/Public/LandscapeGenerator.hpp>
 
 #include <cstdlib>
@@ -19,6 +21,8 @@
 #include <fstream>
 #include <optional>
 #include <Common/Json/Detail/RflBridge.hpp>
+
+#include <glm/gtc/constants.hpp>
 
 namespace Desert::WorldGen
 {
@@ -384,6 +388,9 @@ namespace Desert::WorldGen
     namespace
     {
         constexpr uint64_t kLandscapeSalt = 0x4C41'4E44'5343'4150ull; // "LANDSCAP": foliage seeds
+        constexpr uint64_t kCitySalt      = 0x4349'5459'424C'4F4Bull; // "CITYBLOK": each block's quarter turn
+        // A height sample's "y = landscape origin": the landscape's own mid value, widened for the arithmetic.
+        constexpr int64_t kMidSample = World::Landscape::kLandscapeMidSample;
 
         Common::Json::Value Int( int64_t v )
         {
@@ -403,12 +410,13 @@ namespace Desert::WorldGen
             return Common::Json::Value( std::move( h ) );
         }
 
-        // In FIELD_Barn.desce's key order (the saver's).
-        Common::Json::Value FoliageVolume( const std::vector<FoliageTypeRef>& types, int halfExtentCm,
+        // In FIELD_Barn.desce's key order (the saver's). Half extents in centimetres: a rect of odd width has a
+        // half-centimetre half, which a double and the float the loader reads both hold exactly.
+        Common::Json::Value FoliageVolume( const std::vector<FoliageTypeRef>& types, double halfXCm, double halfZCm,
                                            int heightCm, int seed )
         {
             Common::Json::Object pf;
-            pf["Extent"]              = Vec3( halfExtentCm, heightCm, halfExtentCm );
+            pf["Extent"]              = Vec3( halfXCm, heightCm, halfZCm );
             pf["TileSize"]            = Num( 3000.0 );
             pf["MinimumQuadTreeSize"] = Num( 100.0 );
             pf["NumUniqueTiles"]      = Int( 10 );
@@ -439,7 +447,7 @@ namespace Desert::WorldGen
             const auto    at   = [&]( int64_t x, int64_t z ) -> int64_t
             { return h[static_cast<size_t>( std::clamp<int64_t>( z, 0, last ) * n + std::clamp<int64_t>( x, 0, last ) )]; };
             const int64_t runCm      = 2ll * spec.SpacingCm; // central difference
-            const int64_t mid        = 32768;
+            const int64_t mid        = kMidSample;
             const int64_t hollowUnit = std::max<int64_t>( 1, ( spec.NoiseHeightCm / 4 ) * 128 / spec.ZScale );
             for ( int64_t z = 0; z <= last; ++z )
                 for ( int64_t x = 0; x <= last; ++x )
@@ -457,6 +465,241 @@ namespace Desert::WorldGen
                 }
             return out;
         }
+
+        // A ground rectangle held at the landscape's mid height, blended linearly back into the noise over BlendCm
+        // (zero: a hard edge). In whole centimetres; the blend is integer arithmetic over the sample's own height.
+        struct FlatArea
+        {
+            Tools::WorldGen::RectCm Rect;
+            int64_t                 BlendCm = 0;
+        };
+
+        // Levels one tile's Base-layer heights under every flat area. A sample's place is computed from the map's
+        // global sample index (tile * quads + sample), in DOUBLED centimetres from the centre so an odd extent
+        // needs no rounding - and so two tiles sharing an edge row level it to the same values.
+        void FlattenTile( const LandscapeWorldSpec& spec, const std::vector<FlatArea>& flats, int32_t tileX,
+                          int32_t tileZ, std::vector<uint16_t>& heights, uint32_t n )
+        {
+            if ( flats.empty() )
+                return;
+            const int64_t extent = static_cast<int64_t>( spec.TilesPerSide ) * spec.QuadsPerTile * spec.SpacingCm;
+            for ( uint32_t z = 0; z < n; ++z )
+                for ( uint32_t x = 0; x < n; ++x )
+                {
+                    const int64_t twoX =
+                         2 * ( static_cast<int64_t>( tileX ) * spec.QuadsPerTile + x ) * spec.SpacingCm - extent;
+                    const int64_t twoZ =
+                         2 * ( static_cast<int64_t>( tileZ ) * spec.QuadsPerTile + z ) * spec.SpacingCm - extent;
+                    int64_t h = heights[static_cast<size_t>( z ) * n + x];
+                    for ( const FlatArea& f : flats )
+                    {
+                        const int64_t outX  = std::max<int64_t>( { 2 * f.Rect.MinX - twoX, 0, twoX - 2 * f.Rect.MaxX } );
+                        const int64_t outZ  = std::max<int64_t>( { 2 * f.Rect.MinZ - twoZ, 0, twoZ - 2 * f.Rect.MaxZ } );
+                        const int64_t out   = std::max( outX, outZ );
+                        const int64_t blend = 2 * f.BlendCm;
+                        if ( out >= blend && out > 0 )
+                            continue;
+                        h = blend > 0 ? kMidSample + ( h - kMidSample ) * out / blend : kMidSample;
+                    }
+                    heights[static_cast<size_t>( z ) * n + x] = static_cast<uint16_t>( h );
+                }
+        }
+
+        // What a landscape world is before its own additions: the generated tiles (levelled under @p flats and
+        // painted from their heights), sun, sky, wind, the root, the two foliage volumes over spec.FoliageRect -
+        // and, when @p eyeCamera, a camera at eye height over the centre (the stress world's camera is its flyer).
+        // Returns the next free id and the world y of the mid height (where a levelled area stands).
+        Common::ResultStr<LandscapeWorld> BuildLandscapeBase( const LandscapeWorldSpec&         spec,
+                                                              const LandscapeContent&           content,
+                                                              const std::vector<FlatArea>&      flats,
+                                                              bool                              eyeCamera,
+                                                              const std::string&                heightFileKeyPrefix,
+                                                              const Common::Content::AssetGuid& guid,
+                                                              WorldStats& stats, uint64_t& nextId, float& midYCm )
+        {
+            namespace LS = World::Landscape;
+            const Tools::WorldGen::RectCm& foliage = spec.FoliageRect;
+            if ( foliage.MinX >= foliage.MaxX || foliage.MinZ >= foliage.MaxZ )
+                return Common::MakeError<LandscapeWorld>( "landscape: the foliage rect is empty" );
+
+            LS::LandscapeGenerateSettings gen;
+            gen.QuadsPerTile  = static_cast<uint32_t>( spec.QuadsPerTile );
+            gen.TilesX        = spec.TilesPerSide;
+            gen.TilesZ        = spec.TilesPerSide;
+            gen.SpacingCm     = static_cast<float>( spec.SpacingCm );
+            gen.ZScale        = static_cast<float>( spec.ZScale );
+            gen.Fill          = LS::LandscapeGenerateFill::Noise;
+            gen.Seed          = spec.Seed;
+            gen.NoiseHeightCm = static_cast<float>( spec.NoiseHeightCm );
+            if ( auto valid = LS::ValidateLandscapeGenerate( gen ); !valid )
+                return Common::MakeError<LandscapeWorld>( "landscape: " + valid.GetError() );
+            auto generated = LS::GenerateLandscape( gen );
+            if ( !generated )
+                return Common::MakeError<LandscapeWorld>( "landscape: " + generated.GetError() );
+            auto g = generated.ExtractValue();
+            midYCm = g.Root.Origin.y;
+
+            LandscapeWorld world;
+            auto&          scene = world.Scene;
+            scene.SceneName      = spec.Name;
+            scene.Header         = Common::Content::MakeTextHeader( Common::Content::ContentKind::Scene, guid,
+                                                                    Core::SceneTextSubsystems() );
+            stats                = WorldStats{};
+            const int extentCm   = spec.TilesPerSide * spec.QuadsPerTile * spec.SpacingCm;
+            stats.ExtentCm       = extentCm;
+            stats.Cells          = spec.TilesPerSide * spec.TilesPerSide;
+
+            const std::vector<LS::LandscapeLayerRule> rules = {
+                 { content.Dirt.LayerName, content.Dirt.Hardness, content.Dirt.NoWeightBlend },
+                 { content.Grass.LayerName, content.Grass.Hardness, content.Grass.NoWeightBlend },
+                 { content.Dry.LayerName, content.Dry.Hardness, content.Dry.NoWeightBlend },
+            };
+            const Common::UUID base( LS::kLandscapeBaseEditLayerGuid );
+            const glm::vec3    zero( 0.0f );
+            const glm::vec3    one( 1.0f );
+
+            // Fixtures: sun, sky, wind (the grass bends with it), camera at eye height over the world's centre.
+            {
+                auto                 sun = MakeEntity( nextId++, "Sun", { 0.709f, -0.309f, 0.633f }, zero, one );
+                Common::Json::Object light;
+                light["Color"]                   = Vec3( 1.0, 0.97, 0.92 );
+                light["Intensity"]               = Num( 16.0 );
+                light["AtmosphereSunLight"]      = Common::Json::Value( true );
+                light["CastShadows"]             = Common::Json::Value( true );
+                sun.Components["DirectionLight"] = Common::Json::Value( std::move( light ) );
+                scene.Entities.push_back( std::move( sun ) );
+
+                auto                 sky = MakeEntity( nextId++, "Sky", zero, zero, one );
+                Common::Json::Object atmosphere;
+                atmosphere["Enabled"]           = Common::Json::Value( true );
+                atmosphere["SkyBrightness"]     = Num( 1.0 );
+                sky.Components["SkyAtmosphere"] = Common::Json::Value( std::move( atmosphere ) );
+                scene.Entities.push_back( std::move( sky ) );
+
+                auto                 wind = MakeEntity( nextId++, "Wind Source", zero, zero, one );
+                Common::Json::Object w;
+                w["Direction"]                = Vec3( 0.8, 0.0, 0.6 );
+                w["Speed"]                    = Num( 1500.0 );
+                w["PointWind"]                = Common::Json::Value( false );
+                w["Radius"]                   = Num( 1000.0 );
+                wind.Components["WindSource"] = Common::Json::Value( std::move( w ) );
+                scene.Entities.push_back( std::move( wind ) );
+
+                if ( eyeCamera )
+                {
+                    // World (0, 0) is sample (0, 0) of tile (N/2, N/2): the generator centres the map on the
+                    // origin. (h - mid) * ZScale / 128 is a multiple of 1/32 cm: exact in a float.
+                    float groundCm = 0.0f;
+                    for ( const auto& t : g.Tiles )
+                        if ( t.TileX == spec.TilesPerSide / 2 && t.TileZ == spec.TilesPerSide / 2 )
+                            groundCm =
+                                 static_cast<float>( ( static_cast<int64_t>( t.Heights.Samples()[0] ) - kMidSample ) *
+                                                     spec.ZScale ) /
+                                 128.0f;
+                    auto camera = MakeEntity( nextId++, "Camera", { 0.0f, groundCm + 170.0f, 0.0f }, zero, one );
+                    Common::Json::Object cam;
+                    cam["AutoActivateForPlayer"] = Common::Json::Value( true );
+                    cam["FOV"]                   = Num( 75.0 );
+                    cam["Near"]                  = Num( 10.0 );
+                    cam["Far"]                   = Num( static_cast<double>( extentCm ) * 1.5 );
+                    camera.Components["Camera"]  = Common::Json::Value( std::move( cam ) );
+                    scene.Entities.push_back( std::move( camera ) );
+                }
+            }
+
+            // The root, as CreateLandscapeCommand::Redo makes it (LandscapeLayerCommands.cpp:112-135), in the
+            // saver's key order (FIELD_Barn.desce:228-260).
+            const uint64_t rootId = nextId++;
+            {
+                auto                 root = MakeEntity( rootId, "Landscape", g.Root.Origin, zero, one );
+                Common::Json::Object ls;
+                ls["QuadsPerTile"] = Int( spec.QuadsPerTile );
+                ls["SpacingCm"]    = Num( spec.SpacingCm );
+                ls["ZScale"]       = Num( spec.ZScale );
+                Common::Json::Value::Array layers;
+                for ( const auto& l : g.EditLayers.Layers )
+                {
+                    Common::Json::Object e;
+                    e["Guid"]        = Common::Json::Value( std::to_string( static_cast<uint64_t>( l.Guid ) ) );
+                    e["Name"]        = Common::Json::Value( l.Name );
+                    e["Visible"]     = Common::Json::Value( l.Visible );
+                    e["Locked"]      = Common::Json::Value( l.Locked );
+                    e["HeightAlpha"] = Num( l.HeightAlpha );
+                    e["WeightAlpha"] = Num( l.WeightAlpha );
+                    layers.push_back( Common::Json::Value( std::move( e ) ) );
+                }
+                ls["EditLayers"] = Common::Json::Value( std::move( layers ) );
+                ls["Layers"]     = Common::Json::Value( Common::Json::Value::Array{
+                     Handle( content.Dirt.Guid, content.Dirt.Path ), Handle( content.Grass.Guid, content.Grass.Path ),
+                     Handle( content.Dry.Guid, content.Dry.Path ) } );
+                root.Components["Landscape"] = Common::Json::Value( std::move( ls ) );
+                Common::Json::Object material;
+                material["Material"]                 = Handle( content.Material.Guid, content.Material.Path );
+                root.Components["LandscapeMaterial"] = Common::Json::Value( std::move( material ) );
+                scene.Entities.push_back( std::move( root ) );
+            }
+
+            // Foliage volumes over the foliage rect, seeds drawn from the spec's seed. Centred on the rect: whole
+            // centimetres halved, exact in a float at any extent this tool writes.
+            {
+                const int       height = spec.NoiseHeightCm * 2;
+                const double    halfX  = static_cast<double>( foliage.MaxX - foliage.MinX ) / 2.0;
+                const double    halfZ  = static_cast<double>( foliage.MaxZ - foliage.MinZ ) / 2.0;
+                const glm::vec3 centre( static_cast<float>( static_cast<double>( foliage.MinX + foliage.MaxX ) / 2.0 ),
+                                        0.0f,
+                                        static_cast<float>( static_cast<double>( foliage.MinZ + foliage.MaxZ ) / 2.0 ) );
+                auto meadow = MakeEntity( nextId++, "Meadow Foliage", centre, zero, one );
+                meadow.Components["ProceduralFoliage"] = FoliageVolume(
+                     content.Meadow, halfX, halfZ, height, Range( Mix( spec.Seed ^ kLandscapeSalt ), 1, 1'000'000 ) );
+                scene.Entities.push_back( std::move( meadow ) );
+                auto trees = MakeEntity( nextId++, "Tree Foliage", centre, zero, one );
+                trees.Components["ProceduralFoliage"] =
+                     FoliageVolume( content.Trees, halfX, halfZ, height,
+                                    Range( Mix( Mix( spec.Seed ^ kLandscapeSalt ) ), 1, 1'000'000 ) );
+                scene.Entities.push_back( std::move( trees ) );
+            }
+
+            // Tiles: levelled, weights into the Base edit layer, then merged over the whole tile.
+            for ( auto& t : g.Tiles )
+            {
+                const uint64_t id    = nextId++;
+                auto&          data  = t.Heights;
+                const auto*    layer = data.FindEditLayer( base );
+                if ( layer == nullptr )
+                    return Common::MakeError<LandscapeWorld>( "landscape: a generated tile carries no Base layer" );
+                LS::LandscapeEditLayerTileData paint = *layer;
+                FlattenTile( spec, flats, t.TileX, t.TileZ, paint.Heights, data.SamplesX() );
+                paint.Weights = LandscapeWeights( spec, content, paint.Heights, data.SamplesX() );
+                if ( auto set = data.SetEditLayer( std::move( paint ) ); !set )
+                    return Common::MakeError<LandscapeWorld>( "landscape: " + set.GetError() );
+                const LS::LandscapeRect all{ 0u, 0u, data.SamplesX(), data.SamplesZ() };
+                if ( auto merged = LS::MergeLandscapeEditLayers( g.EditLayers, rules, all, data ); !merged )
+                    return Common::MakeError<LandscapeWorld>( "landscape: " + merged.GetError() );
+
+                char tag[48];
+                std::snprintf( tag, sizeof( tag ), "Landscape Tile %d_%d", t.TileX, t.TileZ );
+                auto                 entity = MakeEntity( id, tag, zero, zero, one );
+                Common::Json::Object tile;
+                tile["Landscape"]  = Common::Json::Value( std::to_string( rootId ) );
+                tile["TileX"]      = Int( t.TileX );
+                tile["TileZ"]      = Int( t.TileZ );
+                tile["HeightFile"] = Common::Json::Value( heightFileKeyPrefix + std::to_string( id ) + ".dlht" );
+                entity.Components["LandscapeTile"] = Common::Json::Value( std::move( tile ) );
+                scene.Entities.push_back( std::move( entity ) );
+                world.Tiles.push_back( { id, std::move( data ) } );
+                ++stats.GroundTiles;
+            }
+            return Common::MakeSuccess( std::move( world ) );
+        }
+
+        // Each record's place among its siblings, the saver's statement (BuildWorld above), and the totals.
+        void FinishScene( Core::SceneSerialized& scene, WorldStats& stats )
+        {
+            std::map<uint64_t, uint32_t> nextUnder;
+            for ( auto& record : scene.Entities )
+                record.siblingIndex = nextUnder[record.parent ? static_cast<uint64_t>( *record.parent ) : 0]++;
+            stats.Entities = static_cast<int>( scene.Entities.size() );
+        }
     } // namespace
 
     Common::ResultStr<LandscapeWorld> BuildLandscapeWorld( const LandscapeWorldSpec&         spec,
@@ -465,168 +708,176 @@ namespace Desert::WorldGen
                                                            const Common::Content::AssetGuid& guid,
                                                            WorldStats&                       stats )
     {
-        namespace LS = World::Landscape;
-        LS::LandscapeGenerateSettings gen;
-        gen.QuadsPerTile  = static_cast<uint32_t>( spec.QuadsPerTile );
-        gen.TilesX        = spec.TilesPerSide;
-        gen.TilesZ        = spec.TilesPerSide;
-        gen.SpacingCm     = static_cast<float>( spec.SpacingCm );
-        gen.ZScale        = static_cast<float>( spec.ZScale );
-        gen.Fill          = LS::LandscapeGenerateFill::Noise;
-        gen.Seed          = spec.Seed;
-        gen.NoiseHeightCm = static_cast<float>( spec.NoiseHeightCm );
-        if ( auto valid = LS::ValidateLandscapeGenerate( gen ); !valid )
-            return Common::MakeError<LandscapeWorld>( "landscape: " + valid.GetError() );
-        auto generated = LS::GenerateLandscape( gen );
-        if ( !generated )
-            return Common::MakeError<LandscapeWorld>( "landscape: " + generated.GetError() );
-        auto g = generated.ExtractValue();
+        uint64_t nextId = 1000;
+        float    midYCm = 0.0f;
+        auto     built  = BuildLandscapeBase( spec, content, {}, true, heightFileKeyPrefix, guid, stats, nextId, midYCm );
+        if ( !built )
+            return Common::MakeError<LandscapeWorld>( built.GetError() );
+        auto world = built.ExtractValue();
+        FinishScene( world.Scene, stats );
+        return Common::MakeSuccess( std::move( world ) );
+    }
 
-        LandscapeWorld world;
-        auto&          scene = world.Scene;
-        scene.SceneName      = spec.Name;
-        scene.Header         = Common::Content::MakeTextHeader( Common::Content::ContentKind::Scene, guid,
-                                                                Core::SceneTextSubsystems() );
-        stats                = WorldStats{};
-        const int extentCm   = spec.TilesPerSide * spec.QuadsPerTile * spec.SpacingCm;
-        stats.ExtentCm       = extentCm;
-        stats.Cells          = spec.TilesPerSide * spec.TilesPerSide;
+    void StateWorldPartition( Core::SceneSerialized& scene, int64_t cellCm, int64_t loadingRangeCm )
+    {
+        Core::RuntimePartitionSerialized main;
+        main.Name = "Main";
+        main.Type = Core::RuntimePartitionType::LHGrid;
+        main.LHGrid.emplace();
+        main.LHGrid->CellSize     = static_cast<float>( cellCm );
+        main.LHGrid->LoadingRange = static_cast<float>( loadingRangeCm );
+        scene.WorldPartition.emplace();
+        scene.WorldPartition->RuntimePartitions.push_back( std::move( main ) );
+        Core::Rules::StateInstancingHLODLayer( *scene.WorldPartition );
+        // An external-entities scene persists no root order (SceneSerializer's SiblingIndexOf, v68): its roots
+        // state no siblingIndex, children keep theirs.
+        for ( auto& record : scene.Entities )
+            if ( !record.parent )
+                record.siblingIndex.reset();
+    }
 
-        const std::vector<LS::LandscapeLayerRule> rules = {
-             { content.Dirt.LayerName, content.Dirt.Hardness, content.Dirt.NoWeightBlend },
-             { content.Grass.LayerName, content.Grass.Hardness, content.Grass.NoWeightBlend },
-             { content.Dry.LayerName, content.Dry.Hardness, content.Dry.NoWeightBlend },
+    Common::ResultStr<LandscapeWorld> BuildStressWorld( const Tools::WorldGen::StressRecipe& recipe, uint32_t seed,
+                                                        const std::string& name, const StressContent& content,
+                                                        const std::string&                heightFileKeyPrefix,
+                                                        const Common::Content::AssetGuid& guid, WorldStats& stats )
+    {
+        using Tools::WorldGen::RectCm;
+        LandscapeWorldSpec spec;
+        spec.Name          = name;
+        spec.TilesPerSide  = recipe.TilesPerSide;
+        spec.QuadsPerTile  = recipe.QuadsPerTile;
+        spec.SpacingCm     = recipe.SpacingCm;
+        spec.Seed          = seed;
+        spec.NoiseHeightCm = recipe.NoiseHeightCm;
+        spec.FoliageRect   = recipe.Field;
+
+        // The city's ground levelled under the whole block grid and blended back over the margin; the probe's pad,
+        // FlattenMarginCm either way of its centre, blended over the same margin.
+        const int64_t                pad   = recipe.FlattenMarginCm;
+        const std::vector<FlatArea> flats = {
+             { recipe.City, recipe.FlattenMarginCm },
+             { RectCm{ recipe.ProbeCm[0] - pad, recipe.ProbeCm[1] - pad, recipe.ProbeCm[0] + pad,
+                       recipe.ProbeCm[1] + pad },
+               recipe.FlattenMarginCm },
         };
-        const Common::UUID base( LS::kLandscapeBaseEditLayerGuid );
-        const glm::vec3    zero( 0.0f );
-        const glm::vec3    one( 1.0f );
 
         uint64_t nextId = 1000;
-        // Fixtures: sun, sky, wind (the grass bends with it), camera at eye height over the world's centre.
+        float    midYCm = 0.0f;
+        auto built = BuildLandscapeBase( spec, content.Landscape, flats, false, heightFileKeyPrefix, guid, stats, nextId,
+                                         midYCm );
+        if ( !built )
+            return Common::MakeError<LandscapeWorld>( built.GetError() );
+        auto  world = built.ExtractValue();
+        auto& scene = world.Scene;
+
+        // The city: one partitioned prefab instance per block, its root at the block's centre on the levelled
+        // ground, turned by a whole number of quarter turns drawn from the block's place (CellDraw: the same block
+        // keeps its turn when the city grows). Yaw in RADIANS - the engine reads Rotation so (BuildWorld above).
+        const int64_t blocksX = ( recipe.City.MaxX - recipe.City.MinX ) / recipe.BlockCm;
+        const int64_t blocksZ = ( recipe.City.MaxZ - recipe.City.MinZ ) / recipe.BlockCm;
+        for ( int64_t bz = 0; bz < blocksZ; ++bz )
+            for ( int64_t bx = 0; bx < blocksX; ++bx )
+            {
+                const int64_t twoX  = 2 * recipe.City.MinX + ( 2 * bx + 1 ) * recipe.BlockCm;
+                const int64_t twoZ  = 2 * recipe.City.MinZ + ( 2 * bz + 1 ) * recipe.BlockCm;
+                const int     turns = Range( CellDraw( seed ^ kCitySalt, static_cast<int>( twoX / recipe.BlockCm ),
+                                                       static_cast<int>( twoZ / recipe.BlockCm ), 0 ),
+                                             0, 3 );
+                char tag[48];
+                std::snprintf( tag, sizeof( tag ), "City Block %02lld_%02lld", static_cast<long long>( bx ),
+                               static_cast<long long>( bz ) );
+                auto block = MakeEntity(
+                     nextId++, tag,
+                     { static_cast<float>( static_cast<double>( twoX ) / 2.0 ), midYCm,
+                       static_cast<float>( static_cast<double>( twoZ ) / 2.0 ) },
+                     { 0.0f, static_cast<float>( turns ) * glm::half_pi<float>(), 0.0f }, { 1.0f, 1.0f, 1.0f } );
+                block.PrefabPath = content.CityPrefab;
+                scene.Entities.push_back( std::move( block ) );
+                ++stats.CityBlocks;
+            }
+
+        // The flyer: the player's camera, a streaming source that loads ahead along its path, and the flight
+        // script (which moves it). Facing world +X, the direction the flight starts in.
         {
-            auto                 sun = MakeEntity( nextId++, "Sun", { 0.709f, -0.309f, 0.633f }, zero, one );
-            Common::Json::Object light;
-            light["Color"]                   = Vec3( 1.0, 0.97, 0.92 );
-            light["Intensity"]               = Num( 16.0 );
-            light["AtmosphereSunLight"]      = Common::Json::Value( true );
-            light["CastShadows"]             = Common::Json::Value( true );
-            sun.Components["DirectionLight"] = Common::Json::Value( std::move( light ) );
-            scene.Entities.push_back( std::move( sun ) );
-
-            auto                 sky = MakeEntity( nextId++, "Sky", zero, zero, one );
-            Common::Json::Object atmosphere;
-            atmosphere["Enabled"]           = Common::Json::Value( true );
-            atmosphere["SkyBrightness"]     = Num( 1.0 );
-            sky.Components["SkyAtmosphere"] = Common::Json::Value( std::move( atmosphere ) );
-            scene.Entities.push_back( std::move( sky ) );
-
-            auto                 wind = MakeEntity( nextId++, "Wind Source", zero, zero, one );
-            Common::Json::Object w;
-            w["Direction"]                = Vec3( 0.8, 0.0, 0.6 );
-            w["Speed"]                    = Num( 1500.0 );
-            w["PointWind"]                = Common::Json::Value( false );
-            w["Radius"]                   = Num( 1000.0 );
-            wind.Components["WindSource"] = Common::Json::Value( std::move( w ) );
-            scene.Entities.push_back( std::move( wind ) );
-
-            // World (0, 0) is sample (0, 0) of tile (N/2, N/2): the generator centres the map on the origin.
-            // (h - mid) * ZScale / 128 is a multiple of 1/32 cm: exact in a float.
-            float groundCm = 0.0f;
-            for ( const auto& t : g.Tiles )
-                if ( t.TileX == spec.TilesPerSide / 2 && t.TileZ == spec.TilesPerSide / 2 )
-                    groundCm = static_cast<float>( ( static_cast<int64_t>( t.Heights.Samples()[0] ) - 32768 ) *
-                                                   spec.ZScale ) /
-                               128.0f;
-            auto camera = MakeEntity( nextId++, "Camera", { 0.0f, groundCm + 170.0f, 0.0f }, zero, one );
+            auto flyer = MakeEntity(
+                 Tools::WorldGen::kStressFlyerId, "Flyer",
+                 { static_cast<float>( recipe.FlyerStartCm[0] ), static_cast<float>( recipe.FlyerStartCm[1] ),
+                   static_cast<float>( recipe.FlyerStartCm[2] ) },
+                 { 0.0f, -glm::half_pi<float>(), 0.0f }, { 1.0f, 1.0f, 1.0f } );
             Common::Json::Object cam;
             cam["AutoActivateForPlayer"] = Common::Json::Value( true );
             cam["FOV"]                   = Num( 75.0 );
             cam["Near"]                  = Num( 10.0 );
-            cam["Far"]                   = Num( static_cast<double>( extentCm ) * 1.5 );
-            camera.Components["Camera"]  = Common::Json::Value( std::move( cam ) );
-            scene.Entities.push_back( std::move( camera ) );
+            cam["Far"]                   = Num( static_cast<double>( stats.ExtentCm ) * 1.5 );
+            flyer.Components["Camera"]   = Common::Json::Value( std::move( cam ) );
+
+            Common::Json::Object script;
+            script["ScriptKey"] = Common::Json::Value( content.FlyerScript );
+            script["Props"]     = Common::Json::Value( Common::Json::Value::Array{} );
+            Common::Json::Object scripts;
+            scripts["Scripts"] =
+                 Common::Json::Value( Common::Json::Value::Array{ Common::Json::Value( std::move( script ) ) } );
+            flyer.Components["Script"] = Common::Json::Value( std::move( scripts ) );
+
+            // Every key the saver writes, in its order (WP_Protocol's plane): empty target lists stream every grid.
+            Common::Json::Object source;
+            source["Enabled"]               = Common::Json::Value( true );
+            source["OverrideLoadingRange"]  = Common::Json::Value( false );
+            source["LoadingRange"]          = Num( 0.0 );
+            source["Priority"]              = Int( 0 );
+            source["IsSector"]              = Common::Json::Value( false );
+            source["SectorAngle"]           = Num( 360.0 );
+            source["SectorAngleFromCamera"] = Common::Json::Value( false );
+            source["ShapeOffset"]           = Vec3( 0.0, 0.0, 0.0 );
+            source["ShapeYaw"]              = Num( 0.0 );
+            source["UseVelocityForSorting"] = Common::Json::Value( false );
+            source["TargetGrids"]           = Common::Json::Value( Common::Json::Value::Array{} );
+            source["TargetHLODLayers"]      = Common::Json::Value( Common::Json::Value::Array{} );
+            source["TargetBehavior"]        = Int( 0 );
+            // Two seconds ahead at 300 m/s is 600 m: the look-ahead is capped at the loading range itself, so
+            // the shape never reaches past what one more range of cells would load anyway.
+            source["LookAheadTime"]           = Num( 2.0 );
+            source["MaxLookAhead"]            = Num( static_cast<double>( recipe.PartitionLoadRangeCm ) );
+            flyer.Components["StreamingSource"] = Common::Json::Value( std::move( source ) );
+            scene.Entities.push_back( std::move( flyer ) );
         }
 
-        // The root, as CreateLandscapeCommand::Redo makes it (LandscapeLayerCommands.cpp:112-135), in the
-        // saver's key order (FIELD_Barn.desce:228-260).
-        const uint64_t rootId = nextId++;
+        // The LWC probe: a dynamic box at rest on its pad - its mesh seated by the mesh's own bounds, its collider
+        // those bounds - so render and physics error at the far corner are measured on a body that should not move.
         {
-            auto                 root = MakeEntity( rootId, "Landscape", g.Root.Origin, zero, one );
-            Common::Json::Object ls;
-            ls["QuadsPerTile"] = Int( spec.QuadsPerTile );
-            ls["SpacingCm"]    = Num( spec.SpacingCm );
-            ls["ZScale"]       = Num( spec.ZScale );
-            Common::Json::Value::Array layers;
-            for ( const auto& l : g.EditLayers.Layers )
-            {
-                Common::Json::Object e;
-                e["Guid"]        = Common::Json::Value( std::to_string( static_cast<uint64_t>( l.Guid ) ) );
-                e["Name"]        = Common::Json::Value( l.Name );
-                e["Visible"]     = Common::Json::Value( l.Visible );
-                e["Locked"]      = Common::Json::Value( l.Locked );
-                e["HeightAlpha"] = Num( l.HeightAlpha );
-                e["WeightAlpha"] = Num( l.WeightAlpha );
-                layers.push_back( Common::Json::Value( std::move( e ) ) );
-            }
-            ls["EditLayers"] = Common::Json::Value( std::move( layers ) );
-            ls["Layers"]     = Common::Json::Value( Common::Json::Value::Array{
-                 Handle( content.Dirt.Guid, content.Dirt.Path ), Handle( content.Grass.Guid, content.Grass.Path ),
-                 Handle( content.Dry.Guid, content.Dry.Path ) } );
-            root.Components["Landscape"] = Common::Json::Value( std::move( ls ) );
-            Common::Json::Object material;
-            material["Material"]                 = Handle( content.Material.Guid, content.Material.Path );
-            root.Components["LandscapeMaterial"] = Common::Json::Value( std::move( material ) );
-            scene.Entities.push_back( std::move( root ) );
+            const MeshRef& mesh = content.ProbeMesh;
+            auto           probe =
+                 MakeEntity( Tools::WorldGen::kStressProbeId, "LWC Probe",
+                             { static_cast<float>( recipe.ProbeCm[0] ), midYCm + mesh.BaseLiftCm,
+                               static_cast<float>( recipe.ProbeCm[1] ) },
+                             { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } );
+            Assets::StaticMeshComponentSer drawn;
+            drawn.MeshHandle               = Assets::AssetGuidRef{ mesh.Guid, mesh.Path };
+            probe.Components["StaticMesh"] = AsBlock( drawn );
+
+            Common::Json::Object collider;
+            collider["Shape"]       = Int( 0 ); // Physics::ShapeType::Box
+            collider["HalfExtents"] = Vec3( ( mesh.HiXCm - mesh.LoXCm ) / 2.0, ( mesh.HiYCm + mesh.BaseLiftCm ) / 2.0,
+                                            ( mesh.HiZCm - mesh.LoZCm ) / 2.0 );
+            collider["Radius"]      = Num( 50.0 );
+            collider["HalfHeight"]  = Num( 50.0 );
+            collider["Axis"]        = Int( 1 );
+            collider["Center"]      = Vec3( ( mesh.HiXCm + mesh.LoXCm ) / 2.0, ( mesh.HiYCm - mesh.BaseLiftCm ) / 2.0,
+                                            ( mesh.HiZCm + mesh.LoZCm ) / 2.0 );
+            probe.Components["Collider"] = Common::Json::Value( std::move( collider ) );
+
+            Common::Json::Object body;
+            body["Type"]                  = Int( 1 ); // Physics::BodyType::Dynamic
+            body["Mass"]                  = Num( 1.0 );
+            body["Friction"]              = Num( 0.5 );
+            body["Restitution"]           = Num( static_cast<double>( 0.1f ) );
+            body["CollisionProfile"]      = Common::Json::Value( std::string( "PhysicsActor" ) );
+            probe.Components["RigidBody"] = Common::Json::Value( std::move( body ) );
+            scene.Entities.push_back( std::move( probe ) );
         }
 
-        // Foliage volumes over the whole extent, seeds drawn from the spec's seed.
-        {
-            const int height = spec.NoiseHeightCm * 2;
-            auto      meadow = MakeEntity( nextId++, "Meadow Foliage", zero, zero, one );
-            meadow.Components["ProceduralFoliage"] = FoliageVolume(
-                 content.Meadow, extentCm / 2, height, Range( Mix( spec.Seed ^ kLandscapeSalt ), 1, 1'000'000 ) );
-            scene.Entities.push_back( std::move( meadow ) );
-            auto trees = MakeEntity( nextId++, "Tree Foliage", zero, zero, one );
-            trees.Components["ProceduralFoliage"] =
-                 FoliageVolume( content.Trees, extentCm / 2, height,
-                                Range( Mix( Mix( spec.Seed ^ kLandscapeSalt ) ), 1, 1'000'000 ) );
-            scene.Entities.push_back( std::move( trees ) );
-        }
-
-        // Tiles: weights into the Base edit layer, then merged over the whole tile.
-        for ( auto& t : g.Tiles )
-        {
-            const uint64_t id    = nextId++;
-            auto&          data  = t.Heights;
-            const auto*    layer = data.FindEditLayer( base );
-            if ( layer == nullptr )
-                return Common::MakeError<LandscapeWorld>( "landscape: a generated tile carries no Base layer" );
-            LS::LandscapeEditLayerTileData paint = *layer;
-            paint.Weights = LandscapeWeights( spec, content, paint.Heights, data.SamplesX() );
-            if ( auto set = data.SetEditLayer( std::move( paint ) ); !set )
-                return Common::MakeError<LandscapeWorld>( "landscape: " + set.GetError() );
-            const LS::LandscapeRect all{ 0u, 0u, data.SamplesX(), data.SamplesZ() };
-            if ( auto merged = LS::MergeLandscapeEditLayers( g.EditLayers, rules, all, data ); !merged )
-                return Common::MakeError<LandscapeWorld>( "landscape: " + merged.GetError() );
-
-            char tag[48];
-            std::snprintf( tag, sizeof( tag ), "Landscape Tile %d_%d", t.TileX, t.TileZ );
-            auto                 entity = MakeEntity( id, tag, zero, zero, one );
-            Common::Json::Object tile;
-            tile["Landscape"]  = Common::Json::Value( std::to_string( rootId ) );
-            tile["TileX"]      = Int( t.TileX );
-            tile["TileZ"]      = Int( t.TileZ );
-            tile["HeightFile"] = Common::Json::Value( heightFileKeyPrefix + std::to_string( id ) + ".dlht" );
-            entity.Components["LandscapeTile"] = Common::Json::Value( std::move( tile ) );
-            scene.Entities.push_back( std::move( entity ) );
-            world.Tiles.push_back( { id, std::move( data ) } );
-            ++stats.GroundTiles;
-        }
-
-        std::map<uint64_t, uint32_t> nextUnder;
-        for ( auto& record : scene.Entities )
-            record.siblingIndex = nextUnder[record.parent ? static_cast<uint64_t>( *record.parent ) : 0]++;
-        stats.Entities = static_cast<int>( scene.Entities.size() );
+        FinishScene( scene, stats );
+        StateWorldPartition( scene, recipe.PartitionCellCm, recipe.PartitionLoadRangeCm );
         return Common::MakeSuccess( std::move( world ) );
     }
 

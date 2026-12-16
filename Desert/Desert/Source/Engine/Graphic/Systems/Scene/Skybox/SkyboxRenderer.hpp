@@ -204,15 +204,16 @@ namespace Desert::Graphic::System
                     if ( !m_PreviousMaterialSkybox )
                         return std::nullopt;
                     Environment previous = m_PreviousMaterialSkybox->GetEnvironment();
-                    previous.Look        = m_PreviousSkyboxLook;
+                    previous.Look        = SkyLightLookOf( m_PreviousSkyboxLook );
                     return previous;
                 }
                 // THE ONE PLACE THE LOOK JOINS THE CUBES. The material's cubes are the file as authored
                 // (identity); the scene's rotation and gain ride along here, so every consumer that
-                // resolves this environment — the forward materials, the deferred composite — reads the
-                // same value the backdrop is drawn with, and nothing is rebaked when it changes.
+                // resolves this environment — the forward materials, the deferred composite, the traced GI,
+                // the reflection captures — reads the lighting side of the look the backdrop is drawn with,
+                // and nothing is rebaked when it changes.
                 Environment environment = material->GetEnvironment();
-                environment.Look        = m_SkyboxLook;
+                environment.Look        = SkyLightLookOf( m_SkyboxLook );
                 return environment;
             }
             return std::nullopt;
@@ -319,6 +320,19 @@ namespace Desert::Graphic::System
                                                                  ShaderBindingLayoutCache& layout );
 
     private:
+        /// THE LIGHTING SIDE OF AN HDR SKY'S LOOK: the backdrop's look with its intensity times LightingScale
+        /// (SkyboxComponent::LightingScale). The visible dome (Render: MaterialSkybox) is drawn with the look as
+        /// authored; everything that LIGHTS with the cubes resolves them through GetEnvironment and gets this one.
+        /// The scale is folded into Intensity and reset to 1, so the returned look is a plain look whose Gain()
+        /// is already the lighting gain and no reader can apply the scale a second time.
+        [[nodiscard]] static SkyLook SkyLightLookOf( const SkyLook& look )
+        {
+            SkyLook lighting       = look;
+            lighting.Intensity     = look.Intensity * look.LightingScale;
+            lighting.LightingScale = 1.0f;
+            return lighting;
+        }
+
         std::weak_ptr<MaterialSkybox> m_MaterialSkybox;
         // THE SKYBOX BEING REPLACED, held (its cubes alive) while the new one waits for its
         // conversion in the frame
@@ -329,8 +343,9 @@ namespace Desert::Graphic::System
 
         Core::Camera*                     m_ActiveCamera    = nullptr;
         // The look this scene asks its HDR sky for — the single source of it for this renderer's frame.
-        // Applied where the cubes are sampled (GetEnvironment, Render), never baked, so a change costs a
-        // uniform write and not a convolution chain.
+        // Applied where the cubes are sampled, never baked, so a change costs a uniform write and not a
+        // convolution chain: as authored by the visible dome (Render), through SkyLightLookOf by every
+        // lighting reader (GetEnvironment).
         SkyLook                           m_SkyboxLook{};
         bool                              m_BackdropVisible = true;
         std::shared_ptr<GraphicsPipeline> m_Pipeline;

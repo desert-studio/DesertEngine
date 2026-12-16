@@ -17,6 +17,7 @@
 
 namespace Desert::Graphic
 {
+    struct GrassCoverageTargets; // View/GrassCoverage.hpp
     // RDG-A2. The transients of THIS frame graph that one renderer's passes produce and a LATER renderer's passes
     // read (UE: FSceneTextures / the RDG texture fields passed between AddPass helpers). The producer's
     // AddFrame* creates the texture with Builder::CreateTexture (desc from this frame's view) and stores the ref
@@ -92,9 +93,10 @@ namespace Desert::Graphic
     };
 
     // THE VIEW'S LANDSCAPE RUNTIME VIRTUAL TEXTURE (LANDSCAPE-RVT, System::LandscapeVirtualTexture; UE Runtime Virtual
-    // Texture): its page table, its four persistent atlases and this frame's feedback bit field, as every reader binds
-    // them (Common/LandscapeVirtualTexture.glslh). A disabled view (forward path, scene capture, no tile) has a zero
-    // header, System.Black atlases and a one-word feedback: every reader then answers "no page".
+    // Texture): its page table and its four persistent atlases, as every reader binds them, read only
+    // (Common/LandscapeVirtualTexture.glslh); the resident set is chosen from the view (LandscapeVirtualPageSet.hpp).
+    // A disabled view (forward path, scene capture, no tile) has a zero header and System.Black atlases: every reader
+    // then answers "no page".
     struct LandscapeVirtualTextureRefs
     {
         RDG::BufferRef  PageTable;
@@ -102,12 +104,11 @@ namespace Desert::Graphic
         RDG::TextureRef Normal;
         RDG::TextureRef Occlusion;
         RDG::TextureRef Height;   // the ground's world height (UE WorldHeight RVT), unorm over the header's range
-        RDG::BufferRef  Feedback; // written: a reader marks the pages it wants (atomicOr)
 
         [[nodiscard]] bool IsValid() const
         {
             return PageTable.IsValid() && Color.IsValid() && Normal.IsValid() && Occlusion.IsValid() &&
-                   Height.IsValid() && Feedback.IsValid();
+                   Height.IsValid();
         }
     };
 
@@ -196,6 +197,13 @@ namespace Desert::Graphic
         // The view's thin-geometry coverage (ViewRasterTargets.hpp CreateViewThinGeometryCoverage): a colour slot of
         // the scene target and of the G-buffer, written by the passes that write the view's depth   -> TSR
         RDG::TextureRef ThinGeometryCoverage;
+        // GRASS-COVERAGE: the grass coverage targets of this frame (View/GrassCoverage.hpp GrassCoverage::
+        // CreateTargets), declared by phase 1's grass raster (SceneRenderer::AddFrameGrassVisibility), rastered
+        // again by phase 2's, read by "Grass: Coverage Classify", the two grass resolves and "Grass: Coverage
+        // Merge" (AddFrameGrassVisibilityResolve); invalid (Samples 0) when the grass draws no section through
+        // the visibility buffer this frame
+        // Held by pointer: View/GrassCoverage.hpp is the renderer layer, this header the render core.
+        std::shared_ptr<const GrassCoverageTargets> GrassCoverage;
         // The scene/view inputs every lit pass samples (UE: the view uniform buffer's shadow / sky /
         // PreIntegratedGF textures), imported once per graph by SceneRenderer::ImportSceneViewTextures before any
         // node is added: the sun's cascade array (MeshRenderer::AcquireCascadeMaps, layer c = cascade c; a cleared
@@ -463,15 +471,14 @@ namespace Desert::Graphic
     inline constexpr std::string_view kSceneViewDBufferSamplerName = "DBufferSampler";
     // Its own shared sampler state (SharedSamplerBinding.hpp): the G-buffer cells declare none of the others.
     inline constexpr std::string_view kSceneViewRainOcclusionSamplerName = "RainOcclusionSampler";
-    // LANDSCAPE-RVT (Common/LandscapeVirtualTexture.glslh): the page table, the four atlases (bilinear through a
-    // shared sampler state of their own) and the feedback bit field.
+    // LANDSCAPE-RVT (Common/LandscapeVirtualTexture.glslh): the page table and the four atlases (bilinear through a
+    // shared sampler state of their own).
     inline constexpr std::string_view kLandscapeVirtualPageTableName = "LandscapeVirtualPageTable";
     inline constexpr std::string_view kLandscapeVirtualColorName     = "LandscapeVirtualColorAtlas";
     inline constexpr std::string_view kLandscapeVirtualNormalName    = "LandscapeVirtualNormalAtlas";
     inline constexpr std::string_view kLandscapeVirtualOcclusionName = "LandscapeVirtualOcclusionAtlas";
     inline constexpr std::string_view kLandscapeVirtualHeightName    = "LandscapeVirtualHeightAtlas";
     inline constexpr std::string_view kLandscapeVirtualSamplerName   = "LandscapeVirtualSampler";
-    inline constexpr std::string_view kLandscapeVirtualFeedbackName  = "LandscapeVirtualFeedback";
     // DEFORM-GRASS: the deformation field as a surface reads it (Deformation/DeformationFieldRead.glslh): each level's
     // Height and Detail image, read with texelFetch through a shared sampler state of its own (the grass blade cells
     // declare none of the others), and the block that places the levels' windows.
@@ -494,6 +501,14 @@ namespace Desert::Graphic
     // The G-buffer cell of a Masked section the masked depth prepass drew (Mesh/Surface/Pass_GBuffer.glslh): drawn
     // with an equal depth test, it does not repeat the clip (MeshRenderer::BuildGpuInstancedDraws).
     inline constexpr std::string_view kSurfaceDepthEqualDefine = "DESERT_SURFACE_DEPTH_EQUAL";
+    // GRASS-COVERAGE: the frame's grass coverage sample count (2, 4 or 8; GrassCoverageTargets::Samples) for every
+    // program that includes Shaders Common/GrassCoverage.glslh - the grass Visibility and VisibilityResolve cells
+    // (MeshRenderer::GpuInstancedDrawOf) - as "GRASS_COVERAGE_SAMPLES=<n>".
+    inline constexpr std::string_view kGrassCoverageSamplesDefine = "GRASS_COVERAGE_SAMPLES";
+    // GRASS-COVERAGE: "Grass.CoverageRecord" (GrassCoverageTargets::Record, RG32_UINT) as the two grass resolve
+    // cells read it - a sampled image of that name read by texel (Mesh/Surface/Pass_VisibilityResolve.glslh), bound
+    // by MeshRenderer::DeclareGrassVisibilityResolveDraws.
+    inline constexpr RDG::TextureParameter kGrassCoverageRecordTexture{ "GrassCoverageRecordTexture" };
     // GPU-COST-22: the Instanced / GrassBlade cell of a GPU-instanced section drawn through a list of ids
     // (GpuInstanceRefs::Ids; Mesh/Surface/Vertex_Instanced.glslh, Vertex_GrassBlade.glslh,
     // Pass_VisibilityResolve.glslh): the instance index names a slot of GpuInstanceIds, the slot the row of
@@ -577,7 +592,6 @@ namespace Desert::Graphic
     inline constexpr RDG::TextureParameter       kLandscapeVirtualOcclusion{ kLandscapeVirtualOcclusionName };
     inline constexpr RDG::TextureParameter       kLandscapeVirtualHeight{ kLandscapeVirtualHeightName };
     inline constexpr RDG::SamplerParameter       kLandscapeVirtualSampler{ kLandscapeVirtualSamplerName };
-    inline constexpr RDG::StorageBufferParameter kLandscapeVirtualFeedback{ kLandscapeVirtualFeedbackName };
     inline constexpr RDG::StorageBufferParameter kSceneViewRadianceCacheParams{
          kSceneViewRadianceCacheParamsName };
     inline constexpr RDG::StorageBufferParameter kSceneViewRadianceCacheIndirection{
@@ -755,18 +769,21 @@ namespace Desert::Graphic
                 bind( SceneViewSlot::DBufferC, kSceneViewDBufferC, inputs.DBufferC, kSceneViewDBufferSampler,
                       RDG::SamplerDesc::PointClamp() );
             }
-            // The landscape RVT's atlases, bilinear inside a page's 4-texel border (LandscapeVirtualDecode).
+            // The landscape RVT's atlases, anisotropic x4 inside a page's 4-texel border (LandscapeVirtualDecode
+            // bounds the major axis).
             if ( inputs.LandscapeVirtualTexture.IsValid() )
             {
                 const LandscapeVirtualTextureRefs& rvt = inputs.LandscapeVirtualTexture;
+                // Four: the major axis LandscapeVirtualDecode lets a footprint reach before it widens the minor one.
+                constexpr RDG::SamplerDesc atlasSampler = RDG::SamplerDesc::LinearClamp().WithAnisotropy( 4 );
                 bind( SceneViewSlot::LandscapeVirtualColor, kLandscapeVirtualColor, rvt.Color,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualNormal, kLandscapeVirtualNormal, rvt.Normal,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualOcclusion, kLandscapeVirtualOcclusion, rvt.Occlusion,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
                 bind( SceneViewSlot::LandscapeVirtualHeight, kLandscapeVirtualHeight, rvt.Height,
-                      kLandscapeVirtualSampler, RDG::SamplerDesc::LinearClamp() );
+                      kLandscapeVirtualSampler, atlasSampler );
             }
         }
 
@@ -888,14 +905,11 @@ namespace Desert::Graphic
                                              inputs.WaterCausticsFrame } } )
             if ( slots.Has( entry.Slot ) )
                 block.Storage( entry.Name, entry.Buffer, RDG::Access::StorageRead );
-        // The landscape RVT's page table (read) and feedback (each reader marks its pages: written), where the
-        // layout reads them. Invalid refs are handed on: the reader faults its pass by name.
+        // The landscape RVT's page table (read), where the layout reads it. An invalid ref is handed on: the reader
+        // faults its pass by name.
         if ( slots.Has( SceneViewSlot::LandscapeVirtualPageTable ) )
             block.Storage( kLandscapeVirtualPageTable, inputs.LandscapeVirtualTexture.PageTable,
                            RDG::Access::StorageRead );
-        if ( slots.Has( SceneViewSlot::LandscapeVirtualFeedback ) )
-            block.Storage( kLandscapeVirtualFeedback, inputs.LandscapeVirtualTexture.Feedback,
-                           RDG::Access::StorageWrite );
         // The grid's lights sample their light function tiles bindless: a grid reader declares the atlas.
         if ( slots.Has( SceneViewSlot::LightGridCells ) )
             block.BindlessRead( inputs.LightFunctionAtlas, RDG::Access::SampledGraphics );

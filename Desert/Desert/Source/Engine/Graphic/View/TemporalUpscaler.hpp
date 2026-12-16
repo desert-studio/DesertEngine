@@ -20,16 +20,19 @@
 namespace Desert::Graphic::RDG
 {
     class Builder;
+    struct ShaderBindingLayout;
 }
 
 // TAA1 — THE TEMPORAL UPSCALER INTERFACE (UE: ITemporalUpscaler / UE::Renderer::Private::ITemporalUpscaler).
 //
 // One interface for every pass that turns the jittered RenderExtent scene colour (plus depth, velocity and its own
-// history) into the anti-aliased OutputExtent scene colour. The engine's own TAA (same extent) and TAAU (below
-// 100 %) are the first two implementations; a vendor upscaler (FSR, DLSS, XeSS, MetalFX) is a later implementation
-// behind the same interface and needs no change here — which is why nothing below names a vendor, a vendor
-// quality mode, or a vendor resource. What every implementation needs from the engine is exactly what UE hands
-// its upscalers: colour, depth, velocity, the jitter, the extents, the reset flag, the exposure.
+// history) into the anti-aliased OutputExtent scene colour. The engine's own methods - TAA (same extent or
+// Supersample), TAAU (below 100 %) and TSR - are ONE implementation, the temporal history chain
+// (TemporalSuperResolution, GRASS-TAA-ZERO): TAA and TAAU resolve through it under the TAA quality preset
+// (ReadTaaQuality), never through a resolve of their own; a vendor upscaler (FSR, DLSS, XeSS, MetalFX) is another
+// implementation behind the same interface and needs no change here — which is why nothing below names a vendor, a
+// vendor quality mode, or a vendor resource. What every implementation needs from the engine is exactly what UE
+// hands its upscalers: colour, depth, velocity, the jitter, the extents, the reset flag, the exposure.
 //
 // WHERE IT RUNS IN THE FRAME. After everything that lights the scene at RenderExtent (deferred composite, generic
 // and skinned forward geometry, glass, SSR, fog, clouds, particles — the Transparency phase), and BEFORE the post
@@ -65,9 +68,21 @@ namespace Desert::Graphic
         // How much of each pixel responsive translucency covers (ViewTargetFormats::kResponsiveAA, RenderExtent):
         // the current frame's weight rises to UE's 1/4 by it.
         RDG::TextureRef ResponsiveAA;
-        // Last frame's exposure (AutoExposure's 1x1 output, read in the shader): the resolve weights samples in a
-        // tonemapped space (UE: HdrWeight), and the exposure must be the one the history was resolved under.
-        RDG::TextureRef Exposure; // AutoExposureRenderer previous adapted luminance, 1x1 (AutoExposure.Previous)
+        // The exposure input of the vendor upscalers alone (DLSSUpscaler, Fsr3Upscaler: UpscalerExposure.hpp). The
+        // multiplier the composite tonemaps this frame with is ExposureScale / Exposure.g, and that is what a vendor
+        // SDK is handed (FSR: docs/techniques/super-resolution-upscaler.md, "should match that which the application
+        // uses during any subsequent tonemapping passes"):
+        //   * auto exposure   - Exposure = last frame's AutoExposure 1x1 (AutoExposure.Previous; .g = the adapted
+        //                       luminance x 2^-compensation, the number the composite divides middle grey by) and
+        //                       ExposureScale = 1, not middle grey (measured, SceneRenderer AddFrameTemporal);
+        //   * manual exposure - Exposure = unit luminance (System.White) and ExposureScale = the manual multiplier
+        //                       of the composite (ManualExposureScale x 2^AutoExposureBias).
+        // ExposureScale > 0 on every frame a vendor upscaler runs; 0 is refused by name, never replaced. The
+        // engine's own chain reads neither: under every method it weighs its samples by a constant, 1 / middle grey
+        // (TemporalSuperResolution.cpp MakeTsrParams, WeightExposure), so no history is weighed by a number the
+        // picture feeds back.
+        RDG::TextureRef Exposure;
+        float           ExposureScale = 0.0f;
         // What the base passes say about each pixel's material (ViewTargetFormats::kThinGeometryCoverage,
         // RenderExtent, ViewRasterTargets.hpp CreateViewThinGeometryCoverage): 0 nothing / unlit, 0.5 a regular
         // surface, 1 two-sided foliage (UE TSRMeasureCoverage.usf EncodeThinGeometryMaterial). TSR's thin-geometry
@@ -106,6 +121,10 @@ namespace Desert::Graphic
         // parameters from it (DLSS: its preset per mode), as UE's upscaler plugins read their own console
         // variables; the interface names none of them.
         const Common::Scalability::ResolvedQuality* Quality = nullptr;
+        // The "TSR Probe" view mode (DeferredDebugMode::TSRProbe) is on and this implementation HasProbe(): the
+        // SceneColor output is the probe of the chain's internals in place of the resolved colour
+        // (Common/TSRRebuild.glslh THE PROBE). Set by the renderer only for an implementation that has one.
+        bool Probe = false;
     };
 
     // What an implementation may measure on the OPAQUE scene, before the translucency composites into the scene
@@ -113,7 +132,6 @@ namespace Desert::Graphic
     struct TemporalUpscalerOpaqueInputs
     {
         RDG::TextureRef SceneColor; // linear HDR, RenderExtent, jittered: the lit opaque scene, no translucency yet
-        RDG::TextureRef Exposure;   // as TemporalUpscalerInputs::Exposure
         const Common::Scalability::ResolvedQuality* Quality = nullptr; // as TemporalUpscalerInputs::Quality
     };
 
@@ -133,7 +151,8 @@ namespace Desert::Graphic
         [[nodiscard]] virtual std::string_view DebugName() const = 0; // pass names, logs
         [[nodiscard]] virtual TemporalMethod   Method() const    = 0;
 
-        // Whether this implementation can resolve @p split (TAA: Render == Output or Supersample; TAAU: Upscale).
+        // Whether this implementation can resolve @p split (the chain under TAA: Render == Output or Supersample;
+        // TAAU: Upscale; TSR: Upscale or Native).
         // SceneViewState::BeginFrame refuses a mismatch with both values named.
         [[nodiscard]] virtual bool Supports( const ResolutionSplit& split ) const = 0;
 
@@ -143,6 +162,15 @@ namespace Desert::Graphic
         // denoiser does not run for it (SceneRenderer AddFrameSSR); the method reads the surface guides of
         // TemporalUpscalerInputs. Default false: the signals arrive denoised.
         [[nodiscard]] virtual bool TakesRawLightingSignals() const;
+
+        // Whether this implementation can draw the "TSR Probe" view (TemporalUpscalerInputs::Probe): the engine's
+        // own chain (TemporalSuperResolution: TSR, TAA, TAAU) publishes its per-texel rebuild / history / noise
+        // shares; a vendor upscaler keeps its history inside its SDK and has none, so the renderer refuses the view
+        // for it by name (SceneRenderer AddFrameTemporal).
+        [[nodiscard]] virtual bool HasProbe() const
+        {
+            return false;
+        }
 
         // The histories this method carries between frames, at this split and quality. Empty for an
         // implementation whose history is internal to it (it then reads only ViewFrame::HistoryReset). @p quality
@@ -157,8 +185,10 @@ namespace Desert::Graphic
         // SceneViewState::BeginFrame into ViewFrame::JitterSequenceLength / JitterPixels. Default: the engine's
         // Halton(2,3) sequence (TemporalJitterSequenceLength / TemporalJitterPixels). An implementation whose SDK
         // prescribes its own pattern overrides both. Pixels as ViewFrame::JitterPixels: render pixels, in the
-        // frame's NDC orientation (JitterPixelsToNdc is 2 * pixels / RenderExtent).
-        [[nodiscard]] virtual uint32_t  JitterSequenceLength( const ResolutionSplit& split ) const;
+        // frame's NDC orientation (JitterPixelsToNdc is 2 * pixels / RenderExtent). @p quality as in HistoryDescs:
+        // the view's resolved rows, so a method's jitter key is read per view, in the frame that asks.
+        [[nodiscard]] virtual uint32_t  JitterSequenceLength( const ResolutionSplit&                      split,
+                                                              const Common::Scalability::ResolvedQuality& quality ) const;
         [[nodiscard]] virtual glm::vec2 JitterPixels( uint32_t index, uint32_t length ) const;
 
         // ViewFrame::MaterialMipBias under this method. Default: log2( Render.Width / Output.Width ) at Upscale,
@@ -167,10 +197,10 @@ namespace Desert::Graphic
         [[nodiscard]] virtual float MaterialMipBias( const ResolutionSplit& split ) const;
 
         // Adds the method's passes. The written history (HistoryRefs::Current) must be written by these passes
-        // only; the output may alias it (TAA's output IS its new history) — the implementation says so by
-        // returning the same ref. Errors are a malformed call (a missing input, a history count different from
-        // HistoryDescs); a pass that fails while the graph executes is an RDG-FAULT1 pass fault, not an error
-        // here.
+        // only; the output may alias it (the chain's colour history when History == Output) — the implementation
+        // says so by returning the same ref. Errors are a malformed call (a missing input, a history count
+        // different from HistoryDescs); a pass that fails while the graph executes is an RDG-FAULT1 pass fault,
+        // not an error here.
         [[nodiscard]] virtual Common::ResultStr<TemporalUpscalerOutputs>
         AddPasses( RDG::Builder& graph, const ViewFrame& frame, const TemporalUpscalerInputs& inputs ) const = 0;
 
@@ -280,4 +310,9 @@ namespace Desert::Graphic
         struct PipelineHolder;
         std::unique_ptr<PipelineHolder> m_Pipeline;
     };
+
+    // The binding layout of SupersampleResolve.shader as the graph sees it (SupersampleResolve's two separable
+    // passes) - the C++ mirror of the shader's declarations. The ShaderCacheKey suite pins it against the compiled
+    // shader's reflection, and the backend re-validates it at record time.
+    [[nodiscard]] const std::shared_ptr<const RDG::ShaderBindingLayout>& SupersampleResolveLayout();
 } // namespace Desert::Graphic

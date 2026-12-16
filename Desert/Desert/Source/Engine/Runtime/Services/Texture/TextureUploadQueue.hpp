@@ -1,5 +1,6 @@
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -24,6 +25,9 @@ namespace Desert::Runtime
      * `Ticket` is the caller's generation for the handle: an item whose ticket no longer matches (the entry was
      * cleared, evicted or re-requested while the worker ran) is the caller's to discard. The queue does not
      * know about entries; it only keeps order and bytes.
+     *
+     * `WaitForNext` is the one blocking door (GRASS-FLICKER-CYCLE D6): a deterministic streaming step
+     * (TextureService::SetStreamingBlocking) sleeps on it while a cook it owes a result to runs on a worker.
      */
     template <typename Key, typename Payload>
     class TextureUploadQueue
@@ -40,9 +44,20 @@ namespace Desert::Runtime
         /// Any thread. Order of arrival is order of upload.
         void Push( Item item )
         {
-            const std::lock_guard<std::mutex> lock( m_Mutex );
-            m_PendingBytes += item.Bytes;
-            m_Items.push_back( std::move( item ) );
+            {
+                const std::lock_guard<std::mutex> lock( m_Mutex );
+                m_PendingBytes += item.Bytes;
+                m_Items.push_back( std::move( item ) );
+            }
+            m_Arrived.notify_all();
+        }
+
+        /// Main thread: returns once at least one item waits (at once when one does already). Only for a caller
+        /// that knows a producer owes a `Push` (a cook running on a worker): nothing else wakes it.
+        void WaitForNext()
+        {
+            std::unique_lock<std::mutex> lock( m_Mutex );
+            m_Arrived.wait( lock, [this] { return !m_Items.empty(); } );
         }
 
         /// Main thread, once per frame: the items to upload now. Stops before the item that would take the sum
@@ -85,9 +100,10 @@ namespace Desert::Runtime
         }
 
     private:
-        mutable std::mutex m_Mutex;
-        std::deque<Item>   m_Items;
-        uint64_t           m_PendingBytes = 0;
+        mutable std::mutex      m_Mutex;
+        std::condition_variable m_Arrived; // Push -> WaitForNext, on m_Mutex
+        std::deque<Item>        m_Items;
+        uint64_t                m_PendingBytes = 0;
     };
 
     /**

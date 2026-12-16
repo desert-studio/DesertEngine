@@ -1,0 +1,75 @@
+# GRASS-DEFAULT: the meadow of FIELD_Barn, no wind, under the anti-aliasing method the quality level states (no Anti-Aliasing command before the d* series): a camera raised 0.04 deg a frame, a camera walking 5 cm a frame, and the method's GPU cost at rest - against the same poses held 32 frames under TAA.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series dtilt --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид dtilt_15 The level's method, the camera raised 0.04 deg a frame: blades and seed heads keep their shape and brightness from frame to frame, as rtilt_15
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series dwalk --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид dwalk_15 The level's method, the camera walking 5 cm a frame (3 m/s): near blades, fence and barn edges as crisp as rwalk_15, no trail behind a blade
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Мерило
+Когда frames 16 --series dcost --warmup 200
+Когда profile-dump
+Тогда-вид dcost_15 The level's method, the meadow at rest from the camera 0,250,2500 looking 0.15,-0.15,-1: the same grass, nothing missing
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series rtilt --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид rtilt_15 TAA, every pose of the tilt held 32 frames: the reference without aliasing
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series rwalk --warmup 30 --hold 32
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид rwalk_15 TAA, every pose of the walk held 32 frames: the unsmeared reference
+Порог dtilt_15 flickermovedmatched:dtilt_0,rtilt < 1.0
+Порог dtilt_15 posepop:dtilt,rtilt < 5
+Порог dtilt_15 shiftmean:dtilt_0 > 0.5
+Порог dwalk_15 sharp > 36.0
+Порог dcost_15 profile:gpu-system:AntiAliasing < 2.0

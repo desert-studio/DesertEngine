@@ -346,10 +346,7 @@ namespace Desert::ECS
                         {
                             weights.GrassCover[c]      = layer->second.Cover;
                             weights.GrassCoverLight[c] = layer->second.Light;
-                            weights.GrassCoverRange[c] = layer->second.Range;
-                            weights.GrassCoverFloorWidth[c] = layer->second.FloorWidth;
-                            weights.GrassCoverWiden[c]      = layer->second.WidenShare;
-                            weights.GrassCoverFarLodRadius[c] = layer->second.FarLodRadius;
+                            weights.GrassCoverGrowth[c] = layer->second.Growth;
                         }
                 weights.VisibilityLayer = channels.Visibility;
                 if ( !channels.Unknown.empty() && !surface.LayersPending &&
@@ -628,21 +625,14 @@ namespace Desert::ECS
         auto*       materials   = Runtime::ResourceRegistry::GetMaterialService();
         auto*       types       = Runtime::GetLandscapeGrassTypeService();
 
-        // GRASS-FIELD: what each grass layer's varieties add up to as a cover, once the blades are thinned out
-        // with distance - the leaf area they stand for per m2 of ground (a variety's Density per 100 m2 times one
-        // instance's leaf area), and the look of that leaf area from the assets: the blade shape's colours and
-        // its material's tint, subsurface colour and roughness. Weighted by leaf area across the varieties.
+        // GRASS-FIELD: what each grass layer's varieties add up to as the understory the ground under them is
+        // shaded as at every distance (GRASS-DOME: no term of it follows the camera) - the leaf area they stand
+        // for per m2 of ground (a variety's Density per 100 m2 times one instance's leaf area), and the look of
+        // that leaf area from the assets: the blade shape's colours and its material's tint, subsurface colour
+        // and roughness. Weighted by leaf area across the varieties.
         struct CoverSum
         {
-            float     Lai = 0.0f, ColourLai = 0.0f, Start = 0.0f, End = 0.0f, Roughness = 0.0f, Opacity = 0.0f,
-                      MinWeight = 1.0f;
-            // GRASS-VIS-16: the leaf area of the varieties with a screen-width floor, and its weighted sum of
-            // their mean blade width per MinScreenWidth pixel.
-            float     FloorLai = 0.0f, FloorWidth = 0.0f;
-            // GPU-COST-29: the leaf area of the blade varieties, whose survivors widen (GrassFieldShare.glslh).
-            float     WidenLai = 0.0f;
-            // GRASS-SHADOW-1: the mesh varieties' leaf area-weighted sum of their far LOD radius.
-            float     FarLodRadius = 0.0f;
+            float     Lai = 0.0f, ColourLai = 0.0f, Roughness = 0.0f, Opacity = 0.0f, MinWeight = 1.0f;
             glm::vec3 Albedo{ 0.0f }, Subsurface{ 0.0f };
         };
         std::vector<CoverSum> coverSums( grassLayers.size() );
@@ -924,7 +914,6 @@ namespace Desert::ECS
                     const float meanX  = mean.X;
                     const float meanUp = mean.Z;
                     float       area   = 0.0f;
-                    float       radius = 0.0f;
                     if ( blade )
                     {
                         float aspect = 0.0f;
@@ -941,32 +930,13 @@ namespace Desert::ECS
                     {
                         const Common::Math::AABB bounds = Geometry::LocalBounds( mesh->GetSubmeshes() );
                         area = ( bounds.Max.x - bounds.Min.x ) * ( bounds.Max.z - bounds.Min.z ) * meanX * mean.Y;
-                        // The far LOD's measure of the mean instance (GrassGenerate: the radius at scale 1 x
-                        // the largest of its scales).
-                        radius = Graphic::System::GrassFarLodRadius( bounds ) * mean.Largest();
                     }
                     // Only the share of the ground its patches hold grows it.
                     area *= v.Patches.Coverage;
                     const float lai = std::max( v.Density, 0.0f ) * std::max( area, 0.0f ) * 1.0e-6f;
                     CoverSum&   sum = coverSums[k];
                     sum.Lai += lai;
-                    sum.Start += lai * v.StartCullDistance;
-                    sum.End += lai * v.EndCullDistance;
                     sum.MinWeight = std::min( sum.MinWeight, v.AllowedDensityRange.Min );
-                    if ( blade )
-                        sum.WidenLai += lai;
-                    else
-                        sum.FarLodRadius += lai * radius;
-                    // The screen-width floor's view-independent half (GrassRenderer measures the same mean
-                    // blade, GrassBladeMeanWidth, and the view's pixels per unit, GrassFloorDistance).
-                    if ( variety.Blade && variety.Blade->MinScreenWidth > 0.0f )
-                        if ( const float width =
-                                  Graphic::System::GrassBladeMeanWidth( *variety.Blade, p.ScaleX );
-                             width > 0.0f )
-                        {
-                            sum.FloorLai += lai;
-                            sum.FloorWidth += lai * width / variety.Blade->MinScreenWidth;
-                        }
                     if ( sections.Cover )
                     {
                         // Blades and meshes alike: the look their assets derive (GrassSections::Cover).
@@ -996,11 +966,7 @@ namespace Desert::ECS
             GrassCoverValues& c = covers[grassLayers[k]->LayerName];
             c.Cover             = glm::vec4( sum.Albedo / sum.ColourLai, sum.Lai );
             c.Light             = glm::vec4( sum.Subsurface / sum.ColourLai, sum.Roughness / sum.ColourLai );
-            c.Range             = glm::vec4( sum.Start / sum.Lai, sum.End / sum.Lai, sum.MinWeight,
-                                                sum.Opacity / sum.ColourLai );
-            c.FloorWidth        = sum.FloorLai > 0.0f ? sum.FloorWidth / sum.FloorLai : 0.0f;
-            c.WidenShare        = sum.WidenLai / sum.Lai;
-            c.FarLodRadius      = sum.Lai > sum.WidenLai ? sum.FarLodRadius / ( sum.Lai - sum.WidenLai ) : 0.0f;
+            c.Growth            = glm::vec4( sum.MinWeight, sum.Opacity / sum.ColourLai, 0.0f, 0.0f );
         }
     }
 } // namespace Desert::ECS

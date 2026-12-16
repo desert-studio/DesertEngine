@@ -296,25 +296,8 @@ namespace Desert::Graphic::System
             instance.LayerAlphaBlend = t.Weights.AlphaBlend;
             instance.GrassCover      = t.Weights.GrassCover;
             instance.GrassCoverLight = t.Weights.GrassCoverLight;
-            // The far cover's distances as the tile states them (GRASS-VIS-17): the authored Start /
-            // EndCullDistance and the floor's width per pixel. The view's half - the Foliage quality and the lens
-            // - is the view block's CameraUB::GrassLens, applied in the shader, so this row does not follow the
-            // camera's lens.
-            instance.GrassCoverRange = t.Weights.GrassCoverRange;
-            for ( size_t c = 0; c < t.Weights.GrassCoverFloorWidth.size(); ++c )
-                instance.GrassCoverFloorWidth[c / World::Landscape::kLandscapeWeightmapChannels]
-                                             [static_cast<glm::length_t>(
-                                                  c % World::Landscape::kLandscapeWeightmapChannels )] =
-                     t.Weights.GrassCoverFloorWidth[c];
-            for ( size_t c = 0; c < t.Weights.GrassCoverWiden.size(); ++c )
-                instance.GrassCoverWiden[c /
-                                         World::Landscape::kLandscapeWeightmapChannels][static_cast<glm::length_t>(
-                     c % World::Landscape::kLandscapeWeightmapChannels )] = t.Weights.GrassCoverWiden[c];
-            for ( size_t c = 0; c < t.Weights.GrassCoverFarLodRadius.size(); ++c )
-                instance.GrassCoverFarLodRadius[c / World::Landscape::kLandscapeWeightmapChannels]
-                                               [static_cast<glm::length_t>(
-                                                    c % World::Landscape::kLandscapeWeightmapChannels )] =
-                     t.Weights.GrassCoverFarLodRadius[c];
+            // GRASS-DOME: the cover's growth (lowest weight, opacity) - no distance, lens or quality term.
+            instance.GrassCoverGrowth = t.Weights.GrassCoverGrowth;
             // Each channel's material input, matched by its layer's NAME (UE's LayerBlend LayerName), and the
             // ground's by the root's first layer's.
             for ( size_t c = 0; c < t.Weights.LayerNames.size(); ++c )
@@ -540,8 +523,8 @@ namespace Desert::Graphic::System
         // THE SURFACE ROW'S NAMES, in TerrainRowValues' read order: the material's ten (the ninth the Tint's, the
         // tenth the weather's Porosity, Common/WeatherRain.glslh), the displacement's four
         // (kTerrainRowDisplacement..), then per weight layer k LayerKTint, LayerKTileSize, LayerKBlend,
-        // LayerKNormalStrength (kTerrainRowLayers + 4k ..). Resolved to row slots once per surface layout
-        // (ResolveTerrainRowSlots), never spelled per tile.
+        // LayerKNormalStrength, LayerKHueVariation (kTerrainRowLayers + 5k ..). Resolved to row slots once per
+        // surface layout (ResolveTerrainRowSlots), never spelled per tile.
         enum TerrainRowSlot : uint32_t
         {
             kTerrainRowTint = 0,
@@ -579,36 +562,44 @@ namespace Desert::Graphic::System
              "Layer0TileSize",
              "Layer0Blend",
              "Layer0NormalStrength",
+             "Layer0HueVariation",
              "Layer1Tint",
              "Layer1TileSize",
              "Layer1Blend",
              "Layer1NormalStrength",
+             "Layer1HueVariation",
              "Layer2Tint",
              "Layer2TileSize",
              "Layer2Blend",
              "Layer2NormalStrength",
+             "Layer2HueVariation",
              "Layer3Tint",
              "Layer3TileSize",
              "Layer3Blend",
              "Layer3NormalStrength",
+             "Layer3HueVariation",
              "Layer4Tint",
              "Layer4TileSize",
              "Layer4Blend",
              "Layer4NormalStrength",
+             "Layer4HueVariation",
              "Layer5Tint",
              "Layer5TileSize",
              "Layer5Blend",
              "Layer5NormalStrength",
+             "Layer5HueVariation",
              "Layer6Tint",
              "Layer6TileSize",
              "Layer6Blend",
              "Layer6NormalStrength",
+             "Layer6HueVariation",
              "Layer7Tint",
              "Layer7TileSize",
              "Layer7Blend",
              "Layer7NormalStrength",
+             "Layer7HueVariation",
         };
-        static_assert( kTerrainRowLayers == 14u && kTerrainRowSlotCount == kTerrainRowLayers + 4u * 8u,
+        static_assert( kTerrainRowLayers == 14u && kTerrainRowSlotCount == kTerrainRowLayers + 5u * 8u,
                        "kTerrainRowSlotNames spells eight weight layers after the fourteen material values" );
         // Whether the frame material reads slot @p index (the displacement's four are the displacement's only).
         constexpr bool FrameMaterialReads( const size_t index )
@@ -672,12 +663,13 @@ namespace Desert::Graphic::System
             values.Values.Weather = glm::vec4( read( kTerrainRowPorosity ).x, 0.0f, 0.0f, 0.0f );
             for ( uint32_t k = 0; k < World::Landscape::kLandscapeMaxWeightLayers; ++k )
             {
-                const size_t layer         = kTerrainRowLayers + ( 4u * k );
+                const size_t layer         = kTerrainRowLayers + ( 5u * k );
                 values.Values.LayerTint[k] = read( layer );
-                // LayerKBlend is an Int: the row holds its bits (MaterialRowSlotValue).
+                // LayerKBlend is an Int: the row holds its bits (MaterialRowSlotValue). .w is the layer's share of
+                // the macro hue rotation (LayerKHueVariation, 0..1; Common/LandscapeSurface.glslh).
                 values.Values.LayerParams[k] = glm::vec4(
                      read( layer + 1u ).x, static_cast<float>( std::bit_cast<int32_t>( read( layer + 2u ).x ) ),
-                     read( layer + 3u ).x, 0.0f );
+                     read( layer + 3u ).x, read( layer + 4u ).x );
             }
             values.Displacement =
                  glm::vec4( read( kTerrainRowDisplacementMagnitude ).x, read( kTerrainRowDisplacementCenter ).x,

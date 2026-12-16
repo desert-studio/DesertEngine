@@ -1,0 +1,26 @@
+{
+    "Landscape": {
+        "Material": "assets:Materials/FieldBarn/M_FieldBarn_Landscape.demat",
+        "Layers": {
+            "Dirt": "assets:Landscape/Layers/FieldBarn/FieldDirt.delayerinfo",
+            "Grass": "assets:Landscape/Layers/FieldBarn/FieldGrass.delayerinfo",
+            "Dry": "assets:Landscape/Layers/FieldBarn/FieldDry.delayerinfo"
+        },
+        "TilesPerSide": 8,
+        "QuadsPerTile": 255,
+        "SpacingCm": 100,
+        "NoiseHeightCm": 3000
+    },
+    "Field": {
+        "RectCm": [-102000, -102000, 102000, 102000],
+        "Meadow": [
+            "assets:Foliage/FieldBarn/FB_PathEdge.defoliage",
+            "assets:Foliage/FieldBarn/FB_ShrubA.defoliage"
+        ],
+        "Trees": [
+            "assets:Foliage/FieldBarn/FB_TreeA.defoliage",
+            "assets:Foliage/FieldBarn/FB_TreeB.defoliage",
+            "assets:Foliage/FieldBarn/FB_TreeShrub.defoliage"
+        ]
+    }
+}

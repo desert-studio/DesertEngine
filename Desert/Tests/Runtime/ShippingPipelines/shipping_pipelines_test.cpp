@@ -548,11 +548,11 @@ namespace
              // ── the view's temporal and lens chain (TAA1, DOF, motion blur, upscalers) ─────────────────
              { "Desert/Desert/Source/Engine/Graphic/View/DepthOfField.cpp", "name", Verdict::Shipped,
                "the six DOF kernels" },
+             { "Desert/Desert/Source/Engine/Graphic/View/LazyComputePipeline.cpp", "m_ShaderName", Verdict::Shipped,
+               "the view's single-program compute nodes (SpatialUpscale, Sharpen, the sun visibility)" },
              { "Desert/Desert/Source/Engine/Graphic/View/MotionBlur.cpp", "name", Verdict::Shipped,
                "the four motion-blur kernels" },
              { "Desert/Desert/Source/Engine/Graphic/View/SpatialUpscale.cpp", "ShaderName", Verdict::Shipped, "" },
-             { "Desert/Desert/Source/Engine/Graphic/View/TemporalAA.cpp", "pipelineName", Verdict::Shipped,
-               "one per TAA variant define" },
              { "Desert/Desert/Source/Engine/Graphic/View/TemporalUpscaler.cpp", "kResolveShaderName",
                Verdict::Shipped, "" },
              { "Desert/Desert/Source/Engine/Graphic/Systems/Scene/Deferred/PopulateSceneDepthRenderer.hpp",

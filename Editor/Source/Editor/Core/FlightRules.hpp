@@ -1,39 +1,30 @@
 #pragma once
 
-// A HEADLESS FLIGHT: A CAMERA MOVED ALONG A ROUTE AT A FIXED SPEED, AND WHAT EACH FRAME COST ON THE WAY.
+// A HEADLESS FLIGHT: A CAMERA MOVED ALONG A ROUTE AT A FIXED SPEED (`--flight`).
 //
-// WHY IT EXISTS. A partitioned world streams cells in and out as the camera moves (WP5b), and the question
-// that decides its budget is not "how long does a cell take" (the streamer's end-of-Play log line answers
-// that) but "which FRAME paid for it, and how much worse than its neighbours was that frame". Until this,
-// a flight was driven by hand, and a hitch was a feeling. Here it is a row in a CSV with the cells that were
-// activated on it.
+// WHY IT EXISTS. A partitioned world streams cells in and out as the camera moves (WP5b), and the question that
+// decides its budget is "which FRAME paid for a cell, and how much worse than its neighbours was that frame".
+// This file is the ROUTE: its spec, the pose along it, the frames a flight takes. What each frame cost is the
+// play session's frame log (Editor/LevelEditor/FrameLogRecorder.hpp, rows in Editor/Core/FrameLogFormat.hpp),
+// the same rows a control-channel flight writes.
 //
-// PURE, and deliberately so: no filesystem, no GPU, no Scene. The route, the pose along it, the frame
-// count, the alignment of a frame's timing with the frame it belongs to, the percentiles and the CSV text
-// are all decisions, and a decision this file makes is asserted by Desert/Tests/Editor/FlightRules without
-// Vulkan. The editor (EditorLayer) supplies only what it alone has: the profiler's numbers and the
-// streamer's report.
+// PURE, and deliberately so: no filesystem, no GPU, no Scene - asserted by Desert/Tests/Editor/FlightRules
+// without Vulkan.
 //
 // UNITS. Positions and distances are centimetres (1 world unit = 1 cm), speed is centimetres per second of
 // SIMULATED time: `--play` advances gameplay by a fixed 1/60 s a frame (ShotOptions::PlayStepSeconds), so
 // a flight at 1000 cm/s covers 16.67 cm per frame no matter how slow the frame was, and two runs of the
-// same flight visit the same positions on the same frame numbers. Frame times are WALL milliseconds.
+// same flight visit the same positions on the same frame numbers.
 
-#include <Editor/Core/TextList.hpp>
-#include <Engine/Core/TextTemplate.hpp>
-
+#include <Common/Core/ResultStr.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <format>
-#include <limits>
 #include <numbers>
-#include <span>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -41,9 +32,8 @@
 namespace Desert::Editor::Flight
 {
     // Frames spent standing still at the route's start before it moves. Pipelines compile, the streamer's
-    // start neighbourhood settles and the swapchain warms in these; they are written to the CSV (phase
-    // "warmup") and left out of every statistic, because a p99 that measures shader compilation is not a
-    // statement about streaming.
+    // start neighbourhood settles and the swapchain warms in these; the frame log's segment opens after them
+    // (ShotDirector), because a p99 that measures shader compilation is not a statement about streaming.
     inline constexpr int kWarmupFrames = 120;
 
     // A circle is flown as a closed polyline of this many chords. The largest distance between chord and
@@ -261,334 +251,12 @@ namespace Desert::Editor::Flight
     }
 
     // Counted frames a flight takes: the warm-up, every frame until the end of the route is reached (the
-    // last of them lands on it), and one more — a frame's time is published only at the start of the NEXT
-    // frame (FlightLog), so the frame that ends the process can never be timed and must not be one that
-    // carries the route's end.
+    // last of them lands on it), and one more — a frame's row is completed only at the start of the NEXT
+    // frame (FrameLogRecorder, THE ALIGNMENT), so the frame that ends the process can never be timed and must
+    // not be one that carries the route's end.
     [[nodiscard]] inline int FlightFrames( double lengthCm, double speedCmPerSecond, double stepSeconds )
     {
         const double moving = std::ceil( lengthCm / ( speedCmPerSecond * stepSeconds ) );
         return kWarmupFrames + static_cast<int>( moving ) + 1 + 1;
-    }
-
-    enum class Phase
-    {
-        Warmup,   // standing at the start; not in the statistics
-        Flight,   // a counted frame on the route
-        Settling, // a frame the capture did not count (content still arriving); the camera held still on it
-    };
-
-    [[nodiscard]] inline const char* PhaseName( Phase phase )
-    {
-        switch ( phase )
-        {
-            case Phase::Warmup:
-                return "warmup";
-            case Phase::Flight:
-                return "flight";
-            case Phase::Settling:
-                return "settling";
-        }
-        return "?";
-    }
-
-    inline constexpr double kNotMeasured = std::numeric_limits<double>::quiet_NaN();
-
-    struct FrameRow
-    {
-        int       Frame    = 0; // the capture's counted-frame index the camera was placed from
-        Phase     Kind     = Phase::Flight;
-        double    Distance = 0.0; // cm along the route
-        glm::vec3 Position{ 0.0f };
-
-        // Filled one frame LATER (FlightLog::TimeLast): NaN until then.
-        double CpuMs    = kNotMeasured; // wall time of the whole frame, BeginFrame to BeginFrame
-        double GpuMs    = kNotMeasured; // the GPU frame bracket resolved during this frame; NaN without GPU timing
-        double StreamMs = kNotMeasured; // the "WorldStreamer::Tick" scope: residency step plus every activation
-
-        std::size_t Entities = 0; // entities in the ECS after this frame's streaming
-        std::size_t ResidentRecords =
-             0; // records the streamer holds as entities; 0 for a world that does not stream
-        std::size_t UnitsActivated   = 0;
-        std::size_t UnitsDeactivated = 0;
-        std::size_t RecordsActivated = 0;
-        std::size_t RecordsDestroyed = 0;
-        double      ActivationMs     = 0.0; // the streamer's own timing of this frame's activations
-        std::string ActivatedUnits;         // which cells, e.g. "L1(3,-2) L1(4,-2)"
-        // GPU bytes the asset services hold after this frame (meshes, textures, material buffers) — the resource
-        // ledger's AssetService owner. What a departed cell's eviction gives back shows here (WP13b).
-        std::uint64_t AssetGpuBytes = 0;
-    };
-
-    // THE ALIGNMENT, which is the whole difficulty of a per-frame timing: the profiler publishes a frame's
-    // numbers at the START of the next one (Profiler::BeginFrame with a zero averaging window), so the
-    // numbers readable while frame k is being made are frame k−1's. A row is therefore appended with
-    // everything known during its own frame and TIMED on the next, and a row the run ended before timing
-    // stays NaN and is left out of the statistics rather than given a neighbour's number.
-    class FlightLog
-    {
-    public:
-        // Called once at the top of every frame's report, before Append: gives the previous frame's numbers
-        // to the row appended on the previous frame. A frame with no row before it (the first) times nothing.
-        void TimeLast( double cpuMs, double gpuMs, double streamMs )
-        {
-            if ( m_Rows.empty() || !std::isnan( m_Rows.back().CpuMs ) )
-                return;
-            m_Rows.back().CpuMs    = cpuMs;
-            m_Rows.back().GpuMs    = gpuMs;
-            m_Rows.back().StreamMs = streamMs;
-        }
-
-        void Append( FrameRow row )
-        {
-            m_Rows.push_back( std::move( row ) );
-        }
-
-        [[nodiscard]] std::span<const FrameRow> Rows() const
-        {
-            return m_Rows;
-        }
-
-    private:
-        std::vector<FrameRow> m_Rows;
-    };
-
-    // NEAREST RANK: the smallest value with at least p % of the sample at or below it. No interpolation, so
-    // every reported percentile is a frame that happened — a p99 of 23.4 ms can be looked up in the CSV.
-    // @p sorted ascending and non-empty.
-    [[nodiscard]] inline double Percentile( std::span<const double> sorted, double percent )
-    {
-        const double      rank  = std::ceil( percent / 100.0 * static_cast<double>( sorted.size() ) );
-        const std::size_t index =
-             static_cast<std::size_t>( std::clamp( rank, 1.0, static_cast<double>( sorted.size() ) ) ) - 1;
-        return sorted[index];
-    }
-
-    struct Summary
-    {
-        std::size_t Frames         = 0; // timed frames in the statistics (flight + settling)
-        std::size_t SettlingFrames = 0;
-        std::size_t UntimedFrames  = 0; // rows the run ended before timing, left out
-        double      P50            = 0.0;
-        double      P95            = 0.0;
-        double      P99            = 0.0;
-        double      Max            = 0.0;
-        double      Mean           = 0.0;
-        std::size_t Worst          = 0; // index into the rows of the frame that took Max
-
-        // GPU, when it was measured on every timed frame; otherwise HasGpu is false and these are zero.
-        bool   HasGpu = false;
-        double GpuP50 = 0.0;
-        double GpuP95 = 0.0;
-        double GpuMax = 0.0;
-
-        // Streaming, over the same frames.
-        std::size_t FramesWithActivation = 0;
-        std::size_t UnitsActivated       = 0;
-        std::size_t UnitsDeactivated     = 0;
-        std::size_t MaxEntities          = 0;
-        std::size_t MaxResidentRecords   = 0;
-        double      MaxActivationMs      = 0.0;
-        std::size_t MaxActivationFrame   = 0; // index into the rows
-        // Median frame with an activation against median frame without one: the cost a player feels.
-        double P50WithActivation    = 0.0;
-        double P50WithoutActivation = 0.0;
-    };
-
-    // Refused when no row is both past the warm-up and timed: a summary of nothing would print zeros that
-    // read as a very fast flight.
-    [[nodiscard]] inline Common::ResultStr<Summary> Summarise( std::span<const FrameRow> rows )
-    {
-        Summary             summary;
-        std::vector<double> cpu;
-        std::vector<double> gpu;
-        std::vector<double> withActivation;
-        std::vector<double> withoutActivation;
-        bool                gpuEverywhere = true;
-        double              total         = 0.0;
-        for ( std::size_t i = 0; i < rows.size(); ++i )
-        {
-            const FrameRow& row = rows[i];
-            if ( row.Kind == Phase::Warmup )
-                continue;
-            if ( std::isnan( row.CpuMs ) )
-            {
-                ++summary.UntimedFrames;
-                continue;
-            }
-            if ( cpu.empty() || row.CpuMs > summary.Max )
-            {
-                summary.Max   = row.CpuMs;
-                summary.Worst = i;
-            }
-            cpu.push_back( row.CpuMs );
-            total += row.CpuMs;
-            if ( std::isnan( row.GpuMs ) )
-                gpuEverywhere = false;
-            else
-                gpu.push_back( row.GpuMs );
-            summary.SettlingFrames += row.Kind == Phase::Settling ? 1 : 0;
-            summary.UnitsActivated += row.UnitsActivated;
-            summary.UnitsDeactivated += row.UnitsDeactivated;
-            summary.MaxEntities        = std::max( summary.MaxEntities, row.Entities );
-            summary.MaxResidentRecords = std::max( summary.MaxResidentRecords, row.ResidentRecords );
-            if ( row.UnitsActivated > 0 )
-            {
-                ++summary.FramesWithActivation;
-                withActivation.push_back( row.CpuMs );
-                if ( row.ActivationMs > summary.MaxActivationMs || summary.FramesWithActivation == 1 )
-                {
-                    summary.MaxActivationMs    = row.ActivationMs;
-                    summary.MaxActivationFrame = i;
-                }
-            }
-            else
-            {
-                withoutActivation.push_back( row.CpuMs );
-            }
-        }
-        if ( cpu.empty() )
-            return Common::MakeError<Summary>( std::format(
-                 "flight summary: none of the {} row(s) is a timed frame past the warm-up", rows.size() ) );
-        std::sort( cpu.begin(), cpu.end() );
-        summary.Frames = cpu.size();
-        summary.P50    = Percentile( cpu, 50.0 );
-        summary.P95    = Percentile( cpu, 95.0 );
-        summary.P99    = Percentile( cpu, 99.0 );
-        summary.Mean   = total / static_cast<double>( cpu.size() );
-        if ( gpuEverywhere )
-        {
-            std::sort( gpu.begin(), gpu.end() );
-            summary.HasGpu = true;
-            summary.GpuP50 = Percentile( gpu, 50.0 );
-            summary.GpuP95 = Percentile( gpu, 95.0 );
-            summary.GpuMax = gpu.back();
-        }
-        std::sort( withActivation.begin(), withActivation.end() );
-        std::sort( withoutActivation.begin(), withoutActivation.end() );
-        if ( !withActivation.empty() )
-            summary.P50WithActivation = Percentile( withActivation, 50.0 );
-        if ( !withoutActivation.empty() )
-            summary.P50WithoutActivation = Percentile( withoutActivation, 50.0 );
-        return Common::MakeSuccess( summary );
-    }
-
-    namespace Detail
-    {
-        inline std::string Number( double value, int decimals )
-        {
-            if ( std::isnan( value ) )
-                return "";
-            char text[64];
-            std::snprintf( text, sizeof( text ), "%.*f", decimals, value );
-            return text;
-        }
-    } // namespace Detail
-
-    [[nodiscard]] inline std::string CsvHeader()
-    {
-        return "frame,phase,distance_cm,x,y,z,cpu_ms,gpu_ms,stream_ms,entities,resident_records,units_activated,"
-               "units_deactivated,records_activated,records_destroyed,activation_ms,asset_gpu_bytes,activated_"
-               "units\n";
-    }
-
-    // A value that is not measured is an EMPTY field, not 0: a zero GPU time would be a very fast frame. The
-    // unit names are QUOTED, because a cell's name carries a comma ("L1(3,-2)").
-    [[nodiscard]] inline std::string CsvRow( const FrameRow& row )
-    {
-        using Detail::Number;
-        return std::format( "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},\"{}\"\n", row.Frame,
-                            PhaseName( row.Kind ), Number( row.Distance, 1 ), Number( row.Position.x, 1 ),
-                            Number( row.Position.y, 1 ), Number( row.Position.z, 1 ), Number( row.CpuMs, 3 ),
-                            Number( row.GpuMs, 3 ), Number( row.StreamMs, 3 ), row.Entities, row.ResidentRecords,
-                            row.UnitsActivated, row.UnitsDeactivated, row.RecordsActivated, row.RecordsDestroyed,
-                            Number( row.ActivationMs, 3 ), row.AssetGpuBytes, row.ActivatedUnits );
-    }
-
-    [[nodiscard]] inline std::string Csv( std::span<const FrameRow> rows )
-    {
-        std::vector<std::string> lines;
-        lines.reserve( rows.size() + 1 );
-        lines.push_back( CsvHeader() );
-        for ( const FrameRow& row : rows )
-            lines.push_back( CsvRow( row ) );
-        return TextTemplates::JoinList( lines, "" );
-    }
-
-    // The log's account of a flight: the distribution, and the worst frame WITH its cause, because a
-    // maximum without the frame's contents is a number nobody can act on.
-    [[nodiscard]] inline std::string Describe( const Summary& s, std::span<const FrameRow> rows )
-    {
-        using Detail::Number;
-        // One paragraph; the GPU numbers, the worst frame's activation and the costliest activation frame are
-        // there only when the flight had them. Times arrive already formatted (Number) so the digits are the
-        // ones the CSV carries.
-        static const ::Desert::Core::TextTemplate kDescribe(
-             "FlightSummary",
-             "{{ frames }} timed frame(s) ({{ settling }} settling, {{ untimed }} untimed left out): CPU frame "
-             "p50 "
-             "{{ p50 }} / p95 {{ p95 }} / p99 {{ p99 }} / max {{ max }} ms, mean {{ mean }} ms"
-             "{% if gpu %}; GPU p50 {{ gpu.p50 }} / p95 {{ gpu.p95 }} / max {{ gpu.max }} ms{% endif %}"
-             ". Worst frame {{ worst.frame }} ({{ worst.phase }}, {{ worst.along }} m along): "
-             "{% if worst.activation %}{{ worst.activation.units }} unit(s) activated [{{ worst.activation.names "
-             "}}], "
-             "{{ worst.activation.records }} record(s) in {{ worst.activation.ms }} ms{% else %}no activation{% "
-             "endif %}"
-             ", streamer tick {{ worst.streamMs }} ms. Streaming: {{ activations }} activation(s) and "
-             "{{ deactivations }} deactivation(s) on {{ activationFrames }} frame(s); median frame with an "
-             "activation "
-             "{{ p50With }} ms, without {{ p50Without }} ms"
-             "{% if costly %}; costliest activation frame {{ costly.frame }}: [{{ costly.names }}] {{ costly.ms "
-             "}} ms "
-             "in a {{ costly.cpuMs }} ms frame{% endif %}"
-             ". Peak {{ maxEntities }} entities, {{ maxResident }} streamed record(s) resident." );
-
-        const FrameRow& worst = rows[s.Worst];
-        Common::Json::ObjectBuilder worstModel;
-        worstModel.Set( "frame", worst.Frame )
-             .Set( "phase", PhaseName( worst.Kind ) )
-             .Set( "along", Number( worst.Distance / 100.0, 1 ) )
-             .Set( "streamMs", Number( worst.StreamMs, 2 ) );
-        if ( worst.UnitsActivated > 0 )
-            worstModel.Set( "activation", Common::Json::ObjectBuilder()
-                                               .Set( "units", worst.UnitsActivated )
-                                               .Set( "names", worst.ActivatedUnits )
-                                               .Set( "records", worst.RecordsActivated )
-                                               .Set( "ms", Number( worst.ActivationMs, 2 ) )
-                                               .Build() );
-
-        Common::Json::ObjectBuilder model;
-        model.Set( "frames", s.Frames )
-             .Set( "settling", s.SettlingFrames )
-             .Set( "untimed", s.UntimedFrames )
-             .Set( "p50", Number( s.P50, 2 ) )
-             .Set( "p95", Number( s.P95, 2 ) )
-             .Set( "p99", Number( s.P99, 2 ) )
-             .Set( "max", Number( s.Max, 2 ) )
-             .Set( "mean", Number( s.Mean, 2 ) )
-             .Set( "worst", worstModel.Build() )
-             .Set( "activations", s.UnitsActivated )
-             .Set( "deactivations", s.UnitsDeactivated )
-             .Set( "activationFrames", s.FramesWithActivation )
-             .Set( "p50With", Number( s.P50WithActivation, 2 ) )
-             .Set( "p50Without", Number( s.P50WithoutActivation, 2 ) )
-             .Set( "maxEntities", s.MaxEntities )
-             .Set( "maxResident", s.MaxResidentRecords );
-        if ( s.HasGpu )
-            model.Set( "gpu", Common::Json::ObjectBuilder()
-                                   .Set( "p50", Number( s.GpuP50, 2 ) )
-                                   .Set( "p95", Number( s.GpuP95, 2 ) )
-                                   .Set( "max", Number( s.GpuMax, 2 ) )
-                                   .Build() );
-        if ( s.FramesWithActivation > 0 )
-        {
-            const FrameRow& costly = rows[s.MaxActivationFrame];
-            model.Set( "costly", Common::Json::ObjectBuilder()
-                                      .Set( "frame", costly.Frame )
-                                      .Set( "names", costly.ActivatedUnits )
-                                      .Set( "ms", Number( costly.ActivationMs, 2 ) )
-                                      .Set( "cpuMs", Number( costly.CpuMs, 2 ) )
-                                      .Build() );
-        }
-        return kDescribe.RenderOrLog( Common::Json::Value( model.Build() ) );
     }
 } // namespace Desert::Editor::Flight

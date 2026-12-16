@@ -1,0 +1,169 @@
+# GRASS-ROOT: the meadow at rest (TAA, TSR), in a slow pan, a fast turn and swaying in the scene's own wind, each against the same frames at 200 % (the supersampled reference). Design S:/aftmp/DESIGN-GRASS-FLICKER-ROOT.md
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид still_0 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 0
+Когда frames 1
+Тогда-вид still_1 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 1
+Когда frames 1
+Тогда-вид still_2 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 2
+Когда frames 1
+Тогда-вид still_3 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 3
+Когда frames 1
+Тогда-вид still_4 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 4
+Когда frames 1
+Тогда-вид still_5 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 5
+Когда frames 1
+Тогда-вид still_6 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 6
+Когда frames 1
+Тогда-вид still_7 the meadow at rest under TAA: every blade stands, nothing sparkles, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 8 --series pan --warmup 200
+Тогда-вид pan_0 the meadow in a slow pan: blades keep their edges, none crawls, frame 0
+Тогда-вид pan_1 the meadow in a slow pan: blades keep their edges, none crawls, frame 1
+Тогда-вид pan_2 the meadow in a slow pan: blades keep their edges, none crawls, frame 2
+Тогда-вид pan_3 the meadow in a slow pan: blades keep their edges, none crawls, frame 3
+Тогда-вид pan_4 the meadow in a slow pan: blades keep their edges, none crawls, frame 4
+Тогда-вид pan_5 the meadow in a slow pan: blades keep their edges, none crawls, frame 5
+Тогда-вид pan_6 the meadow in a slow pan: blades keep their edges, none crawls, frame 6
+Тогда-вид pan_7 the meadow in a slow pan: blades keep their edges, none crawls, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 8 --series fpan --warmup 200
+Тогда-вид fpan_0 the meadow in a fast turn: no blade flashes for one frame, frame 0
+Тогда-вид fpan_1 the meadow in a fast turn: no blade flashes for one frame, frame 1
+Тогда-вид fpan_2 the meadow in a fast turn: no blade flashes for one frame, frame 2
+Тогда-вид fpan_3 the meadow in a fast turn: no blade flashes for one frame, frame 3
+Тогда-вид fpan_4 the meadow in a fast turn: no blade flashes for one frame, frame 4
+Тогда-вид fpan_5 the meadow in a fast turn: no blade flashes for one frame, frame 5
+Тогда-вид fpan_6 the meadow in a fast turn: no blade flashes for one frame, frame 6
+Тогда-вид fpan_7 the meadow in a fast turn: no blade flashes for one frame, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда run Action "Stop"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда frames 48 --series w
+Тогда-вид w_40 the meadow swaying in the scene's wind: blades lean, none flashes, step 40
+Тогда-вид w_41 the meadow swaying in the scene's wind: blades lean, none flashes, step 41
+Тогда-вид w_42 the meadow swaying in the scene's wind: blades lean, none flashes, step 42
+Тогда-вид w_43 the meadow swaying in the scene's wind: blades lean, none flashes, step 43
+Тогда-вид w_44 the meadow swaying in the scene's wind: blades lean, none flashes, step 44
+Тогда-вид w_45 the meadow swaying in the scene's wind: blades lean, none flashes, step 45
+Тогда-вид w_46 the meadow swaying in the scene's wind: blades lean, none flashes, step 46
+Тогда-вид w_47 the meadow swaying in the scene's wind: blades lean, none flashes, step 47
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда frames 1
+Тогда-вид tsr_0 the meadow at rest under TSR at 100 %: as still as under TAA, frame 0
+Когда frames 1
+Тогда-вид tsr_1 the meadow at rest under TSR at 100 %: as still as under TAA, frame 1
+Когда frames 1
+Тогда-вид tsr_2 the meadow at rest under TSR at 100 %: as still as under TAA, frame 2
+Когда frames 1
+Тогда-вид tsr_3 the meadow at rest under TSR at 100 %: as still as under TAA, frame 3
+Когда frames 1
+Тогда-вид tsr_4 the meadow at rest under TSR at 100 %: as still as under TAA, frame 4
+Когда frames 1
+Тогда-вид tsr_5 the meadow at rest under TSR at 100 %: as still as under TAA, frame 5
+Когда frames 1
+Тогда-вид tsr_6 the meadow at rest under TSR at 100 %: as still as under TAA, frame 6
+Когда frames 1
+Тогда-вид tsr_7 the meadow at rest under TSR at 100 %: as still as under TAA, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Resolution.Percent 200"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 8 --series rpan --warmup 200
+Тогда-вид rpan_0 the reference: the slow pan rendered at 200 %, frame 0
+Тогда-вид rpan_1 the reference: the slow pan rendered at 200 %, frame 1
+Тогда-вид rpan_2 the reference: the slow pan rendered at 200 %, frame 2
+Тогда-вид rpan_3 the reference: the slow pan rendered at 200 %, frame 3
+Тогда-вид rpan_4 the reference: the slow pan rendered at 200 %, frame 4
+Тогда-вид rpan_5 the reference: the slow pan rendered at 200 %, frame 5
+Тогда-вид rpan_6 the reference: the slow pan rendered at 200 %, frame 6
+Тогда-вид rpan_7 the reference: the slow pan rendered at 200 %, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.25
+Когда frames 8 --series rfpan --warmup 200
+Тогда-вид rfpan_0 the reference: the fast turn rendered at 200 %, frame 0
+Тогда-вид rfpan_1 the reference: the fast turn rendered at 200 %, frame 1
+Тогда-вид rfpan_2 the reference: the fast turn rendered at 200 %, frame 2
+Тогда-вид rfpan_3 the reference: the fast turn rendered at 200 %, frame 3
+Тогда-вид rfpan_4 the reference: the fast turn rendered at 200 %, frame 4
+Тогда-вид rfpan_5 the reference: the fast turn rendered at 200 %, frame 5
+Тогда-вид rfpan_6 the reference: the fast turn rendered at 200 %, frame 6
+Тогда-вид rfpan_7 the reference: the fast turn rendered at 200 %, frame 7
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда run Action Simulate
+Когда set 8180000000000004 WindSourceData.Speed 1500
+Когда advance 2.0
+Когда frames 48 --series wr
+Тогда-вид wr_40 the reference: the same wind steps rendered at 200 %, step 40
+Тогда-вид wr_41 the reference: the same wind steps rendered at 200 %, step 41
+Тогда-вид wr_42 the reference: the same wind steps rendered at 200 %, step 42
+Тогда-вид wr_43 the reference: the same wind steps rendered at 200 %, step 43
+Тогда-вид wr_44 the reference: the same wind steps rendered at 200 %, step 44
+Тогда-вид wr_45 the reference: the same wind steps rendered at 200 %, step 45
+Тогда-вид wr_46 the reference: the same wind steps rendered at 200 %, step 46
+Тогда-вид wr_47 the reference: the same wind steps rendered at 200 %, step 47
+Когда run Action "Stop"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Quality "Quality: ResolutionScale Medium"
+# Thresholds, the design's «Приёмка». The moving series are judged against the 200 % reference, not against a replay of themselves:
+# pan and w by their flicker over the reference block of the same run (rpan, wr), fpan by its one-frame flashes over the reference's (rfpan), w also by its own count: the reference wr shows none.
+# Every moving series is a frame burst (Common/Core/FrameBurst.hpp): one camera or wind step per rendered frame, for the subject and for the reference alike. Shot step by step, each frame was the still the resolve had reached in however many frames the machine rendered before the shot: 118-147 for the subject, 9-15 for the 200 % reference (scn-1203-123828).
+# A wind burst cuts the history while the meadow already sways: its first 40 poses rebuild it, the last 8 are judged.
+# fpan against rfpan of the same run: in a turn the count has a floor of its own (one still slid 5.73 px a frame reads 7-30), which both carry. 3 = the replay spread of the two terms in the step-shot runs (fpan 2.5 within a run, rfpan 3.5 between runs).
+# The rest series (still, tsr) are shot for the eye and carry no number here: D9 and D6 of the design are unproven, their numbers come from its experiments E9 and E6.
+# Rest stays gated where it already is: GRASS-ZERO.scn (still_15) and TSR-REST.scn (tsr100_15).
+Порог pan_7 flickerexcess:pan_0,rpan < 0
+Порог fpan_7 sparkleexcess:fpan,rfpan < 3
+Порог w_47 sparkle:w_40 < 1
+Порог w_47 flickerexcess:w_40,wr < 0

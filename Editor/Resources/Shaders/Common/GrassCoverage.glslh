@@ -1,0 +1,154 @@
+// GRASS-COVERAGE - THE SHADER CONTRACT OF THE GRASS COVERAGE (C++ owner: Engine/Graphic/View/GrassCoverage.hpp).
+// One definition of what a sample of "Grass.CoveragePayload" and a texel of "Grass.CoverageRecord" hold, where the
+// samples of a pixel stand, how an opacity becomes a sample mask and where a blade is shaded. Read by the grass
+// raster (Mesh/Surface/Pass_Visibility.glslh), the two grass resolves (Mesh/Surface/Pass_VisibilityResolve.glslh)
+// and the coverage nodes (Programs/Grass/GrassCoverage*.shader). No other file restates any of it.
+//
+// The includer defines GRASS_COVERAGE_SAMPLES (2, 4 or 8) before the include: the count is a pipeline constant of
+// the frame (GrassCoverageTargets::Samples), never a branch on a uniform.
+#ifndef GRASS_COVERAGE_GLSLH
+#define GRASS_COVERAGE_GLSLH
+
+#ifndef GRASS_COVERAGE_SAMPLES
+#error GRASS_COVERAGE_SAMPLES (2, 4 or 8) must be defined before Common/GrassCoverage.glslh
+#endif
+
+// ---- a sample ------------------------------------------------------------------------------------------------
+// Payload of a sample: 0 = no grass; otherwise ( row << kVisTriangleBits | triangle ) + 1, the low word of
+// Common/VisibilityBuffer.glslh DesertPackVisibility plus one (rows stay below 2^24, so the +1 never wraps).
+const uint kGrassCoverageNone = 0u;
+
+uint GrassCoveragePayloadOf( const uint row, const uint triangle )
+{
+    return ( ( row << 7u ) | ( triangle & 127u ) ) + 1u;
+}
+uint GrassCoverageRowOf( const uint payload ) { return ( payload - 1u ) >> 7u; }
+uint GrassCoverageTriangleOf( const uint payload ) { return ( payload - 1u ) & 127u; }
+// Two payloads are one BLADE when their rows are equal: the triangles of a row are one blade segment, and a
+// pixel's samples on two triangles of it are one surface to shade.
+bool GrassCoverageSameBlade( const uint a, const uint b )
+{
+    return a != kGrassCoverageNone && b != kGrassCoverageNone && GrassCoverageRowOf( a ) == GrassCoverageRowOf( b );
+}
+
+// ---- where the samples stand ------------------------------------------------------------------------------------
+// Vulkan's standard sample locations (VkPhysicalDeviceLimits::standardSampleLocations, required by
+// ClampGrassCoverageSamples), pixel units from the pixel's top-left corner. Index = gl_SampleID = bit of a mask.
+#if GRASS_COVERAGE_SAMPLES == 2
+const vec2 kGrassCoverageSamplePosition[2] = vec2[2]( vec2( 0.75, 0.75 ), vec2( 0.25, 0.25 ) );
+#elif GRASS_COVERAGE_SAMPLES == 4
+const vec2 kGrassCoverageSamplePosition[4] =
+     vec2[4]( vec2( 0.375, 0.125 ), vec2( 0.875, 0.375 ), vec2( 0.125, 0.625 ), vec2( 0.625, 0.875 ) );
+#elif GRASS_COVERAGE_SAMPLES == 8
+const vec2 kGrassCoverageSamplePosition[8] =
+     vec2[8]( vec2( 0.5625, 0.3125 ), vec2( 0.4375, 0.6875 ), vec2( 0.8125, 0.5625 ), vec2( 0.3125, 0.1875 ),
+              vec2( 0.1875, 0.8125 ), vec2( 0.0625, 0.4375 ), vec2( 0.6875, 0.9375 ), vec2( 0.9375, 0.0625 ) );
+#else
+#error GRASS_COVERAGE_SAMPLES must be 2, 4 or 8
+#endif
+
+const uint kGrassCoverageAllSamples = ( 1u << uint( GRASS_COVERAGE_SAMPLES ) ) - 1u;
+
+// The sample's offset from the pixel centre, pixels.
+vec2 GrassCoverageSampleOffset( const int index ) { return kGrassCoverageSamplePosition[index] - vec2( 0.5 ); }
+
+// The centre of the samples of @p mask, as an offset from the pixel centre, pixels: where a blade that owns them
+// is shaded (the barycentrics, the mask's texture coordinates and their derivatives are taken there, so the
+// shaded point lies on the blade even when the pixel centre does not). A zero mask gives the pixel centre.
+vec2 GrassCoverageCentroid( const uint mask )
+{
+    vec2 sum   = vec2( 0.0 );
+    int  count = 0;
+    for ( int i = 0; i < GRASS_COVERAGE_SAMPLES; ++i )
+        if ( ( mask & ( 1u << uint( i ) ) ) != 0u )
+        {
+            sum += GrassCoverageSampleOffset( i );
+            ++count;
+        }
+    return count > 0 ? sum / float( count ) : vec2( 0.0 );
+}
+
+// ---- an opacity as samples ---------------------------------------------------------------------------------------
+// A value in 0..1 (a masked card's alpha against its clip, a floored blade's row opacity) as the samples it keeps:
+// sample i is kept when value > ( rank(i) + 0.5 ) / SAMPLES, rank a fixed order of the samples rotated by @p phase
+// (a hash of the blade, constant for the blade: two blades of one pixel do not drop the same samples, and one blade
+// keeps the same samples at every pose). The count kept is round( value x SAMPLES ): the expectation is the value.
+uint GrassCoverageOpacityMask( const float value, const uint phase )
+{
+    const int kept = clamp( int( floor( value * float( GRASS_COVERAGE_SAMPLES ) + 0.5 ) ), 0, GRASS_COVERAGE_SAMPLES );
+    uint      mask = 0u;
+    for ( int k = 0; k < kept; ++k )
+        mask |= 1u << ( ( uint( k ) + phase ) % uint( GRASS_COVERAGE_SAMPLES ) );
+    return mask;
+}
+
+// A masked surface's samples: the alpha at each sample from the alpha at the pixel centre and its screen gradient
+// (one texture fetch a fragment; B. Golus, "Anti-aliased Alpha Test: The Esoteric Alpha To Coverage", 2017, with
+// the samples' own positions instead of a dither). Bit i is set when the alpha at sample i reaches @p clip.
+uint GrassCoverageAlphaMask( const float alphaAtCentre, const vec2 alphaGradient, const float clip )
+{
+    uint mask = 0u;
+    for ( int i = 0; i < GRASS_COVERAGE_SAMPLES; ++i )
+        if ( alphaAtCentre + dot( alphaGradient, GrassCoverageSampleOffset( i ) ) >= clip )
+            mask |= 1u << uint( i );
+    return mask;
+}
+
+// ---- a pixel ----------------------------------------------------------------------------------------------------
+// What "Grass: Coverage Classify" found in a pixel's samples. The DOMINANT blade owns the most grass samples (a
+// tie: the one with the nearest sample), the SECOND the most of the rest. Samples of a third blade and further
+// are grass the two stand for: their count stays in GrassCount (the share mixed into the G-buffer), their colour
+// is the two blades' by their own counts.
+struct GrassCoverageRecord
+{
+    uint DominantPayload; // never kGrassCoverageNone in a record with GrassCount > 0
+    uint SecondPayload;   // kGrassCoverageNone: one blade only
+    uint DominantMask;    // the samples the dominant blade owns
+    uint SecondMask;      // the samples the second blade owns
+    uint GrassCount;      // samples owned by any grass, 0..SAMPLES
+};
+
+// The texel of "Grass.CoverageRecord" (RG32_UINT): r = SecondPayload; g = DominantMask | SecondMask << 8 |
+// GrassCount << 16. The dominant payload is the pixel's visibility word (Common/VisibilityBuffer.glslh), the one
+// place it is stored. A texel of 0,0 is a pixel with no grass sample.
+uvec2 GrassCoverageRecordPack( const GrassCoverageRecord record )
+{
+    return uvec2( record.SecondPayload,
+                  ( record.DominantMask & 255u ) | ( ( record.SecondMask & 255u ) << 8u ) | ( record.GrassCount << 16u ) );
+}
+
+GrassCoverageRecord GrassCoverageRecordUnpack( const uvec2 texel, const uint dominantPayload )
+{
+    GrassCoverageRecord record;
+    record.DominantPayload = dominantPayload;
+    record.SecondPayload   = texel.r;
+    record.DominantMask    = texel.g & 255u;
+    record.SecondMask      = ( texel.g >> 8u ) & 255u;
+    record.GrassCount      = texel.g >> 16u;
+    return record;
+}
+
+// The share of the pixel the grass owns, 0..1: what "Grass: Coverage Merge" mixes the grass's surface in by.
+float GrassCoverageShare( const GrassCoverageRecord record )
+{
+    return float( record.GrassCount ) / float( GRASS_COVERAGE_SAMPLES );
+}
+
+// True when the grass owns the pixel's integer values (shading word, velocity, thin mark, depth): half of the
+// samples or more. Below it they stay the background's.
+bool GrassCoverageOwnsPixel( const GrassCoverageRecord record )
+{
+    return record.GrassCount * 2u >= uint( GRASS_COVERAGE_SAMPLES );
+}
+
+// The weights the two blades are mixed by inside the grass's surface: their own sample counts, normalised over
+// the two (a second blade the resolving section does not own is weight 0 for it and the dominant stands for it:
+// GrassCoverageSecondWeight is called only when the section owns the second blade's row).
+float GrassCoverageSecondWeight( const GrassCoverageRecord record )
+{
+    const float dominant = float( bitCount( record.DominantMask ) );
+    const float second   = float( bitCount( record.SecondMask ) );
+    return record.SecondPayload == kGrassCoverageNone ? 0.0 : second / max( dominant + second, 1.0 );
+}
+
+#endif // GRASS_COVERAGE_GLSLH

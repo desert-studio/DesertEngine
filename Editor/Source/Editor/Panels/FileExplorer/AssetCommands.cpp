@@ -9,6 +9,7 @@
 #include <Editor/Panels/AnimationEditor/SkeletonReferenceSlots.hpp>
 #include <Editor/Panels/FileExplorer/ContentBrowserCommands.hpp>
 #include <Editor/Panels/FileExplorer/FileExplorerPanel.hpp>
+#include <Editor/Panels/FileExplorer/MigrateDialog.hpp>
 #include <Editor/Panels/ViewportPanel/ViewportPanel.hpp>
 #include <Editor/Panels/WorldPartition/WorldPartitionPanel.hpp>
 #include <array>
@@ -240,6 +241,32 @@ namespace Desert::Editor
                                       return Common::MakeError( "rename: the Assets window does not exist" );
                                   return Explorer()->RenameSelected();
                               } } );
+        // UE's Asset Actions > Migrate... on the Assets window's ONE selected asset: the «Migrate» window with its
+        // closure and the target project; the item menu's entry opens the same window. While it is open, one entry
+        // per project beside the checkout (MigrationTargetCandidates) picks that target, as the window's list does.
+        commands.push_back( { "Assets", "Migrate\xE2\x80\xA6", [this]
+                              {
+                                  if ( Explorer() == nullptr )
+                                      return Common::MakeError( "Migrate: the Assets window does not exist" );
+                                  const std::vector<std::string> selected = Explorer()->SelectionPaths();
+                                  if ( selected.size() != 1 )
+                                      return Common::MakeFormattedError<bool>(
+                                           "Migrate: select ONE asset in the Assets window ('Select asset <key>'); "
+                                           "{} asset(s) are selected",
+                                           selected.size() );
+                                  return Explorer()->Migrate().Open( selected.front() );
+                              } } );
+        if ( Explorer() != nullptr && Explorer()->Migrate().IsOpen() )
+        {
+            for ( const std::string& target : Explorer()->Migrate().TargetCandidates() )
+            {
+                // NOLINTBEGIN(bugprone-exception-escape) - the closure's std::string copy, as the "Open folder"
+                // entries below.
+                commands.push_back( { "Assets", std::format( "Migrate target: {}", target ),
+                                      [this, target] { return Explorer()->Migrate().SetTarget( target ); } } );
+                // NOLINTEND(bugprone-exception-escape)
+            }
+        }
         // REPLACE THE SELECTED ENTITIES WITH THE SELECTED PREFAB — UE's "Replace Selected Actors with", whose
         // subject is likewise the level selection and whose asset is the Content Browser's. Offered whatever
         // is selected, so the refusal names what is missing instead of the entry silently not being there.
@@ -291,7 +318,10 @@ namespace Desert::Editor
             {
                 for ( const std::string& path : Explorer()->ShownEntries( folders ) )
                 {
-                    commands.push_back( { "Assets", std::format( "Select asset {}", path ),
+                    // The label is the entry's path under the browser's root (ContentLabelPath: "Materials/X.demat",
+                    // as "Open folder: <key>" spells a folder), so a command name is the same on every machine;
+                    // the click it runs keeps the path the window lists.
+                    commands.push_back( { "Assets", std::format( "Select asset {}", Explorer()->ContentLabelPath( path ) ),
                                           std::bind_front( &FileExplorerPanel::SelectEntry,
                                                            std::to_address( Explorer() ), path ) } );
                 }

@@ -49,6 +49,8 @@ namespace Desert::Graphic::VirtualGeometry
             DESERT_SHADER_PARAMETER( StorageBuffer, VgDrawBins );
             DESERT_SHADER_PARAMETER( StorageBuffer, VgClusters );
             DESERT_SHADER_PARAMETER( StorageBuffer, VgDags );
+            // GRASS-GPU-BASES: the view's grass setup records, where a mesh section's GPU rows are read.
+            DESERT_SHADER_PARAMETER( StorageBuffer, SetupRecords );
         };
         // ... and the ones "Grass: Visibility Classify" binds (VisibilityClassify.shader): the words read, the
         // tiles' records written after them, and the resolve's record 0 written.
@@ -75,6 +77,8 @@ namespace Desert::Graphic::VirtualGeometry
         inline constexpr uint32_t kResolveRecords = 64u;
         inline constexpr uint32_t kResolveArgBytes =
              static_cast<uint32_t>( GpuInstanceArgsOffset( kResolveRecords ) );
+        // The words before the sections' table (VisibilityMaterialDepth.shader's SectionCounts: blades, meshes, 0, 0).
+        inline constexpr uint32_t kSectionHeaderWords = 4u;
     } // namespace
 
     Common::BoolResultStr VisibilityBuffer::Initialize()
@@ -167,7 +171,7 @@ namespace Desert::Graphic::VirtualGeometry
 
     Common::ResultStr<VisibilityBufferFrame>
     VisibilityBuffer::AddFrame( RDG::Builder& graph, const uint32_t width, const uint32_t height,
-                                const std::span<const uint32_t> sectionFirstRows )
+                                const GrassVisibilitySections& sections )
     {
         if ( !IsInitialized() )
             return Common::MakeError<VisibilityBufferFrame>( "VisibilityBuffer: not initialised" );
@@ -192,16 +196,26 @@ namespace Desert::Graphic::VirtualGeometry
             m_Width  = width;
             m_Height = height;
         }
-        // The sections' first rows (VisibilityMaterialDepth.shader's Sections: the count, then the rows), per
-        // frame in flight so this frame's upload never lands under the previous frame's reads.
-        if ( sectionFirstRows.size() >= UINT32_MAX / 4u )
-            return Common::MakeError<VisibilityBufferFrame>( std::format(
-                 "VisibilityBuffer: {} sections, past one storage buffer", sectionFirstRows.size() ) );
-        const auto sectionCount = static_cast<uint32_t>( sectionFirstRows.size() );
+        // GRASS-GPU-BASES: the mesh sections' rows are the GPU's, read in the view's setup records - which must
+        // then be in this graph.
+        if ( !sections.MeshSectionRecords.empty() && !sections.SetupRecords.IsValid() )
+            return Common::MakeError<VisibilityBufferFrame>(
+                 std::format( "VisibilityBuffer: {} mesh grass sections without the view's setup records",
+                              sections.MeshSectionRecords.size() ) );
+        // The sections (VisibilityMaterialDepth.shader's Sections: the blade and mesh counts, then the blades' first
+        // rows, then the mesh sections' record indices), per frame in flight so this frame's upload never lands
+        // under the previous frame's reads.
+        const size_t sectionWords = sections.BladeFirstRows.size() + sections.MeshSectionRecords.size();
+        if ( sectionWords >= UINT32_MAX / 4u - kSectionHeaderWords )
+            return Common::MakeError<VisibilityBufferFrame>(
+                 std::format( "VisibilityBuffer: {} blade varieties and {} mesh sections, past one storage buffer",
+                              sections.BladeFirstRows.size(), sections.MeshSectionRecords.size() ) );
+        const auto sectionCount = static_cast<uint32_t>( sectionWords );
         if ( !m_Sections || sectionCount > m_SectionCapacity )
         {
             const uint32_t capacity = std::max( { sectionCount, m_SectionCapacity * 2u, 64u } );
-            m_Sections = ShaderResources::StorageBuffer::Create( "VisibilitySections", 4u * ( capacity + 1u ), 0 );
+            m_Sections = ShaderResources::StorageBuffer::Create( "VisibilitySections",
+                                                                 4u * ( capacity + kSectionHeaderWords ), 0 );
             if ( !m_Sections )
             {
                 m_SectionCapacity = 0;
@@ -210,11 +224,15 @@ namespace Desert::Graphic::VirtualGeometry
             }
             m_SectionCapacity = capacity;
         }
-        std::vector<uint32_t> sections;
-        sections.reserve( sectionCount + 1u );
-        sections.push_back( sectionCount );
-        sections.insert( sections.end(), sectionFirstRows.begin(), sectionFirstRows.end() );
-        if ( const auto wrote = m_Sections->SetData( sections.data(), 4u * ( sectionCount + 1u ) );
+        std::vector<uint32_t> table;
+        table.reserve( kSectionHeaderWords + sectionCount );
+        table.push_back( static_cast<uint32_t>( sections.BladeFirstRows.size() ) );
+        table.push_back( static_cast<uint32_t>( sections.MeshSectionRecords.size() ) );
+        table.push_back( 0u );
+        table.push_back( 0u );
+        table.insert( table.end(), sections.BladeFirstRows.begin(), sections.BladeFirstRows.end() );
+        table.insert( table.end(), sections.MeshSectionRecords.begin(), sections.MeshSectionRecords.end() );
+        if ( const auto wrote = m_Sections->SetData( table.data(), 4u * ( kSectionHeaderWords + sectionCount ) );
              !wrote.IsSuccess() )
             return Common::MakeError<VisibilityBufferFrame>(
                  std::format( "VisibilityBuffer: the sections' table: {}", wrote.GetError() ) );
@@ -232,6 +250,8 @@ namespace Desert::Graphic::VirtualGeometry
         frame.Words       = graph.RegisterExternal( m_WordsImport, "VisibilityBuffer" );
         frame.ResolveArgs = graph.RegisterExternal( m_ResolveArgsImport, "VisibilityResolveArgs" );
         frame.Sections    = graph.RegisterExternal( m_SectionsImport, "VisibilitySections" );
+        if ( !sections.MeshSectionRecords.empty() )
+            frame.SetupRecords = sections.SetupRecords;
         frame.Width       = width;
         frame.Height      = height;
 
@@ -320,6 +340,10 @@ namespace Desert::Graphic::VirtualGeometry
                        : glm::uvec4( 0u ),
                .VgTables = vg ? glm::uvec4( groups.BinRows, groups.GroupCount, 0u, 0u ) : glm::uvec4( 0u ) };
         const auto pick = [&]( const RDG::BufferRef table ) { return vg ? table : frame.Words; };
+        // GRASS-GPU-BASES: the mesh sections' rows (GrassMeshSectionRows in the view's setup records, written by the
+        // cull before the raster); a frame without a mesh section binds the words in their place - SectionCounts.y
+        // = 0 reads none.
+        const RDG::BufferRef setupRecords = frame.SetupRecords.IsValid() ? frame.SetupRecords : frame.Words;
         const std::array<RDG::BufferRef, 7> vgTables{ pick( frame.VgVisibleClusters ),
                                                       pick( groups.Instances ),
                                                       pick( groups.PrimitiveDraws ),
@@ -329,7 +353,7 @@ namespace Desert::Graphic::VirtualGeometry
                                                       pick( groups.Dags ) };
         graph.AddPass(
              "Grass: Visibility Material Depth", RDG::PassFlags::Raster,
-             [this, materialDepth, sceneDepth, words = frame.Words, sections = frame.Sections,
+             [this, materialDepth, sceneDepth, words = frame.Words, sections = frame.Sections, setupRecords,
               vgTables]( RDG::PassBuilder& pass )
              {
                  using P          = VisibilityMaterialDepthShaderParameters;
@@ -348,6 +372,7 @@ namespace Desert::Graphic::VirtualGeometry
                       .Storage( P::VgDrawBins, vgTables[4], R )
                       .Storage( P::VgClusters, vgTables[5], R )
                       .Storage( P::VgDags, vgTables[6], R )
+                      .Storage( P::SetupRecords, setupRecords, R )
                       .PushConstants<ShaderPush::VisibilityMaterialDepth>();
                  // 0: no section's value (DesertVisibilityMaterialDepth is never 0), so a pixel no word won fails
                  // every resolve's EQUAL.

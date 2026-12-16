@@ -1,0 +1,60 @@
+# NAMAQ-LOOK: Namaqualand imported from Blender and walked in Play looks like the Blender render from main_anim_camera
+# (bushes coloured, exposure, shadows settled after a turn, pawn on the ground). Design: S:/aftmp/DESIGN-NAMAQ-PROJECT.md.
+# The reference frame: S:/aftmp/nq/blender_ref.png (Cycles, frame 311, main_anim_camera, AgX, exposure 0).
+# The scene is written by the import (the one owner of its photometry and placement), never edited by hand: the first
+# step re-imports it. cam_main is the Blender camera: Camera.FOV is the viewport's HORIZONTAL angle (Camera.hpp), and
+# 61.93 degrees = the 30 mm lens on the 36 mm sensor of main_anim_camera, so the 1787x657 frame is rows 123..589 of
+# blender_ref.png's 1267x712; position and direction of main_anim_camera (NAMAQ-IMPORT.scn). Design:
+# S:/aftmp/DESIGN-NAMAQ-REST.md (sky band luma 160.3 of the reference, gated within 20 %).
+# Turns aim the control rotation (gameMode.pawn():addYaw, radians); PawnProbe.report(tag) prints «[PawnProbe] <tag> ...».
+Проект S:/NamaqualandProj/Desert.deproj
+Когда import-scene Source/Namaqualand/Namaqualand.blend Content/Scenes/Namaqualand.desce Prefabs/Pawn_Player.deprefab
+Дано run Scene "Open Scene Namaqualand.desce"
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.Spin 0
+Дано --subject viewport set Camera.Glide 0
+Дано --subject viewport set Camera.FOV 61.93
+Дано --subject viewport set Camera.Position 52.87,642.75,1657.36
+Дано --subject viewport set Camera.Direction -0.0320,-0.0667,-0.9973
+Когда frames 300
+Тогда-вид cam_main the main_anim_camera view as the central band (rows 123..589) of blender_ref.png: a blue sky with white clouds, neither burnt out nor dark; a dark sand path runs from the bottom edge into the distance; the bushes' shadows lie on the ground under them; orange, purple and white flowers where the reference has them
+Когда run Action "Play"
+Когда advance 2
+Когда advance 2
+Когда lua "PawnProbe.report('spawn')"
+Тогда-вид spawn the pawn stands on the sand, the bushes are coloured; editor.log has no «no ... caster of its own» and no «has no Import row» line
+Когда advance 0.1
+Тогда-вид hold_0 the same view: nothing flashed
+Когда advance 0.1
+Тогда-вид hold_1 the same view
+Когда advance 0.1
+Тогда-вид hold_2 the same view
+Когда advance 0.1
+Тогда-вид hold_3 the same view as hold_0: not one bush turned black, the shadows are in place
+Когда lua "gameMode.pawn():addYaw(1.5708)"
+Когда advance 0.1
+Тогда-вид turn_0 the view 90 degrees to the left, 0.1 s after the turn: the shadows are already in place
+Когда advance 0.4
+Тогда-вид turn_1 0.5 s after the turn: the same shadow pattern
+Когда advance 0.5
+Тогда-вид turn_2 1 s after the turn: the same
+Когда advance 1
+Тогда-вид turn_3 2 s after the turn: the same
+Когда advance 2
+Тогда-вид turn_4 4 s after the turn: the same
+Когда advance 2
+Когда advance 2
+Тогда-вид turn_5 8 s after the 90 degree turn: sky over the whole frame (the world beyond the backdrop), no black sky region; turn_0..turn_4 do not differ from it in shadows
+Когда input keydown - - w
+Когда advance 2
+Когда input keyup - - w
+Когда advance 0.5
+Когда lua "PawnProbe.report('walk')"
+Тогда-вид walk the pawn walked 2 s forward over the sand, upright and animated, the camera behind it
+Порог spawn log-count:could not move to mip 0 <= 0
+Порог spawn log-count:emit NOTHING <= 0
+Порог cam_main log-count:caster of its own <= 0
+Порог cam_main log-count:has no Import row <= 0
+Порог cam_main luma#0,0,1,0.12 >= 99.8
+Порог cam_main luma#0,0,1,0.12 <= 149.7
+Порог turn_5 below:20#0,0,1,0.12 <= 5

@@ -413,6 +413,14 @@ namespace Desert::Graphic
         // when its frame count starts, a camera cut or a teleport asks for the same thing.
         virtual void ResetTemporalHistory() = 0;
 
+        // SETTLED EXPOSURE: the next frame this view renders lands its eye adaptation on that frame's own measured
+        // luminance (UE bResetExposure), with no cut - every other history is kept. A captured sequence asks it
+        // late in its warm-up, frames-in-flight frames before the end, so the CPU pre-exposure (read back that many
+        // frames later) has followed too: the warm-up holds the world's clock, the eye adapts in game time, so it
+        // adapts in none of those frames, and without this the first poses would carry the adaptation the cut left
+        // as a ramp of the whole frame. Legal between any two frames.
+        virtual void SettleExposure() = 0;
+
         // THE WORLD THIS VIEW DREW WAS TORN DOWN (UE: the FSceneViewState and the Lumen/distance-field scene data
         // die with their FScene). Releases everything this view built FROM the old world - its surface cache,
         // radiance cache, probe gathers, global distance field and the terrain's materials and layer arrays - and
@@ -638,7 +646,7 @@ namespace Desert::Graphic
         // lands one frame late.
         //
         // EVERY SETTER THE INTERFACE CALLS (this one, SetQuality, SetOutlineSettings, SetEnvironment,
-        // ResetTemporalHistory, WatchPrimitive, SetLODPreview) CHANGES THE VIEW BETWEEN RECORDINGS (UE:
+        // ResetTemporalHistory, SettleExposure, WatchPrimitive, SetLODPreview) CHANGES THE VIEW BETWEEN RECORDINGS (UE:
         // ENQUEUE_RENDER_COMMAND): while this view records on the render task the write waits for the fence
         // (RenderTask::AfterJoin), which runs before the next BeginScene of any view; with nothing in flight it
         // applies now, exactly as before. A Debug build reports a write that lands inside a recording

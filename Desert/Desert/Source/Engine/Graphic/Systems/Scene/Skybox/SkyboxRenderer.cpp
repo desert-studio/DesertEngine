@@ -1039,6 +1039,8 @@ namespace Desert::Graphic::System
                 m_SkyDraw.Fault = "SkyboxPass: a skybox material without its pipeline";
                 return;
             }
+            // The visible dome takes the look as authored: Intensity without LightingScale, which only the
+            // lighting readers get (GetEnvironment -> SkyLightLookOf).
             if ( m_ActiveCamera != nullptr )
                 material->BindInputs( { view, m_SkyboxLook } );
             const MaterialExecutor* executor = material->GetMaterialExecutor();

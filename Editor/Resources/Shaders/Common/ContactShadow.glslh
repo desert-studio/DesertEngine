@@ -24,9 +24,9 @@
 //     #define CONTACT_SHADOW_INV_VP  <mat4>       its inverse (the depth's world positions, Common/ReconstructPosition)
 // and declares the ShadowUB block (SceneResources::ShadowUBData), whose
 //     vec4 ContactShadowView;  x = ray steps (Scalability Shadows.ContactShadowSteps; 0 = off),
-//                                y = tan(vertical FOV / 2), z = the view's dither frame (0..7 when the view's
-//                                anti-aliasing keeps a history, 0 when it keeps none - the march is then the
-//                                same every frame; the cascade filter's wide disc turns by it too,
+//                                y = tan(vertical FOV / 2), z = the view's dither frame (its one writer:
+//                                SceneResources::ContactShadowSettings::DitherFrame; 0 when the view's
+//                                anti-aliasing keeps no history - the march is then the same every frame; the cascade filter's wide disc turns by it too,
 //                                Mesh/CascadedShadow.glslh), w unused
 // carries the view's half of the march.
 //

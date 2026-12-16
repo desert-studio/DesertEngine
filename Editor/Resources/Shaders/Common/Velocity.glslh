@@ -54,4 +54,35 @@ vec4 DesertSkyVelocity( vec4 skyClip, vec4 skyPrevClip )
     return vec4( skyClip.xy / skyClip.w - skyPrevClip.xy / skyPrevClip.w, 0.0, 0.0 );
 }
 
+// THE MOTION OF A CELL WHOSE CLIP POSITION IS ITS PIXEL'S (DESERT_SURFACE_CLIP_FROM_PIXEL, Mesh/Surface/
+// SurfaceTypes.glslh) TRAVELS AS ONE INTERPOLANT, v_Surface.ClipMotion: the previous clip position minus the current
+// one, both UNJITTERED, both formed here by the vertex stage. A motion vector has ONE numeric route; its two ends
+// never come from two (UE: a static pixel's motion is its depth through View.ClipToPrevClip,
+// TSRDepthVelocityAnalysis.ush:29-37; a drawn one's is two interpolants). The pixel's clip minus an interpolated
+// previous clip is two routes: the rasteriser snaps the triangle to its sub-pixel grid
+// (VkPhysicalDeviceLimits::subPixelPrecisionBits, 8: half a step is 1/512 of a render pixel), the interpolant is
+// evaluated over the snapped triangle and the pixel is not, so a still point read up to 1/512 px of motion per axis,
+// another value on every jitter phase - the rest bound of the temporal cycle at 50 % of the output
+// (Common/TemporalAntiFlicker.glslh: kAntiFlickerRestTravelPixels over the cycle length).
+// A point that did not move has world == prevWorld and, under a still camera, equal matrices: both products are the
+// same operations on the same bits (`precise`: no contraction across the subtraction), their difference is exactly
+// zero at every vertex, and an interpolated zero is zero.
+vec4 DesertClipMotion( mat4 viewProjection, mat4 prevViewProjection, vec4 world, vec4 prevWorld )
+{
+    precise vec4 now = viewProjection * world;
+    precise vec4 was = prevViewProjection * prevWorld;
+    return was - now;
+}
+
+// DesertVelocity of such a cell, from its pixel and the interpolated motion. @p ndc is the pixel's UNJITTERED NDC
+// with its device depth in z (DesertPixelToJitteredNdc( gl_FragCoord.xy ) - cameraUB.JitterNdc, gl_FragCoord.z),
+// @p clipW its clip w (1.0 / gl_FragCoord.w). With clip = ( ndc * clipW, clipW ) and prevClip = clip + clipMotion,
+// ndc - prevClip.xyz / prevClip.w = ( ndc * clipMotion.w - clipMotion.xyz ) / ( clipW + clipMotion.w ): the pixel's
+// position enters only multiplied by the motion, so a zero motion is a zero velocity, bit for bit. Same value and
+// same w flag as DesertVelocity( clip, prevClip, objectMoved ).
+vec4 DesertVelocityFromClipMotion( vec3 ndc, float clipW, vec4 clipMotion, float objectMoved )
+{
+    return vec4( ( ndc * clipMotion.w - clipMotion.xyz ) / ( clipW + clipMotion.w ), objectMoved );
+}
+
 #endif // DESERT_VELOCITY_GLSLH

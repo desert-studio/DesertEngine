@@ -197,10 +197,13 @@ namespace Desert::Graphic
     {
         constexpr std::array<std::string_view, ScreenProbeGatherHistory::TextureCount> kScreenProbeHistoryNames{
              "ScreenProbes.DiffuseIndirect", "ScreenProbes.RoughSpecularIndirect",
-             "ScreenProbes.BackfaceDiffuseIndirect", "ScreenProbes.HistoryGuide" };
+             "ScreenProbes.BackfaceDiffuseIndirect", "ScreenProbes.HistoryGuide", "ScreenProbes.CycleDiffuse",
+             "ScreenProbes.CycleSpecular", "ScreenProbes.CycleBackface", "ScreenProbes.CycleOpen" };
         constexpr std::array<std::string_view, ScreenProbeGatherHistory::TextureCount> kScreenProbePreviousNames{
              "ScreenProbes.DiffuseIndirect.Previous", "ScreenProbes.RoughSpecularIndirect.Previous",
-             "ScreenProbes.BackfaceDiffuseIndirect.Previous", "ScreenProbes.HistoryGuide.Previous" };
+             "ScreenProbes.BackfaceDiffuseIndirect.Previous", "ScreenProbes.HistoryGuide.Previous",
+             "ScreenProbes.CycleDiffuse.Previous", "ScreenProbes.CycleSpecular.Previous",
+             "ScreenProbes.CycleBackface.Previous", "ScreenProbes.CycleOpen.Previous" };
 
         using ScreenProbeHistorySet = std::array<RDG::ExternalTexture, ScreenProbeGatherHistory::TextureCount>;
 
@@ -323,11 +326,41 @@ namespace Desert::Graphic
         m_ShortRangeAOWriterPass = writerPass;
     }
 
-    RDG::TextureDesc ScreenProbeGatherHistory::Desc( const Texture texture, const ViewExtent extent )
+    RDG::TextureDesc ScreenProbeGatherHistory::Desc( const Texture texture, const ViewExtent extent,
+                                                     const RestCycle cycle )
     {
-        return RDG::TextureDesc{ .Size   = { .Width = extent.Width, .Height = extent.Height },
-                                 .Format = texture == Guide ? ViewTargetFormats::kGIFinalGatherGuide
-                                                            : ViewTargetFormats::kGIFinalGather };
+        switch ( texture )
+        {
+        case CycleDiffuse:
+        case CycleSpecular:
+        case CycleBackface:
+        case CycleOpen:
+        {
+            // The cycle's sums carry the final gather's signal (rgb) in its own format, kGIFinalGather; the open
+            // cycle's two bounds are RG16F. A view without an active rest cycle keeps 1x1 placeholders the shader
+            // never touches (Temporal.z = 0).
+            const ViewExtent size = cycle.Active() ? extent : ViewExtent{ .Width = 1, .Height = 1 };
+            return RDG::TextureDesc{ .Size   = { .Width = size.Width, .Height = size.Height },
+                                     .Format = texture == CycleOpen ? Core::Formats::ImageFormat::RG16F
+                                                                    : ViewTargetFormats::kGIFinalGather };
+        }
+        case Guide:
+            return RDG::TextureDesc{ .Size   = { .Width = extent.Width, .Height = extent.Height },
+                                     .Format = ViewTargetFormats::kGIFinalGatherGuide };
+        default:
+            return RDG::TextureDesc{ .Size   = { .Width = extent.Width, .Height = extent.Height },
+                                     .Format = ViewTargetFormats::kGIFinalGather };
+        }
+    }
+
+    void ScreenProbeGatherHistory::SetRestCycle( const RestCycle cycle )
+    {
+        m_Cycle = cycle;
+    }
+
+    RestCycle ScreenProbeGatherHistory::Cycle() const
+    {
+        return m_Cycle;
     }
 
     ScreenProbeGatherHistory::Refs ScreenProbeGatherHistory::RegisterPrevious( RDG::Builder&    graph,
@@ -337,8 +370,12 @@ namespace Desert::Graphic
         m_WriterPasses.clear();
         std::array<RDG::ExternalTexture, TextureCount>& previous = m_Slots[m_PreviousSlot];
         // Another extent is another view size: the set describes pixels that no longer exist.
+        // An active rest cycle reads the previous set's cycle textures at the pixel: a set made under another
+        // length (another temporal method: 1x1 placeholders, or a cycle of another period) holds no cycle of this
+        // view, and the no-history permutation that follows writes this frame's broken cycle.
         if ( !m_HasPrevious || AnyMissing( previous ) || m_PreviousExtent.Width != extent.Width ||
-             m_PreviousExtent.Height != extent.Height )
+             m_PreviousExtent.Height != extent.Height ||
+             ( m_Cycle.Active() && m_PreviousCycleLength != m_Cycle.Length ) )
             return {};
         Refs refs;
         for ( uint32_t i = 0; i < TextureCount; ++i )
@@ -359,7 +396,7 @@ namespace Desert::Graphic
         bool                                            reusable = !AnyMissing( next );
         for ( uint32_t i = 0; reusable && i < TextureCount; ++i )
         {
-            const RDG::TextureDesc wanted = Desc( static_cast<Texture>( i ), extent );
+            const RDG::TextureDesc wanted = Desc( static_cast<Texture>( i ), extent, m_Cycle );
             reusable                      = next[i].Desc.Size.Width == wanted.Size.Width &&
                        next[i].Desc.Size.Height == wanted.Size.Height && next[i].Desc.Format == wanted.Format;
         }
@@ -369,12 +406,13 @@ namespace Desert::Graphic
         for ( uint32_t i = 0; i < TextureCount; ++i )
         {
             current[i] = reusable ? graph.RegisterExternal( next[i], kScreenProbeHistoryNames[i] )
-                                  : graph.CreateTexture( Desc( static_cast<Texture>( i ), extent ),
+                                  : graph.CreateTexture( Desc( static_cast<Texture>( i ), extent, m_Cycle ),
                                                          kScreenProbeHistoryNames[i] );
             graph.Extract( current[i], next[i], RDG::Access::SampledCompute );
         }
-        m_CurrentExtent = extent;
-        m_Created       = true;
+        m_CurrentExtent      = extent;
+        m_CurrentCycleLength = m_Cycle.Length;
+        m_Created            = true;
         m_WriterPasses.clear();
         return current;
     }
@@ -438,13 +476,15 @@ namespace Desert::Graphic
         {
             // No set of THIS frame: nothing older may be reprojected through the next frame's previous matrices.
             // The memory goes with it (a view without the screen probe gather holds none).
-            m_Slots       = {};
-            m_HasPrevious = false;
+            m_Slots               = {};
+            m_HasPrevious         = false;
+            m_PreviousCycleLength = 0;
             return;
         }
-        m_PreviousSlot   = next;
-        m_PreviousExtent = m_CurrentExtent;
-        m_HasPrevious    = true;
+        m_PreviousSlot        = next;
+        m_PreviousExtent      = m_CurrentExtent;
+        m_PreviousCycleLength = m_CurrentCycleLength;
+        m_HasPrevious         = true;
     }
 
     void ScreenProbeGatherHistory::Reset()
@@ -456,6 +496,9 @@ namespace Desert::Graphic
         m_HasPrevious    = false;
         m_Created        = false;
         m_WriterPasses.clear();
+        m_Cycle                   = {};
+        m_CurrentCycleLength      = 0;
+        m_PreviousCycleLength     = 0;
         m_ReservoirSlots          = {};
         m_PreviousReservoirExtent = {};
         m_CurrentReservoirExtent  = {};
@@ -657,17 +700,18 @@ namespace Desert::Graphic
         ViewFrame f;
         f.FrameIndex = m_HasCommitted ? m_Committed.FrameIndex + 1 : 0;
         // THE NOISE FRAME (FrameDeterminism.hpp): decided here once; FrameIndex keeps counting for the history
-        // stamps, rings and ages, so a frozen measure keeps its histories valid.
+        // stamps, rings and ages, so a frozen measure keeps its histories valid. A history reset restarts the
+        // noise sequence with the jitter sequence below: the frames after a cut draw the same noise whenever the
+        // cut is played (FrameBurst.hpp: two plays of one burst give the same images), where FrameIndex gave each
+        // play the phase the frames before it happened to leave. Decided below, once the jitter length is known:
+        // the noise is periodic with THE TEMPORAL CYCLE (ViewFrame.hpp TemporalCycleLength).
         const FrameDeterminism& determinism = inputs.Determinism;
-        f.NoiseIndex = determinism.FreezeSequences ? static_cast<uint64_t>( determinism.FrozenNoiseIndex )
-                                                   : f.FrameIndex;
         f.Split      = split.GetValue();
         // The scene is rasterised into the whole render target (VulkanRenderGraph: the render pass's viewport is
         // the target's extent, which the view's targets are built at, Split.Render).
         f.RasterRect = glm::vec4( 0.0f, 0.0f, static_cast<float>( f.Split.Render.Width ),
                                   static_cast<float>( f.Split.Render.Height ) );
         f.Method     = method.GetValue();
-        f.Quality    = inputs.Quality;
 
         f.View           = inputs.View;
         f.InvView        = glm::inverse( inputs.View );
@@ -679,14 +723,21 @@ namespace Desert::Graphic
 
         // The method's own sample pattern (ITemporalUpscaler::JitterSequenceLength / JitterPixels; the engine's
         // Halton sequence unless a vendor SDK prescribes another). No upscaler = method None = no jitter.
-        f.JitterSequenceLength = upscaler != nullptr ? upscaler->JitterSequenceLength( f.Split ) : 0;
-        // Frozen: the sequence stands at FrozenNoiseIndex every frame (a reset included), whatever m_JitterIndex holds.
-        if ( f.JitterSequenceLength == 0 )
-            f.JitterIndex = 0;
-        else if ( determinism.FreezeSequences )
-            f.JitterIndex = determinism.FrozenNoiseIndex % f.JitterSequenceLength;
+        f.JitterSequenceLength = upscaler != nullptr ? upscaler->JitterSequenceLength( f.Split, *inputs.Scalability ) : 0;
+        // THE TEMPORAL CYCLE: one counter, frames since the last reset modulo the cycle; the jitter follows the
+        // noise (JitterIndex == NoiseIndex % JitterSequenceLength, and the cycle is a multiple of the jitter
+        // length), so the jitter and every per-frame noise repeat together every NoiseCycleLength frames. Frozen:
+        // the sequences stand at FrozenNoiseIndex every frame (a reset included), whatever m_NoiseIndex holds.
+        f.NoiseCycleLength = TemporalCycleLength( f.JitterSequenceLength );
+        if ( determinism.FreezeSequences )
+            f.NoiseIndex = determinism.FrozenNoiseIndex;
         else
-            f.JitterIndex = isReset ? 0 : m_JitterIndex % f.JitterSequenceLength;
+            f.NoiseIndex = isReset ? 0 : m_NoiseIndex % f.NoiseCycleLength;
+        // THE REST CYCLE: the view decides once who integrates a stochastic signal at rest (RestCycleOf); the
+        // gather's temporal filter takes it from its history set (ScreenProbeParamsPayload::Temporal.zw).
+        m_ScreenProbeGather.SetRestCycle( RestCycleOf( f ) );
+        f.JitterIndex =
+             f.JitterSequenceLength == 0 ? 0 : static_cast<uint32_t>( f.NoiseIndex % f.JitterSequenceLength );
         f.JitterPixels         = f.JitterSequenceLength == 0
                                       ? glm::vec2( 0.0f )
                                       : upscaler->JitterPixels( f.JitterIndex, f.JitterSequenceLength );
@@ -712,8 +763,8 @@ namespace Desert::Graphic
         f.TimeSeconds     = inputs.TimeSeconds;
         f.PrevTimeSeconds = isReset ? inputs.TimeSeconds : m_Committed.TimeSeconds;
         f.DeltaSeconds    = static_cast<float>( f.TimeSeconds - f.PrevTimeSeconds );
-        // A reset has no history to rescale: the previous scale is this frame's own.
-        f.PreExposure     = ScenePreExposure( inputs.LastExposure );
+        // A reset has no history to rescale: no previous scale is held (0); the previous scale is this frame's own.
+        f.PreExposure     = ScenePreExposure( inputs.LastExposure, isReset ? 0.0f : m_Committed.PreExposure );
         f.PrevPreExposure = isReset ? f.PreExposure : m_Committed.PreExposure;
 
         // Only a TEMPORAL method reconstructs output-pixel detail from the jittered samples; the spatial
@@ -772,9 +823,8 @@ namespace Desert::Graphic
         m_CommittedCameraIdentity = m_PendingCameraIdentity;
         m_HasCommitted            = true;
         m_FrameOpen               = false;
-        m_JitterIndex             = m_Committed.JitterSequenceLength == 0
-                                         ? 0
-                                         : ( m_Committed.JitterIndex + 1 ) % m_Committed.JitterSequenceLength;
+        // The cycle advances and wraps; the next BeginFrame derives the jitter from it.
+        m_NoiseIndex              = ( m_Committed.NoiseIndex + 1 ) % m_Committed.NoiseCycleLength;
         m_PendingFaultReset       = m_History.LostToFault( report );
         m_Clouds.EndFrame( report );
         m_ScreenProbeGather.EndFrame( report );
@@ -794,7 +844,7 @@ namespace Desert::Graphic
         m_PendingCameraIdentity   = 0;
         m_FrameOpen               = false;
         m_PendingFaultReset       = false;
-        m_JitterIndex             = 0;
+        m_NoiseIndex              = 0;
     }
 
 } // namespace Desert::Graphic

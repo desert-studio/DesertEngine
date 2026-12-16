@@ -26,6 +26,16 @@ namespace Desert::ECS
     {
     };
 
+    // A MESH OF A PAWN WHOSE OWN CAMERA IS INSIDE THE PAWN'S CAPSULE (NAMAQ-PAWN; UE Lyra: the camera mode's
+    // penetration avoidance calls OnCameraPenetratingTarget and the character hides itself). A spring arm pulled
+    // in against a wall behind the pawn leaves the camera inside the pawn's own body: drawn, the view is the
+    // mesh's inside. SpringArm::UpdateAll stamps it on every mesh entity under the pawn of the arm whose camera
+    // is the view target while that camera is inside the capsule, and removes it when the camera leaves. Runtime only, never saved; kept apart from the
+    // authored VisibilityComponent for the same reason as StreamingPendingComponent.
+    struct HiddenFromOwnCameraComponent
+    {
+    };
+
     // ── "DO NOT DRAW ME", AS ONE PURE FUNCTION OF A REGISTRY ─────────────────────────────────────────
     //
     // The outliner's eye and the Details "Visible" tick both write one bool, VisibilityComponent::Visible,
@@ -48,12 +58,15 @@ namespace Desert::ECS
     // would black out every scene ever authored.
     //
     // A cell still being made is hidden as a whole (StreamingPendingComponent above), whatever its entities'
-    // own Visible says; it is one more bit on the entity, so this stays O(1).
+    // own Visible says; so is a pawn mesh its own camera is inside (HiddenFromOwnCameraComponent). Each is one
+    // more bit on the entity, so this stays O(1).
     inline bool IsHidden( const entt::registry& registry, entt::entity entity )
     {
         if ( entity == entt::null || !registry.valid( entity ) )
             return false;
         if ( registry.has<StreamingPendingComponent>( entity ) || registry.has<StreamingOutComponent>( entity ) )
+            return true;
+        if ( registry.has<HiddenFromOwnCameraComponent>( entity ) )
             return true;
 
         // Its data layers are hidden in the editor (UE bHiddenEdLayer): stamped on the entity itself, so no walk.

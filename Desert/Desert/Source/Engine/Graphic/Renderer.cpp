@@ -158,6 +158,13 @@ namespace Desert::Graphic
             const MemoryReadout sample = MemoryReadout::TakeFrameSample();
             GpuMemoryBudget::Get().Update( sample.Device );
             MemoryWatch::SampleFrame( sample );
+            // MEM-BUDGET2 D1: while a `frames N` step holds the memory window open (the control service opens it
+            // and closes it), every frame folds the allocator's three sums into it - the high-water the profile
+            // dump prints is read across the counted frames, transient heaps placed, never at the idle instant
+            // between two steps. Two counters already in the sample; no walk.
+            if ( sample.Allocator.Known )
+                MemoryWatch::SampleWindow( sample.Allocator.Allocated, sample.Allocator.Blocks,
+                                           sample.Allocator.Owed );
             // GRASS-VRAM-BUDGET-1: ONE line where the run enters the over-budget state and one where it leaves it
             // (VK_EXT_memory_budget): past the budget the driver pages video memory and the frame stalls wherever
             // the paged memory is next touched, which no pass's timing names.

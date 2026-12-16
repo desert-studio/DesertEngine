@@ -9,6 +9,8 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 // TAA1 — THE PER-FRAME VIEW (UE: FViewInfo built from FSceneViewState). What every pass of one view reads for one
@@ -68,8 +70,11 @@ namespace Desert::Graphic
     {
         None, // FXAA / SMAA / MSAA / None at any split (below 100 % the spatial upscale brings them to the
               // output): no jitter, no history, no temporal pass
-        TAA,  // AntiAliasingMethod::TAA at Native or Supersample: same-extent temporal resolve
-        TAAU, // AntiAliasingMethod::TAA below 100 %: the temporal resolve writes OutputExtent
+        // AntiAliasingMethod::TAA at Native or Supersample, and TAAU below 100 %: the engine's ONE temporal history
+        // chain (Graphic::TemporalSuperResolution) under the TAA quality preset (ReadTaaQuality: history at
+        // kTaaHistoryScreenPercentage, every rejection row at its lowest), never a resolve of its own.
+        TAA,  // Native: the chain writes OutputExtent; Supersample: RenderExtent, SupersampleResolve follows
+        TAAU, // below 100 %: the chain writes OutputExtent
         // The vendor methods. Each is one method at every split <= 100 % (its native AA at 100 %): one
         // SDK feature resolves either split (the upscale ratio is an argument), and its history is internal to the
         // SDK, carried per view as an ITemporalUpscalerHistory. Present only in a build that has the SDK
@@ -87,22 +92,6 @@ namespace Desert::Graphic
         // that also denoises: the view's noisy lighting signals reach it raw (ITemporalUpscaler::
         // TakesRawLightingSignals).
         DLSSRR,
-    };
-
-    // TAA QUALITY. Read by the TAA/TAAU resolve shader as the TAA_QUALITY shader variant (one pipeline per level):
-    // each level is a different history-rejection filter, never a different jitter length, so a quality change
-    // does not reset the history.
-    //   Low    — 5-tap plus neighbourhood min/max clamp, bilinear history fetch;
-    //   Medium — 3x3 YCoCg variance clip, bilinear history fetch;
-    //   High   — 3x3 YCoCg variance clip, 5-tap Catmull-Rom history fetch (UE r.TemporalAA.Quality 2).
-    // Its value comes from the SCAL1 parameter TemporalAAQuality (AntiAliasing group) — a row SCAL1 does not have
-    // yet; REMAINDER-TAA1-C0.md lists it for the lead. The AntiAliasingSamples value the SCAL1 table gives TAA
-    // levels has no reader under TAA and must not be read as a quality.
-    enum class TemporalAAQuality : uint8_t
-    {
-        Low = 0,
-        Medium,
-        High,
     };
 
     // PURE. From the path's effective method alone: TAA at Native/Supersample and TAAU at Upscale under
@@ -124,6 +113,55 @@ namespace Desert::Graphic
     // jitter at all, so a non-temporal frame is bit-identical to the pre-TAA1 frame. FSR is given the TAAU rule
     // here only so the function stays total; its frames take Fsr3Upscaler's sequence.
     [[nodiscard]] uint32_t TemporalJitterSequenceLength( TemporalMethod method, const ResolutionSplit& split );
+
+    // ---- THE TEMPORAL CYCLE (TAA-CYCLE): one period for the jitter and every per-frame noise ------------------
+    //
+    // Frames after which a view's frame repeats exactly at rest: the jitter sequence and the noise frame
+    // (ViewFrame::NoiseIndex) are both periodic with it, so the mean over one cycle is a frame that stands
+    // (the temporal chain's cycle accumulator, Common/TemporalAntiFlicker.glslh) and a replay from a cut draws the same
+    // samples. The smallest multiple of the jitter length that is at least kTemporalCycleMinFrames: every reader
+    // that walks the noise frame modulo its own N (contact march 8, volumetric fog 16, the landscape virtual
+    // texture's feedback phase 16, GTAO 24) visits each of its phases within one cycle. Jitter length 0 (method
+    // None): kTemporalCycleMinFrames.
+    inline constexpr uint32_t kTemporalCycleMinFrames = 32;
+
+    // PURE. 8 -> 32, 11 -> 33, 32 -> 32, 72 -> 72, 0 -> 32.
+    [[nodiscard]] constexpr uint32_t TemporalCycleLength( const uint32_t jitterSequenceLength )
+    {
+        if ( jitterSequenceLength == 0 )
+            return kTemporalCycleMinFrames;
+        return ( ( kTemporalCycleMinFrames + jitterSequenceLength - 1 ) / jitterSequenceLength ) * jitterSequenceLength;
+    }
+    static_assert( TemporalCycleLength( 8 ) == 32 && TemporalCycleLength( 11 ) == 33 && TemporalCycleLength( 0 ) == 32 &&
+                   TemporalCycleLength( 72 ) == 72 );
+
+    // ---- THE REST CYCLE (GRASS-GI-STILL): the cycle of a view WITHOUT jitter, for integrators that own a history -
+    //
+    // A view without a temporal method draws no jitter, so a pixel at rest reprojects onto its own history texel
+    // with weight 1, and nothing downstream integrates what a stochastic system leaves over: such a system (the
+    // screen probe gather's temporal filter, the screen space denoiser's temporal accumulation) is then the LAST
+    // integrator of its signal and owes the view a value that stands. It closes one whole temporal cycle of its
+    // signal into the exact mean at a pixel at rest and holds that mean until the next one replaces it (the screen
+    // probe gather reaches each new mean over the cycle after its close, never on one frame)
+    // (Common/TemporalAntiFlicker.glslh THE CYCLE ACCUMULATOR - the same rule the temporal chain keeps for jittered
+    // views). A view WITH a temporal method has Length 0 here: its chain owns the rest hold, and a per-pixel hold
+    // under jitter would hold another surface every phase.
+    //
+    // Length: frames of one cycle, 0 = the integrator keeps its running filter only (no cycle textures exist).
+    // Phase:  0 .. Length - 1; phase 0 closes the open cycle and opens the next. An integrator closes a cycle only
+    //         when it summed exactly Length frames whose phases ran 0 .. Length - 1 in order, so a frozen noise frame
+    //         (FrameDeterminism::FreezeSequences: the phase stands) never closes one and stays on the running filter.
+    struct RestCycle
+    {
+        uint32_t Length = 0;
+        uint32_t Phase  = 0;
+
+        [[nodiscard]] constexpr bool Active() const
+        {
+            return Length != 0;
+        }
+        [[nodiscard]] bool operator==( const RestCycle& ) const = default;
+    };
 
     // PURE. Halton(base 2, base 3) at 1-based index (index % length) + 1, minus 0.5: an offset in RENDER pixels in
     // [-0.5, 0.5) per axis. +x right, +y down (Vulkan framebuffer and NDC agree on y-down). Length 0 -> (0, 0).
@@ -193,23 +231,48 @@ namespace Desert::Graphic
     // <= 0 (or not finite) = no exposure known yet (first frames, a view without the post chain, a capture
     // view whose output is stored absolute) -> 1.0. SceneRenderer fills ViewInputs::LastExposure.
     //
+    // A POWER OF TWO (GRASS-FLICKER-RESIDUE D4): every RGBA16F history written at PrevPreExposure is rescaled by
+    // PreExposure / PrevPreExposure. A continuous pre-exposure makes that factor != 1 on every frame the auto
+    // exposure moves, and each history texel (held mean, accumulator, envelope) is multiplied and re-rounded to
+    // half: held pixels walk one code at a time along the exposure path. With a power of two the factor is
+    // exactly 1 while the value is kept and exactly 2^k on a switch, so rescaling a half-float loses no bit and
+    // the stored bits depend on the exposure path only through the exponent. The value is held while
+    // @p lastExposure stays within 2^-kPreExposureHoldStops .. 2^+kPreExposureHoldStops of @p previousPreExposure
+    // (a band 1.5 stops wide against switches of 1 stop: no chatter at a boundary); outside it, or with no
+    // previous value (a reset passes 0), it is 2^round(log2(lastExposure)), the exponent clamped to
+    // +-kPreExposureMaxExponent. The scene colour then sits up to 2^0.75 = 1.68x off the exact exposed scale;
+    // the displayed exposure stays continuous (the tonemap divides the pre-exposure out in float32).
+    //
     // ON since PRE-EXPOSURE pass 11b (10-20): writers, readers, thresholds and histories are converted
     // (DesertEngine-scratch/PRE-EXPOSURE/REMAINDER.md items 1-4); false holds every view at 1.0.
-    inline constexpr bool kScenePreExposureEnabled = true;
+    inline constexpr bool    kScenePreExposureEnabled = true;
+    inline constexpr float   kPreExposureHoldStops    = 0.75f; // half-width of the hold band, stops
+    inline constexpr int32_t kPreExposureMaxExponent  = 24;    // |log2(PreExposure)| <= this
 
-    [[nodiscard]] inline float ScenePreExposure( float lastExposure )
+    [[nodiscard]] inline float ScenePreExposure( float lastExposure, float previousPreExposure )
     {
         if ( !kScenePreExposureEnabled || !( lastExposure > 0.0f ) || !( lastExposure < 3.0e38f ) )
             return 1.0f;
-        return lastExposure;
+        const float stops = std::log2( lastExposure );
+        if ( previousPreExposure > 0.0f && previousPreExposure < 3.0e38f &&
+             std::abs( stops - std::log2( previousPreExposure ) ) <= kPreExposureHoldStops )
+            return previousPreExposure;
+        const int32_t exponent = std::clamp( static_cast<int32_t>( std::lround( stops ) ), -kPreExposureMaxExponent,
+                                             kPreExposureMaxExponent );
+        return std::ldexp( 1.0f, exponent );
     }
 
     struct ViewFrame
     {
         uint64_t FrameIndex = 0; // this view's frame count (SceneViewState), not the engine's
-        // THE NOISE FRAME (NG-MEASURE): what every stochastic term cycles on. Equals FrameIndex, or
-        // FrameDeterminism::FrozenNoiseIndex while the sequences are frozen. Decided once in SceneViewState::BeginFrame.
+        // THE NOISE FRAME (NG-MEASURE, TAA-CYCLE): what every stochastic term cycles on. The frames since the last
+        // history reset MODULO TemporalCycleLength (0 on the reset's frame, as JitterIndex; JitterIndex ==
+        // NoiseIndex % JitterSequenceLength whenever the jitter runs), or stands at FrameDeterminism::FrozenNoiseIndex
+        // while the sequences are frozen. Periodic, never free-running: a frame at rest repeats every
+        // TemporalCycleLength frames. Decided once in SceneViewState::BeginFrame.
         uint64_t NoiseIndex = 0;
+        // TemporalCycleLength( JitterSequenceLength ): the period of NoiseIndex and of the TAA cycle accumulator.
+        uint32_t NoiseCycleLength = kTemporalCycleMinFrames;
 
         // Pose and lens of this frame. View / Projection are the camera's, unmodified.
         glm::mat4 View{ 1.0f };
@@ -234,16 +297,16 @@ namespace Desert::Graphic
         glm::mat4 PrevJitteredViewProjection{ 1.0f };
         glm::vec3 PrevCameraPosition{ 0.0f };
 
-        // Jitter of this frame and of the previous one (TAA removes the previous jitter when it samples history).
+        // Jitter of this frame and of the previous one (the temporal chain removes the previous jitter when it
+        // samples history).
         uint32_t  JitterIndex          = 0; // position in the sequence, < JitterSequenceLength (0 when length 0)
         uint32_t  JitterSequenceLength = 0; // TemporalJitterSequenceLength( Method, Split )
         glm::vec2 JitterPixels{ 0.0f };     // render pixels, [-0.5, 0.5)
         glm::vec2 JitterNdc{ 0.0f };
         glm::vec2 PrevJitterNdc{ 0.0f };
 
-        ResolutionSplit   Split;
-        TemporalMethod    Method  = TemporalMethod::None;
-        TemporalAAQuality Quality = TemporalAAQuality::Medium;
+        ResolutionSplit Split;
+        TemporalMethod  Method = TemporalMethod::None;
 
         // Texture LOD bias every material sampler adds: the quality's (ViewInputs::TextureMipBias, the mip the
         // streamer was asked for) plus, while a temporal method upscales (Split.Mode Upscale,
@@ -270,10 +333,11 @@ namespace Desert::Graphic
         glm::vec4 CasterWindRing{ 0.0f };
         // SCENE VIEWS ONLY: the view's grass field lens (System::MakeGrassFieldLens of the Foliage quality through
         // this frame's camera and render extent: x DistanceScale, y PixelsPerUnit). Written once by the frame's
-        // owner right after the view resolved its frame (SceneRenderer::OnUpdate); the landscape's far grass cover
-        // is laid through it by the raster and by a ray tracing hit (both CameraUB::GrassLens), the grass
-        // generator takes its screen-width floor from it (GrassRenderer::PrepareVariety,
-        // System::UnpackGrassFieldLens). 0 for every other view (a light view, a still preview frame).
+        // owner right after the view resolved its frame (SceneRenderer::OnUpdate); the grass generator thins and
+        // lifts its blades through it (GrassRenderer::PrepareVariety, System::UnpackGrassFieldLens) and the blades'
+        // raster takes its thin-geometry floor from it (CameraUB::GrassLens.y, GrassBladeHull.glslh). The ground
+        // under grass never reads it: its cover is the same at every distance (GRASS-DOME). 0 for every other view
+        // (a light view, a still preview frame).
         glm::vec4 GrassLens{ 0.0f };
         // The rectangle of its target the view's geometry rasterises into (x, y its origin, z, w its size; target
         // pixels): a scene view's whole render target, (0, 0, Split.Render) (SceneViewState::BeginFrame); a
@@ -322,8 +386,9 @@ namespace Desert::Graphic
         // stored in (roughly) exposed units and a 100 000 lx sun's highlights stay inside RGBA16F (65504). Readers
         // of the scene colour divide it back out (auto-exposure histogram, SceneComposite); a history written
         // last frame was stored at PrevPreExposure and is rescaled by PreExposure / PrevPreExposure.
-        // The value comes from ScenePreExposure() — the ONE place it is decided.
-        float PreExposure     = 1.0f;
+        // The value comes from ScenePreExposure() — the ONE place it is decided — and is a power of two, so the
+        // rescale is exactly 1 while it is kept and an exact 2^k on a switch.
+        float PreExposure     = 1.0f; // a power of two
         float PrevPreExposure = 1.0f; // the view's previous frame's PreExposure; == PreExposure on a reset
 
         // None: the history textures and every Prev* above belong to the previous frame of this view. Otherwise
@@ -339,13 +404,23 @@ namespace Desert::Graphic
         // the camera's motion of a pixel nothing wrote velocity for (the far plane when no sky draws), which
         // Common/Velocity.glslh DesertCameraVelocityAtInfinity derives from it: motion blur's Flatten
         // (MotionBlurParams) and DLSS's Streamline constants
-        // (DLSSUpscaler, sl::Constants::clipToPrevClip) take it from here, TemporalAA.shader forms the same
-        // product from the camera block.
+        // (DLSSUpscaler, sl::Constants::clipToPrevClip) take it from here.
         [[nodiscard]] glm::mat4 ClipToPrevClip() const
         {
             return PrevViewProjection * InvViewProjection;
         }
     };
+
+    // PURE. The rest cycle of @p frame (RestCycle above): the view's temporal cycle when the view draws no jitter
+    // (TemporalMethod::None), none otherwise. The ONE decision of who integrates a stochastic signal at rest; no
+    // system compares the method or the jitter itself.
+    [[nodiscard]] constexpr RestCycle RestCycleOf( const ViewFrame& frame )
+    {
+        if ( frame.Method != TemporalMethod::None || frame.NoiseCycleLength == 0 )
+            return {};
+        return { .Length = frame.NoiseCycleLength,
+                 .Phase  = static_cast<uint32_t>( frame.NoiseIndex % frame.NoiseCycleLength ) };
+    }
 
     // PURE. The frame of a camera that is NOT a SceneViewState view — a shadow cascade's light camera, an editor
     // preview drawing one overlay with no temporal history: no jitter (the jittered matrices are the unjittered

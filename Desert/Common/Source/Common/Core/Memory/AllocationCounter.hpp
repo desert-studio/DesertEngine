@@ -9,6 +9,8 @@
 // (BeginFrame) and publishes the averaged per-frame figures beside the frame time ("[Profiler] heap" in the dump).
 // Counted: operator new / new[] in every form (plain, nothrow, aligned) and the deletes of non-null pointers.
 // Not counted: direct malloc/free calls (C libraries, mimalloc's own) and other modules' heaps (vendor DLLs).
+// The same replacement charges the host census by tag (HostMemoryTag.hpp: ReadHostMemory is implemented beside
+// these slots, in AllocationCounter.cpp).
 namespace Common::Memory
 {
     struct AllocationCounts

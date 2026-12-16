@@ -8,7 +8,9 @@
 #include <unordered_set>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <string_view>
 
 #include <Engine/Graphic/Systems/RenderSystem.hpp>
@@ -801,12 +803,15 @@ namespace Desert::Graphic::System
             // draws the rest part, the movable layer the movers, each with no per-instance rule in its vertex
             // stage (GrassGenerate.shader splits, GrassCull.shader counts).
             uint32_t                                        CascadeRestShift = 0;
-            // The instances Instances holds room for (GpuInstances.hpp header word 1): the TLAS rows reserved for
-            // the producer (RayTracingGpuInstanceSource::Rows).
-            uint32_t Capacity = 0;
-            // Per bucket (a strip level for GrassBlade), the instances its record holds room for: the TLAS rows
-            // reserved for that level (RayTracingGpuInstanceSource::Rows). Owned by the producer, this frame.
-            std::span<const uint32_t> BucketCapacities;
+            // GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling, r.RayTracing.Culling.Radius: the instances
+            // that enter the TLAS are the ones inside the ray-tracing cull radius, and the TLAS is sized by them,
+            // never by the raster's lists): the producer's list of the instances its own ray-tracing cull kept
+            // (Refs' layout: one record per level x submesh, its count and first slot of Ids), the rows the TLAS
+            // reserves for it (RayTracingGpuInstanceSource::Rows: its levels' traced instances packed in level
+            // order by their GPU counts, the rest inactive - the producer keeps at most that many inside its
+            // radius; GRASS-GPU-BASES: no level has a CPU share of them). Owned by the producer, this frame.
+            const GpuInstanceRefs* TraceRefs = nullptr;
+            uint32_t               TraceRows = 0;
             // Instanced only: the mesh's LOD levels the producer sorts its instances into, one bucket and one
             // group of records (one per submesh, level L at record L x submesh count) per level, each drawn by a
             // draw of its own (UE grass HISM: the instance's LOD by screen size). 1: one bucket, level 0.
@@ -1612,6 +1617,9 @@ namespace Desert::Graphic::System
         // budget changed creates it, and every fitted cascade is then rebuilt into it. Invalid when this renderer
         // has no cascades.
         [[nodiscard]] RDG::TextureRef AcquireCascadeMaps( RDG::Builder& graph );
+        // MEM-BUDGET4 D4: a PathTraced view gives the array back (Graphic::ReleaseUnreadNow); AcquireCascadeMaps remakes it.
+        void               ReleaseCascadeMaps();
+        [[nodiscard]] bool HoldsCascadeMaps() const;
         // One depth-only pass per local shadow view whose cached depth is stale this frame, each into its own
         // tile of the atlas (it clears the tile, never the atlas), its mesh casters and then the non-mesh ones
         // (IShadowCaster: the terrain). SceneRenderer::AddFrameShadowDepths adds them after the cascades, LOADING
@@ -1794,6 +1802,11 @@ namespace Desert::Graphic::System
         {
             m_GrassVisibilityActive = active;
         }
+        // GRASS-COVERAGE: set per frame before the masked prepass chooses the sections; clamped to the device
+        // (ClampGrassCoverageSamples, said once), it makes the raster carrier; refused, the sections keep the G-buffer.
+        void SetGrassCoverageSamples( uint32_t asked );
+        // The count of this frame (2, 4 or 8); 0 while refused - no section draws through the visibility buffer.
+        [[nodiscard]] uint32_t GrassCoverageSamples() const noexcept { return m_GrassCoverageSamples; }
         // THE DEFERRED EARLY-Z PASS (UE r.EarlyZPass; Scalability EarlyZPass). SceneRenderer sets it per frame
         // BEFORE "Deferred: Masked Depth Prepass". Off: no mesh is in the prepass, every one clips and writes its
         // own depth in the G-buffer. Masked: the masked meshes of every kind (static, auto-batched, ISM, skinned,
@@ -1890,20 +1903,20 @@ namespace Desert::Graphic::System
         [[nodiscard]] MeshRendererDetail::MeshDrawList& GrassVisibilityRasterList( GrassRasterSlice slice );
         [[nodiscard]] const MeshRendererDetail::MeshDrawList&
              GrassVisibilityRasterList( GrassRasterSlice slice ) const;
+        // GRASS-COVERAGE: payload and depth are the node's attachments (GrassCoverageRasterLayout); nothing is bound.
         void DeclareGrassVisibilityRasterDraws( RDG::PassBuilder& pass, const SceneViewInputs& view,
-                                                RDG::BufferRef visibility, bool postOcclusion,
-                                                GrassRasterSlice slice );
+                                                bool postOcclusion, GrassRasterSlice slice );
         [[nodiscard]] Common::BoolResultStr RenderGrassVisibilityRasterManual( const RDG::PassContext& context,
                                                                                bool postOcclusion,
                                                                                GrassRasterSlice slice ) const;
         // SETUP of "Grass: Visibility Resolve" (@p path GrassBlade) and "Grass: Mesh Visibility Resolve" (@p path
-        // Instanced, GRASS-VIS-MESH-2: the mesh grass's own GPU line) - the G-buffer LOADed, depth CloserOrEqual and
-        // written: one full-screen triangle per section of @p path through its (path x VisibilityResolve) cell, drawn
-        // by record 0 of @p resolveArgs (VirtualGeometry::VisibilityBuffer), reading @p visibility. ONCE a frame,
-        // after phase 2's raster (GRASS-VIS-23): the camera's ids hold both phases' slots, so every word is shaded once.
+        // Instanced, GRASS-VIS-MESH-2) - on GrassSurfaceLayout, material depth EQUAL: one full-screen triangle per
+        // section of @p path through its (path x VisibilityResolve) cell, drawn by record 0 of @p resolveArgs, reading
+        // @p visibility (the dominant blade's word) and @p coverageRecord (kGrassCoverageRecordTexture: the second blade and
+        // both sample masks). ONCE a frame, after phase 2's raster (GRASS-VIS-23).
         void DeclareGrassVisibilityResolveDraws( RDG::PassBuilder& pass, const SceneViewInputs& view,
                                                  RDG::BufferRef visibility, RDG::BufferRef resolveArgs,
-                                                 MeshVertexPath path );
+                                                 RDG::TextureRef coverageRecord, MeshVertexPath path );
         [[nodiscard]] Common::BoolResultStr RenderGrassVisibilityResolveManual( const RDG::PassContext& context,
                                                                                 MeshVertexPath path ) const;
         // VG-SW-RASTER: THE VG VISIBILITY RESOLVE (UE 5 Nanite's material pass over VisBuffer64), the words the
@@ -2994,6 +3007,8 @@ namespace Desert::Graphic::System
         SurfaceSceneInstancesVariant( Core::ShaderVariant permutation = {} );
         // RENDER-JOB-CPU-4: @p permutation with kSurfaceDrawRowsDefine (a compacted bin's grass cell).
         [[nodiscard]] static Core::ShaderVariant SurfaceDrawRowsVariant( Core::ShaderVariant permutation = {} );
+        // GRASS-COVERAGE: @p permutation with kGrassCoverageSamplesDefine=@p samples (Visibility / VisibilityResolve).
+        [[nodiscard]] static Core::ShaderVariant GrassCoverageVariant( Core::ShaderVariant permutation, uint32_t samples );
         // THE CELLS an id list is drawn through (UE ShouldCompilePermutation for the instance-id permutation):
         // the GPU-instanced paths, under every pass a camera list draws in (the geometry pass of either render
         // path: Forward, GBuffer, the Depth prepass; the grass visibility raster and its resolve) and the
@@ -3082,12 +3097,11 @@ namespace Desert::Graphic::System
         // set by each forward Declare from its SceneViewInputs.Vsm before it builds its draws.
         bool m_ForwardVirtualLocal = false;
         std::shared_ptr<GraphicsPipeline> DefaultSurfacePipeline();
-        // A caster whose material is Masked draws through its OWN template's (path x ShadowDepth) cell
-        // (ShadowCasterCellFor), on a per-cascade copy of that material (MaterialService::GetViewVariant) —
-        // its mask texture and clip threshold with it. The cascade material of the draw, or null when the
-        // caster takes the shared program (opaque, or no batched-path material).
+        // A Masked caster's own per-cascade (path x ShadowDepth) cell, or null; Pending/Retired set @p awaited.
         DataDrivenMaterial* MaskedCasterMaterial( const DataDrivenMaterial* material, MeshVertexPath path,
-                                                  uint32_t cascade ) const;
+                                                  uint32_t cascade, std::atomic<bool>& awaited ) const;
+        mutable std::mutex                   m_NamedCasterMissesLock; // cells named once: hash(template|path|pass)
+        mutable std::unordered_set<uint64_t> m_NamedCasterMisses;
         // The shared caster pipelines of shadow view @p view, by path, and the cell pass they draw: ShadowDepth
         // for a cascade or local view (a sun cascade's pancaked, SetupShadowPass), VirtualShadowDepth for a
         // virtual shadow map level. Null where that caster is off.
@@ -3156,16 +3170,18 @@ namespace Desert::Graphic::System
         MaterialInstancePtr                          m_InstancedGBufferEqualInstance;
         // This frame's EarlyZPass (SetEarlyZPass); the half being built is the builders' DrawBuildMode.
         ::Common::Scalability::EarlyZPassMode m_EarlyZPass = ::Common::Scalability::EarlyZPassMode::Masked;
-        // GRASS-VIS's two pass states (carriers: CellPipeline swaps in the section's cell): the visibility raster
-        // (the masked prepass's depth state with depth writes off) and the resolve (the G-buffer's instanced state,
-        // CullMode None - a full-screen triangle). Null: no grass visibility path, the sections keep the G-buffer.
+        // GRASS-VIS's carriers: the raster (SetGrassCoverageSamples: per-sample CloserOrEqual, depth written) and the
+        // resolve (instanced G-buffer state, CullMode None, GrassSurfaceLayout). Null: the sections keep the G-buffer.
         std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityPipeline;
         std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityResolvePipeline;
-        // FPS-GRASS-VIS: the raster's state for an OPAQUE cell (no clip): the same test WITH depth writes, so a
-        // blade behind one already rastered is rejected by early-Z before its fragment runs (UE: HW-raster
-        // overdraw bounded by the depth it writes). A Masked cell keeps m_InstancedVisibilityPipeline: under
-        // early fragment tests a depth write would land before its clip. Both resolve to the same words.
-        std::shared_ptr<GraphicsPipeline> m_InstancedVisibilityWritePipeline;
+        uint32_t m_GrassCoverageAsked   = 0; // SetGrassCoverageSamples: the count asked last
+        uint32_t m_GrassCoverageSamples = 0; // and the count it came to (0: refused)
+        // The resolve carrier of a section of either grass path: the one state both resolve passes draw with, as
+        // both have the same targets (SceneRenderer::AddFrameGrassVisibilityResolve).
+        [[nodiscard]] GraphicsPipeline* GrassVisibilityResolveCarrier( const MeshVertexPath ) const
+        {
+            return m_InstancedVisibilityResolvePipeline.get();
+        }
         // (Skinned x GBuffer): the deferred path draws skinned meshes in the base pass (UE), bones from the view's
         // ObjectBones, so the composite shades them and the ray-traced sun trace sees their depth and normal; the
         // surface cache captures a skinned mesh's cards with the same state. Null if the shader or the cell is
@@ -3596,9 +3612,6 @@ namespace Desert::Graphic::System
             std::optional<glm::uvec4> MapMovableRect;
             // This frame: the union a rebuild restores and draws its movers under; nullopt, the whole layer.
             std::optional<glm::uvec4> MovableRegion;
-            // The last reason logged for the movable layer ("[Shadow] cascade ... movable key ..."): one line a
-            // change.
-            std::string MovableLogged;
         };
         CascadePlacement m_CascadePlacement[kCascadeViews]; // this frame's fits (UpdateCascades)
         // The instance snapshots the static layers' keys were taken over, held one frame longer than the queue
@@ -3606,6 +3619,9 @@ namespace Desert::Graphic::System
         // revision only while no new snapshot can be allocated at that address — which holding it guarantees.
         std::vector<std::shared_ptr<const std::vector<glm::mat4>>> m_CascadeKeySnapshots;
         CascadeCacheState                                          m_CascadeCache[kCascadeViews];
+        // The last movable-layer reason printed per cascade view (PlanCascadeCache only); a cache reset changes
+        // the plan, never what was printed, so it lives beside m_CascadeCache, not in it.
+        std::array<std::string, kCascadeViews>                     m_CascadeMovableLogged;
         MeshRendererDetail::MeshDrawList                           m_CascadeMovableDraws[kCascadeViews];
         std::vector<std::weak_ptr<IShadowCaster>> m_ShadowCasters; // non-mesh casters, AddShadowCaster
 
@@ -4487,6 +4503,7 @@ namespace Desert::Graphic::System
             bool                                  ForwardVirtual   = false;
             ::Common::Scalability::EarlyZPassMode EarlyZ           = ::Common::Scalability::EarlyZPassMode::All;
             bool DrawRows = false; // DrawBinsOf: the cells are the bins' (SurfaceDrawRowsVariant)
+            uint32_t CoverageSamples = 0; // GRASS_COVERAGE_SAMPLES of a Visibility / VisibilityResolve cell, else 0
             // Resolved under the revision above.
             const DataDrivenMaterial* Parent            = nullptr;
             DataDrivenMaterial*       Cell              = nullptr; // null: refused (said once)

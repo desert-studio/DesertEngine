@@ -3,6 +3,7 @@
 #include <Common/Core/CrashHandler.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Common/Core/EngineThread.hpp>
+#include <Common/Core/Memory/HostHeap.hpp>
 
 // Optick is on the shipping link line and contributes nothing to it, because after the two guards below
 // no translation unit in this engine references a single Optick symbol — the profiling macros are empty
@@ -147,14 +148,18 @@ namespace Common
         const Crash::ThreadCrashStackScope crashStack;
         // Named for debuggers, captures and the '[Threads]' census, which counts "Job Worker #i" as one role;
         // Normal: the frame's two AboveNormal threads keep a core each and the workers have the rest
-        // (workers = cores - 2). Once per worker, at its start: the name's string is not on a frame's path.
-        NameCurrentThread( std::format( "Job Worker #{}", index ), ThreadPriority::Normal );
+        // (workers = cores - 2). Once per worker, at its start: the name's string is not on a frame's path. The
+        // priority is the pool's (SetWorkerPriority), and 'applied' is what this thread runs at now.
+        ThreadPriority applied = m_WorkerPriority.load( std::memory_order_relaxed );
+        NameCurrentThread( std::format( "Job Worker #{}", index ), applied );
         // Register with Optick so job scopes (e.g. parallel ECS systems) show on their own timeline
         // rows instead of being silently dropped for an unknown thread.
 #if DESERT_DEV_INSTRUMENTS
         OPTICK_THREAD( "JobSystem Worker" );
 #endif
         bool afterHigh = false;
+        // The last host-heap trim this worker collected for (m_HostHeapTrim): this thread's own, so no lock.
+        uint64_t trimmed = 0;
         for ( ;; )
         {
             if ( afterHigh )
@@ -171,6 +176,30 @@ namespace Common
                 size_t from = NextQueueLocked();
                 while ( from == kPriorityCount && !m_Stop )
                 {
+                    // A TRIM THIS WORKER HAS NOT COLLECTED FOR (HostHeap.hpp): mimalloc returns a thread's free
+                    // pages only from that thread, so it collects before it parks - outside the lock, the
+                    // collection is the slow part - and reads the queues again, as after a wake.
+                    if ( trimmed != m_HostHeapTrim )
+                    {
+                        trimmed = m_HostHeapTrim;
+                        lk.unlock();
+                        Memory::CollectHostHeapOfThisThread();
+                        lk.lock();
+                        from = NextQueueLocked();
+                        continue;
+                    }
+                    // A PRIORITY THIS WORKER DOES NOT RUN AT (SetWorkerPriority stores it under this lock and wakes
+                    // every worker): applied outside the lock, then the queues are read again, as after a wake.
+                    if ( const ThreadPriority wanted = m_WorkerPriority.load( std::memory_order_relaxed );
+                         wanted != applied )
+                    {
+                        applied = wanted;
+                        lk.unlock();
+                        SetCurrentThreadPriority( applied );
+                        lk.lock();
+                        from = NextQueueLocked();
+                        continue;
+                    }
                     ++m_Sleeping;
                     m_CV.wait( lk );
                     --m_Sleeping;
@@ -190,6 +219,12 @@ namespace Common
                 else
                     m_QueuedHint.fetch_sub( 1, std::memory_order_relaxed );
                 afterHigh = from == kHighQueue;
+            }
+            // The pool's priority before the job runs (SetWorkerPriority): one relaxed load per job.
+            if ( const ThreadPriority wanted = m_WorkerPriority.load( std::memory_order_relaxed ); wanted != applied )
+            {
+                applied = wanted;
+                SetCurrentThreadPriority( applied );
             }
             InlineJob& job = queued.Job;
             // THE SUBMITTER'S FRAME for the job's run (RecordingFrame): a worker is unbound between jobs.
@@ -222,6 +257,53 @@ namespace Common
             if ( backgroundWaits )
                 m_CV.notify_one();
         }
+    }
+
+    uint64_t JobSystem::RaiseHostHeapTrim() noexcept
+    {
+        uint64_t serial = 0;
+        {
+            const std::lock_guard<std::mutex> lk( m_Mutex );
+            serial = ++m_HostHeapTrim;
+        }
+        // Every worker, once: a parked one wakes, sees the new serial and collects; a running one collects when it
+        // next finds the queues empty. A spurious wake of a worker that already collected parks it again.
+        m_CV.notify_all();
+        return serial;
+    }
+
+    void JobSystem::SetWorkerPriority( const ThreadPriority priority ) noexcept
+    {
+        {
+            const std::lock_guard<std::mutex> lk( m_Mutex );
+            m_WorkerPriority.store( priority, std::memory_order_relaxed );
+        }
+        // Every worker: a parked one wakes, applies the value and parks again; a running one applies it before its
+        // next job.
+        Wake( m_Workers.size() );
+    }
+
+    ThreadPriority JobSystem::WorkerPriority() const noexcept
+    {
+        return m_WorkerPriority.load( std::memory_order_relaxed );
+    }
+
+    WorkerPriorityScope::WorkerPriorityScope( JobSystem& jobs, const ThreadPriority priority ) noexcept
+        : m_Jobs( jobs )
+        , m_Found( jobs.WorkerPriority() )
+    {
+        m_Jobs.SetWorkerPriority( priority );
+    }
+
+    WorkerPriorityScope::~WorkerPriorityScope() noexcept
+    {
+        m_Jobs.SetWorkerPriority( m_Found );
+    }
+
+    uint64_t JobSystem::HostHeapTrimSerial() const noexcept
+    {
+        const std::lock_guard<std::mutex> lk( m_Mutex );
+        return m_HostHeapTrim;
     }
 
     void JobSystem::SpinForHighWork() const noexcept

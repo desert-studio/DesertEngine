@@ -92,6 +92,14 @@ namespace Desert::Graphic
         // physics holds - white foam on black water - in place of its lit colour; every other surface is lit.
         // Read by the water surface through the waves block (WaterFoamShape.z, System::WaterRenderer).
         WaterFoamMask                   = 24,
+        // The internals of the engine's temporal chain (UE TSRVisualize.usf, r.TSR.Visualize): per history texel,
+        // what TSR.UpdateHistory built it from - red = rebuilt from this frame alone, green = the share of the
+        // history kept, blue = the noise filter (Common/TSRRebuild.glslh TsrProbePack / TsrProbeColour). The probe
+        // variant of the program (TSR_PROBE 1) writes TSR.Probe and "TSR.ProbeView" draws it as the chain's output,
+        // under TSR, TAA and TAAU (TemporalSuperResolution::AddPasses); the frame is the lit one, so the chain sees
+        // what it sees in Lit. A vendor upscaler's history is inside its SDK: the renderer refuses the view by
+        // name there (SceneRenderer AddFrameTemporal).
+        TSRProbe = 25,
     };
 
     // The surface-cache layer a Lumen Scene view draws its cards with (SurfaceCacheRenderer::AddSceneViewPass).
@@ -145,22 +153,26 @@ namespace Desert::Graphic
     // A view the deferred composite draws LIT, with every Lit-only pass (tile classify, the subsurface split): the
     // post views that only change the tonemap (LocalExposure) or are drawn after the temporal resolve over a lit
     // frame whose scene colour history the next frame's screen traces read back (GI:
-    // System::IndirectViewRenderer).
+    // System::IndirectViewRenderer), or replace the temporal resolve's output and need the chain to see the frame
+    // it sees in Lit (TSRProbe).
     [[nodiscard]] constexpr bool DrawsLitComposite( const DeferredDebugMode mode )
     {
         return mode == DeferredDebugMode::Off || mode == DeferredDebugMode::LocalExposure ||
-               mode == DeferredDebugMode::GI || mode == DeferredDebugMode::WaterFoamMask;
+               mode == DeferredDebugMode::GI || mode == DeferredDebugMode::WaterFoamMask ||
+               mode == DeferredDebugMode::TSRProbe;
     }
 
     // A DISPLAY-REFERRED BUFFER VIEW (UE VMI_VisualizeBuffer): the composite writes a stored value or a heat-map
-    // colour (DeferredLighting.shader debug channels 1-5, 7, 9-11), not radiance, so the tonemap shows it as is -
+    // colour (DeferredLighting.shader debug channels 1-5, 7, 9-11; TSRProbe: the temporal chain writes the probe's
+    // shares in place of its output), not radiance, so the tonemap shows it as is -
     // no eye adaptation, manual exposure, bloom or tonemap curve (UE draws the buffer visualization after the
     // tonemapper and turns eye adaptation off for it). Without this a physically lit scene (sun 100 000 lx, auto
     // exposure EV100 9..15) multiplied the 0..1 channel by ~1/4000 and every buffer view was black (GP1 p8).
     [[nodiscard]] constexpr bool IsDisplayReferredView( const DeferredDebugMode mode )
     {
         return IsGBufferView( mode ) || mode == DeferredDebugMode::LightComplexity ||
-               mode == DeferredDebugMode::MaterialComplexity || mode == DeferredDebugMode::WaterFoamMask;
+               mode == DeferredDebugMode::MaterialComplexity || mode == DeferredDebugMode::WaterFoamMask ||
+               mode == DeferredDebugMode::TSRProbe;
     }
 
     // WHAT A VIEW IS SHOWING ON TOP OF THE WORLD — and the whole point of this struct is that it is NOT a

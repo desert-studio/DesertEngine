@@ -1,0 +1,149 @@
+# GRASS-TAA-ZERO: TAA on the FIELD_Barn meadow, flicker-free at the bar TSR 200 % holds (design S:/aftmp/DESIGN-GRASS-TAA-ZERO.md). Play at render scale 87 % under the scene's wind, the pawn at rest (the owner's game, video 12-07): the one-frame flashes of TAA beside TSR 200 %. Then the viewport, wind 0, GRASS-IDEAL's pose: TAA at 100 % at the onset of a fast turn, on the slow turn (Camera.Spin 0.02 = 0.44 px a frame) and the same poses held until converged; TAA at 87 % on the turn and held; TSR 200 % on the turn and held; then TAA at 100 % at rest: the profile dump (taken here, behind the TSR blocks, where its GPU table reads; the first dump after the boot holds an empty one) and the still series. Read by the drift ruler: excess = lag 9 of the turn minus lag 9 of the held reference at the turn's contrast, centre third, whole frame and three row bands (trees and fence 0-110, mid field 110-380, near field 380-657 of 657).
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано --subject viewport set Camera.FOV 70
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда --subject viewport set Camera.Spin 0.5
+Когда frames 16 --series taaburst
+Тогда-вид taaburst_0 TAA at 100 % at rest, the frame the fast turn begins from
+Тогда-вид taaburst_15 TAA at 100 %, 16 frames into a fast turn begun from rest: the meadow is as sharp as at rest (taaburst_0), not soap
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series taapan --warmup 60
+Тогда-вид taapan_10 TAA at 100 % on the slow turn: the picture travels as a whole, no shimmer in the mid field, the trees or the fence; as crisp as gttaa_10 beside it
+Тогда-вид taapan_15 the last frame of that turn, the one the ruler reads to
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series gttaa --hold 128 --warmup 200
+Тогда-вид gttaa_10 TAA at 100 %, the same poses held until converged: the reference
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Quality "Quality: ResolutionScale High"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series r87pan --warmup 60
+Тогда-вид r87pan_10 TAA at 87 % on the slow turn: blades and flower heads keep their shape as they travel, no crawl along the blades
+Тогда-вид r87pan_15 the last frame of that turn, the one the ruler reads to
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series r87gt --hold 128 --warmup 200
+Тогда-вид r87gt_10 TAA at 87 %, the same poses held until converged
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series tsr200pan --warmup 60
+Тогда-вид tsr200pan_10 TSR 200 % on the slow turn: the bar, unchanged by this feature
+Тогда-вид tsr200pan_15 the last frame of that turn, the one the ruler reads to
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series gt200 --hold 128 --warmup 200
+Тогда-вид gt200_10 TSR 200 %, the same poses held until converged: its held reference
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 200
+Когда profile-dump
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 16 --series taastill
+Тогда-вид taastill_10 TAA at 100 % at rest: single blades are resolved and soft-edged, no stair steps or bright one-pixel dots
+Когда --subject viewport set Camera.Spin 0
+Когда set 8180000000000004 WindSourceData.Speed 500
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Action "Play"
+Когда advance 2.0
+Когда advance 0.033
+Тогда-вид ptaa_0 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_1 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_2 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_3 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_4 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_5 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_6 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда advance 0.033
+Тогда-вид ptaa_7 Play, TAA at 87 %, the pawn at rest in the wind: the meadow and the far sunny field hold still but for the sway, no white specks flash on the grass or at the fence
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда advance 1.0
+Когда advance 0.033
+Тогда-вид ptsr_0 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_1 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_2 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_3 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_4 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_5 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_6 Play, TSR 200 % at 87 %, the same view: the bar TAA is read against
+Когда advance 0.033
+Тогда-вид ptsr_7 Play, TSR 200 % at 87 %, the same view: the bar ptaa_7 is read against
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
+Когда run Action "Stop"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: ResolutionScale Medium"
+Порог taapan_15 flickermovedlagexcess:taapan_0,9,gttaa < 0.0
+Порог taapan_15 flickermovedlagexcessband:taapan_0,9,gttaa,0,0.167 < 0.0
+Порог taapan_15 flickermovedlagexcessband:taapan_0,9,gttaa,0.167,0.578 < 0.0
+Порог taapan_15 flickermovedlagexcessband:taapan_0,9,gttaa,0.578,1 < 0.0
+Порог r87pan_15 flickermovedlagexcess:r87pan_0,9,r87gt < 0.0
+Порог tsr200pan_15 flickermovedlagexcess:tsr200pan_0,9,gt200 < 0.0
+Порог taapan_10 sharp > 35
+Порог taaburst_0 sharp < 60
+Порог taaburst_15 sharp > 41
+Порог taastill_10 profile:gpu-system:AntiAliasing < 4.6
+Порог ptaa_7 sparkle:ptaa < 4

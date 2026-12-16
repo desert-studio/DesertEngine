@@ -641,8 +641,10 @@ namespace Desert::Editor
         // only if nothing in it integrates a number that came from a clock, and "the scene is deterministic
         // but the thing above it is not" is the kind of split that holds until the day something above it
         // starts feeding the scene. Outside `--play` this is `ts` itself, so no existing frame moves.
-        // A Play the control channel drives runs on the channel's clock instead: fixed steps inside an `advance`,
-        // still between them (ControlService::DrivenFrameSeconds).
+        // A Play the control channel drives runs on the channel's clock instead: fixed steps inside an `advance`
+        // or a frame burst, still between them. A frame burst outside Play takes the fixed step too, on every
+        // frame of the burst, warm-up included, so the auto exposure of a replay integrates the same steps
+        // (ControlService::DrivenFrameSeconds).
         const Common::Timestep frameTs( m_Control.DrivenFrameSeconds().value_or(
              ShotOptions::Get().FrameSeconds( ts.GetSeconds(), shotRecorded ) ) );
 
@@ -786,9 +788,9 @@ namespace Desert::Editor
     // `quit` whose reply has gone out comes back as the status to close with.
     void EditorLayer::SampleControlQuiescence()
     {
+        const Assets::ContentWork work = m_Startup.WorldContentWork();
         m_Control.SampleFrameQuiescence(
-             m_Startup.StartupLoading() || m_Startup.ContentSettling(), m_Startup.ReflectionCapturesFilling(),
-             Runtime::ResourceRegistry::GetTextureService()->InFlight() > 0,
+             m_Startup.StartupLoading() || m_Startup.ContentSettling(), work.ReflectionFill > 0, work.TextureMoves > 0,
              m_WorldPartitionPanel ? Control::BackgroundReport{ m_WorldPartitionPanel->IsBuildingHLODs(),
                                                                 m_WorldPartitionPanel->HLODBuildProgress(),
                                                                 m_WorldPartitionPanel->HLODBuildOutcome() }
@@ -807,8 +809,10 @@ namespace Desert::Editor
         frame.SplashOnScreen   = m_Startup.SplashOnScreen();
         frame.ContentSettling  = m_Startup.ContentSettling();
         frame.AssetsCompiling   = m_AssetCompiling.RemainingAssets() > 0;
-        frame.TexturesStreaming = Runtime::ResourceRegistry::GetTextureService()->InFlight() > 0;
-        frame.ReflectionCapturesFilling = m_Startup.ReflectionCapturesFilling();
+        // The parts of the one readiness (Assets::ContentWorkNow) a capture's first frame waits for.
+        const Assets::ContentWork work  = m_Startup.WorldContentWork();
+        frame.TexturesStreaming         = work.TextureMoves > 0;
+        frame.ReflectionCapturesFilling = work.ReflectionFill > 0;
         // The picture the writer reads back (ViewportCapture), at the size this frame renders at: the panels'
         // deferred resizes were applied just before this call.
         if ( m_Workspace.ActiveScene() )

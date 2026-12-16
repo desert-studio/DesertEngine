@@ -23,6 +23,19 @@ namespace Common
         [[nodiscard]] virtual Common::BoolResultStr OnUpdate( const Common::Timestep& ts ) = 0;
 
         /**
+         * @brief The loop's tick while the application's BOOT COVER is held (Engine/Core/BootCover.hpp): no frame
+         *        is begun, recorded or presented, and this runs INSTEAD of OnUpdate/OnUIRender.
+         *
+         * The platform paints the authored loading screen meanwhile; a layer advances its own start here (a
+         * sliced boot) and, once it can present that screen through the swapchain itself, releases the cover in
+         * this call, so the loop runs a whole frame in the same iteration and the first present is that screen.
+         * A layer with nothing to start keeps the default.
+         */
+        virtual void OnCoverTick()
+        {
+        }
+
+        /**
          * @brief THE per-frame interface hook, run after every layer's OnUpdate and before the frame is
          *        submitted. What a layer draws in it is the layer's own business.
          *

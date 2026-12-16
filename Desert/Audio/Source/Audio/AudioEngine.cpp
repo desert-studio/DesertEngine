@@ -403,6 +403,11 @@ namespace Desert::Audio
         return EnsureInitialized() ? &m_Impl->Engine : nullptr;
     }
 
+    bool AudioEngine::HasDevice()
+    {
+        return EnsureInitialized();
+    }
+
     bool AudioEngine::EnsureInitialized()
     {
         if ( m_Impl->Initialized )

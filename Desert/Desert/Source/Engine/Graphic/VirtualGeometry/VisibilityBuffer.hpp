@@ -41,12 +41,33 @@ namespace Desert::Graphic::RDG
 // written into the G-buffer depth without the material, between phase 1's raster and the HZB phase 2 tests.
 namespace Desert::Graphic::VirtualGeometry
 {
+    // GRASS-GPU-BASES: what "Grass: Visibility Material Depth" finds a grass row's section by. The blades' rows are
+    // CPU-fixed (a range per blade variety, below the view's mesh range); the mesh sections' rows are the GPU's
+    // (GrassCull's FIRSTS writes each tabled section's GrassMeshSectionRows - GrassLayout.hpp - into the view's
+    // setup records), so only their record indices are known here, in the cull's section-list order (their first
+    // rows ascend in it).
+    struct GrassVisibilitySections
+    {
+        // The first raster-stream row of every blade variety handed rows, ascending (GrassRenderer::
+        // VisibilitySectionFirstRows).
+        std::span<const uint32_t> BladeFirstRows;
+        // Every tabled mesh section's GrassMeshSectionRows record index in SetupRecords, in the section-list order
+        // (GrassRenderer::VisibilityMeshSectionRecords).
+        std::span<const uint32_t> MeshSectionRecords;
+        // The view's grass setup records imported into this graph (GrassRenderer's; written by the cull before the
+        // raster), read by the material depth's fragment stage; invalid only when MeshSectionRecords is empty.
+        RDG::BufferRef SetupRecords;
+    };
+
     // This frame's graph handles of the buffer and the resolve's arguments.
     struct VisibilityBufferFrame
     {
         RDG::BufferRef Words;       // Common/VisibilityBuffer.glslh `VisibilityBuffer` (binding 62)
         RDG::BufferRef ResolveArgs; // GpuInstanceArgs header + record 0 = {3, 2 x tiles, 0, 0, 0}
-        RDG::BufferRef Sections;    // count + the sections' first rows (VisibilityMaterialDepth.shader)
+        // GRASS-GPU-BASES: blade count, mesh section count, 0, 0, the blades' first rows, then the mesh sections'
+        // record indices (VisibilityMaterialDepth.shader)
+        RDG::BufferRef Sections;
+        RDG::BufferRef SetupRecords; // GrassVisibilitySections::SetupRecords (invalid: no mesh section)
         uint32_t       Width  = 0;
         uint32_t       Height = 0;
         // VG-SW-RASTER: the rows the virtual geometry's SW clusters own, [VgFirstRow, VgFirstRow + VgRowCount)
@@ -100,17 +121,18 @@ namespace Desert::Graphic::VirtualGeometry
         }
 
         // Registers the buffer (resized to @p width x @p height pixels), the resolve's arguments and this frame's
-        // sections (@p sectionFirstRows: the first raster-stream row of every section GrassRenderer handed rows
-        // to, ascending - GrassRenderer::VisibilitySectionFirstRows) in @p graph and adds "VirtualGeometry:
-        // Visibility Clear". An invalid frame with the error when it could not.
+        // sections (@p sections: the blades' first rows and the mesh sections' GPU row records, GrassVisibility-
+        // Sections) in @p graph and adds "VirtualGeometry: Visibility Clear". An invalid frame with the error when
+        // it could not.
         [[nodiscard]] Common::ResultStr<VisibilityBufferFrame>
-        AddFrame( RDG::Builder& graph, uint32_t width, uint32_t height,
-                  std::span<const uint32_t> sectionFirstRows );
+        AddFrame( RDG::Builder& graph, uint32_t width, uint32_t height, const GrassVisibilitySections& sections );
 
         // Adds "Grass: Visibility Material Depth" (VisibilityMaterialDepth.shader; UE 5 Nanite's
         // EmitMaterialDepth) and returns its target: a DEPTH32F of the frame's extent, cleared to 0, holding at
         // every pixel a drawn word not behind @p sceneDepth (the G-buffer depth, sampled) the material depth of
-        // the section owning its row (Common/VisibilityTiles.glslh DesertVisibilityMaterialDepth). The resolves
+        // the section owning its row (Common/VisibilityTiles.glslh DesertVisibilityMaterialDepth of the section's
+        // first row: a blade's CPU row, a mesh section's GrassMeshSectionRows.Rows.x read in @p frame's
+        // SetupRecords; a mesh row past every section's given rows writes none). The resolves
         // draw on it as their depth target and test EQUAL. After the last raster into @p frame's words; invalid
         // when nothing was added.
         [[nodiscard]] RDG::TextureRef AddMaterialDepth( RDG::Builder& graph, const VisibilityBufferFrame& frame,
@@ -137,7 +159,8 @@ namespace Desert::Graphic::VirtualGeometry
         mutable ShaderBindingLayoutCache                m_DepthLayout;
         std::shared_ptr<GraphicsPipeline>               m_MaterialDepth;
         mutable ShaderBindingLayoutCache                m_MaterialDepthLayout;
-        // The sections' first rows (count, then the rows; per frame in flight), grown to the largest count seen.
+        // The sections (the counts, the blades' first rows, the mesh records; per frame in flight), grown to the
+        // largest count seen.
         std::shared_ptr<ShaderResources::StorageBuffer> m_Sections;
         RDG::ExternalBuffer                             m_SectionsImport;
         uint32_t                                        m_SectionCapacity = 0;

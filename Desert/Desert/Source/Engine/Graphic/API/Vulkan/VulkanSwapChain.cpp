@@ -53,29 +53,51 @@ namespace Desert::Graphic::API::Vulkan
         m_Surface = VK_NULL_HANDLE;
     }
 
-    void VulkanSwapChain::Init( const VkInstance instance, const std::shared_ptr<Engine::Device>& device )
+    Common::BoolResultStr VulkanSwapChain::Init( const std::shared_ptr<Engine::Device>& device )
     {
         const auto vkLogicalDevice = SP_CAST( VulkanLogicalDevice, device );
         m_LogicalDevice            = std::weak_ptr<VulkanLogicalDevice>( vkLogicalDevice );
 
-        InitSurface( const_cast<GLFWwindow*>( m_Window ), instance );
-        GetImageFormatAndColorSpace( vkLogicalDevice );
+        // THE SURFACE IS NOT MADE HERE (LOADING-GAP-3, SwapChainSurface.hpp): this runs on a JobSystem job at
+        // boot, and glfwCreateWindowSurface is the AppKit-only part. A swap chain asked for before its surface
+        // refuses.
+        if ( m_Surface == VK_NULL_HANDLE )
+            return Common::MakeError( "the swap chain has no presentation surface: "
+                                      "Graphic::CreateSwapChainSurface must run on the main "
+                                      "thread before SwapChain::CreateSwapChain." );
+        return GetImageFormatAndColorSpace( vkLogicalDevice );
     }
 
-    void VulkanSwapChain::InitSurface( GLFWwindow* window, const VkInstance instance )
+    Common::BoolResultStr VulkanSwapChain::InitSurface( const VulkanLogicalDevice& device )
     {
-        if ( m_Surface == VK_NULL_HANDLE )
+        if ( m_Surface != VK_NULL_HANDLE )
+            return BOOLSUCCESS;
+
+        // A surface that failed to appear leaves m_Surface at VK_NULL_HANDLE, and every capability query, format
+        // probe and swapchain creation after it is then asked about nothing. Not NoteIfDeviceLost: it is a
+        // GLFW/platform failure at startup, before there is a device to lose.
+        const VkInstance instance = VulkanContext::GetVulkanInstance();
+        const VkResult   surfaced =
+             glfwCreateWindowSurface( instance, const_cast<GLFWwindow*>( m_Window ), nullptr, &m_Surface );
+        if ( surfaced != VK_SUCCESS )
         {
-            // Its VkResult went on the floor. A surface that failed to appear leaves m_Surface at
-            // VK_NULL_HANDLE, and every capability query, format probe and swapchain creation below is then
-            // asked about nothing — a run of validation errors none of which names the surface. This does
-            // not go through NoteIfDeviceLost: it is a GLFW/platform failure at startup, before there is a
-            // device to lose, and it really is an invariant.
-            const VkResult surfaced = glfwCreateWindowSurface( instance, window, nullptr, &m_Surface );
-            DESERT_VERIFY( surfaced == VK_SUCCESS, "glfwCreateWindowSurface failed: {}",
-                           VkResultToString( surfaced ) );
-            m_Instance = instance;
+            m_Surface = VK_NULL_HANDLE;
+            return Common::MakeFormattedError<bool>( "glfwCreateWindowSurface failed: {}",
+                                                     VkResultToString( surfaced ) );
         }
+        m_Instance = instance;
+
+        // The engine presents on its graphics queue (VulkanSwapChainOutput::Present, the loading presenter): a
+        // surface that family cannot present to is refused here, by name, not at the first present.
+        const auto&    physical  = *device.GetPhysicalDevice();
+        VkBool32       supported = VK_FALSE;
+        const VkResult asked     = vkGetPhysicalDeviceSurfaceSupportKHR(
+             physical.GetVulkanPhysicalDevice(), physical.GetGraphicsFamily(), m_Surface, &supported );
+        if ( asked != VK_SUCCESS || supported != VK_TRUE )
+            return Common::MakeFormattedError<bool>(
+                 "the window surface cannot be presented from the graphics queue family {} ({})",
+                 physical.GetGraphicsFamily(), VkResultToString( asked ) );
+        return BOOLSUCCESS;
     }
 
     Common::ResultStr<bool> VulkanSwapChain::CreateSwapChain( const std::shared_ptr<Engine::Device>& device,
@@ -92,10 +114,8 @@ namespace Desert::Graphic::API::Vulkan
         const auto vkLogicalDevice = SP_CAST( VulkanLogicalDevice, device );
         const auto& lDevice = vkLogicalDevice->GetVulkanLogicalDevice();
 
-        const VkInstance instance =
-             SP_CAST( VulkanContext, EngineContext::GetInstance().GetRendererContext() )->GetVulkanInstance();
-        
-        Init( instance, device );
+        if ( const auto initialized = Init( device ); !initialized.IsSuccess() )
+            return initialized;
 
         auto oldSwapchain = m_SwapChain;
 
@@ -684,6 +704,40 @@ namespace Desert::Graphic::API::Vulkan
         }
     } // namespace
 
+    Common::ResultStr<Graphic::PackedPixelSource> VulkanSwapChain::CapturePixelSource() const
+    {
+        Graphic::PackedPixelSource source{};
+        if ( !SupportsFrameReadback() )
+            return Common::MakeError<Graphic::PackedPixelSource>(
+                 "the surface was created without TRANSFER_SRC; a presented image cannot be copied off it." );
+        if ( !SurfaceLayout( m_ColorFormat, source ) )
+            return Common::MakeFormattedError<Graphic::PackedPixelSource>(
+                 "the surface format {} has no readback layout.", static_cast<int>( m_ColorFormat ) );
+        return Common::MakeSuccess( source );
+    }
+
+    void VulkanSwapChain::SetHeldByPresenter( const bool held ) noexcept
+    {
+        m_HeldByPresenter.store( held, std::memory_order_release );
+    }
+
+    Common::ResultStr<Graphic::AcquireStatus> VulkanSwapChain::AcquireForPresenter( VkSemaphore imageAcquired,
+                                                                                    uint32_t&   imageIndex )
+    {
+        return m_Output->AcquireForPresenter( imageAcquired, imageIndex );
+    }
+
+    Common::BoolResultStr VulkanSwapChain::PresentForPresenter( const uint32_t imageIndex,
+                                                                VkSemaphore    renderComplete )
+    {
+        return m_Output->PresentForPresenter( imageIndex, renderComplete );
+    }
+
+    Common::ResultStr<bool> VulkanSwapChain::ApplyRebuildForPresenter()
+    {
+        return m_Output->ApplyPresenterRebuild();
+    }
+
 // ── THE FRAME CAPTURE'S BODIES, AND WHY ONLY THE BODIES ─────────────────────────────────────────────
 //
 // These two functions ARE the screenshot machinery: a blit of the presented image into a GPU_TO_CPU
@@ -1063,3 +1117,14 @@ namespace Desert::Graphic::API::Vulkan
 #endif // DESERT_DEV_INSTRUMENTS
 
 } // namespace Desert::Graphic::API::Vulkan
+
+namespace Desert::Graphic
+{
+    Common::BoolResultStr CreateSwapChainSurface( SwapChain& swapChain, const Engine::Device& device )
+    {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast) - the Vulkan backend's definition.
+        auto& vkSwapChain = static_cast<API::Vulkan::VulkanSwapChain&>( swapChain );
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
+        return vkSwapChain.InitSurface( static_cast<const API::Vulkan::VulkanLogicalDevice&>( device ) );
+    }
+} // namespace Desert::Graphic

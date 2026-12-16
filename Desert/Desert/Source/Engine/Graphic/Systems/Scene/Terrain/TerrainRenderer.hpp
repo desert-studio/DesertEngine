@@ -58,8 +58,9 @@ namespace Desert::Graphic::System
     };
 
     // The surface row values a tile reads (TerrainRenderer.cpp kTerrainRowSlotNames): the material's ten (Porosity
-    // the tenth), the displacement's four, and four per weight layer.
-    inline constexpr size_t   kTerrainRowSlotCount = 14u + ( 4u * World::Landscape::kLandscapeMaxWeightLayers );
+    // the tenth), the displacement's four, and five per weight layer (Tint, TileSize, Blend, NormalStrength,
+    // HueVariation).
+    inline constexpr size_t   kTerrainRowSlotCount = 14u + ( 5u * World::Landscape::kLandscapeMaxWeightLayers );
     inline constexpr uint32_t kNoTerrainRowSlot    = ~0u;
 
     // What a surface row resolves to for the frame material and the displacement (TerrainRowValuesOf): the

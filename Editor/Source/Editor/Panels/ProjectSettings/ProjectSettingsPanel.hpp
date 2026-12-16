@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Editor/Core/IPanel.hpp>
+#include <Editor/Panels/LoadingScreen/LoadingScreenEditor.hpp>
 
 #include <Projects/GameSettings.hpp>
 #include <Projects/NetSettings.hpp>
@@ -26,6 +27,7 @@ namespace Desert::Editor
     private:
         void DrawGameSection();
         void DrawMoviesSection();
+        void DrawLoadingScreenSection();
         void DrawRenderingSection();
         void DrawWorldPartitionSection();
         void DrawNetSection();
@@ -43,5 +45,7 @@ namespace Desert::Editor
         // The last refusal (a save that failed, a drop that is not a movie of this project), shown until the
         // next successful action. Empty = nothing to report.
         std::string m_Problem;
+        // UE Project Settings ▸ Default Loading Screen: the one widget World Settings edits an override with.
+        LoadingScreenEditor m_LoadingScreen;
     };
 } // namespace Desert::Editor

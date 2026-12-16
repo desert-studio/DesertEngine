@@ -9,6 +9,8 @@
 #include <Engine/Graphic/API/Vulkan/VulkanUtils/VulkanHelper.hpp>
 #include <Engine/Graphic/AllocationLedger.hpp>
 #include <Engine/Graphic/MappedMemory.hpp>
+#include <Engine/Graphic/MemoryWindow.hpp>
+#include <Engine/Graphic/API/UnreadRelease.hpp>
 
 #include <VulkanAllocator/vk_mem_alloc.h>
 
@@ -21,6 +23,8 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 namespace Desert::Graphic::API::Vulkan
 {
@@ -28,6 +32,43 @@ namespace Desert::Graphic::API::Vulkan
     {
         std::string Tag;
         uint32_t    Size;
+    };
+
+    // WHICH ACCOUNT KNOWS AN ALLOCATION BY ITS NAME (MEM-BUDGET5 D8). The palette's log printed the tag ledger
+    // only, 3633.5 of 5182 MB: render graph names and buffers made by vmaCreate* past both ledgers (two upload
+    // rings, 713.5 MB) never showed. Every live allocation falls in exactly one class.
+    enum class AllocationNameClass : uint8_t
+    {
+        TagLedger,   // a tag of this allocator's ledger (RT_AllocateBuffer / RT_AllocateImage)
+        RenderGraph, // "RDG <resource>" of RdgDedicatedLedger, or "RDG heap <class>" of a transient heap
+        Direct,      // named by its creator, but made outside both ledgers (an upload ring)
+        Unnamed,     // no creation path named it: grouped by suballocation type and Vulkan usage flags
+    };
+
+    [[nodiscard]] constexpr std::string_view AllocationNameClassName( const AllocationNameClass nameClass )
+    {
+        switch ( nameClass )
+        {
+            case AllocationNameClass::TagLedger:
+                return "tag ledger";
+            case AllocationNameClass::RenderGraph:
+                return "render graph";
+            case AllocationNameClass::Direct:
+                return "direct";
+            case AllocationNameClass::Unnamed:
+                return "unnamed";
+        }
+        return "unknown class";
+    }
+
+    // Every live allocation of one name: one row of VMA's detailed map summed by name.
+    struct NamedAllocations
+    {
+        std::string         Name;
+        std::size_t         Count = 0;
+        uint64_t            Bytes = 0;
+        MemoryOwner         Owner = MemoryOwner::Other; // MemoryOwnerOf( name ): the memory window's row
+        AllocationNameClass Class = AllocationNameClass::Unnamed;
     };
 
     struct BufferDeletionEntry
@@ -188,6 +229,9 @@ namespace Desert::Graphic::API::Vulkan
     class VulkanAllocator
     {
     public:
+        /// Bytes of the buffers and images queued for deferred destruction (the census's "owed" row); the
+        /// memory readout reads it each frame. Lock-free: a relaxed load of m_OwedBytes.
+        [[nodiscard]] std::size_t OwedBytes() const;
         ~VulkanAllocator();
 
         Common::ResultStr<VmaAllocation> RT_AllocateImage( const std::string&       tag,
@@ -299,6 +343,13 @@ namespace Desert::Graphic::API::Vulkan
         /// For teardown only — see the argument at the definition. The caller must have idled the device.
         std::size_t DrainDeletionQueue();
 
+        /// THE TRANSITION'S DRAIN (Graphic::ReleaseUnreadNow, UnreadRelease.hpp has the caller's contract). Idles
+        /// the device, runs @p release with every entry this thread queues tagged as queued by the frame before
+        /// the current one, then destroys on the submit thread every entry with q <= current - 1 until a pass
+        /// finds nothing. Entries other threads queue during the current frame keep their frame: a recording of
+        /// it not yet submitted may read them. Game thread, render task joined.
+        [[nodiscard]] Graphic::UnreadRelease ReleaseUnreadNow( const std::function<void()>& release );
+
         /// How many deferred destructions are still owed. Nonzero after the last frame means leaked.
         [[nodiscard]] std::size_t QueuedCount() const;
 
@@ -308,6 +359,13 @@ namespace Desert::Graphic::API::Vulkan
         {
             return m_Ledger;
         }
+
+        /// EVERY LIVE ALLOCATION BY NAME (MEM-BUDGET5 D8): one walk of VMA's detailed map - the same walk that
+        /// splits the memory window by owner (ReadAllocatorOwners) - summed by name, each row with its window
+        /// owner and the account that knows the name. The rows partition VMA's allocation total; largest first,
+        /// ties by name. Milliseconds over a large scene: a palette command's read, never per frame. An error when
+        /// there is no allocator or VMA returned no map.
+        [[nodiscard]] Common::ResultStr<std::vector<NamedAllocations>> AllocationsByName() const;
 
         /// A mapping you cannot write through without having asked whether it exists — see
         /// Engine/Graphic/MappedMemory.hpp for the whole argument, and for the ten `memcpy`s into a
@@ -417,6 +475,11 @@ namespace Desert::Graphic::API::Vulkan
         DeletionRing<FramebufferDeletionEntry>           m_FramebufferDeletionQueue;
         DeletionRing<RenderPassDeletionEntry>            m_RenderPassDeletionQueue;
         DeletionRing<QueryPoolDeletionEntry>             m_QueryPoolDeletionQueue;
+        // THE BYTES QUEUED FOR DEFERRED DESTRUCTION (MEM-BUDGET2 D1): still allocated, read by no frame. Kept as a
+        // sum beside the queues - added where RT_DestroyBuffer / RT_DestroyImage queue an allocation, taken where
+        // DestroyQueued destroys it - so the memory window's per-frame sample reads one counter instead of walking
+        // every queued entry under the deletion lock. OwedBytes() returns it; nothing else writes it.
+        std::atomic<uint64_t>                            m_OwedBytes{ 0 };
         DeletionRing<PipelineDeletionEntry>              m_PipelineDeletionQueue;
         DeletionRing<AccelerationStructureDeletionEntry> m_AccelerationStructureDeletionQueue;
         DeletionRing<DescriptorPoolDeletionEntry>        m_DescriptorPoolDeletionQueue;
@@ -437,11 +500,15 @@ namespace Desert::Graphic::API::Vulkan
         // taken at most one step below the kill.
         uint64_t m_CensusPeakReported = 0;
 
-        /// Bytes of the buffers and images queued for deferred destruction (the census's "owed" row).
-        /// Takes m_DeletionMutex.
-        [[nodiscard]] std::size_t OwedBytes() const;
         /// QueuedCount's body. Caller holds m_DeletionMutex.
         [[nodiscard]] std::size_t QueuedCountLocked() const;
+        /// The frame an entry queued now is tagged with: FrameManager's absolute count, or m_UnreadReleaseFrame
+        /// for the thread inside ReleaseUnreadNow's release (and its drain on the submit thread). Caller holds
+        /// m_DeletionMutex.
+        [[nodiscard]] uint64_t QueuedFrameLocked() const;
+        // Set by ReleaseUnreadNow under m_DeletionMutex for the span of its release and drain; default id = none.
+        std::thread::id           m_UnreadReleaseThread{};
+        uint64_t                  m_UnreadReleaseFrame = 0;
         void                      LogSceneOpenPeak( std::string_view when ) const;
         uint32_t                  m_SceneOpenIndex = 0; // 0 = no open yet
         std::string               m_SceneOpenName;

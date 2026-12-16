@@ -1,0 +1,333 @@
+# GRASS-AA-ALL-KO1: instruments of D2 (walk knock-outs of the TSR chain, a turn started from rest and stopped, a turn with translation) and D3 (FSR at rest, walking), FIELD_Barn, no wind
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w0 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w0_15 TSR w0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.Resurrection 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w1 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w1_15 TSR w1
+Когда run Quality "Quality: AntiAliasing.TSR.Resurrection Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.ReprojectionField 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w2 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w2_15 TSR w2
+Когда run Quality "Quality: AntiAliasing.TSR.ReprojectionField Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w3 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w3_15 TSR w3
+Когда run Quality "Quality: AntiAliasing.TSR.ShadingRejectionFlickering Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality 0"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w4 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w4_15 TSR w4
+Когда run Quality "Quality: AntiAliasing.TSR.RejectionAntiAliasingQuality Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality 3"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w5 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w5_15 TSR w5
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryUpdateQuality Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage 200"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w6 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w6_15 TSR w6
+Когда run Quality "Quality: AntiAliasing.TSR.HistoryScreenPercentage Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: AntiAliasing Low"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series w7 --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид w7_15 TSR w7
+Когда run Quality "Quality: AntiAliasing High"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wa --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wa_15 TAA wa
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wd --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wd_15 DLSS wd
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wq --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wq_15 FSR wq
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wn --warmup 30
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wn_15 None wn
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series wr --warmup 30 --hold 32
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид wr_15 TAA wr
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series sapre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series sa --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид sa_15 TAA sa
+Когда frames 16 --series sastop --warmup 0
+Тогда-вид sastop_15 TAA after the turn stopped
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series stpre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series st --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид st_15 TSR st
+Когда frames 16 --series ststop --warmup 0
+Тогда-вид ststop_15 TSR after the turn stopped
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series sdpre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series sd --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид sd_15 DLSS sd
+Когда frames 16 --series sdstop --warmup 0
+Тогда-вид sdstop_15 DLSS after the turn stopped
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series sqpre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series sq --warmup 0
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид sq_15 FSR sq
+Когда frames 16 --series sqstop --warmup 0
+Тогда-вид sqstop_15 FSR after the turn stopped
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда frames 2 --series srpre --warmup 60
+Когда --subject viewport set Camera.Spin 2
+Когда frames 16 --series sr --warmup 0 --hold 32
+Когда --subject viewport set Camera.Spin 0
+Тогда-вид sr_15 TAA sr
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series oa --warmup 30
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид oa_15 TAA oa
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series ot --warmup 30
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид ot_15 TSR ot
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series od --warmup 30
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид od_15 DLSS od
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,180,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.12,-1
+Когда --subject viewport set Camera.Spin 0.5
+Когда --subject viewport set Camera.Glide 5
+Когда frames 16 --series or --warmup 30 --hold 32
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Тогда-вид or_15 TAA or
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series rq --warmup 30
+Тогда-вид rq_15 FSR rq
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series rn --warmup 30
+Тогда-вид rn_15 None rn
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series ra --warmup 30
+Тогда-вид ra_15 TAA ra
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series rd --warmup 30
+Тогда-вид rd_15 DLSS rd

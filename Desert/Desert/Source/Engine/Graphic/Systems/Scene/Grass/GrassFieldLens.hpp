@@ -2,8 +2,9 @@
 
 // The grass field's per-view distances (GRASS-VIS-16): the Foliage quality and the lens that turn a grass
 // variety's authored Start / EndCullDistance and its screen-width floor into this view's - one statement read by
-// the grass generator (GrassRenderer) and by the ground's far cover, both through ViewFrame::GrassLens (the view
-// block CameraUB::GrassLens for the landscape's raster and for its ray tracing hit; GPU-COST-26).
+// the grass generator (GrassRenderer) through ViewFrame::GrassLens, and by the blades' raster through the view
+// block (CameraUB::GrassLens.y, the thin-geometry floor). The thinning is the generator's alone: the ground under
+// grass carries no copy of it and does not change with the distance, the lens or the quality (GRASS-DOME).
 
 #include <glm/glm.hpp>
 
@@ -23,6 +24,12 @@ namespace Desert::Graphic::System
     {
         float              DensityScale      = 1.0f; // Foliage.GrassDensityScalePercent / 100, 0.1..1
         float              CullDistanceScale = 1.0f; // Foliage.GrassCullDistanceScalePercent / 100, 0.1..4
+        // GRASS-AA-FINISH D1, THE DENSE RADIUS'S SHARE OF THE REACH (GrassDistanceLaw.hpp GrassReach): a variety's
+        // StartCullDistance is drawn at CullDistanceScale x DenseShare, its EndCullDistance at CullDistanceScale
+        // (GrassDetail::ScaledPlacement). 1 = the quality as asked; below 1 (down to kGrassMinDenseShare) only in
+        // the frame's quality, where the view's rows pay for the asked reach with a shorter dense radius
+        // (GrassRenderer::AssignRowBudgets). A fraction 0.25..1.
+        float              DenseShare        = 1.0f;
         // Foliage.GrassLodScreenPixels, render pixels (0 = none): the screen size of a grass instance's far LOD -
         // a blade whose bounding radius projects below it draws its coarsest strip, and the field keeps fewer,
         // wider blades there (GrassFieldShare.glslh GrassBladeLodAt); a mesh variety keeps fewer instances, the
@@ -43,6 +50,11 @@ namespace Desert::Graphic::System
         // (Assets::GrassCardHull; UE SubUV cutout), not the whole card rect - the transparent fragments the mask
         // would discard are never rasterised. false = the full card (the look is the same either way).
         bool               BladeCardHull     = true;
+        // Foliage.GrassCoverageSamples (GRASS-COVERAGE): visibility samples a pixel of the grass coverage raster
+        // (View/GrassCoverage.hpp; 2, 4 or 8, clamped to the device by ClampGrassCoverageSamples). The share of
+        // a pixel a blade covers is counted from them inside the frame, so a view with no temporal method
+        // (None, FXAA, SMAA) shows the same coverage a held TAA frame converges to.
+        uint32_t           CoverageSamples   = 4;
         // Textures.MipBias / 100: what the varieties' texture demand leaves out (TextureStreamingDemand::BiasedPixels).
         float              TextureMipBias    = 0.0f;
         [[nodiscard]] bool operator==( const GrassQuality& ) const = default;
@@ -50,11 +62,8 @@ namespace Desert::Graphic::System
 
     // THE GRASS FIELD'S DISTANCES THROUGH ONE VIEW (GRASS-VIS-16): what turns a variety's authored distances into
     // the ones its blades are thinned by in this view. Read by the generator's parameters (GrassRenderer::
-    // PrepareVariety: the screen-width floor's D) and by the ground's far cover (the view block's
-    // CameraUB::GrassLens over TerrainInstance::GrassCoverRange x / y and GrassCoverFloorWidth - view data, never
-    // the tile's row, GRASS-VIS-17), so the cover takes over from the same min(S,
-    // D) the blades and their cascades thin from (GpuInstanceBladeShadowLod::StartCull) - under the same Foliage
-    // quality and the same lens.
+    // PrepareVariety: the screen-width floor's D, the far LOD distance), so the blades and their cascades thin
+    // from the same min(S, D) (GpuInstanceBladeShadowLod::StartCull) under the same Foliage quality and lens.
     struct GrassFieldLens
     {
         // grass.CullDistanceScale x the lens's DrawDistanceScale: an authored Start / EndCullDistance -> this
@@ -65,18 +74,18 @@ namespace Desert::Graphic::System
         float PixelsPerUnit = 0.0f;
         // GRASS-SHADOW-1, THE FAR LOD'S MEASURE: PixelsPerUnit / the Foliage quality's LodScreenPixels - the
         // distance (cm) at which a grass instance's bounding radius of 1 cm stands at the far LOD's screen size.
-        // A variety's far LOD distance is its radius x this (GrassRenderer::PrepareVariety, p.Lod.z); the
-        // ground's far cover takes the meshes' far LOD from the same (TerrainInstance::GrassCoverFarLodRadius x
-        // CameraUB::GrassLens.z). 0 = no far LOD (no quality value, an orthographic lens, no render extent).
+        // A variety's far LOD distance is its radius x this (GrassRenderer::PrepareVariety, p.Lod.z).
+        // 0 = no far LOD (no quality value, an orthographic lens, no render extent).
         float FarLodScale = 0.0f;
     };
+
     // Computed ONCE per scene view (SceneRenderer::OnUpdate -> ViewFrame::GrassLens); every reader takes the
     // frame's.
     [[nodiscard]] GrassFieldLens MakeGrassFieldLens( const GrassQuality& quality, const ViewFrame& frame );
 
-    // The lens as ViewFrame::GrassLens / CameraUB::GrassLens carry it: x = DistanceScale, y = PixelsPerUnit, z =
-    // FarLodScale, w = 0. The one packing, so the writer (SceneRenderer) and a C++ reader (GrassRenderer) cannot
-    // swap them.
+    // The lens as ViewFrame::GrassLens / CameraUB::GrassLens carry it: x = DistanceScale, y = PixelsPerUnit (the
+    // one component a shader reads, GrassBladeHull.glslh), z = FarLodScale, w = 0 (free). The one packing, so the
+    // writer (SceneRenderer) and a C++ reader (GrassRenderer) cannot swap them.
     [[nodiscard]] inline glm::vec4 PackGrassFieldLens( const GrassFieldLens& lens )
     {
         return glm::vec4( lens.DistanceScale, lens.PixelsPerUnit, lens.FarLodScale, 0.0f );

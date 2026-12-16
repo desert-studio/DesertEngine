@@ -8,6 +8,7 @@
 #include <Engine/Core/SceneRenderState.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
 
+#include <atomic>
 #include <memory>
 
 namespace Desert::Graphic::RayTracing
@@ -117,6 +118,14 @@ namespace Desert::Graphic
         }
 
     private:
+        // THE SURFACE CACHE LIVES WHILE A VIEW READS IT (MEM-BUDGET2 D17): one whose atlases no view updated for
+        // kSurfaceCacheUnreadFrames frames (the scene went path-traced, or every view left the traced GI) is parked
+        // through m_RetiringSurfaceCaches and made again empty - the next view that reads it brings it up. On the
+        // game thread, before the frame's views take the cache (SceneRenderer::BeginScene), fenced by a join;
+        // the count is the render side's (BeginFrame's AfterViews command, views drained).
+        void ReleaseSurfaceCacheIfUnread( std::uint64_t absoluteFrame );
+        static constexpr std::uint32_t kSurfaceCacheUnreadFrames = 8;
+
         // The scene's ledger instance: every device object above is a row of it.
         ResourceOwnerInstance m_Ledger;
 
@@ -137,6 +146,9 @@ namespace Desert::Graphic
         // A reload's old sky light: frames in flight still record its capture slices and read its cube (views hold
         // it weakly and re-take it every frame, SceneRenderer.cpp:1132), so it is parked like the surface cache.
         Assets::FrameRetireQueue<std::shared_ptr<SceneSkyLight>> m_RetiringSkyLights;
+        // Frames in a row whose views did not read a brought-up m_SurfaceCache: written by the render side,
+        // read by ReleaseSurfaceCacheIfUnread on the game thread.
+        std::atomic<std::uint32_t> m_SurfaceCacheUnreadFrames = 0;
     };
 
     /// The renderer state of @p scene. A scene of a process that runs the renderer always has one (the Renderer

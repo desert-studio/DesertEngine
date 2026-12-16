@@ -28,7 +28,7 @@ Shader "RayTracingGpuInstances"
         };
 
         // GRASS-VIEW-LAW-1: the producer's ids (GpuInstanceRefs::Ids: per drawn slot its row of Transforms) when
-        // ThroughIds is 1 - grass's full list, its rows of Instances (GrassCull.shader CullInstance); else Transforms
+        // Levels' bit 31 is set - grass's full list, its rows of Instances (GrassCull.shader CullInstance); else Transforms
         // bound as a stand-in, never read (the slot is the row).
         ReadBuffer(3) Ids
         {
@@ -60,14 +60,15 @@ Shader "RayTracingGpuInstances"
             vec4  TrampleWindow; // the field's trampled box: world X, Z minimum (xy), maximum (zw); min > max: none
             uvec4 PressLo;       // pressed BLAS k + 1's device address, low words (step k + 1 of PressSteps)
             uvec4 PressHi;       // and high words
-            uint RowBase;      // the source's first row
-            uint Rows;         // its reserved rows
+            uint RowBase;      // the producer's first row (every level of it names the same)
+            uint Rows;         // the rows its levels share (its row budget: each instance is in one level only)
             uint Record;       // the record stating the drawn count (instanceCount) and first instance
             uint IndexAndMask; // customIndex:24 | mask:8
             uint SbtAndFlags;  // sbtOffset:24 | flags:8
             uint AddressLo;    // the BLAS device address
             uint AddressHi;
-            uint ThroughIds;   // 1: Ids holds each slot's row of Transforms
+            uint Levels;       // bits 0-15: the producer's traced levels; 16-30: the records from one level's
+                               // first to the next's; bit 31: Ids holds each slot's row of Transforms
             uint ArgsWord;     // the source's first word of Arguments (a pooled producer's range)
             uint PressSteps;   // a grass blade source's pressed BLASes (0: not one, its rows are never pressed)
             uint PressSbtStride; // pressed BLAS k + 1's segment run = SbtAndFlags + (k + 1) * PressSbtStride: its
@@ -125,21 +126,18 @@ Shader "RayTracingGpuInstances"
             return ( lo | hi ) != 0u;
         }
 
-        void main()
+        // GRASS-ROWS-TLAS (UE: the ray-tracing instances are the ones the GPU kept, never the raster's capacity):
+        // the drawn count of the producer's traced level @p level (its record at level x stride).
+        uint LevelDrawn( uint level, uint stride )
         {
-            uint i = gl_GlobalInvocationID.x;
-            if ( i >= Rows )
-                return;
-            uint row    = ( RowBase + i ) * 16u;
-            uint record = ArgsWord + 4u + Record * 5u;
-            if ( i >= Arguments[record + 1u] )
-            {
-                for ( uint w = 0u; w < 16u; ++w )
-                    TlasRowWords[row + w] = 0u;
-                return;
-            }
-            uint slot  = Arguments[record + 4u] + i;
-            uint at    = ThroughIds != 0u ? InstanceIds[slot] : slot;
+            return Arguments[ArgsWord + 4u + level * stride * 5u + 1u];
+        }
+
+        // Row @p row of the TLAS: the instance at @p slot of the producer's list.
+        void WriteInstance( uint row, uint slot )
+        {
+            const uint word = row * 16u;
+            uint at    = ( Levels >> 31u ) != 0u ? InstanceIds[slot] : slot;
             mat4 world = InstanceTransforms[at];
             uint addressLo = AddressLo;
             uint addressHi = AddressHi;
@@ -155,11 +153,45 @@ Shader "RayTracingGpuInstances"
             }
             for ( uint r = 0u; r < 3u; ++r )
                 for ( uint c = 0u; c < 4u; ++c )
-                    TlasRowWords[row + r * 4u + c] = floatBitsToUint( world[c][r] ); // row-major 3x4
-            TlasRowWords[row + 12u] = IndexAndMask;
-            TlasRowWords[row + 13u] = sbt;
-            TlasRowWords[row + 14u] = addressLo;
-            TlasRowWords[row + 15u] = addressHi;
+                    TlasRowWords[word + r * 4u + c] = floatBitsToUint( world[c][r] ); // row-major 3x4
+            TlasRowWords[word + 12u] = IndexAndMask;
+            TlasRowWords[word + 13u] = sbt;
+            TlasRowWords[word + 14u] = addressLo;
+            TlasRowWords[word + 15u] = addressHi;
+        }
+
+        // Thread i of a level: its i-th drawn instance, at the row after every drawn instance of the producer's
+        // traced levels before it (the levels share Rows in level order). The lead - the lowest traced level - also
+        // makes every row past the producer's drawn ones inactive (every word 0: mask 0, no BLAS).
+        void main()
+        {
+            const uint i = gl_GlobalInvocationID.x;
+            if ( i >= Rows )
+                return;
+            const uint traced = Levels & 0xFFFFu;
+            const uint stride = max( ( Levels >> 16u ) & 0x7FFFu, 1u );
+            const uint level  = Record / stride;
+            const uint record = ArgsWord + 4u + Record * 5u;
+            const bool lead   = level == uint( findLSB( traced ) );
+            // A level's threads past its drawn count have no row of their own: only the lead's zero the tail.
+            if ( !lead && i >= Arguments[record + 1u] )
+                return;
+            uint before = 0u;
+            uint filled = 0u;
+            for ( uint l = 0u; l < 16u; ++l )
+            {
+                if ( ( traced & ( 1u << l ) ) == 0u )
+                    continue;
+                const uint drawn = LevelDrawn( l, stride );
+                if ( l < level )
+                    before += drawn;
+                filled += drawn;
+            }
+            if ( i < Arguments[record + 1u] && before + i < Rows )
+                WriteInstance( RowBase + before + i, Arguments[record + 4u] + i );
+            if ( lead && i >= filled )
+                for ( uint w = 0u; w < 16u; ++w )
+                    TlasRowWords[( RowBase + i ) * 16u + w] = 0u;
         }
     }
 }

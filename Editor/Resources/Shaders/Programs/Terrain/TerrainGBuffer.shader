@@ -38,6 +38,7 @@ Shader "TerrainGBuffer"
         Float       Layer0TileSize ("Layer 0 Tile Size (cm)", Range(10,10000), Category("Layer 0")) = 300
         Color       Layer0Tint ("Layer 0 Tint", Category("Layer 0")) = (1, 1, 1, 1)
         Float       Layer0NormalStrength ("Layer 0 Normal Strength", Range(0,4), Category("Layer 0")) = 1
+        Float       Layer0HueVariation ("Layer 0 Hue Variation", Range(0,1), Category("Layer 0")) = 1
         Texture2D   Layer0AlbedoTexture ("Layer 0 Albedo", Category("Layer 0"), Intent(Colour), Element(LayerAlbedoTexture, 0))
         Texture2D   Layer0NormalTexture ("Layer 0 Normal", Category("Layer 0"), Intent(NormalMap), Element(LayerNormalTexture, 0))
         Texture2D   Layer0ArmTexture ("Layer 0 ARM", Category("Layer 0"), Intent(Data), Element(LayerArmTexture, 0))
@@ -47,6 +48,7 @@ Shader "TerrainGBuffer"
         Float       Layer1TileSize ("Layer 1 Tile Size (cm)", Range(10,10000), Category("Layer 1")) = 300
         Color       Layer1Tint ("Layer 1 Tint", Category("Layer 1")) = (1, 1, 1, 1)
         Float       Layer1NormalStrength ("Layer 1 Normal Strength", Range(0,4), Category("Layer 1")) = 1
+        Float       Layer1HueVariation ("Layer 1 Hue Variation", Range(0,1), Category("Layer 1")) = 1
         Texture2D   Layer1AlbedoTexture ("Layer 1 Albedo", Category("Layer 1"), Intent(Colour), Element(LayerAlbedoTexture, 1))
         Texture2D   Layer1NormalTexture ("Layer 1 Normal", Category("Layer 1"), Intent(NormalMap), Element(LayerNormalTexture, 1))
         Texture2D   Layer1ArmTexture ("Layer 1 ARM", Category("Layer 1"), Intent(Data), Element(LayerArmTexture, 1))
@@ -56,6 +58,7 @@ Shader "TerrainGBuffer"
         Float       Layer2TileSize ("Layer 2 Tile Size (cm)", Range(10,10000), Category("Layer 2")) = 300
         Color       Layer2Tint ("Layer 2 Tint", Category("Layer 2")) = (1, 1, 1, 1)
         Float       Layer2NormalStrength ("Layer 2 Normal Strength", Range(0,4), Category("Layer 2")) = 1
+        Float       Layer2HueVariation ("Layer 2 Hue Variation", Range(0,1), Category("Layer 2")) = 1
         Texture2D   Layer2AlbedoTexture ("Layer 2 Albedo", Category("Layer 2"), Intent(Colour), Element(LayerAlbedoTexture, 2))
         Texture2D   Layer2NormalTexture ("Layer 2 Normal", Category("Layer 2"), Intent(NormalMap), Element(LayerNormalTexture, 2))
         Texture2D   Layer2ArmTexture ("Layer 2 ARM", Category("Layer 2"), Intent(Data), Element(LayerArmTexture, 2))
@@ -65,6 +68,7 @@ Shader "TerrainGBuffer"
         Float       Layer3TileSize ("Layer 3 Tile Size (cm)", Range(10,10000), Category("Layer 3")) = 300
         Color       Layer3Tint ("Layer 3 Tint", Category("Layer 3")) = (1, 1, 1, 1)
         Float       Layer3NormalStrength ("Layer 3 Normal Strength", Range(0,4), Category("Layer 3")) = 1
+        Float       Layer3HueVariation ("Layer 3 Hue Variation", Range(0,1), Category("Layer 3")) = 1
         Texture2D   Layer3AlbedoTexture ("Layer 3 Albedo", Category("Layer 3"), Intent(Colour), Element(LayerAlbedoTexture, 3))
         Texture2D   Layer3NormalTexture ("Layer 3 Normal", Category("Layer 3"), Intent(NormalMap), Element(LayerNormalTexture, 3))
         Texture2D   Layer3ArmTexture ("Layer 3 ARM", Category("Layer 3"), Intent(Data), Element(LayerArmTexture, 3))
@@ -74,6 +78,7 @@ Shader "TerrainGBuffer"
         Float       Layer4TileSize ("Layer 4 Tile Size (cm)", Range(10,10000), Category("Layer 4")) = 300
         Color       Layer4Tint ("Layer 4 Tint", Category("Layer 4")) = (1, 1, 1, 1)
         Float       Layer4NormalStrength ("Layer 4 Normal Strength", Range(0,4), Category("Layer 4")) = 1
+        Float       Layer4HueVariation ("Layer 4 Hue Variation", Range(0,1), Category("Layer 4")) = 1
         Texture2D   Layer4AlbedoTexture ("Layer 4 Albedo", Category("Layer 4"), Intent(Colour), Element(LayerAlbedoTexture, 4))
         Texture2D   Layer4NormalTexture ("Layer 4 Normal", Category("Layer 4"), Intent(NormalMap), Element(LayerNormalTexture, 4))
         Texture2D   Layer4ArmTexture ("Layer 4 ARM", Category("Layer 4"), Intent(Data), Element(LayerArmTexture, 4))
@@ -83,6 +88,7 @@ Shader "TerrainGBuffer"
         Float       Layer5TileSize ("Layer 5 Tile Size (cm)", Range(10,10000), Category("Layer 5")) = 300
         Color       Layer5Tint ("Layer 5 Tint", Category("Layer 5")) = (1, 1, 1, 1)
         Float       Layer5NormalStrength ("Layer 5 Normal Strength", Range(0,4), Category("Layer 5")) = 1
+        Float       Layer5HueVariation ("Layer 5 Hue Variation", Range(0,1), Category("Layer 5")) = 1
         Texture2D   Layer5AlbedoTexture ("Layer 5 Albedo", Category("Layer 5"), Intent(Colour), Element(LayerAlbedoTexture, 5))
         Texture2D   Layer5NormalTexture ("Layer 5 Normal", Category("Layer 5"), Intent(NormalMap), Element(LayerNormalTexture, 5))
         Texture2D   Layer5ArmTexture ("Layer 5 ARM", Category("Layer 5"), Intent(Data), Element(LayerArmTexture, 5))
@@ -92,6 +98,7 @@ Shader "TerrainGBuffer"
         Float       Layer6TileSize ("Layer 6 Tile Size (cm)", Range(10,10000), Category("Layer 6")) = 300
         Color       Layer6Tint ("Layer 6 Tint", Category("Layer 6")) = (1, 1, 1, 1)
         Float       Layer6NormalStrength ("Layer 6 Normal Strength", Range(0,4), Category("Layer 6")) = 1
+        Float       Layer6HueVariation ("Layer 6 Hue Variation", Range(0,1), Category("Layer 6")) = 1
         Texture2D   Layer6AlbedoTexture ("Layer 6 Albedo", Category("Layer 6"), Intent(Colour), Element(LayerAlbedoTexture, 6))
         Texture2D   Layer6NormalTexture ("Layer 6 Normal", Category("Layer 6"), Intent(NormalMap), Element(LayerNormalTexture, 6))
         Texture2D   Layer6ArmTexture ("Layer 6 ARM", Category("Layer 6"), Intent(Data), Element(LayerArmTexture, 6))
@@ -101,6 +108,7 @@ Shader "TerrainGBuffer"
         Float       Layer7TileSize ("Layer 7 Tile Size (cm)", Range(10,10000), Category("Layer 7")) = 300
         Color       Layer7Tint ("Layer 7 Tint", Category("Layer 7")) = (1, 1, 1, 1)
         Float       Layer7NormalStrength ("Layer 7 Normal Strength", Range(0,4), Category("Layer 7")) = 1
+        Float       Layer7HueVariation ("Layer 7 Hue Variation", Range(0,1), Category("Layer 7")) = 1
         Texture2D   Layer7AlbedoTexture ("Layer 7 Albedo", Category("Layer 7"), Intent(Colour), Element(LayerAlbedoTexture, 7))
         Texture2D   Layer7NormalTexture ("Layer 7 Normal", Category("Layer 7"), Intent(NormalMap), Element(LayerNormalTexture, 7))
         Texture2D   Layer7ArmTexture ("Layer 7 ARM", Category("Layer 7"), Intent(Data), Element(LayerArmTexture, 7))
@@ -184,10 +192,10 @@ Shader "TerrainGBuffer"
             float specular = 0.5;
             DesertApplyLandscapeRain( s, v_WorldPos, normalize( v_Normal ), Material.Porosity, metallic, specular, cover,
                                       transmission );
-            // The world's snow (Common/WeatherSnow.glslh) over the ground and the grass's far cover alike: where it
+            // The world's snow (Common/WeatherSnow.glslh) over the ground and the grass's cover alike: where it
             // lies the ground is snow, DefaultLit, and the cover's transmission is buried with it. The layer reads the
-            // GEOMETRIC normal (v_Normal), never s.N: the far cover bends s.N towards the eye (a grazing canopy's
-            // normal, LandscapeApplyGrassCover), which held every pixel of the field past ~40 m - and the far
+            // GEOMETRIC normal (v_Normal), never s.N: the cover bends s.N towards the eye (a grazing canopy's
+            // normal, LandscapeApplyGrassCover), which at grazing angles would hold the field - and the far
             // landscape whole - under the snow's up-ness threshold, bare beyond a sharp edge.
             const DesertSnowLayer snow = DesertEvaluateSnow( v_WorldPos, normalize( v_Normal ), 1.0 );
             s.Albedo    = mix( s.Albedo, snow.Albedo, snow.Weight );
@@ -205,7 +213,7 @@ Shader "TerrainGBuffer"
             transmission *= decal.A.a; // a decal hides the blades it covers: no light comes through them
 
             // Ground is a dielectric; roughness and occlusion are the landscape material's layers'. Where the grass
-            // field's far cover lies over it (GRASS-FIELD) the pixel shades as the blades do - TwoSidedFoliage, its
+            // layers' cover lies over it (GRASS-DOME) the pixel shades as the blades do - TwoSidedFoliage, its
             // SubsurfaceColor the cover's share of the blades' (stored as its square root, UE
             // EncodeSubsurfaceColor), so the transmitted light fades in with the cover and bare ground stays
             // DefaultLit.

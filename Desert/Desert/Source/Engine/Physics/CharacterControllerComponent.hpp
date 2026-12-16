@@ -106,6 +106,17 @@ namespace Desert::ECS
                   Units( "cm/s" ) )
         float MaxSwimSpeed = 300.0f;
 
+        // UE bOrientRotationToMovement: the body turns towards the direction it is asked to move (Rotation Rate at
+        // most) and keeps its facing while idle; the view (the pawn's control rotation, Gameplay/PawnControl.hpp)
+        // orbits it. Off: the body turns towards the control yaw instead (UE bUseControllerDesiredRotation).
+        PROPERTY( DisplayName( "Orient Rotation To Movement" ), Category( "Rotation" ) )
+        bool OrientRotationToMovement = true;
+
+        // UE RotationRate.Yaw: the fastest the body turns, degrees per second (0 = it never turns).
+        PROPERTY( DisplayName( "Rotation Rate" ), Category( "Rotation" ), Range( 0.0f, 3600.0f ),
+                  Units( "deg/s" ) )
+        float RotationRateDeg = 500.0f;
+
         // THE PAWN'S DECLARED ACTIONS the movement reads, by Enhanced Input action name (UE: the pawn's
         // SetupPlayerInputComponent bindings; Mover 2.0: the game's input struct). In this order they are the
         // pawn's replicated action set (Engine/Gameplay/CharacterMoveStep.hpp PawnActions): a network input step
@@ -140,6 +151,10 @@ namespace Desert::ECS
         bool                     OnGround         = false; // last physics result (self:isOnGround())
         bool                     IsCrouched       = false; // UE bIsCrouched: the capsule IS the crouched one
         bool JumpHeld = false; // the last step's Jump action (UE bPressedJump): one jump a press
+        // The body's facing (radians about +Y, 0 faces -Z; Gameplay/PawnControl.hpp's convention): the movement
+        // state's yaw (Gameplay::StepPawnMove turns it), the one source of the drawn pawn's rotation. Seeded from
+        // the entity's yaw when the capsule is created.
+        float Yaw = 0.0f;
         // The lift the pawn's mesh children carry (UE the Mesh's BaseTranslationOffset.Z: HalfHeightAdjust while
         // crouched), set by CharacterMovement::PlaceDrawnPawn.
         float MeshLift = 0.0f;
@@ -147,7 +162,8 @@ namespace Desert::ECS
         // INTENT, written by the pawn's script each frame (UE: AddMovementInput, Jump, Crouch / UnCrouch) and,
         // with the possessed pawn's declared actions held in Enhanced Input, made into the step's input
         // (Input/LocalPawnInput.cpp) that the one movement step runs (Gameplay::StepPawnMove). MoveInput is
-        // camera-relative (x = right, y = forward), length clamped to 1.
+        // relative to the pawn's control yaw (x = right, y = forward; Gameplay::ControlForwardFlat /
+        // ControlRightFlat), length clamped to 1.
         glm::vec2 MoveInput       = { 0.0f, 0.0f };
         bool      JumpRequested   = false; // one-shot, consumed by the next physics step
         bool      CrouchRequested = false; // UE bWantsToCrouch: held; standing up waits for head room

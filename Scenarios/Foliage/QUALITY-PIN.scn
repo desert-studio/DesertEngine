@@ -1,0 +1,30 @@
+# QUALITY-PIN: an unattended run starts every quality group on High, with no GPU benchmark - so its first picture equals the one after pinning all 13 groups to High.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид start_0 the quality the unattended run started on, TAA 100 %
+Когда run Quality "Quality: Textures High"
+Когда run Quality "Quality: Filtering High"
+Когда run Quality "Quality: Shadows High"
+Когда run Quality "Quality: GlobalIllumination High"
+Когда run Quality "Quality: Reflections High"
+Когда run Quality "Quality: PostProcess High"
+Когда run Quality "Quality: Effects High"
+Когда run Quality "Quality: ViewDistance High"
+Когда run Quality "Quality: AntiAliasing High"
+Когда run Quality "Quality: ResolutionScale High"
+Когда run Quality "Quality: Shading High"
+Когда run Quality "Quality: PathTracing High"
+Когда run Quality "Quality: Foliage High"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда frames 200
+Тогда-вид high_0 every group pinned to High: dense grass with dandelions; the same picture as start_0
+Порог high_0 flicker:start_0 < 4

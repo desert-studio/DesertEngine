@@ -290,7 +290,8 @@ namespace Desert::Graphic
         // own history, so a view without temporal AA still walks its seeds), never the clock.
         auto update = cache->UpdateScene( groups, engineFrame,
                                           static_cast<uint32_t>( frame.NoiseIndex & 0xFFFFFFFFu ),
-                                          GetFrameLightingHistoryKey(), GatherFrameLocalLighting() );
+                                          GetFrameLightingHistoryKey(), GatherFrameLocalLighting(),
+                                          frame.HistoryReset == HistoryResetReason::CameraCut );
         if ( !update )
         {
             LOG_ERROR( "[SceneRenderer] Surface Cache: {}", update.GetError() );

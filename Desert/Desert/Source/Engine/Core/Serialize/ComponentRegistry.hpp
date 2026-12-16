@@ -74,7 +74,8 @@ namespace Desert::Core::Serialize
     // The one place an AssetResolver is built (the invariant is stated on AssetResolver itself). Exposed
     // because SceneSettings is reflected like a component but is NOT one, so it is serialized straight
     // from SceneSerializer — and until this was exposed that call had no resolver, which meant the
-    // scene's own `SplashSprite` was the last field in the engine still written as a raw 64-bit number.
+    // scene's own asset handles (then the splash sprite, now DefaultPawn and its siblings) were the last
+    // fields in the engine still written as a raw 64-bit number.
     Reflection::AssetResolver MakeAssetResolver( const Assets::AssetManager& mgr );
 
     // SaveMaterialComponentToJson / LoadMaterialComponentFromJson USED TO BE DECLARED HERE and are gone.

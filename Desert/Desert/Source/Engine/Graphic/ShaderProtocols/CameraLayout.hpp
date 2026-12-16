@@ -16,8 +16,8 @@
 // per-frame ViewFrame (TAA1 step 3), for the raster AND for ray tracing: every ray generation that traces into
 // hit groups binds it (PathTracer "PathTracing: Trace", SSR "Deferred: Reflections (HitLighting)"), so a hit cell
 // that includes Common/CameraUB.glslh reads the program's own binding (VulkanRayTracingPipeline: a hit cell reads
-// only what the program binds); the landscape's hit reads CameraPos and GrassLens here (GPU-COST-25), and so does
-// the landscape's raster with its matrices and PreExposure - it keeps no copy of the view (GPU-COST-26).
+// only what the program binds); the landscape's hit reads CameraPos here (GPU-COST-25), and so does the
+// landscape's raster with its matrices and PreExposure - it keeps no copy of the view (GPU-COST-26).
 // WHICH MATRIX (ViewFrame.hpp): raster geometry -> JitteredViewProjection;
 // world position from depth -> InvJitteredViewProjection; reprojection -> PrevViewProjection vs ViewProjection
 // (both unjittered); Projection / View stay the camera's own, unjittered.
@@ -52,12 +52,15 @@
     /* frame is rescaled by PreExposure / PrevPreExposure */                                                      \
     X( float, PreExposure, "PreExposure", 1.0f )         /* offset 468, ViewFrame::PreExposure */                 \
     X( float, PrevPreExposure, "PrevPreExposure", 1.0f ) /* offset 472, ViewFrame::PrevPreExposure */             \
-    /* UE View.StateFrameIndexMod8: the view's frame count mod 8, the temporal step of a dithered opacity mask */ \
-    X( float, FrameIndexMod8, "FrameIndexMod8", 0.0f ) /* offset 476 */                                           \
+    /* THE TEMPORAL PHASE (GRASS-ZERO): ViewFrame::NoiseIndex, 0 .. TemporalCycle.x - 1, restarted by a cut. */   \
+    /* Every per-frame sequence (opacity dither, contact shadow, shadow disk, clouds) is a function of it, so */  \
+    /* all of them repeat with the jitter once per cycle; replaces UE's StateFrameIndexMod8 (mod(phase, 8)). */   \
+    X( float, TemporalPhase, "TemporalPhase", 0.0f ) /* offset 476 */                                             \
     /* light views only: the shadow wind rule's measure (ViewFrame::CasterWindOrigin) */                          \
     X( glm::vec4, CasterWindOrigin, "CasterWindOrigin", {} ) /* offset 480 */                                     \
     /* scene views only: the view's grass field lens (ViewFrame::GrassLens, x DistanceScale, y */                 \
-    /* PixelsPerUnit) the landscape's far grass cover is laid through, by the raster and a ray hit alike */       \
+    /* PixelsPerUnit, z FarLodScale, w free: 0); read by the blades' thin-geometry floor alone (its y, */         \
+    /* Mesh/Surface/GrassBladeHull.glslh BladeFloorWidth). The ground under grass never reads it (GRASS-DOME) */  \
     X( glm::vec4, GrassLens, "GrassLens", {} ) /* offset 496 */                                                   \
     /* light views only: the shadow wind rule's caster ring (ViewFrame::CasterWindRing, x the inner distance; */  \
     /* y, z, w unused) */                                                                                         \
@@ -80,7 +83,11 @@
     X( CameraLocalWindSources, LocalWind, "LocalWind", {} )                  /* offset 592, vec4[8] */            \
     X( CameraLocalWindSpeeds, LocalWindSpeed, "LocalWindSpeed", {} )         /* offset 720, vec4[2] */            \
     X( CameraLocalWindSources, PrevLocalWind, "PrevLocalWind", {} )          /* offset 752 */                     \
-    X( CameraLocalWindSpeeds, PrevLocalWindSpeed, "PrevLocalWindSpeed", {} ) /* offset 880; block size 912 */
+    X( CameraLocalWindSpeeds, PrevLocalWindSpeed, "PrevLocalWindSpeed", {} ) /* offset 880 */                     \
+    /* every view: THE TEMPORAL CYCLE (ViewFrame::NoiseCycleLength; Common/ThinGeometryCoverage.glslh): x the */  \
+    /* cycle length C in frames, y 1 / C, z the jitter sequence length L, w the thin-geometry floor in render */  \
+    /* pixels a blade is drawn at least as wide as (LandscapeGrassType::MinScreenWidth, its one source) */        \
+    X( glm::vec4, TemporalCycle, "TemporalCycle", {} ) /* offset 912; block size 928 */
 
 namespace Desert::Graphic::ShaderProtocols
 {
@@ -90,7 +97,7 @@ namespace Desert::Graphic::ShaderProtocols
     using CameraLocalWindSpeeds  = std::array<glm::vec4, 2>;
 
     DESERT_SHADER_STRUCT( Camera, "CameraUB", Std140, DESERT_CAMERA_UB_FIELDS );
-    static_assert( sizeof( Camera ) == 912 );
+    static_assert( sizeof( Camera ) == 928 );
 
     // The block: binding 0 of set 0, held apart from the other scene protocols' slots (the generator refuses two
     // Fixed scene blocks on one number; IncludesScene.cpp checks the lit programs' own slots).

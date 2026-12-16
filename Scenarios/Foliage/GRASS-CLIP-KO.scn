@@ -1,0 +1,77 @@
+# GRASS-CLIP-KO: the knock-out of GRASS-STABLE D8 - which term makes the blade edges flash for one frame in a fly forward (GRASS-CLIP fly, 64 frames per knock-out): kf the resolve as shipped, ka the same under View Albedo (lighting and specular out, the resolve in), kn Anti-Aliasing None (the resolve out). Read: python scripts/Dev/frames_metric.py <run> kX_63 sparkle:kX. ka ~ kf -> the resolve (TemporalAA); ka ~ 0 -> the shading of the blades.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kf --warmup 60
+Тогда-вид kf_63 knock-out kf: the last fly frame
+Когда --subject viewport set Camera.Glide 0
+Когда run View "View mode: Albedo"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series ka --warmup 60
+Тогда-вид ka_63 knock-out ka: the last fly frame
+Когда --subject viewport set Camera.Glide 0
+Когда run View "View mode: Lit"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kn --warmup 60
+Тогда-вид kn_63 knock-out kn: the last fly frame
+Когда --subject viewport set Camera.Glide 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Shadow Factor"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series ks --warmup 60
+Тогда-вид ks_63 knock-out ks: the sun shadow factor alone (cascades, contact, relief), TAA on
+Когда --subject viewport set Camera.Glide 0
+Когда run View "View mode: Lit"
+Когда run View "View mode: Indirect Lighting (GI)"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series ki --warmup 60
+Тогда-вид ki_63 knock-out ki: the indirect lighting alone, TAA on
+Когда --subject viewport set Camera.Glide 0
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: Shadows.ContactShadowSteps 0"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kc --warmup 60
+Тогда-вид kc_63 knock-out kc: Lit, the contact shadow march off
+Когда --subject viewport set Camera.Glide 0
+Когда run Quality "Quality: Shadows.ContactShadowSteps Level"
+Когда run Quality "Quality: GlobalIllumination.Method Off"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kg --warmup 60
+Тогда-вид kg_63 knock-out kg: Lit, GI off
+Когда --subject viewport set Camera.Glide 0
+Когда run Quality "Quality: GlobalIllumination.Method Level"
+Когда run Quality "Quality: Reflections.Method Off"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kr --warmup 60
+Тогда-вид kr_63 knock-out kr: Lit, reflections off
+Когда --subject viewport set Camera.Glide 0
+Когда run Quality "Quality: Reflections.Method Level"
+Порог kf_63 sparkle:kf < 50
+Порог ka_63 sparkle:ka < 50

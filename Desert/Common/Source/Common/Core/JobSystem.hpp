@@ -13,6 +13,9 @@
 #include <type_traits>
 #include <vector>
 
+#include <Common/Core/EngineThread.hpp>
+#include <Common/Core/Memory/HostHeap.hpp>
+
 namespace Common
 {
     // Small-buffer callable for the job queue: closures up to kInlineSize bytes live INLINE in the
@@ -304,13 +307,32 @@ namespace Common
         // Pending + currently-running job count (approximate; for tests/diagnostics).
         size_t PendingJobs() const;
 
+        // THE WORKERS' OS PRIORITY (LOAD-ROOT; UE Scheduler::StartWorkers' InWorkerPriority, the priority a worker
+        // takes before it runs a task). Normal by default; the host lowers it to BelowNormal while a real-time stage
+        // (the startup movie's decoders, Normal) must not queue behind throughput work - the policy is the host's,
+        // the mechanism this pool's. Every worker applies the value to itself before the next job it takes, and a
+        // parked one when this call wakes it; a running job is not interrupted. Any thread; prefer
+        // WorkerPriorityScope, which gives the value back.
+        void SetWorkerPriority( ThreadPriority priority ) noexcept;
+        [[nodiscard]] ThreadPriority WorkerPriority() const noexcept;
+
         // Stops intake (Submit returns false from here on), lets the workers run every queued job - a Background
         // job past the cap too - and joins them (UE FTaskGraphInterface::Shutdown, Jolt StopThreads). A job that
         // submits while the pool drains is refused, and its owner runs it (TaskGroup::Join, ParallelRanges's
         // caller, Jolt's barrier). Idempotent; never from a worker, which would join itself.
         void Shutdown() noexcept;
 
+        // The serial of the last host-heap trim raised on this pool (Common/Core/Memory/HostHeap.hpp), 0 before the
+        // first: what the memory readout prints beside the heap's committed bytes.
+        [[nodiscard]] uint64_t HostHeapTrimSerial() const noexcept;
+
     private:
+        // THE ONE WAY A TRIM REACHES THE WORKERS (MEM-BUDGET4 D9): TrimHostHeap raises it, nothing else may. Under
+        // m_Mutex the serial is bumped and every parked worker is woken; each worker compares the serial with the
+        // last one it collected for and collects once, outside the lock, before it next parks. Returns the serial.
+        friend uint64_t Memory::TrimHostHeap( JobSystem& jobs ) noexcept;
+        uint64_t        RaiseHostHeapTrim() noexcept;
+
         JobSystem();
         void WorkerLoop( size_t index ) noexcept; // named "Job Worker #index"
 
@@ -369,6 +391,7 @@ namespace Common
         JobRing                 m_Queues[kPriorityCount]; // indexed by JobPriority; under m_Mutex
         size_t                  m_Sleeping = 0;           // workers parked in m_CV.wait; under m_Mutex
         bool                    m_Stop     = false;       // under m_Mutex
+        uint64_t                m_HostHeapTrim = 0;       // RaiseHostHeapTrim's serial; under m_Mutex
 
         // Jobs executing / of them Background. Raised under m_Mutex when a job is taken (the Background cap is
         // checked there); lowered WITHOUT it when a job ends, so a job's completion takes no lock unless a
@@ -381,6 +404,26 @@ namespace Common
 
         alignas( kCacheLine ) std::vector<std::thread> m_Workers;
         size_t m_BackgroundCap = 1; // BackgroundWorkerCap()
+
+        // SetWorkerPriority's value: stored under m_Mutex (a parked worker reads it before it parks, so the wake
+        // that follows the store cannot be missed), read lock-free by a worker before each job it takes.
+        std::atomic<ThreadPriority> m_WorkerPriority{ ThreadPriority::Normal };
+    };
+
+    // THE WORKERS AT ONE PRIORITY FOR A SCOPE (RAII): the constructor sets @p priority on @p jobs and keeps the
+    // value it found, the destructor gives that back. Not copyable or movable: one scope, one restore. Scopes on one
+    // pool nest last-in first-out; the pool must outlive the scope.
+    class WorkerPriorityScope
+    {
+    public:
+        WorkerPriorityScope( JobSystem& jobs, ThreadPriority priority ) noexcept;
+        ~WorkerPriorityScope() noexcept;
+        WorkerPriorityScope( const WorkerPriorityScope& )            = delete;
+        WorkerPriorityScope& operator=( const WorkerPriorityScope& ) = delete;
+
+    private:
+        JobSystem&           m_Jobs;
+        const ThreadPriority m_Found;
     };
 
     // A VIEW'S SETUP TASKS AND THE JOIN THAT ENDS THEM (RENDER-PARALLEL-SETUP; UE FRDGBuilder::AddSetupTask over

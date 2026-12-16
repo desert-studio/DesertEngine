@@ -240,12 +240,29 @@ namespace Common::Scalability
         TsrRejectionAntiAliasing,      // r.TSR.RejectionAntiAliasingQuality: spatial AA of rejected pixels. 0..2
         TsrReprojectionField,          // r.TSR.ReprojectionField: depth-anti-aliased reprojection + jacobian. 0/1
         TsrResurrection,               // r.TSR.Resurrection: resurrect disoccluded history from a kept frame. 0/1
+        // FSR (Graphic::Fsr3Upscaler): the five accumulation keys of FidelityFX FSR 3.1.4
+        // (ffx_fsr3upscaler.h FfxFsr3UpscalerConfigureKey), in thousandths (1000 = 1.0); the defaults are the
+        // SDK's documented values (333 / -333 for its 1/3 / -1/3), except VelocityFactor 0 (see Scalability.cpp). Handed to ffxFsr3UpscalerSetConstant when the
+        // view's context is created and when a value changes.
+        // Read only while FSR runs.
+        FsrVelocityFactor,            // FVELOCITYFACTOR: how much motion lowers accumulation. 0..1000
+        FsrReactivenessScale,         // FREACTIVENESSSCALE: the reactive mask's weight. 0..4000
+        FsrShadingChangeScale,        // FSHADINGCHANGESCALE: the reactiveness of FSR's own shading change. 0..4000
+        FsrAccumulationAddedPerFrame, // FACCUMULATIONADDEDPERFRAME: accumulation added per frame after a
+                                      // disocclusion or under the reactive mask. 0..1000
+        FsrMinDisocclusionAccumulation, // FMINDISOCCLUSIONACCUMULATION: the accumulation a disoccluded pixel
+                                        // starts from (negative: it adds from frame N+2). -1000..1000
+        FsrJitterPhasePercent,          // FSR's jitter sequence length in percent of the SDK's phase count
+                                        // (ffxFsr3UpscalerGetJitterPhaseCount, 8 at Native): 100 is FSR's own
+                                        // sequence; more phases cover the pixel more finely before they repeat.
+                                        // Read by Fsr3Upscaler::JitterSequenceLength. 100..800
         TextureMipBias,          // Textures: material texture LOD bias, 1/100 mip (UE r.Streaming.MipBias): added
                                  // to the view's MaterialMipBias and taken out of the streamed mip. 0..400
         TextureStreamingPoolMiB, // Textures: mip streaming pool budget (r.Streaming.PoolSize),
                                  // TextureService::UpdateStreaming
-        TemporalAAQuality,       // AntiAliasing: TAA/TAAU history quality 0..2 (Low/Medium/High), ViewInputs::
-                                 // Quality. Not AntiAliasing.Samples, which is MSAA-only.
+        TemporalAAQuality,       // AntiAliasing: the history kernel's quality of the TAA preset 0..2 (TAA and
+                                 // TAAU resolve through the TSR chain: ReadTaaQuality reads it as
+                                 // TsrQuality::HistoryUpdateQuality). Not AntiAliasing.Samples, MSAA-only.
         UpscalerSharpness,       // ResolutionScale: percent
         // GlobalIllumination: the budgets of the surface cache and the world radiance cache (GI-CACHE-IFACE,
         // Graphic/GlobalIllumination); the per-level values are UE's BaseScalability.ini
@@ -329,9 +346,6 @@ namespace Common::Scalability
         // r.Lumen.RadianceCache.SpatialFilterProbes); 0 = the filter reads the traced atlas as it is, and no
         // probe traces sparsely
         ScreenProbeSpatialFilter,
-        // 0/1: a radiance cache probe texel's ray is jittered inside the texel each trace; 0 = the texel's
-        // centre (UE LumenRadianceCache.usf traces the centre), read by RadianceCache::MakeRadianceCacheInputs
-        RadianceCacheTexelJitter,
         ScreenProbeGatherMethod,       // the traced GI's final gather: ScreenProbeGatherMethod
                                        // (CapabilityCatalog.hpp) - ScreenProbes, or ReSTIR on the hardware
                                        // tracer (UE r.Lumen.ScreenProbeGather.ReSTIR)
@@ -453,6 +467,13 @@ namespace Common::Scalability
         // of the card on the atlas, UE SubUV cutout) instead of the whole card. Read by SceneRenderer::BeginScene
         // -> GrassRenderer::SetQuality -> GrassRenderer::PrepareVariety (GrassBladeShapeGpu::HullTexels.z).
         FoliageGrassBladeCardHull,
+        // Visibility samples a pixel of the grass coverage raster (GRASS-COVERAGE; C. Burns, W. Hunt, "The
+        // Visibility Buffer", JCGT 2013): the grass is rasterised at this many samples a pixel and a pixel's colour
+        // mixes its blades by the samples they own, so a blade narrower than a pixel does not jump between pixels
+        // with no temporal method. Read by SceneRenderer::BeginScene -> GrassQuality::CoverageSamples ->
+        // ClampGrassCoverageSamples (View/GrassCoverage.hpp: the largest of 8, 4, 2 not above it the device
+        // rasterises). Memory: 8 bytes a render pixel per sample. 2..8.
+        FoliageGrassCoverageSamples,
         // Which meshes the deferred path's early-Z pass draws before the G-buffer (UE r.EarlyZPass):
         // EarlyZPassMode (CapabilityCatalog.hpp) - Off, Masked, All. Read by SceneRenderer::OnUpdate ->
         // MeshRenderer::SetEarlyZPass

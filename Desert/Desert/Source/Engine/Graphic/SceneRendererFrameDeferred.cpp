@@ -125,7 +125,10 @@ namespace Desert::Graphic
             auto* mesh = it.get();
             if ( mesh != nullptr )
             {
-                view.ShadowCascades = mesh->AcquireCascadeMaps( graph );
+                // A path-traced frame reads no cascade (m_FrameCascades): it binds the far-plane stand-in, and the
+                // array ReleaseUnread gave back is not made again until a raster frame.
+                if ( !PathTraced( m_RenderMethods ) )
+                    view.ShadowCascades = mesh->AcquireCascadeMaps( graph );
                 if ( const auto atlas = mesh->GetLocalShadowAtlasImage() )
                     view.LocalShadowAtlas = textures.Import( atlas, "LocalShadow.Atlas" );
                 if ( const auto rain = mesh->GetRainOcclusionImage() )
@@ -535,38 +538,13 @@ namespace Desert::Graphic
             refuse( std::format( "RadianceCache: not updated: {}", missing ) );
             return std::nullopt;
         }
-        if ( !m_RadianceCache )
+        // The caches are made on the game thread at BeginScene (MakeReadGICaches), never here: the view task only
+        // reads them. Missing means one refused its methods there (logged); the next BeginScene resolves without them.
+        if ( !m_RadianceCache || ( m_GIPipeline.ScreenProbes ? !m_ScreenProbeGather : !m_IrradianceFieldGather ) )
         {
-            auto cache = std::make_unique<GlobalIllumination::WorldRadianceCache>();
-            if ( const auto initialized = cache->Initialize(); !initialized )
-            {
-                RefuseProgramMethods( GlobalIllumination::kCacheGIMethods, "RadianceCache",
-                                      initialized.GetError() );
-                return std::nullopt;
-            }
-            m_RadianceCache = std::move( cache );
-        }
-        if ( m_GIPipeline.ScreenProbes && !m_ScreenProbeGather )
-        {
-            auto gather = std::make_unique<GlobalIllumination::ScreenProbeGather>();
-            if ( const auto initialized = gather->Initialize(); !initialized )
-            {
-                RefuseProgramMethods( GlobalIllumination::kScreenProbeGIMethods, "ScreenProbes",
-                                      initialized.GetError() );
-                return std::nullopt;
-            }
-            m_ScreenProbeGather = std::move( gather );
-        }
-        if ( !m_GIPipeline.ScreenProbes && !m_IrradianceFieldGather )
-        {
-            auto gather = std::make_unique<GlobalIllumination::IrradianceFieldGather>();
-            if ( const auto initialized = gather->Initialize(); !initialized )
-            {
-                RefuseProgramMethods( GlobalIllumination::kIrradianceFieldGIMethods, "IrradianceField",
-                                      initialized.GetError() );
-                return std::nullopt;
-            }
-            m_IrradianceFieldGather = std::move( gather );
+            refuse( "RadianceCache: not updated: a GI cache of this frame's methods was not made at BeginScene (its "
+                    "methods were refused there)" );
+            return std::nullopt;
         }
         // The Trace programs of this frame's tracer, asked before the update so the one that does not build
         // refuses the GI methods of that tracer alone (the update and the gather ask again, cached).
@@ -598,6 +576,8 @@ namespace Desert::Graphic
                                       TraceProgramName( m_GIPipeline, true ), traced.GetError() );
                 return std::nullopt;
             }
+        if ( m_ReSTIRGather && !EnsureReSTIRGatherPrograms() ) // refused by name: no half gather this frame
+            return std::nullopt;
         const RDG::TextureRef depth = textures.Depth( m_GBuffer, "GBuffer" );
         const auto            desc  = graph.GetTextureDesc( depth );
         if ( !desc )
@@ -1025,15 +1005,13 @@ namespace Desert::Graphic
         // CPU state of this frame, gathered at graph build: the material is filled in the node's setup, where the
         // pass validation reads its route fill (lead decision B), never in the exec.
         DeferredShadowInput shadow;
-        shadow.Debug = m_DebugView.ShadowDebug;
-        if ( SunShadowIsScreenMask() )
+        shadow.Debug           = m_DebugView.ShadowDebug;
+        const bool sunIsMasked = SunShadowIsScreenMask();
+        if ( sunIsMasked )
         {
-            // AddFrameRayTracedSunShadow logged why a mask is missing; the sun is then unshadowed (System.White),
-            // never shadowed by cascades no pass drew.
-            inputs.SunShadowMask = sunShadowMask.IsValid() ? sunShadowMask : refs.System.White;
-            // The sun is the mask's; every other shadowed directional light keeps its cascades under it.
-            shadow.Sun = DeferredScreenShadowMask{ .Mask   = inputs.SunShadowMask,
-                                                   .Lights = meshRenderer != nullptr
+            // The sun is the mask's (read through the sun's visibility below); every other shadowed directional
+            // light keeps its cascades under it.
+            shadow.Sun = DeferredScreenShadowMask{ .Lights = meshRenderer != nullptr
                                                                   ? meshRenderer->DirectionalShadows()
                                                                   : SceneResources::DirectionalShadowViews{} };
             // Shadows HardwareTraced: the lights with a ShadowMaskSlot read the ray-traced masks
@@ -1081,7 +1059,35 @@ namespace Desert::Graphic
             specularDesc.Size = { .Width = 1u, .Height = 1u };
         inputs.DirectSpecular = graph.CreateTexture( specularDesc, "DeferredDirectSpecular" );
         // The composite marches the G-buffer depth, so its view always has one (GetContactShadowSettings).
-        shadow.Contact                       = GetContactShadowSettings( frame, true );
+        shadow.Contact = GetContactShadowSettings( frame, true );
+        // GRASS-AA-PAR: the sun's screen visibility, the one route from its estimators to the lighting
+        // (View/SunVisibilityResolve.hpp): the mask (r) and the contact march (g), each reconstructed over the
+        // neighbours' sample sets, so a view without a temporal method lights from the integral a view with one
+        // converges to. It runs every frame the direct pass draws, under either sun arm: the direct programs fetch
+        // r and g at their own pixel, which a 1x1 neutral texture does not have. AddFrameRayTracedSunShadow /
+        // AddFrameVirtualShadows logged why a mask is missing; the sun is then unshadowed (r = 1), never shadowed
+        // by cascades no pass drew.
+        {
+            const RDG::GpuStatScope   shadowStat( RDG::GpuStat::Shadows );
+            const SunVisibilityInputs sun{ .Depth           = inputs.GBufferDepth,
+                                           .ShadingWord     = inputs.GBufferShadingWord,
+                                           .NormalRoughness = inputs.GBufferB,
+                                           .SunMask         = sunIsMasked ? sunShadowMask : RDG::TextureRef{},
+                                           .SunDirection    = { lightDir.x, lightDir.y, lightDir.z },
+                                           .Contact         = shadow.Contact,
+                                           .View            = { .InverseJitteredViewProjection =
+                                                                     frame.InvJitteredViewProjection,
+                                                                .JitteredWorldToClip = frame.JitteredViewProjection },
+                                           .Width           = m_TargetFramebuffer->GetFramebufferWidth(),
+                                           .Height          = m_TargetFramebuffer->GetFramebufferHeight() };
+            const auto visibility = m_SunVisibility.AddPasses( graph, sun );
+            if ( !visibility )
+            {
+                LOG_ERROR( "[SceneRenderer] Deferred: Composite: {}", visibility.GetError() );
+                return;
+            }
+            inputs.SunVisibility = visibility.GetValue();
+        }
         shadow.Filter                        = GetShadowFilterSettings();
         const CloudShadowInput   cloudShadow = GetCloudShadowInput();
         DeferredEnvironmentInput environment;
@@ -1920,8 +1926,7 @@ namespace Desert::Graphic
 
     uint64_t SceneRendererImpl::PathTracingSceneHash( const GlobalIllumination::GIFramePayload& giFrame,
                                                       const uint64_t environment, const uint64_t emissive,
-                                                      const CloudShadowUniforms& cloudShadow,
-                                                      const glm::vec4&           grassLens ) const
+                                                      const CloudShadowUniforms& cloudShadow ) const
     {
         System::PathTracer::SceneHasher         hash;
         const RayTracing::RayTracingSceneFrame& rt = m_RayTracingScene.GetFrame();
@@ -1965,9 +1970,6 @@ namespace Desert::Graphic
         hash.Value( emissive );
         // The cloud shadow's placement and strength (the sun's transmittance through the clouds).
         hash.Value( cloudShadow );
-        // The view's grass field lens the landscape's hit group lays the far cover through (CameraUB::GrassLens).
-        // Not the view block's origin: the camera's motion is the restart test's, as above.
-        hash.Value( grassLens );
         return hash.Get();
     }
 
@@ -2182,7 +2184,7 @@ namespace Desert::Graphic
         // The angle one pixel subtends at the centre of the view: the camera ray's cone (ray cone LOD).
         inputs.PixelSpread     = std::atan( 2.0f / ( frame.Projection[1][1] * static_cast<float>( extent.y ) ) );
         inputs.SceneHash       = PathTracingSceneHash( giFrame, GetEnvironmentIdentity(), inputs.Emissive.Hash,
-                                                       cloudShadow, frame.GrassLens ) ^
+                                                       cloudShadow ) ^
                                  RayTracingSceneReadsHash();
         inputs.DynamicGeometry = rt.DynamicGeometry;
         // PathTracing.Denoiser RR and the upscaler this frame resolves with denoises: the paths go to it raw

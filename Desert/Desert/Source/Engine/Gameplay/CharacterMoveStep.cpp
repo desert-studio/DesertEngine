@@ -84,6 +84,15 @@ namespace Desert::Gameplay
             }
             return velocity;
         }
+
+        // UE UCharacterMovementComponent::PhysicsRotation on the yaw (FixedTurn): @p yaw towards @p target by at
+        // most @p maxStep radians, the short way round, kept in [-pi, pi].
+        float TurnTowards( float yaw, float target, float maxStep )
+        {
+            constexpr float kTwoPi = 6.2831853f;
+            const float     delta  = std::remainder( target - yaw, kTwoPi );
+            return std::remainder( yaw + std::clamp( delta, -maxStep, maxStep ), kTwoPi );
+        }
     } // namespace
 
     std::optional<std::size_t> PawnActions::IndexOf( std::string_view name ) const
@@ -284,7 +293,16 @@ namespace Desert::Gameplay
         state.Mode =
              static_cast<std::uint8_t>( ( crouched ? kModeCrouched : 0u ) | ( swimming ? kModeSwimming : 0u ) |
                                         ( jumpHeld ? kModeJumpHeld : 0u ) );
-        state.Yaw = input.Yaw;
+        // UE PhysicsRotation (skipped under anim root motion): the body turns at Rotation Rate towards the move
+        // direction - none asked, it keeps its facing - or, not orienting to movement, towards the control yaw.
+        if ( rootMotionVelocity == nullptr )
+        {
+            const float maxTurn = settings.RotationRateDeg * ( 3.14159265f / 180.0f ) * dtSeconds;
+            if ( !settings.OrientRotationToMovement )
+                state.Yaw = TurnTowards( from.Yaw, input.Yaw, maxTurn );
+            else if ( analog > 1e-4f )
+                state.Yaw = TurnTowards( from.Yaw, std::atan2( -wish.X, -wish.Z ), maxTurn );
+        }
         return state;
     }
 

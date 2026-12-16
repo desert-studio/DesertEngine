@@ -1,6 +1,7 @@
 #include <Editor/Import/Assimp/SourceMaterialAdapter.hpp>
 
 #include <Common/Core/Logger.hpp>
+#include <Editor/Import/SourceScene.hpp>
 
 #include <assimp/GltfMaterial.h>
 #include <assimp/material.h>
@@ -135,7 +136,7 @@ namespace Desert::Editor
                              ( read.Alpha.Kind == SourceAlphaKind::Mask ||
                                ( format != "fbx" && read.Alpha.Kind == SourceAlphaKind::BlendAsMask ) );
         if ( cutsOut )
-            entries["source.alphaMask"] = { glm::vec4( 1.0f, 0, 0, 0 ), std::nullopt, std::nullopt };
+            entries[SourceMaterialKey::kAlphaMask] = { glm::vec4( 1.0f, 0, 0, 0 ), std::nullopt, std::nullopt };
 
         if ( format == "fbx" )
         {
@@ -183,6 +184,15 @@ namespace Desert::Editor
             // stayed were lit as single-sided — the dark blue fringe of Bistro's cypresses and hedges.
             if ( SourceStatesTwoSided( mat, read.Material.Name ) )
                 put( "doubleSided", glm::vec4( 1.0f, 0, 0, 0 ) );
+            // THE FORMAT-NEUTRAL STATEMENT "this material is foliage" (UE: MSM_TwoSidedFoliage): an FBX states it
+            // as a two-sided card that cuts out - both keys above carried - and FoliageSurface requires the two
+            // neutral keys, so the Blender reader states the same thing for a Translucent BSDF leaf. glTF's
+            // doubleSided MASK is not this statement (its foliage is KHR_materials_diffuse_transmission).
+            if ( entries.contains( "fbx.doubleSided" ) && entries.contains( "fbx.alphaMask" ) )
+            {
+                entries[SourceMaterialKey::kFoliage]  = { glm::vec4( 1.0f, 0, 0, 0 ), std::nullopt, std::nullopt };
+                entries[SourceMaterialKey::kTwoSided] = { glm::vec4( 1.0f, 0, 0, 0 ), std::nullopt, std::nullopt };
+            }
             return read;
         }
 

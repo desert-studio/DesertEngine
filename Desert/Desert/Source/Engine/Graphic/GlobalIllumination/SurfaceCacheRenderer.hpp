@@ -262,7 +262,7 @@ namespace Desert::Graphic::SurfaceCache
         [[nodiscard]] Common::ResultStr<SceneUpdate>
         UpdateScene( std::span<const SceneGroup> groups, uint64_t engineFrame, uint32_t noiseIndex,
                      const GlobalIllumination::LightingHistoryKey&      lighting,
-                     std::span<const GlobalIllumination::LocalLighting> localLighting );
+                     std::span<const GlobalIllumination::LocalLighting> localLighting, bool cameraCut );
         // The scene's tables (rows by placement, the row of an instance). Its frame update is UpdateScene's.
         [[nodiscard]] const SurfaceCacheScene& GetScene() const
         {

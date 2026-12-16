@@ -19,6 +19,8 @@
 // RESTIR-GI LAND: the screen probes' own integrates carry this filter fused in (ScreenProbeIntegrate
 // SP_INTEGRATE_TEMPORAL, FPS-SP-INTEGRATE), so this pass is the ReSTIR final gather's: its resolve
 // (ReSTIRGIResolve) writes the three intermediates, which no integrate thread holds to blend in place.
+// GRASS-GI-STILL: the blend and the view's rest cycle are one function for both passes (Common/ScreenProbeTemporal.glslh
+// SPTemporalResolve, SPTemporalStore): this pass only reads its inputs and writes the result.
 Shader "ScreenProbeTemporal"
 {
     Compute
@@ -52,8 +54,9 @@ Shader "ScreenProbeTemporal"
         #define RoughSpecularIndirect sampler2D(RoughSpecularIndirect, PointClampSampler)
         Uniform(7) texture2D BackfaceDiffuseIndirect;
         #define BackfaceDiffuseIndirect sampler2D(BackfaceDiffuseIndirect, PointClampSampler)
-        // SP_TEMPORAL_NO_HISTORY (a frame without the view's previous set, UE !VALID_HISTORY): slots 4 and 8..11
-        // are not declared - nothing stands in for the history - and the new set starts at this frame's value.
+        // SP_TEMPORAL_NO_HISTORY (a frame without the view's previous set, UE !VALID_HISTORY): slots 4, 8..11 and
+        // 17..20 are not declared - nothing stands in for the history - and the new set starts at this frame's value
+        // with a broken cycle.
 #ifndef SP_TEMPORAL_NO_HISTORY
         Uniform(8) texture2D DiffuseIndirectHistory;   // the view's previous set
         Uniform(9) texture2D RoughSpecularIndirectHistory; // .a = the fast-update amount
@@ -64,6 +67,18 @@ Shader "ScreenProbeTemporal"
         layout(binding = 13, rgba16f) restrict writeonly uniform image2D NewHistoryRoughSpecularIndirect;
         layout(binding = 14, rgba16f) restrict writeonly uniform image2D NewHistoryBackfaceDiffuseIndirect;
         layout(binding = 15, rgba16f) restrict writeonly uniform image2D NewHistoryGuide;
+        // THE REST CYCLE (Common/ScreenProbeTemporal.glslh THE TEMPORAL RESOLVE): the view's previous cycle set (black
+        // where it has none) and its new one; 1x1 and never touched while screenProbeParams.temporal.z is 0.
+#ifndef SP_TEMPORAL_NO_HISTORY
+        Uniform(17) texture2D CycleDiffuseHistory;
+        Uniform(18) texture2D CycleSpecularHistory;
+        Uniform(19) texture2D CycleBackfaceHistory;
+        Uniform(20) texture2D CycleOpenHistory;
+#endif
+        layout(binding = 21, rgba16f) restrict writeonly uniform image2D NewCycleDiffuse;
+        layout(binding = 22, rgba16f) restrict writeonly uniform image2D NewCycleSpecular;
+        layout(binding = 23, rgba16f) restrict writeonly uniform image2D NewCycleBackface;
+        layout(binding = 24, rg16f) restrict writeonly uniform image2D NewCycleOpen;
         Uniform(16) utexture2D GBufferShadingWord;     // the foliage flag (DesertHasBackfaceDiffuse)
         #define GBufferShadingWord usampler2D(GBufferShadingWord, PointClampSampler)
 
@@ -73,6 +88,7 @@ Shader "ScreenProbeTemporal"
 #else
         #define SCREEN_PROBE_HISTORY_DECLARED
 #endif
+        #define SCREEN_PROBE_TEMPORAL_RESOLVE
         #include <Common/ScreenProbeTemporal.glslh>
 
         void main()
@@ -83,50 +99,18 @@ Shader "ScreenProbeTemporal"
             const vec4 gb = texelFetch( GBufferBTexture, pixel, 0 );
             if ( dot( gb.xyz, gb.xyz ) <= 0.001 )
             {
-                imageStore( NewHistoryDiffuseIndirect, pixel, vec4( 0.0 ) );
-                imageStore( NewHistoryRoughSpecularIndirect, pixel, vec4( 0.0 ) );
-                imageStore( NewHistoryBackfaceDiffuseIndirect, pixel, vec4( 0.0 ) );
-                imageStore( NewHistoryGuide, pixel, vec4( 0.0 ) );
+                SPTemporalStoreEmpty( pixel );
                 return;
             }
             const vec2  uv       = ( vec2( pixel ) + 0.5 ) * giFrame.screen.zw;
             const float depth    = texelFetch( GBufferDepthTexture, pixel, 0 ).r;
             const vec3  p        = ReconstructWorldPosition( uv, depth, giFrame.invViewProjection );
-            const vec3  n        = normalize( gb.xyz );
             const float distance = max( length( p - giFrame.camera.xyz ), 1e-3 );
-            const bool  foliage  = SPPixelIsFoliage( pixel );
-
-            vec3        diffuse       = texelFetch( DiffuseIndirect, pixel, 0 ).rgb;
-            const vec4  newSpecular   = texelFetch( RoughSpecularIndirect, pixel, 0 );
-            vec3        specular      = newSpecular.rgb;
-            const float lightIsMoving = newSpecular.a;
-            vec3        backface      = texelFetch( BackfaceDiffuseIndirect, pixel, 0 ).rgb;
-
-            float frames        = 0.0;
-            float fastUpdateOut = 0.0; // UE OutFastUpdateModeAmount: this frame's amount, into the history
-#ifndef SP_TEMPORAL_NO_HISTORY
-            // Reprojected and tested once, by the history classification (UE's PackedPixelData).
-            const SPHistoryTaps taps = SPUnpackHistoryTaps( texelFetch( ScreenProbeHistoryTaps, pixel, 0 ).xy );
-            // UE (VALID_HISTORY): this frame's amount from the moving share, held at least at the history's (it
-            // stabilises the amount and keeps propagating around where the moving object was last frame).
-            const vec4 historySpecular = SPHistoryAverage( RoughSpecularIndirectHistory, taps );
-            fastUpdateOut              = SPFastUpdateModeAmount( lightIsMoving, screenProbeParams.temporal.y );
-            const float fastUpdate =
-                 max( fastUpdateOut, min( historySpecular.a, screenProbeParams.temporal.y ) );
-            if ( SPHistoryAnyValid( taps ) )
-            {
-                frames = min( min( SPHistoryFrames( taps ) + 1.0, screenProbeParams.temporal.x ),
-                              ( 1.0 - fastUpdate ) * screenProbeParams.temporal.x );
-                const float alpha = 1.0 / ( 1.0 + frames );
-                diffuse  = mix( SPHistoryAverage( DiffuseIndirectHistory, taps ).rgb, diffuse, alpha );
-                specular = mix( historySpecular.rgb, specular, alpha );
-                backface = mix( SPHistoryAverage( BackfaceDiffuseIndirectHistory, taps ).rgb, backface, alpha );
-            }
-#endif
-            imageStore( NewHistoryDiffuseIndirect, pixel, vec4( diffuse, distance ) );
-            imageStore( NewHistoryRoughSpecularIndirect, pixel, vec4( specular, fastUpdateOut ) );
-            imageStore( NewHistoryBackfaceDiffuseIndirect, pixel, vec4( backface, 1.0 ) );
-            imageStore( NewHistoryGuide, pixel, vec4( n, SPPackGuideW( frames, foliage ) ) );
+            const vec4  specular = texelFetch( RoughSpecularIndirect, pixel, 0 );
+            const SPTemporalResult r =
+                 SPTemporalResolve( pixel, texelFetch( DiffuseIndirect, pixel, 0 ).rgb, specular.rgb,
+                                    texelFetch( BackfaceDiffuseIndirect, pixel, 0 ).rgb, specular.a );
+            SPTemporalStore( pixel, r, normalize( gb.xyz ), distance, SPPixelIsFoliage( pixel ) );
         }
     }
 }

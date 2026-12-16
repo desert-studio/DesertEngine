@@ -1,0 +1,258 @@
+# TAA-CYCLE: the FIELD_Barn meadow at rest stands still frame after frame (TAA history = the exact mean of one temporal sample cycle, the noise on that cycle), a replayed burst from the same pose is the same picture (the burst restarts the GI's temporal state), and the moving shots are no worse (pan, fly, glide, fly-forward sparkle). Wind 0. Every replayed block warms 600 frames at its start pose: the GI's world state converges over hundreds of frames (TAA-CYCLE-KO3: replay 0.58 after 30, 0.22 after 600). Design: S:/aftmp/DESIGN-TAA-CYCLE.md.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 16 --series still --warmup 200
+Тогда-вид still_0 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 0
+Тогда-вид still_1 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 1
+Тогда-вид still_2 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 2
+Тогда-вид still_3 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 3
+Тогда-вид still_4 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 4
+Тогда-вид still_5 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 5
+Тогда-вид still_6 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 6
+Тогда-вид still_7 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 7
+Тогда-вид still_8 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 8
+Тогда-вид still_9 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 9
+Тогда-вид still_10 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 10
+Тогда-вид still_11 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 11
+Тогда-вид still_12 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 12
+Тогда-вид still_13 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 13
+Тогда-вид still_14 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 14
+Тогда-вид still_15 the meadow at rest, TAAU 87 %, consecutive frames: no blade changes brightness, as sharp as before, pose 15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series pan --warmup 600
+Тогда-вид pan_0 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 0
+Тогда-вид pan_1 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 1
+Тогда-вид pan_2 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 2
+Тогда-вид pan_3 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 3
+Тогда-вид pan_4 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 4
+Тогда-вид pan_5 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 5
+Тогда-вид pan_6 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 6
+Тогда-вид pan_7 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 7
+Тогда-вид pan_8 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 8
+Тогда-вид pan_9 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 9
+Тогда-вид pan_10 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 10
+Тогда-вид pan_11 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 11
+Тогда-вид pan_12 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 12
+Тогда-вид pan_13 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 13
+Тогда-вид pan_14 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 14
+Тогда-вид pan_15 slow pan 0.02 deg/frame: the grass shifts only, no sparkle, pose 15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 0.02
+Когда frames 16 --series pan2 --warmup 600
+Тогда-вид pan2_0 the pan replayed from the same pose: the same picture as pan, pose 0
+Тогда-вид pan2_1 the pan replayed from the same pose: the same picture as pan, pose 1
+Тогда-вид pan2_2 the pan replayed from the same pose: the same picture as pan, pose 2
+Тогда-вид pan2_3 the pan replayed from the same pose: the same picture as pan, pose 3
+Тогда-вид pan2_4 the pan replayed from the same pose: the same picture as pan, pose 4
+Тогда-вид pan2_5 the pan replayed from the same pose: the same picture as pan, pose 5
+Тогда-вид pan2_6 the pan replayed from the same pose: the same picture as pan, pose 6
+Тогда-вид pan2_7 the pan replayed from the same pose: the same picture as pan, pose 7
+Тогда-вид pan2_8 the pan replayed from the same pose: the same picture as pan, pose 8
+Тогда-вид pan2_9 the pan replayed from the same pose: the same picture as pan, pose 9
+Тогда-вид pan2_10 the pan replayed from the same pose: the same picture as pan, pose 10
+Тогда-вид pan2_11 the pan replayed from the same pose: the same picture as pan, pose 11
+Тогда-вид pan2_12 the pan replayed from the same pose: the same picture as pan, pose 12
+Тогда-вид pan2_13 the pan replayed from the same pose: the same picture as pan, pose 13
+Тогда-вид pan2_14 the pan replayed from the same pose: the same picture as pan, pose 14
+Тогда-вид pan2_15 the pan replayed from the same pose: the same picture as pan, pose 15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fly --warmup 600
+Тогда-вид fly_0 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 0
+Тогда-вид fly_1 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 1
+Тогда-вид fly_2 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 2
+Тогда-вид fly_3 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 3
+Тогда-вид fly_4 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 4
+Тогда-вид fly_5 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 5
+Тогда-вид fly_6 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 6
+Тогда-вид fly_7 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 7
+Тогда-вид fly_8 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 8
+Тогда-вид fly_9 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 9
+Тогда-вид fly_10 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 10
+Тогда-вид fly_11 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 11
+Тогда-вид fly_12 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 12
+Тогда-вид fly_13 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 13
+Тогда-вид fly_14 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 14
+Тогда-вид fly_15 flying 10 cm/frame turning 1 deg/frame: a meadow of blades, not noise, pose 15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Spin 1
+Когда --subject viewport set Camera.Glide 10
+Когда frames 16 --series fly2 --warmup 600
+Тогда-вид fly2_0 the flight replayed from the same pose: the same picture as fly, pose 0
+Тогда-вид fly2_1 the flight replayed from the same pose: the same picture as fly, pose 1
+Тогда-вид fly2_2 the flight replayed from the same pose: the same picture as fly, pose 2
+Тогда-вид fly2_3 the flight replayed from the same pose: the same picture as fly, pose 3
+Тогда-вид fly2_4 the flight replayed from the same pose: the same picture as fly, pose 4
+Тогда-вид fly2_5 the flight replayed from the same pose: the same picture as fly, pose 5
+Тогда-вид fly2_6 the flight replayed from the same pose: the same picture as fly, pose 6
+Тогда-вид fly2_7 the flight replayed from the same pose: the same picture as fly, pose 7
+Тогда-вид fly2_8 the flight replayed from the same pose: the same picture as fly, pose 8
+Тогда-вид fly2_9 the flight replayed from the same pose: the same picture as fly, pose 9
+Тогда-вид fly2_10 the flight replayed from the same pose: the same picture as fly, pose 10
+Тогда-вид fly2_11 the flight replayed from the same pose: the same picture as fly, pose 11
+Тогда-вид fly2_12 the flight replayed from the same pose: the same picture as fly, pose 12
+Тогда-вид fly2_13 the flight replayed from the same pose: the same picture as fly, pose 13
+Тогда-вид fly2_14 the flight replayed from the same pose: the same picture as fly, pose 14
+Тогда-вид fly2_15 the flight replayed from the same pose: the same picture as fly, pose 15
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 4
+Когда frames 64 --series kf --warmup 60
+Тогда-вид kf_0 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 0
+Тогда-вид kf_1 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 1
+Тогда-вид kf_2 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 2
+Тогда-вид kf_3 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 3
+Тогда-вид kf_4 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 4
+Тогда-вид kf_5 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 5
+Тогда-вид kf_6 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 6
+Тогда-вид kf_7 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 7
+Тогда-вид kf_8 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 8
+Тогда-вид kf_9 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 9
+Тогда-вид kf_10 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 10
+Тогда-вид kf_11 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 11
+Тогда-вид kf_12 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 12
+Тогда-вид kf_13 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 13
+Тогда-вид kf_14 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 14
+Тогда-вид kf_15 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 15
+Тогда-вид kf_16 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 16
+Тогда-вид kf_17 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 17
+Тогда-вид kf_18 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 18
+Тогда-вид kf_19 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 19
+Тогда-вид kf_20 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 20
+Тогда-вид kf_21 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 21
+Тогда-вид kf_22 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 22
+Тогда-вид kf_23 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 23
+Тогда-вид kf_24 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 24
+Тогда-вид kf_25 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 25
+Тогда-вид kf_26 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 26
+Тогда-вид kf_27 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 27
+Тогда-вид kf_28 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 28
+Тогда-вид kf_29 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 29
+Тогда-вид kf_30 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 30
+Тогда-вид kf_31 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 31
+Тогда-вид kf_32 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 32
+Тогда-вид kf_33 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 33
+Тогда-вид kf_34 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 34
+Тогда-вид kf_35 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 35
+Тогда-вид kf_36 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 36
+Тогда-вид kf_37 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 37
+Тогда-вид kf_38 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 38
+Тогда-вид kf_39 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 39
+Тогда-вид kf_40 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 40
+Тогда-вид kf_41 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 41
+Тогда-вид kf_42 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 42
+Тогда-вид kf_43 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 43
+Тогда-вид kf_44 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 44
+Тогда-вид kf_45 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 45
+Тогда-вид kf_46 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 46
+Тогда-вид kf_47 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 47
+Тогда-вид kf_48 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 48
+Тогда-вид kf_49 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 49
+Тогда-вид kf_50 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 50
+Тогда-вид kf_51 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 51
+Тогда-вид kf_52 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 52
+Тогда-вид kf_53 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 53
+Тогда-вид kf_54 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 54
+Тогда-вид kf_55 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 55
+Тогда-вид kf_56 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 56
+Тогда-вид kf_57 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 57
+Тогда-вид kf_58 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 58
+Тогда-вид kf_59 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 59
+Тогда-вид kf_60 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 60
+Тогда-вид kf_61 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 61
+Тогда-вид kf_62 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 62
+Тогда-вид kf_63 fly forward 4 cm/frame: no blade edge flashes for one frame, pose 63
+Когда run Quality "Quality: Textures High"
+Когда run Quality "Quality: Filtering Epic"
+Когда run Quality "Quality: Shadows High"
+Когда run Quality "Quality: GlobalIllumination Medium"
+Когда run Quality "Quality: Reflections Medium"
+Когда run Quality "Quality: PostProcess High"
+Когда run Quality "Quality: Effects High"
+Когда run Quality "Quality: ViewDistance High"
+Когда run Quality "Quality: AntiAliasing High"
+Когда run Quality "Quality: ResolutionScale Medium"
+Когда run Quality "Quality: Shading High"
+Когда run Quality "Quality: PathTracing Medium"
+Когда run Quality "Quality: Foliage High"
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 16 --series taaglide --warmup 200
+Тогда-вид taaglide_0 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 0
+Тогда-вид taaglide_1 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 1
+Тогда-вид taaglide_2 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 2
+Тогда-вид taaglide_3 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 3
+Тогда-вид taaglide_4 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 4
+Тогда-вид taaglide_5 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 5
+Тогда-вид taaglide_6 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 6
+Тогда-вид taaglide_7 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 7
+Тогда-вид taaglide_8 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 8
+Тогда-вид taaglide_9 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 9
+Тогда-вид taaglide_10 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 10
+Тогда-вид taaglide_11 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 11
+Тогда-вид taaglide_12 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 12
+Тогда-вид taaglide_13 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 13
+Тогда-вид taaglide_14 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 14
+Тогда-вид taaglide_15 TAA 100 %, glide 2.69 cm/frame (TSR-REST's pins): the meadow slides, no shimmer, pose 15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда --subject viewport set Camera.Glide 2.69
+Когда frames 16 --series tsrglide --warmup 200
+Тогда-вид tsrglide_0 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 0
+Тогда-вид tsrglide_1 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 1
+Тогда-вид tsrglide_2 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 2
+Тогда-вид tsrglide_3 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 3
+Тогда-вид tsrglide_4 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 4
+Тогда-вид tsrglide_5 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 5
+Тогда-вид tsrglide_6 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 6
+Тогда-вид tsrglide_7 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 7
+Тогда-вид tsrglide_8 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 8
+Тогда-вид tsrglide_9 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 9
+Тогда-вид tsrglide_10 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 10
+Тогда-вид tsrglide_11 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 11
+Тогда-вид tsrglide_12 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 12
+Тогда-вид tsrglide_13 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 13
+Тогда-вид tsrglide_14 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 14
+Тогда-вид tsrglide_15 TSR 100 %, glide 2.69 cm/frame (TSR-REST's pins): no more shimmer than before, pose 15
+Когда --subject viewport set Camera.Glide 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Порог still_15 flickerblock:still_1 < 0.1
+Порог pan2_0 flicker:pan_0 < 0.16
+Порог pan2_15 flicker:pan_15 < 0.16
+Порог fly2_0 flicker:fly_0 < 0.16
+Порог fly2_15 flicker:fly_15 < 0.16
+Порог kf_63 sparkle:kf < 70
+Порог taaglide_15 flickerblock:taaglide_0 < 16.25
+Порог tsrglide_15 flickerblock:tsrglide_0 < 16.65
+Порог pan_15 flickerblock:pan_0 < 7.8
+Порог fly_15 flickerblock:fly_0 < 19.9

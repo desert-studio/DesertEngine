@@ -3,11 +3,13 @@ Shader "SMAABlend"
 {
     Fragment
     {
-        // SMAA pass 3: neighborhood blending. Reads the tonemapped color + the blend-weights texture and
-        // produces the final anti-aliased color.
+        // SMAA pass 3: neighborhood blending. Reads the encoded scene colour (SMAAEncode) + the blend-weights
+        // texture and writes the anti-aliased scene colour, decoded (Programs/FXAA/PostAAEncoding.glslh
+        // PostAADecode) - the scene colour again, at the render extent, before any upscale (GRASS-COVERAGE D9).
         // The one sampler state of every input below (separate textures); Common/SMAA.glslh samples through it.
         Uniform(6) sampler LinearClampSampler;
         #include <Common/SMAA.glslh>
+        #include <Programs/FXAA/PostAAEncoding.glslh>
 
         In(0)  vec2 v_TexCoord;
         Uniform(2) texture2D ColorTexture;
@@ -30,7 +32,8 @@ Shader "SMAABlend"
             oColor = vec4( vec3( min( wmag * 4.0, 1.0 ) ), 1.0 );
             return;
         #else
-            oColor = SMAANeighborhoodBlending( ColorTexture, BlendTexture, v_TexCoord, metrics );
+            const vec4 blended = SMAANeighborhoodBlending( ColorTexture, BlendTexture, v_TexCoord, metrics );
+            oColor             = vec4( PostAADecode( blended.rgb ), blended.a );
         #endif
         }
     }

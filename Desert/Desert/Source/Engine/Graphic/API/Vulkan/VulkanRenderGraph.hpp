@@ -8,6 +8,7 @@
 #include <Engine/Graphic/API/Vulkan/VulkanRecordContext.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanResourceSharing.hpp>
 #include <Engine/Graphic/AllocationLedger.hpp>
+#include <Engine/Graphic/ContentCapacity.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanSamplerCache.hpp>
 #include <Engine/Graphic/RDG/RDGBuilder.hpp>
 
@@ -870,9 +871,15 @@ namespace Desert::Graphic::API::Vulkan
     // copy is a TRANSFER-stage write, the stage and access vkCmdUpdateBuffer had: the graph's barriers around
     // the upload are unchanged.
     //
-    // OVERFLOW: a request that does not fit the slot's current block opens a fresh block (error as value when the
-    // allocator refuses one); the next BeginFrameSlot of that slot folds its blocks into one of their total size,
-    // so a frame that overflowed once fits in one block from then on.
+    // SIZE (MEM-BUDGET5 D3, Graphic/ContentCapacity.hpp): a slot holds what its last frame staged plus an eighth,
+    // in whole MiB. BeginFrameSlot decides by kRule on the bytes the slot staged in its previous frame: Grow and
+    // Shrink make the slot one block of the decided capacity, Release (nothing staged for ShrinkFrames frames)
+    // holds nothing, Keep after an overflowed frame folds the blocks into one. The block is made by the first
+    // Allocate of the frame, so a refusal reaches the upload as an error value.
+    //
+    // OVERFLOW: a request that does not fit the slot's current block opens a block of the bytes missing to the
+    // rule's capacity for the frame's content so far (error as value when the allocator refuses one); the next
+    // decision of that slot makes it one block again.
     class VulkanRdgUploadRing final
     {
     public:
@@ -914,12 +921,17 @@ namespace Desert::Graphic::API::Vulkan
         };
         struct Slot
         {
-            std::vector<std::unique_ptr<Block>> Blocks;   // the last one is being filled
-            uint64_t                            Head = 0; // first free byte of Blocks.back()
-            uint64_t                            Want = 0; // the size the next first block is made with
+            std::vector<std::unique_ptr<Block>> Blocks;     // the last one is being filled
+            uint64_t                            Head   = 0; // first free byte of Blocks.back()
+            uint64_t                            Held   = 0; // the bytes of Blocks together
+            uint64_t                            Staged = 0; // the bytes the slot's current frame staged
+            ContentCapacityState                Capacity;   // decided by BeginFrameSlot under kRule
         };
-        static constexpr uint64_t kFirstBlockBytes = 1ull << 20;
-        static constexpr uint64_t kAlignment       = 16;
+        // The slot's size rule: 1 MiB granules, an eighth above the content, eight decisions under half before it
+        // shrinks, nothing held when nothing is staged.
+        static constexpr ContentCapacityRule kRule{
+             .Granule = 1ull << 20, .GrowthDivisor = 8, .ShrinkFrames = 8, .ReleasesWhenEmpty = true };
+        static constexpr uint64_t kAlignment = 16;
 
         // A mapped host-coherent TRANSFER_SRC block of @p bytes into @p out, or the reason it could not be made.
         [[nodiscard]] Common::BoolResultStr MakeBlock( uint64_t bytes, std::unique_ptr<Block>& out ) const noexcept;

@@ -1,0 +1,138 @@
+# GRASS-FSR-ROOT-KO2: the exposure FSR is handed. Auto exposure: UpscalerExposure writes 1 / adapted luminance. Manual exposure: the upscaler gets System.White, so FSR's exposure is 1.0 at every ManualExposureEV100 - the same view at another FSR working point. TAA (reads no exposure) is the control at each brightness. All at rest, near pose.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure true
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series ataa --warmup 60
+Тогда-вид ataa_15 TAA, auto exposure, at rest
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series afsr --warmup 60
+Тогда-вид afsr_15 FSR, auto exposure (FSR exposure = 1 / adapted luminance), at rest
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure false
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 0
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mtaa0 --warmup 60
+Тогда-вид mtaa0_15 TAA, manual exposure EV100 0, at rest: the control at this brightness
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mfsr0 --warmup 60
+Тогда-вид mfsr0_15 FSR, manual exposure EV100 0 (FSR exposure = 1.0), at rest
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 1
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mtaa1 --warmup 60
+Тогда-вид mtaa1_15 TAA, manual exposure EV100 1, at rest: the control at this brightness
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mfsr1 --warmup 60
+Тогда-вид mfsr1_15 FSR, manual exposure EV100 1 (FSR exposure = 1.0), at rest
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 2
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mtaa2 --warmup 60
+Тогда-вид mtaa2_15 TAA, manual exposure EV100 2, at rest: the control at this brightness
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mfsr2 --warmup 60
+Тогда-вид mfsr2_15 FSR, manual exposure EV100 2 (FSR exposure = 1.0), at rest
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 3
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mtaa3 --warmup 60
+Тогда-вид mtaa3_15 TAA, manual exposure EV100 3, at rest: the control at this brightness
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mfsr3 --warmup 60
+Тогда-вид mfsr3_15 FSR, manual exposure EV100 3 (FSR exposure = 1.0), at rest
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 4
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mtaa4 --warmup 60
+Тогда-вид mtaa4_15 TAA, manual exposure EV100 4, at rest: the control at this brightness
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда frames 16 --series mfsr4 --warmup 60
+Тогда-вид mfsr4_15 FSR, manual exposure EV100 4 (FSR exposure = 1.0), at rest
+Когда set 8180000000000003 PostProcessVolumeData.Settings.ManualExposureEV100 0
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure true
+Порог afsr_15 flickermoved:afsr_0 < 0.45

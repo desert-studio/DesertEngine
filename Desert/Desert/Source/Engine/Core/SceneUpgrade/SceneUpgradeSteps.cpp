@@ -14,6 +14,7 @@
 #include <Engine/Core/SceneUpgrade/Steps/V78ExposureBiasOnly.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/V79UnbuiltLightmaps.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/V80WaterBodyRetiredKeys.hpp>
+#include <Engine/Core/SceneUpgrade/Steps/V81LoadingScreen.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/WP13EntityHLODLayer.hpp>
 #include <Engine/Core/SceneUpgrade/Steps/WP14ImpostorLayers.hpp>
 
@@ -42,6 +43,7 @@ namespace Desert::Core
                           &RunUnbuiltLightmaps },
              UpgradeStep{ UpgradeChain::Scene, kSceneVersionWaterBodyRetiredKeys, "WaterBodyRetiredKeys",
                           &RunWaterBodyRetiredKeys },
+             UpgradeStep{ UpgradeChain::Scene, kSceneVersionLoadingScreen, "LoadingScreen", &RunLoadingScreen },
              UpgradeStep{ UpgradeChain::WorldPartition, kWorldPartitionVersionEntityHLODLayer, "EntityHLODLayer",
                           &RunEntityHLODLayer },
              UpgradeStep{ UpgradeChain::WorldPartition, kWorldPartitionVersionImpostorLayers, "ImpostorLayers",

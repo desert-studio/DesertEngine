@@ -72,10 +72,10 @@
                     ]
                 ]
             },
-            "Density": 26000.0,
+            "Density": 36000.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2000,
-            "EndCullDistance": 6000,
+            "EndCullDistance": 24000,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -164,10 +164,10 @@
                     ]
                 ]
             },
-            "Density": 650.0,
+            "Density": 800.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2000,
-            "EndCullDistance": 6000,
+            "EndCullDistance": 24000,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -208,10 +208,10 @@
                 "Guid": "d3bd81114a742dcc6b7a3037c7dd83d7",
                 "Path": "Environments/FieldBarn/Meshes/grass_bermuda_01/grass_bermuda_01_grass_bermuda_01_medium_a.stmesh"
             },
-            "Density": 60.0,
+            "Density": 500.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -252,10 +252,10 @@
                 "Guid": "d3bd83114a7431326b7a3237c7dd873d",
                 "Path": "Environments/FieldBarn/Meshes/grass_bermuda_01/grass_bermuda_01_grass_bermuda_01_medium_c.stmesh"
             },
-            "Density": 60.0,
+            "Density": 500.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -296,10 +296,10 @@
                 "Guid": "9cf601bde61059a737e2cbfe2972b75a",
                 "Path": "Environments/FieldBarn/Meshes/grass_medium_01/grass_medium_01_grass_medium_01_tall_a.stmesh"
             },
-            "Density": 20.0,
+            "Density": 200.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2100.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -340,10 +340,10 @@
                 "Guid": "dc79330d95aa4bc061fd1391af45ef3f",
                 "Path": "Environments/FieldBarn/Meshes/grass_medium_02/grass_medium_02_grass_medium_02_c.stmesh"
             },
-            "Density": 30.0,
+            "Density": 300.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2700.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0
@@ -384,10 +384,10 @@
                 "Guid": "cd74a16ddc880a854133d45d2744bff4",
                 "Path": "Environments/FieldBarn/Meshes/dandelion_01/dandelion_01_dandelion_01_a.stmesh"
             },
-            "Density": 15.0,
+            "Density": 600.0,
             "PlacementJitter": 1.0,
             "StartCullDistance": 2400.0,
-            "EndCullDistance": 8000.0,
+            "EndCullDistance": 24000.0,
             "AllowedDensityRange": {
                 "Min": 0.0,
                 "Max": 1.0

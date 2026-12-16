@@ -24,9 +24,10 @@
 #      same census PackagedContentTrees() ships for a game, and Desert/Tests/Editor/PackagedContent
 #      asserts the two agree.
 #   2. the sandbox descriptor, Desert.deproj.
-#   3. the CLOSURE of its DefaultScene — computed by Tools/AssetClosure, which walks the editor's own
-#      asset reference graph. Not a list in this file: content moves every week and a stale list fails
-#      in the direction where the package still starts and shows an empty world.
+#   3. the CLOSURE of its DefaultScene — computed by Tools/AssetClosure, which walks the header GUID
+#      graph (AssetMigrate, the closure the editor's Migrate copies). Not a list in this file: content
+#      moves every week and a stale list fails in the direction
+#      where the package still starts and shows an empty world.
 #
 # WHY Content.dpak AND Content.manifest ARE NOT WRITTEN HERE, measured 2026-09-08 on the Debug drop.
 # `VFS::MountPak` has exactly ONE non-test call site in this repository —
@@ -94,8 +95,9 @@ done
 # nothing about it needs rebasing (a GAME's does — see PackagedDescriptor()).
 cp "$PROJECT" "$OUT/"
 
-# The scene's closure. The tool's exit code is the check — its stdout is a file list and an empty one
-# would be indistinguishable from "this scene needs nothing", so it refuses rather than printing none.
+# The scene's closure. The tool's exit code is the check — its --out file is a key list and an empty
+# one would be indistinguishable from "this scene needs nothing", so it refuses rather than writing
+# none. Its stdout is the one [AssetMigrate] report line.
 CLOSURE="$(mktemp)"
 trap 'rm -f "$CLOSURE"' EXIT
 "$BIN/AssetClosure" "$PROJECT" --out "$CLOSURE"

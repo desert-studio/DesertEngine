@@ -52,14 +52,17 @@ namespace Desert::Runtime
         /// repeat across the object is assumed, and 2 keeps a texture tiled twice across its mesh sharp (UE reads
         /// the mesh's own UV density, FStreamingTextureBuildInfo::TexelFactor -- not carried by our meshes yet).
         float TexelsPerPixel = 2.0f;
-        /// Frames a texture may go without any draw asking for it before it falls back to its tail.
+        /// View frames a texture may go without any draw asking for it before it falls back to its tail. A view
+        /// frame is a take of the demand in which a view opened a frame (TextureDemandFrame::ViewDrew); a loop
+        /// iteration no view rendered in does not count, so an idle editor ages nothing (UE ages a texture from
+        /// the last time a view rendered it, FStreamingRenderAsset::LastRenderTime).
         uint32_t UnseenFrames = 120;
-        /// Frames the largest screen size a texture was asked for is held before a smaller ask replaces it (UE
-        /// FStreamingRenderAsset keeps the max over its update window). A take can land while the render task
-        /// still notes the frame before (OVERLAP-ON-1), so one take may carry only that frame's far draws; the
-        /// held peak keeps such a take from dropping the mips the next take asks for again.
+        /// View frames (as above) the largest screen size a texture was asked for is held before a smaller ask
+        /// replaces it (UE FStreamingRenderAsset keeps the max over its update window). A take can land while the
+        /// render task still notes the frame before (OVERLAP-ON-1), so one take may carry only that frame's far
+        /// draws; the held peak keeps such a take from dropping the mips the next take asks for again.
         uint32_t HoldFrames = 60;
-        /// Frames between two pool lines in the log (only when the pool changed).
+        /// View frames (as above) between two pool lines in the log (only when the pool changed).
         uint32_t LogEveryFrames = 120;
     };
 
@@ -174,6 +177,19 @@ namespace Desert::Runtime
         /// takes no exclusive lock.
         void UpdateStreaming();
 
+        /// DETERMINISTIC STREAMING (GRASS-FLICKER-CYCLE D6/D7; UE IStreamingManager::BlockTillAllRequestsFinished,
+        /// which a movie render calls on every frame). While on, UpdateStreaming returns only when every move it
+        /// listed is settled: it starts the reads, waits for their cooks (TextureUploadQueue) and for the upload
+        /// batches (Graphic::GpuBatch::Wait), pumps them itself (PumpUploads, with no per-frame byte budget) and
+        /// scans again, until a scan lists no move and InFlight() == 0. The hand-offs it queued (AdoptAtHandOff,
+        /// StreamOutAtHandOff) run before this frame's views are drawn, as any streamed move's do. The frame then
+        /// samples exactly the mips the fit granted to the demand UpdateStreaming took - a function of the frames
+        /// played, never of the wall clock. A read that fails settles as it does unblocked (FinishCook) and ends
+        /// the wait: no time-out, no retry. Off (the default) nothing waits. Main thread; the caller that owns a
+        /// run of deterministic frames (the editor's frame burst) turns it on for that run and off after it.
+        void SetStreamingBlocking( bool blocking );
+        [[nodiscard]] bool StreamingBlocking() const;
+
         /// THE WARMUP'S QUESTION (WP-HLOD-WARMUP; UE's HLOD warmup asks the streamer before a swap): is @p handle
         /// drawn right now at the mips a draw @p screenPixels across needs - or, when the last streaming step's
         /// pool fit granted an ask that large less, at what it granted (waiting would bring no more)? Starts
@@ -191,6 +207,18 @@ namespace Desert::Runtime
         /// only the read, not the cook or the upload, so a gate on it alone opened while two thirds of Bistro's
         /// textures still drew the white slot default.
         std::size_t InFlight() const;
+
+        /// THE STREAMER'S PART OF "THE WORLD IS RESIDENT" (LOAD-POPIN D6; UE
+        /// IStreamingManager::BlockTillAllRequestsFinished before the movie player's LoadingIsDone): InFlight()
+        /// plus the raises the last UpdateStreaming scan listed under the pool's fit (WantedFirstMip above
+        /// ResidentFirstMip) and did not commit (a row the commit found moved, left for the next scan). A raise
+        /// committed is a cook, so it is in InFlight() until its levels are resident. Main thread: the count is
+        /// the frame loop's own, written by UpdateStreaming.
+        [[nodiscard]] std::size_t PendingMoves() const;
+
+        /// Monotonic: every raise UpdateStreaming began ("[TextureStreaming] '...' reads mip a -> b from its
+        /// asset"). ContentWork's Started and the boot report's mip-raises-after-reveal count it. Main thread.
+        [[nodiscard]] uint64_t RaisesBegun() const;
 
         void Clear();
 
@@ -215,10 +243,10 @@ namespace Desert::Runtime
             /// a material whose Require saw Pending before the upload still registers, and that settle takes it.
             bool SettleQueued = false;
             /// Streaming: the asset's level 0 size and every level's bytes (known after the first read), the
-            /// level the built image starts at, the level the running read will start at, and the last frame a
-            /// draw asked for the texture with how many screen pixels. The last two belong to the frame loop:
-            /// UpdateStreaming alone reads and writes them, under the SHARED lock (no worker touches them), so a
-            /// frame's screen demand takes no exclusive lock.
+            /// level the built image starts at, the level the running read will start at, and the last view frame
+            /// (m_StreamingFrame) a draw asked for the texture with how many screen pixels. The last two belong to
+            /// the frame loop: UpdateStreaming alone reads and writes them, under the SHARED lock (no worker
+            /// touches them), so a frame's screen demand takes no exclusive lock.
             uint32_t              FullWidth = 0, FullHeight = 0;
             std::vector<uint64_t> LevelBytes;
             uint32_t              ResidentFirstMip  = 0;
@@ -230,11 +258,18 @@ namespace Desert::Runtime
             /// pool fit left it (larger = the pool took levels back). The frame loop's, as the two above.
             uint32_t WantedFirstMip = Graphic::Texture2D::kStreamingTail;
             uint32_t FitFirstMip    = Graphic::Texture2D::kStreamingTail;
+            /// The finest level this source can be made resident at (NAMAQ-PROJECT D8): a raise to level N that
+            /// failed (a level larger than the upload ring, a read the cook refused) sets it to N + 1, so no later
+            /// step asks for N again - a refusal is final, as a failed first read is (Failed). It only rises; a
+            /// new source (Register) starts it at 0 again. Written by FinishCook's exclusive commit, read by
+            /// FirstMipFor.
+            uint32_t ReachableFirstMip = 0;
         };
 
         /// The first level a draw @p asked pixels across needs (UE FStreamingRenderAsset::GetWantedMips): the
-        /// smallest that still gives the screen the texels it covers; the tail for 0. The one rule UpdateStreaming
-        /// and WarmthFor both apply.
+        /// smallest that still gives the screen the texels it covers; the tail for 0; never finer than the row's
+        /// ReachableFirstMip. The one rule UpdateStreaming and WarmthFor both apply, so a warmup never waits for a
+        /// level the streamer will not ask for again.
         static uint32_t FirstMipFor( const Entry& entry, float asked, const TextureStreamingSettings& settings );
         /// The tail: the first level no larger than TailSize on its longer side.
         static uint32_t TailMipOf( const Entry& entry, const TextureStreamingSettings& settings );
@@ -317,7 +352,15 @@ namespace Desert::Runtime
         mutable uint64_t                m_NextCookTicket = 0;
         TextureUploadSettings           m_UploadSettings;
         TextureStreamingSettings        m_StreamingSettings;
+        // SetStreamingBlocking: UpdateStreaming settles every move it lists before it returns. Main thread only.
+        bool                            m_StreamingBlocking = false;
+        /// The streaming clock, in view frames: the takes of the demand in which a view opened a frame
+        /// (TextureDemandFrame::ViewDrew). UpdateStreaming steps it, and every window above is measured on it.
         uint64_t m_StreamingFrame = 0;
+        /// PendingMoves' second part: the raises the last scan listed and its commit did not begin. Main thread.
+        std::size_t m_RaisesUncommitted = 0;
+        /// RaisesBegun: every raise a commit began, never lowered (Clear keeps it: a counter, not a table row).
+        uint64_t m_RaisesBegun = 0;
         // The pool's share of the video memory. Weighs twice a view's shadow histories: a texture below its size
         // blurs the whole picture, a light past its history reads its shadow map.
         Graphic::GpuMemoryBudget::Client m_PoolBudget{ "Texture streaming", 2.0f };

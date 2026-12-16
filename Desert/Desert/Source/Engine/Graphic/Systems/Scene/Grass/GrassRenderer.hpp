@@ -2,6 +2,7 @@
 
 #include <Common/Core/Math/AABB.hpp>
 #include <Engine/Assets/FrameRetireQueue.hpp>
+#include <Engine/Graphic/GpuMemoryBudget.hpp>
 #include <Engine/Graphic/GpuInstances.hpp>
 #include <Engine/Graphic/InstanceWind.hpp>
 #include <Engine/Graphic/Materials/MaterialInstance.hpp>
@@ -12,6 +13,7 @@
 #include <Engine/Graphic/Systems/RenderSystem.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassBladeRayTracing.hpp>
 #include <Engine/Graphic/Systems/Scene/Grass/GrassFieldLens.hpp>
+#include <Engine/Graphic/Systems/Scene/Grass/GrassTileLevels.hpp>
 #include <Engine/Graphic/VirtualGeometry/VirtualGeometryLayout.hpp>
 #include <Engine/ShaderResources/StorageBuffer.hpp>
 
@@ -120,8 +122,7 @@ namespace Desert::Graphic::System
 
     // A grass mesh's bounding radius about its root (cm at scale 1, from its local bounds): its bounds' half
     // diagonal plus the centre's horizontal offset - what the far LOD measures an instance's screen size by
-    // (GrassRenderer::PrepareVariety) and the ground's far cover the meshes' far LOD distance by
-    // (LandscapeECSSystem: TerrainInstance::GrassCoverFarLodRadius).
+    // (GrassRenderer::PrepareVariety).
     [[nodiscard]] inline float GrassFarLodRadius( const Common::Math::AABB& bounds )
     {
         const glm::vec3 centre = ( bounds.Min + bounds.Max ) * 0.5f;
@@ -288,12 +289,26 @@ namespace Desert::Graphic::System
             return m_VisibilityRows;
         }
 
-        // FPS-GRASS-RESOLVE: the first raster-stream row of every section (blade variety, mesh section) the last
-        // AddFrame handed rows to, ascending - the sections' table "Grass: Visibility Material Depth" maps a
-        // word's row to its section's material depth with (VirtualGeometry::VisibilityBuffer::AddFrame).
+        // FPS-GRASS-RESOLVE: the first raster-stream row of every BLADE variety the last AddFrame handed rows to,
+        // ascending, in [0, B) - the sections' table "Grass: Visibility Material Depth" maps a word's row to its
+        // section's material depth with (VirtualGeometry::GrassVisibilitySections::BladeFirstRows).
         [[nodiscard]] std::span<const uint32_t> VisibilitySectionFirstRows() const noexcept
         {
             return m_VisibilitySectionFirstRows;
+        }
+        // GRASS-GPU-BASES: the setup record (GrassMeshSectionRows, in BladeSetupRef's buffer) of every tabled mesh
+        // section of the last AddFrame's section list, in list order - their first rows ascend in [B, E), written
+        // by GrassCull's FIRSTS (VirtualGeometry::GrassVisibilitySections::MeshSectionRecords). Empty when the
+        // frame has no setup buffer.
+        [[nodiscard]] std::span<const uint32_t> VisibilityMeshSectionRecords() const noexcept
+        {
+            return m_VisibilityMeshSectionRecords;
+        }
+        // GRASS-GPU-BASES: the view's mesh range [x = B, y = E) of the last AddFrame (VarietyMeshRows): the blades'
+        // rows end at B; E = VisibilityRows().
+        [[nodiscard]] glm::uvec2 VisibilityMeshRows() const noexcept
+        {
+            return m_VisibilityMeshRows;
         }
 
         // This frame's blade BLAS requests and resident BLASes (after AddFrame): the view's TLAS block hands them
@@ -303,13 +318,15 @@ namespace Desert::Graphic::System
             return m_BladeRayTracing;
         }
 
-        // THE CONTROL GATE'S QUESTION (PendingWork::GrassInstances, GRASS-SETTLE p14): the last AddFrame drew a
-        // variety whose instance buffer may hold fewer instances than its generator keeps - its first count has
-        // not come back yet (capacity zero), or a read-back count overflowed the capacity the frame was drawn with
-        // (a camera cut: the buffers are sized by the PREVIOUS view's count, and GrassGenerate drops everything
-        // past them, a straight-edged block of cells losing its meshes). Clears once every drawn variety has had
-        // the swapchain's frames in flight worth of read-backs within its capacity since the last overflow. UE's
-        // automated screenshot waits for the grass builds the same way (the async grass tasks must finish).
+        // THE CONTROL GATE'S QUESTION (PendingWork::GrassInstances, GRASS-SETTLE p14; GRASS-STABLE): the last
+        // AddFrame drew a variety with a tile that draws short (missing, stale, approached) still to build that a
+        // coming frame CAN build - a slot of its pool is free for it. A tile with no slot, or whose records pass
+        // the view's fixed row budget (GrassCull drops it, the far edge), never waits: it is dropped and counted.
+        // GRASS-CUT-SETTLE D3: the short tiles are built first, at a quota latched to ceil(short tiles /
+        // kGrassSettleFrames) (at least kGrassTileBuildsPerFrame, VarietyGpu::TileBuildQuota), so the gate clears
+        // within kGrassSettleFrames walked frames of the eye's last jump - a constant, not the content's tile
+        // count - and never on a read-back. UE's automated screenshot waits for the grass builds the same way (the
+        // async grass tasks must finish).
         [[nodiscard]] bool InstancesSettling() const noexcept
         {
             return m_Settling;
@@ -400,18 +417,35 @@ namespace Desert::Graphic::System
             {
             }
 
-            // Hands @p range @p bytes (aligned) of the pool, releasing what it held first: the lowest free run
-            // that fits, else the end. False (@p range empty): the pool would pass a storage buffer's 4 GB.
+            // Hands @p range @p bytes (aligned) of the pool. MEM-BUDGET2 D12: a range that already holds that
+            // many keeps them (same offset, nothing parked, nothing appended); otherwise what it held is released
+            // first and it takes the lowest free run that fits, else the end. The pool knows @p range as the
+            // holder until Release (Repack moves its Offset): a holder lives at one address while it holds a range
+            // (a VarietyGpu node, a renderer member) and is never copied over. False (@p range empty): the pool
+            // would pass a storage buffer's 4 GB.
             [[nodiscard]] bool Allocate( PoolRange& range, uint64_t bytes );
             // Gives @p range's bytes back once no frame in flight reads them (SCAL-COVER: frame-fenced, see
             // m_Retired); @p range is empty at once.
             void Release( PoolRange& range );
+            // MEM-BUDGET2 D12, render thread, at the frame's start before any Allocate or any read of an Offset
+            // (GrassRenderer::PrepareFrame): when the last Commits found the live bytes under 3/4 of the room for
+            // MaxFramesInFlight frames, every live range is packed from offset 0 in offset order (its holder's
+            // Offset moves) and the next Commit remakes the pool at the live bytes, its Copy passes carrying each
+            // range from its old offset. A readback pool is never packed (its frame copies are the GPU's).
+            void Repack();
             // Once a frame, after every Allocate of it: the device-local buffer is (re)made when the ranges
-            // handed out passed its room, then imported into @p graph and registered once (Ref). CPU-GRASS-POOL-3
-            // (UE GPU Scene's resize, AddCopyBufferPass): a grown pool's predecessor is copied into it by a Copy
-            // pass of @p graph, so every range keeps its offset and its contents and only Address moves. Epoch
-            // counts the pools whose ranges hold nothing carried: the first, and one whose copy could not run.
+            // handed out passed its room - to exactly the bytes they span (MEM-BUDGET2 D12) - or when Repack
+            // packed them, then imported into @p graph and registered once (Ref). CPU-GRASS-POOL-3 (UE GPU
+            // Scene's resize, AddCopyBufferPass): a grown pool's predecessor is copied into it by a Copy pass of
+            // @p graph, so every range keeps its contents (a grown one its offset too, a packed one its new
+            // offset) and Epoch moves. Epoch also counts the pools whose ranges hold nothing carried: the first,
+            // and one whose copy could not run.
             [[nodiscard]] Common::BoolResultStr Commit( RDG::Builder& graph );
+            // The last Commit remade the pool for a Repack (not for a growth).
+            [[nodiscard]] bool Repacked() const noexcept
+            {
+                return m_Repacked;
+            }
             [[nodiscard]] uint64_t              Address( const PoolRange& range ) const noexcept
             {
                 return m_Address + range.Offset;
@@ -441,6 +475,27 @@ namespace Desert::Graphic::System
             uint64_t                                        m_Room    = 0; // m_Buffer's bytes
             uint64_t                                        m_End     = 0; // the bytes the ranges span
             uint64_t                                        m_Epoch   = 0;
+            // MEM-BUDGET2 D12, THE LIVE RANGES: each handed-out range with its holder (Repack moves the holder's
+            // Offset), the bytes they hold, the Commits in a row that found them under 3/4 of m_Room, a Repack
+            // due, and the moves a done Repack owes the next Commit (old offset, new offset, bytes).
+            struct HeldRange
+            {
+                PoolRange* Holder = nullptr;
+                PoolRange  Range;
+            };
+            struct RangeMove
+            {
+                uint64_t From  = 0;
+                uint64_t To    = 0;
+                uint64_t Bytes = 0;
+            };
+            std::vector<HeldRange>                          m_Held;
+            uint64_t                                        m_LiveBytes   = 0;
+            uint32_t                                        m_SlackFrames = 0;
+            bool                                            m_RepackDue   = false;
+            bool                                            m_PackOwed    = false; // Repack ran, Commit not yet
+            bool                                            m_Repacked    = false;
+            std::vector<RangeMove>                          m_Moves;
             std::vector<PoolRange>                          m_Free; // by offset, never adjacent, never at the end
             // SCAL-COVER: a released range, parked with the frame that released it. The frames in flight before
             // it may still read its bytes, so it joins m_Free only once the engine's one retire rule says no
@@ -471,7 +526,6 @@ namespace Desert::Graphic::System
         struct VarietyGpu
         {
             class Desert::Mesh*                             Mesh     = nullptr;
-            uint32_t                                        Capacity = 0;
             // The slots one bin list gives the variety's sections this frame, and its casting ones
             // (MeshRenderer::DrawBinSlots): what AddDrawGather sizes the tables by.
             uint32_t                                        BinSlots     = 0;
@@ -486,7 +540,7 @@ namespace Desert::Graphic::System
             // The static half of the four args ranges (the records and bucket tables BuildVariety states), kept
             // so a remade args pool (Epoch: its ranges start empty) gets them anew; ArgsEpoch: the args pool's
             // Epoch they were last uploaded in (0: never - a (re)build uploads them on its first frame).
-            std::vector<uint32_t> ArgsWords, CameraArgsWords, PostArgsWords, CascadeArgsWords;
+            std::vector<uint32_t> ArgsWords, CameraArgsWords, PostArgsWords, CascadeArgsWords, TraceArgsWords;
             uint64_t              ArgsEpoch = 0;
             // CPU-GRASS-POOL-8: the instances and args pools' Epochs the lists were last culled in
             // (CommitListPools, once a frame after every variety applied): a remade pool's ranges hold nothing, so
@@ -512,25 +566,24 @@ namespace Desert::Graphic::System
             bool                                            ShapeRemade = false;
             std::vector<GrassMeshVisibilityGpu>             MeshVisibilityRows;
             std::vector<uint8_t>                            MeshVisibilityTabled;
+            // Per section: its untabled log line was said (PrepareVariety; cleared when it is tabled again).
+            std::vector<uint8_t>                            MeshUntabledSaid;
             uint32_t                                        Buckets     = 1;
             // The first bucket below kMinScreenRadiusForDepthPrepass through this frame's lens (MeshRenderer::
             // GpuInstancedRenderData::PrepassBuckets); Buckets: every bucket is prepassed.
             uint32_t              PrepassBuckets = 1;
-            std::vector<uint32_t> BucketCapacities; // what Args' bucket table was written with
-            // GPU-count feedback (GrassCull FinalizeFull): per frame in flight, each bucket's unclamped count and
-            // a written mark, read back FramesInFlight frames later; LowFrames counts, per bucket, the frames in a
-            // row its capacity has been at least two steps above what the counts ask for (the shrink's
-            // hysteresis). CPU-GRASS-POOL-7: Feedback is a range of m_FeedbackPool (one readback buffer for every
-            // variety), and FeedbackMark the written mark GrassCull's FinalizeFull stamps into it (the variety
-            // table's FeedbackMark): unique to this range's hand-out, so a copy the range's previous holder wrote,
-            // or one a remade pool never had written, is told apart from this variety's own counts.
+            // GRASS-STABLE, THE GPU'S STATS (GrassCull FinalizeFull): per frame in flight, each bucket's count,
+            // the drawn counts and the records dropped past RowBudget, read back FramesInFlight frames later for
+            // the profiler and the log - nothing is sized or gated by them. CPU-GRASS-POOL-7: Feedback is a range
+            // of m_FeedbackPool (one readback buffer for every variety), and StatsMark the mark GrassCull's
+            // FinalizeFull stamps into it (the variety table's StatsMark): unique to this range's hand-out, so a
+            // copy the range's previous holder wrote, or one a remade pool never had written, is told apart from
+            // this variety's own counts.
             PoolRange                                       Feedback;
-            uint32_t                                        FeedbackMark = 0;
-            std::vector<uint32_t>                           LowFrames;
-            // Read-backs still to come, after the last one that overflowed a bucket, before this variety's draw is
-            // known to hold every instance kept (InstancesSettling); Truncated: that overflow has been logged.
-            uint32_t                                        SettleReads = 0;
-            bool                                            Truncated   = false;
+            uint32_t                                        StatsMark = 0;
+            // GRASS-STABLE: the tiles the last walk (UpdateTiles) dropped for want of a free slot - counted, never
+            // waited for (InstancesSettling).
+            uint32_t TilesDropped = 0;
             // GRASS-VIS-7: the drawn counts this frame's Feedback copy held (GrassCull FinalizeFull, FramesInFlight frames
             // ago): the full list's, the camera's phase 1's, phase 2's appended; none before its first write.
             std::optional<glm::uvec3>                       Drawn;
@@ -541,14 +594,14 @@ namespace Desert::Graphic::System
             uint64_t                                        DrawnCameraTriangles = 0u;
             GpuInstanceRefs                                 Refs;
             // GRASS-VIS, the camera's list (List not None: CameraIds / CameraArgs sized like FullIds / Args;
-            // PlanesAndHzb: Candidates / PostArgs too; otherwise one-word stand-ins the passes bind and never
-            // touch): CameraIds / CameraArgs the instances inside the camera's planes that last frame's HZB does
-            // not hide plus phase 2's, Candidates the hidden ones' spheres and rows, PostArgs phase 2's draw
-            // records.
+            // PlanesAndHzb: PostArgs too; otherwise a one-word stand-in the passes bind and never touch):
+            // CameraIds / CameraArgs the instances inside the camera's planes that last frame's HZB does not hide
+            // plus phase 2's, PostArgs phase 2's draw records. The hidden ones' candidates are the view's
+            // (MEM-BUDGET4 D2, m_ViewCandidates): the variety's share is its rows' (SetupFirst, RowBudget), so it
+            // holds no range of the candidates pool and a remade variety hands nothing out.
             CameraList                                      List = CameraList::Planes;
             PoolRange                                       CameraIds;  // of m_IdsPool
             PoolRange                                       CameraArgs; // of m_ArgsPool
-            PoolRange                                       Candidates; // of m_CandidatesPool (CPU-GRASS-POOL-1)
             PoolRange                                       PostArgs;   // of m_ArgsPool
             GpuInstanceRefs     CameraRefs; // phase 1's draws
             GpuInstanceRefs                                 PostRefs;   // phase 2's: CameraIds through PostArgs
@@ -566,11 +619,19 @@ namespace Desert::Graphic::System
             // GRASS-CULL-COST-3, THE LAW'S SLOTS (Common/GrassVarietyRows.glslh THE ROWS; UE GPU Scene: an
             // instance's data is written once when it changes, the views only cull it): Instances holds the row
             // the view law made of each record before its chunk's cut, written once per law generation by
-            // GrassCull's LawChunk and read by id by every frame's culls and draws (FPS-ARCH-GRASSROWS);
-            // LawCapacity slots, sized by what the law handed out (LawLowFrames: the frames in a row at half of
-            // it). A remade instances pool is a new law generation (CommitListPools).
-            uint32_t                                        LawCapacity  = 0;
-            uint32_t                                        LawLowFrames = 0;
+            // GrassCull's LawChunk and read by id by every frame's culls and draws (FPS-ARCH-GRASSROWS).
+            // GRASS-STABLE (UE Nanite MaxVisibleClusters): RowBudget rows, the variety's FIXED share of the view's
+            // row budget (VarietyPlan::RowBudget), a sub-range of the view's one range (m_ViewRows, RowBase) that
+            // moves only when the Foliage tier or the plan's set of varieties changes; a record's row is its
+            // tile's TileRowBase plus its rank in the tile, and a tile past it is not drawn (the far edge). A
+            // remade instances pool is a new law generation (CommitListPools).
+            uint32_t RowBudget = 0;
+            // GRASS-MEM (UE GPU Scene / Nanite: instance data is one record an instance, in a buffer made once per
+            // view): the variety's first record of the view's setup records (m_BladeSetup) - its first row of the
+            // view's rows (VarietyPlan::RowBase), so law row i's record is SetupFirst + i and the records are
+            // ViewRowBudget of them, never the raster-stream rows (a mesh section owns RowBudget x its rows per
+            // instance of those).
+            uint32_t SetupFirst = 0;
             // What the view law reads this frame (LawKey: the params with the field eye, the pool's identity, Args,
             // Instances and its room, the field's revision) and what the chunks were last lawed from (LawedKey);
             // LawGeneration counts its changes - a chunk whose law word carries another generation is lawed anew. A
@@ -600,8 +661,8 @@ namespace Desert::Graphic::System
             uint32_t                                        TableWord = 0;
             // GPU-COST-21, THE CASCADES' LISTS (UE: each shadow view culls its instances by its own volume): per
             // cascade view of CascadeMask (list k the k-th set bit) the instances inside that cascade's caster
-            // box, CascadeIds list k at k x Capacity, CascadeArgs per list (CascadeArgWords words) one copy of
-            // Args' layout, its bucket firsts moved by k x Capacity, then the list's REST TWIN (GRASS-SHADOW-1): a
+            // box, CascadeIds list k at k x RowBudget, CascadeArgs per list (CascadeArgWords words) one copy of
+            // Args' layout, its bucket firsts moved by k x RowBudget (GrassCull's), then the list's REST TWIN (GRASS-SHADOW-1): a
             // copy of the records and one rest count per bucket. A bucket's movers (the ring [inner, wind
             // distance) of the list's cascade, MeshRenderer::ShadowWindInnerOf) fill it from its first slot and
             // are what Args' records draw; its rest-pose casters fill it from its last slot and are what the
@@ -622,22 +683,42 @@ namespace Desert::Graphic::System
             // (GrassCull.shader CullInstance: the records the views keep, in Args' buckets; Refs.Ids).
             std::shared_ptr<ShaderResources::StorageBuffer> FieldBuffer;
             PoolRange                                       FullIds;   // of m_IdsPool
+            // GRASS-MEM, THE TRACED LIST (UE RayTracingInstanceCulling: the TLAS takes the instances inside the
+            // ray-tracing cull radius, sized by the ones that pass): the full list's records within TraceSphere,
+            // appended by the same cull into TraceIds through TraceArgs (Args' layout: its own counts, firsts and
+            // capacities - GrassCull's FIRSTS, the prefix cut at TraceRows) and held with the full list.
+            // TraceRows: the variety's share of the view's traced rows (AssignRowBudgets) - the TLAS rows
+            // its levels share; TraceSphere: xyz the field eye that culled it, w the radius whose disc holds at
+            // most TraceRows records (TraceRadius).
+            PoolRange             TraceIds;  // of m_IdsPool
+            PoolRange             TraceArgs; // of m_ArgsPool
+            GpuInstanceRefs       TraceRefs;
+            uint32_t              TraceRows = 0;
+            // GRASS-GPU-BASES: the traced rows TraceIds was sized for (the lists' rebuild key).
+            uint32_t              TraceListRows = 0;
+            glm::vec4             TraceSphere{ 0.0f };
             uint32_t                                        Index = 0; // stable section key base
             // GRASS-TILE-1, THE TILE CACHE (UE LandscapeGrass.cpp: a component's grass is built once by
             // FAsyncGrassBuilder into its HISM and kept while the component is within the cull distance, the
-            // builds budgeted by grass.MaxCreatePerFrame): the variety's world tiles of kGrassTileCells^2 cells
-            // within the cull radius of the eye, each built once into the pool (GrassGenerate.shader Count /
-            // Allocate / Write) and freed when it leaves the radius; the tile cull (GrassGenerate.shader Cull) is
-            // the per-view rest. A tile is built for the nearest the eye stood (BuiltNear, less a hysteresis): its
-            // fade draws past that view's share are not kept, so it is rebuilt when the eye comes nearer, or
-            // recedes far enough to hold too many (UpdateTiles). Stale: built under another lens or Foliage
-            // quality's thinning; it keeps drawing until rebuilt.
-            // CPU-GRASS-POOL-2, THE RESIDENT TILES ARE A RING GRID (UE: a component is found by its section
-            // coordinates, not searched for): tile (x, z) lives in cell (x mod TileRingSide, z mod
-            // TileRingSide) of TileRing, which holds its coordinates. The residents lie within a square of
-            // TileSlots tiles about the eye (UpdateTiles' reach, plus the tile-wide band a resident is kept in),
-            // so a ring two tiles wider than the pool's span never holds two of them in one cell; it is sized
-            // with the pool (fresh).
+            // builds budgeted by grass.MaxCreatePerFrame): the variety's world tiles within the cull radius of
+            // the eye, each built once into a slot of the pool (GrassGenerate.shader Count / Allocate / Write)
+            // and freed when it leaves the radius; the tile cull (GrassGenerate.shader Cull) is the per-view
+            // rest. A tile is built for the nearest the eye stood (BuiltNear, less a hysteresis:
+            // GrassTileBuiltFor): its fade draws past that view's share are not kept, so it is rebuilt when the
+            // eye comes nearer, or recedes far enough to hold too many (UpdateTiles). Stale: built under another
+            // lens or Foliage quality's thinning; it keeps drawing until rebuilt. GRASS-REACH-SLOTS, THE TILES
+            // HAVE LEVELS (GrassTileLevels.hpp; Ghost of Tsushima's grass tiles, a geometry clipmap's rings): a
+            // level-L tile covers 2^L x 2^L level-0 tiles of kGrassTileCells^2 cells in one slot, and is built
+            // where the field keeps at most 4^-L of the cells. The residents are the leaves of a quadtree about
+            // the eye and never overlap (UpdateTiles' walk), so the slots grow with the logarithm of the reach
+            // (GrassTileLevelSlots), not with its square. CPU-GRASS-POOL-2, THE RESIDENT TILES ARE RING GRIDS (UE:
+            // a component is found by its section coordinates, not searched for): a level-L tile (x, z) - in tiles
+            // of its level - lives in cell (x mod TileRingSides[L], z mod TileRingSides[L]) of TileRings[L], which
+            // holds its coordinates (the ring's index is the tile's level). A level's residents lie within
+            // GrassTileLevelSpan tiles of the eye's, so its ring never holds two of them in one cell; the rings
+            // are sized with the pool (fresh) and grow, their residents placed again, when the walk's inputs widen
+            // a level's span. Seen: this walk reached the tile (kept it, rebuilds it or splits it); a resident it
+            // did not reach lies in the band past the radius, or under a tile the walk merges it into.
             struct ResidentTile
             {
                 int32_t  X = 0, Z = 0;
@@ -645,9 +726,10 @@ namespace Desert::Graphic::System
                 float    BuiltNear = 0.0f;
                 bool     Held      = false;
                 bool     Stale     = false;
+                bool     Seen      = false;
             };
-            std::vector<ResidentTile> TileRing;
-            uint32_t                  TileRingSide = 0;
+            std::array<std::vector<ResidentTile>, kGrassTileMaxLevel + 1u> TileRings;
+            std::array<uint32_t, kGrassTileMaxLevel + 1u>                  TileRingSides{};
             std::vector<uint32_t>     FreeSlots;
             uint32_t                                   TileSlots = 0;
             uint32_t                                   TilePages = 0;
@@ -695,8 +777,8 @@ namespace Desert::Graphic::System
             // once a frame); TileSegments holds the indices of this pool's, in its pages' order. TileRoom: the
             // pages the free-page stack in TileWords has room for - every slot's tile at its most pages - and so the
             // most the pool grows to; TileGrowFrom: the first page this frame's growth adds (TilePages: none), which
-            // the Free pass pushes on the stack. TilePoolCapped: the pool was held at the grass pools' share of the
-            // device-local budget (logged once).
+            // the Free pass pushes on the stack. TilePoolCapped: the pool was held at the tile pools' ceiling
+            // (TilePoolCap; logged once).
             std::vector<uint32_t>                                        TileSegments;
             uint32_t                                                     TileRoom       = 0;
             uint32_t                                                     TileGrowFrom   = 0;
@@ -707,6 +789,13 @@ namespace Desert::Graphic::System
             uint32_t                TileFrees  = 0;
             uint32_t                TileBuilds = 0;
             uint32_t                TileCulls  = 0;
+            // GRASS-CUT-SETTLE D3, THE LATCHED BUILD QUOTA (UpdateTiles): 0 while no tile draws short; otherwise
+            // the most ceil(short tiles / kGrassSettleFrames) any walk since the last frame with none asked for.
+            // It grows on a jump of the eye and holds until no short tile is left, so a frame builds
+            // max(kGrassTileBuildsPerFrame, TileBuildQuota) tiles and the short ones are gone within
+            // kGrassSettleFrames frames of the last jump (an unlatched ceil(short / kGrassSettleFrames) would
+            // shrink with them and bound the settle by a logarithm of the content).
+            uint32_t TileBuildQuota = 0;
             // Counts the frames whose tiles changed (built, freed): the tile cull's input (FrameKey).
             uint32_t TileVersion = 0;
             // TURN-CPU-SETUP-1, THE WALK IS KEPT WHILE ITS INPUTS ARE (UE FScene: what does not change between
@@ -715,7 +804,7 @@ namespace Desert::Graphic::System
             // TileWalkKey) and the pool bound they give (TileBound). A frame with the same inputs, after a walk
             // that neither freed nor built a tile in the same pool (TileWalkSettled - a camera that only turns),
             // walks to the same table: UpdateTiles keeps TileEntries, TileCulls and the tiles still waiting for a
-            // slot (TilePending) instead of walking every tile of the square around the eye again.
+            // slot (TilePending) instead of walking the levels' tiles about the eye again.
             std::array<uint32_t, 8> TileWalkKey{};
             uint32_t                TileBound       = 0;
             bool                    TileBoundKnown  = false;
@@ -761,9 +850,19 @@ namespace Desert::Graphic::System
         // True when @p keys (the frame's planned keys) already holds @p variety's key - a content fault, said once
         // per key; the repeat is dropped. Otherwise the key is added to @p keys.
         [[nodiscard]] static bool RepeatedKey( std::unordered_set<uint64_t>& keys, const GrassVarietyDraw& variety );
-        // The counts the GPU wrote into @p plan's entry's feedback range FramesInFlight frames ago, into the plan
+        // The stats the GPU wrote into @p plan's entry's feedback range FramesInFlight frames ago, into the plan
         // (PrepareVariety reads them there) - a StorageBuffer read, so never on the plan task.
         void ReadVarietyFeedback( VarietyPlan& plan ) const;
+        // GRASS-STABLE: every plan's RowBudget, its share of the view's row budget (ViewRowBudget x its
+        // VarietyRowWeight over the plans'), and its RowBase in m_ViewRows, handed out here once per Foliage
+        // tier, with the view's candidates (m_ViewCandidates) when @p list tests the HZB. Render thread,
+        // PrepareFrame, before any PrepareVariety.
+        void AssignRowBudgets( std::vector<VarietyPlan>& plans, CameraList list );
+        // MEM-BUDGET4 D2: @p gpu's share of the view's candidates (m_ViewCandidates) - RowBudget records from its
+        // first row (SetupFirst), as its Instances are of m_ViewRows; the view's stand-in while it holds no
+        // candidate rows (no HZB tested at this tier: the passes bind it and never touch it); empty while the
+        // view holds no range at all.
+        [[nodiscard]] PoolRange ViewCandidatesOf( const VarietyGpu& gpu ) const noexcept;
         // The GPU objects PrepareVariety decided on: a (re)build's blade shape buffer and its data, a mesh
         // variety's section visibility tables. False: the variety is not drawn this frame.
         [[nodiscard]] bool CommitVarietyObjects( const VarietyPlan& plan );
@@ -778,16 +877,22 @@ namespace Desert::Graphic::System
         // The world's SnowDepth (PrepareFrame reads it: the scene renderer is not a task's to touch).
         float m_FrameSnowDepth = 0.0f;
         // GRASS-TILE-1: @p gpu's tiles for this frame's eye - the pool (re)made when the placement or the pool's
-        // room asks for it, tiles past the radius freed, missing / stale ones built nearest first, at most
-        // kGrassTileBuildsPerFrame - and its tile table (VarietyGpu::TileEntries). @p placement / @p thin: the
+        // room asks for it, tiles past the radius freed, the tiles that draw short (missing / stale / approached)
+        // built first and nearest first, then the rest, at most max(kGrassTileBuildsPerFrame, the latched
+        // VarietyGpu::TileBuildQuota): every short tile is built within kGrassSettleFrames frames of the eye's
+        // last jump - and its tile table (VarietyGpu::TileEntries). @p placement / @p thin: the
         // build's inputs (VarietyGpu::PlacementKey / ThinKey); @p cell the grid cell, @p radius the cull radius,
         // @p stray how far an instance lies from its cell (cm). False when a buffer was not made.
-        // GRASS-VRAM-BUDGET-1: the bytes every variety's tile pool segments hold but @p except's, and the grass
-        // pools' ceiling - kGrassTilePoolBudgetShare of the device-local budget (VK_EXT_memory_budget; the
-        // device-local heaps' size where the budget is unknown; 0 without a device), read once a frame
-        // (m_FrameTilePoolCap): a capped pool asks every frame, and each Device::QueryMemory is a driver query.
+        // GRASS-VRAM-BUDGET-1: the bytes every variety's tile pool segments hold but @p except's, and the tile
+        // pools' ceiling (MEM-BUDGET2 D10): the Foliage tier's records (TilePoolCeilingRecords) in bytes, never
+        // the video memory's live grant (GRASS-TAA-ZERO D9: a grant that moved between plays moved the pools, and
+        // with them the picture) - the same before, during and after a load, and from one play to the next.
         [[nodiscard]] uint64_t TilePoolBytes( const VarietyGpu* except ) const;
-        [[nodiscard]] uint64_t TilePoolCap();
+        [[nodiscard]] uint64_t TilePoolCap() const;
+        // Render thread, PrepareFrame: the tile pools' declaration to the video memory - minimum and desired both
+        // the tier's ceiling (TilePoolCap: the pools hold it, the grant does not shrink it), held every segment
+        // with a buffer (a parked one included) - re-declared when one of them moved.
+        void DeclareTilePoolBudget();
         [[nodiscard]] bool UpdateTiles( VarietyGpu& gpu, std::vector<uint32_t> placement,
                                         std::vector<uint32_t> thin, glm::vec2 eye, float cell, float radius,
                                         float stray );
@@ -868,14 +973,52 @@ namespace Desert::Graphic::System
         // words pool (BufferPool::Commit: a grown pool's words copied over). Words not carried (a first pool, a
         // refused copy) leave only the pools Init writes this frame: every other variety's is made anew.
         void CommitTileWords( RDG::Builder& graph );
-        // UpdateTiles' scratch, kept across frames (no allocation once grown): the tiles to build, the builds,
-        // the tiles culled.
-        struct TileWant
+        // UpdateTiles' scratch, kept across frames (no allocation once grown). The walk's stack (TileNode; Owner:
+        // the change that splits a resident above the tile, kNoTileChange: none) and its changes
+        // (GRASS-REACH-SLOTS: each one frees and builds whole on one frame or waits) - a split (a resident freed,
+        // the leaves under it built), a merge (a leaf built, the residents under it freed), a new leaf, a rebuild
+        // in place. Their builds (TileChangeBuilds, a change's run in one piece: the walk is depth first) and
+        // frees (TileChangeFree, sorted by change; the tile's coordinates say it is still the resident the walk
+        // found), the new leaves a merge can free into (TileLeafKey, sorted), the table's builds and the tiles
+        // culled.
+        struct TileNode
         {
-            float   Nearest = 0.0f;
-            int32_t X = 0, Z = 0;
+            int32_t  X = 0, Z = 0; // in tiles of its level
+            uint32_t Level = 0;
+            int32_t  Owner = -1;
         };
-        std::vector<TileWant>                   m_TileWants;
+        struct TileChange
+        {
+            float    Nearest    = 0.0f; // its nearest tile's (the changes run nearest first)
+            uint32_t FirstBuild = 0, Builds = 0;
+            uint32_t FirstFree = 0, Frees = 0;
+            // It mends a tile that draws short of what the view keeps (missing, stale, approached, the wrong
+            // level): run before the rest.
+            bool Short = false;
+        };
+        struct TileChangeBuild
+        {
+            int32_t  X = 0, Z = 0;
+            uint32_t Level   = 0;
+            float    Nearest = 0.0f;
+        };
+        struct TileChangeFree
+        {
+            uint32_t                  Change = 0;
+            VarietyGpu::ResidentTile* Tile   = nullptr;
+            int32_t                   X = 0, Z = 0;
+        };
+        struct TileLeafKey
+        {
+            uint32_t Level = 0;
+            int32_t  X = 0, Z = 0;
+            uint32_t Change = 0;
+        };
+        std::vector<TileNode>                   m_TileNodes;
+        std::vector<TileChange>                 m_TileChanges;
+        std::vector<TileChangeBuild>            m_TileChangeBuilds;
+        std::vector<TileChangeFree>             m_TileChangeFrees;
+        std::vector<TileLeafKey>                m_TileLeafKeys;
         std::vector<glm::uvec4>                 m_TileBuildScratch;
         std::vector<std::pair<float, uint32_t>> m_TileCullScratch;
         std::vector<VarietyGpu*>         m_Frame; // this frame's, in dispatch order
@@ -886,13 +1029,48 @@ namespace Desert::Graphic::System
         // tiles are built (Count / Allocate / Write).
         std::vector<VarietyGpu*>         m_FrameTileFree;
         std::vector<VarietyGpu*>         m_FrameTileBuild;
-        // GRASS-VRAM-BUDGET-1: this frame's TilePoolCap, read on its first use (empty: not read yet this frame).
-        std::optional<uint64_t>          m_FrameTilePoolCap;
+        // MEM-BUDGET2 D10: every variety's tile pools as one client of the video memory (GpuMemoryBudget), and
+        // what it declared last (minimum, desired, held). It reports the pools' need; its grant never caps them
+        // (GRASS-TAA-ZERO D9: minimum = desired = the Foliage tier's ceiling, TilePoolCap).
+        GpuMemoryBudget::Client          m_TilePoolBudget{ "Grass tile pools", 1.0f };
+        std::array<uint64_t, 3>          m_TilePoolDeclared{};
         // CPU-GRASS-VARIETY-1: every variety's TileSegments summed, kept where the segments are taken and given
         // back (TakeTileSegment / ReleaseTileSegments only), so TilePoolBytes is O(1), not a walk
         // of m_Varieties per variety (O(V^2) a frame). m_Varieties is never erased, so no variety leaves the sum.
         uint64_t                         m_TileSegmentCount = 0u;
-        bool                             m_Settling = false; // InstancesSettling, decided by the last AddFrame
+        bool m_Settling = false; // InstancesSettling, decided by the last AddFrame's tiles
+        // GRASS-STABLE, THE VIEW'S ROWS: one range of the instances pool, ViewRowBudget rows (m_ViewRowsHeld, 0
+        // while none is held), handed out once per (view, Foliage tier) by AssignRowBudgets; every variety's
+        // Instances is a sub-range of it. m_ViewRowsHanded: this frame handed it out - the one frame the instances
+        // pool may grow (CommitListPools says any other).
+        PoolRange m_ViewRows;
+        uint32_t  m_ViewRowsHeld   = 0u;
+        // MEM-BUDGET4 D2 (UE Nanite MaxCandidateClusters: one candidate buffer a view, never one per list): the
+        // camera list's candidates (kCandidateBytes a row: a hidden instance's sphere, row and bucket), one range
+        // of m_CandidatesPool, a record per row of m_ViewRows (m_ViewCandidateRows) from the first frame the view
+        // tests the HZB until its Foliage tier changes (AssignRowBudgets); a view that has not tested it at this
+        // tier holds a 16-byte stand-in (m_ViewCandidateRows 0). Given back on a new tier or with the view's
+        // renderer. A variety's candidates are its rows' share of it (ViewCandidatesOf), so a remade variety
+        // never grows the pool. m_ViewCandidatesHanded: this frame handed it out - the one frame the candidates
+        // pool may grow (CommitListPools says any other).
+        PoolRange m_ViewCandidates;
+        uint32_t  m_ViewCandidateRows     = 0u;
+        bool      m_ViewCandidatesHanded = false;
+        // GRASS-MEM: the near traced discs' sum AssignRowBudgets last said passed kGrassTraceRowBudget (0: none) -
+        // the cut is said once per sum, not every frame.
+        uint64_t m_TraceNearRowsSaid = 0u;
+        bool      m_ViewRowsHanded = false;
+        // GRASS-STABLE, THE DROP STAT: the records the read-back stats dropped past RowBudget and the tiles the
+        // walks dropped for want of a slot, summed over a frame's varieties; the log says them once a frame when
+        // they change (PrepareFrame), never sizes anything by them.
+        struct DropStat
+        {
+            uint64_t           Records                             = 0u;
+            uint64_t           Tiles                               = 0u;
+            [[nodiscard]] bool operator==( const DropStat& ) const = default;
+        };
+        DropStat                         m_FrameDropped;
+        DropStat                         m_LoggedDropped;
         bool                             m_FrameTested = false; // the last AddFrame tested camera lists by an HZB
         RDG::TextureRef                  m_FrameNeutral{}; // the last AddFrame's GrassOcclusion::Neutral
         bool m_FrameTable = false; // the last AddFrame wrote its variety table and added its passes
@@ -943,8 +1121,9 @@ namespace Desert::Graphic::System
         // refs: the table, and the cull's dispatch buffer (a graph buffer, AddFrame).
         std::shared_ptr<ShaderResources::StorageBuffer> m_Table;
         RDG::ExternalBuffer                             m_TableImport;
-        // FPS-GRASS-RESOLVE-2: the blade setup program, the view's setup records (device-local, one per raster-stream
-        // row, grown with m_VisibilityRows, CommitBladeSetup) and the blade varieties CommitFrame drew this frame
+        // FPS-GRASS-RESOLVE-2: the blade setup program, the view's setup records (device-local; GRASS-MEM: one
+        // per row of the view's rows m_ViewRows, made once per (view, Foliage tier), a variety's from
+        // VarietyGpu::SetupFirst; CommitBladeSetup) and the blade varieties CommitFrame drew this frame
         // with their view wind (the raster's draw row's, PackViewInstanceWind).
         struct BladeSetupVariety
         {
@@ -974,9 +1153,11 @@ namespace Desert::Graphic::System
         bool m_FrameCameraHeld = false; // WriteVarietyTable held a row's camera list (mode 7 sets it up)
         // Writes the refs above for this graph's cull passes (CommitFrame, before the first BindCull).
         void WriteCullSetup( RDG::Builder& graph, const ViewFrame& frame, const MeshRenderer& meshes );
-        // Grows and imports the setup records for this frame's m_VisibilityRows; m_BladeSetupAddress 0 on failure.
+        // Makes (once per view and Foliage tier: one record a row of m_ViewRows) and imports the setup records;
+        // m_BladeSetupAddress 0 on failure.
         [[nodiscard]] Common::BoolResultStr CommitBladeSetup( RDG::Builder& graph );
-        // CPU-GRASS-POOL-1: the pooled kinds (VarietyGpu::Candidates), committed by CommitListPools.
+        // CPU-GRASS-POOL-1: the view's candidates or their stand-in (m_ViewCandidates), committed by
+        // CommitListPools.
         BufferPool m_CandidatesPool{ "GrassCandidates", 7u };
         // CPU-GRASS-POOL-5: the rows, the id lists and the draw records of every variety (VarietyGpu::Instances,
         // FullIds / CameraIds / CascadeIds, Args / CameraArgs / PostArgs / CascadeArgs), committed by AddFrame
@@ -1008,12 +1189,12 @@ namespace Desert::Graphic::System
         // frame; one readback buffer for every primitive's counts): the varieties' params (one GrassParamsGpu
         // record each, 16-byte aligned so the ranges are an array of records), the build's chunks, the tile
         // pools' segment tables (VarietyGpu::Params / Chunks / TilePool) and the GPU counts read back
-        // (VarietyGpu::Feedback). The marks handed to the feedback ranges (never 0: an unwritten copy).
+        // (VarietyGpu::Feedback). The stats marks handed to the feedback ranges (never 0: an unwritten copy).
         BufferPool m_ParamsPool{ "GrassParams", 1u, 16u };
         BufferPool m_ChunksPool{ "GrassChunks", 8u };
         BufferPool m_SegmentTablesPool{ "GrassTileSegments", 14u, 16u };
         BufferPool m_FeedbackPool{ "GrassFeedback", 1u, 16u, PoolMemory::Readback };
-        uint32_t   m_FeedbackMarks = 0;
+        uint32_t   m_StatsMarks = 0;
         // Once a frame, after every variety's ApplyVariety (so every Allocate of these pools ran): commits the
         // four pools above and queues this frame's params, a fresh pool's chunks and a changed segment table into
         // their ranges. Chunks a remade chunks pool lost are written empty and their tile pools made anew next
@@ -1036,13 +1217,35 @@ namespace Desert::Graphic::System
         uint32_t                         m_NextIndex = 0;
         GrassBladeRayTracing             m_BladeRayTracing;
         // GRASS-VIS: the raster-stream rows handed out this frame (AddFrame resets it; PrepareVariety hands each
-        // blade variety its capacity's worth). A visibility word holds the row in its upper 32 - kVisTriangleBits
-        // bits (VirtualGeometryLayout.hpp): past kGrassVisibilityMaxRows the ids would alias (VisibilityRowsOverflow).
+        // blade variety its RowBudget; GRASS-GPU-BASES: PlanFrame then adds the view's mesh range, the least of
+        // kGrassVisibilityMaxRows and the tabled sections' RowBudget x level-0 rows - GrassCull's FIRSTS lays the
+        // drawn instances' rows out of it and cuts the rest). A visibility word holds the row in its upper 32 -
+        // kVisTriangleBits bits (VirtualGeometryLayout.hpp): past kGrassVisibilityMaxRows the ids would alias
+        // (VisibilityRowsOverflow: only the blades' rows can pass it).
         static constexpr uint64_t kGrassVisibilityMaxRows = uint64_t{ 1 }
                                                             << ( 32u - VirtualGeometry::kVisTriangleBits );
         uint64_t                  m_VisibilityRows = 0;
         // FPS-GRASS-RESOLVE: the first row of every section handed rows this frame, in the order handed (so
         // ascending; each section's rows run to the next one's first) - VisibilitySectionFirstRows.
         std::vector<uint32_t> m_VisibilitySectionFirstRows;
+        // GRASS-GPU-BASES, THE VIEW'S MESH RANGE (UE 5 Nanite: one MaxVisibleClusters range, the GPU's to hand
+        // out): [B, E) (VisibilityMeshRows); the rows the tabled sections would take with every law row drawn
+        // (PrepareVariety); the sections that reserved their kGrassMeshSectionRecords setup records after the
+        // view's law-row records (CommitBladeSetup sizes the buffer by them, m_BladeSetupSections); the section
+        // list (GrassMeshSectionRow, WriteVarietyTable) - per frame in flight, its address in VarietyMeshSections,
+        // its read declared by the camera cull's passes - and its records (VisibilityMeshSectionRecords).
+        glm::uvec2                                      m_VisibilityMeshRows{ 0u };
+        uint64_t                                        m_MeshRowsWanted       = 0;
+        uint32_t                                        m_MeshSectionsReserved = 0;
+        uint32_t                                        m_BladeSetupSections   = 0;
+        std::vector<uint32_t>                           m_VisibilityMeshSectionRecords;
+        std::vector<GrassMeshSectionRowGpu>             m_MeshSectionList;
+        std::shared_ptr<ShaderResources::StorageBuffer> m_MeshSections;
+        RDG::ExternalBuffer                             m_MeshSectionsImport;
+        RDG::BufferRef                                  m_MeshSectionsRef{};
+        // GRASS-GPU-BASES, THE CUT STAT: the mesh instances FIRSTS cut past the mesh range (read-back Feedback
+        // kFeedbackCutWord, summed over a frame's varieties); PrepareFrame says it once when it changes.
+        uint64_t m_FrameCut  = 0;
+        uint64_t m_LoggedCut = 0;
     };
 } // namespace Desert::Graphic::System

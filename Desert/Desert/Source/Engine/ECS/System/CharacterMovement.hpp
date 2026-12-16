@@ -13,6 +13,10 @@ namespace Desert::Net
     struct InputStep;
     struct PawnMoveState;
 }
+namespace Desert::Gameplay
+{
+    struct ControlRotationComponent;
+}
 
 // THE SCENE CHARACTER'S MOVEMENT (GP2a, NET-GAMEMODE) - the character's capsule in the scene's PhysicsWorld moved
 // by THE one movement step, Gameplay::StepPawnMove (Engine/Gameplay/CharacterMoveStep.hpp: UE's
@@ -26,9 +30,19 @@ namespace Desert::ECS::CharacterMovement
     /// world builds it (never below 1 cm).
     [[nodiscard]] float CylinderHalfHeight( float height, float radius );
 
+    /// The yaw an entity rotation (euler radians) faces: its forward (-Z) on the ground plane, in the convention
+    /// of Gameplay/PawnControl.hpp (0 faces -Z, positive turns towards -X).
+    [[nodiscard]] float FacingYaw( const glm::vec3& eulerRotation );
+
+    /// The pawn root's control rotation (Gameplay/PawnControl.hpp), emplaced on first use seeded from the
+    /// entity's facing (yaw from its Transform, pitch level). The one place it is created: the character step
+    /// (PhysicsECSSystem::StepCharacters) and the script verbs (CharacterLibrary) both ask here. @p entity has a
+    /// TransformComponent and a CharacterControllerComponent.
+    Gameplay::ControlRotationComponent& ControlRotationOf( entt::registry& registry, entt::entity entity );
+
     /// Creates the character's capsule (standing, in the controller's Collision Profile) centred at @p center
-    /// and resets the movement state. Refused by name when the profile is unknown or the world refuses the
-    /// capsule.
+    /// and resets the movement state (the body's Yaw is the caller's: the entity's FacingYaw). Refused by name
+    /// when the profile is unknown or the world refuses the capsule.
     Common::ResultStr<Physics::CharacterHandle>
     CreateCharacter( CharacterControllerComponent& cc, Physics::PhysicsWorld& world, const glm::vec3& center );
 
@@ -37,7 +51,8 @@ namespace Desert::ECS::CharacterMovement
      * intent in world axes, the pawn's declared actions, the swim axis): Gameplay::StepPawnMove over the
      * character's own capsule, with the component's numbers (the scene's gravity times Gravity Scale), its mode
      * (crouched, swimming - the script's switch - and the last step's Jump) and this frame's root motion.
-     * Afterwards Velocity is what the world let the capsule do, OnGround / IsCrouched the step's result.
+     * Afterwards Velocity is what the world let the capsule do, OnGround / IsCrouched the step's result, Yaw the
+     * body's facing after the step's turn.
      */
     void Step( CharacterControllerComponent& cc, Physics::PhysicsWorld& world, const Net::InputStep& input,
                float dt );
@@ -45,8 +60,8 @@ namespace Desert::ECS::CharacterMovement
     /**
      * @brief THE ONE WRITER of a character's movement state (UE: the CharacterMovementComponent the AnimBP reads,
      * on the authority, the autonomous proxy and the simulated proxy alike): Velocity, CurrentSpeed (planar),
-     * OnGround, IsCrouched, Swimming and JumpHeld from one move state (Gameplay::kMode* bits in Mode). Fed by
-     * Step (standalone Play), by the predictor's current state (the own net pawn) and by the interpolated
+     * OnGround, IsCrouched, Swimming, JumpHeld and the body's Yaw from one move state (Gameplay::kMode* bits in
+     * Mode). Fed by Step (standalone Play), by the predictor's current state (the own net pawn) and by the interpolated
      * replicated sample (a proxy, ClientNetDriver). LocomotionSystem publishes what it wrote to the graph.
      * CharacterLibrary::SetSwimming only sets the swim intent the next Step starts from; Step's result,
      * written here, is the state.
@@ -79,7 +94,8 @@ namespace Desert::ECS::CharacterMovement
     void PlaceDrawnPawn( entt::registry& registry, entt::entity pawn, CharacterControllerComponent& cc,
                          const glm::vec3& center, float meshLift );
     /// Standalone Play: the character drawn at its interpolated centre with the lift of the capsule @p world
-    /// holds (the world's shape is the one record of the crouch).
+    /// holds (the world's shape is the one record of the crouch), upright and facing cc.Yaw - the movement
+    /// state's, never the view's (the control rotation turns the camera, not the body).
     void PlaceDrawnCharacter( entt::registry& registry, entt::entity pawn, CharacterControllerComponent& cc,
                               const Physics::PhysicsWorld& world );
 } // namespace Desert::ECS::CharacterMovement

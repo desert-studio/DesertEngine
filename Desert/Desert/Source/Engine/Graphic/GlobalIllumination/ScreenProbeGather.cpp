@@ -179,6 +179,17 @@ namespace
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryRoughSpecularIndirect );
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryBackfaceDiffuseIndirect );
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryGuide );
+        // THE REST CYCLE (SceneViewState ScreenProbeGatherHistory Cycle*): the view's previous cycle textures, read
+        // with the history (Temporal.z > 0 only), and this frame's, written by every temporal permutation (the
+        // no-history ones a broken cycle).
+        DESERT_SHADER_PARAMETER( Texture, CycleDiffuseHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleSpecularHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleBackfaceHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleOpenHistory );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleDiffuse );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleSpecular );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleBackface );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleOpen );
     };
     struct ScreenProbeGatherDisocclusionShaderParameters
     {
@@ -223,6 +234,17 @@ namespace
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryRoughSpecularIndirect );
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryBackfaceDiffuseIndirect );
         DESERT_SHADER_PARAMETER( StorageTexture, NewHistoryGuide );
+        // THE REST CYCLE (SceneViewState ScreenProbeGatherHistory Cycle*): the view's previous cycle textures, read
+        // with the history (Temporal.z > 0 only), and this frame's, written by every temporal permutation (the
+        // no-history ones a broken cycle).
+        DESERT_SHADER_PARAMETER( Texture, CycleDiffuseHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleSpecularHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleBackfaceHistory );
+        DESERT_SHADER_PARAMETER( Texture, CycleOpenHistory );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleDiffuse );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleSpecular );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleBackface );
+        DESERT_SHADER_PARAMETER( StorageTexture, NewCycleOpen );
     };
 
 } // namespace
@@ -833,7 +855,7 @@ namespace Desert::Graphic::GlobalIllumination
         using History = ScreenProbeGatherHistory;
         const ViewExtent extent{ .Width = inputs.Extent.x, .Height = inputs.Extent.y };
         const auto       integrated = [&]( const History::Texture texture, const char* name )
-        { return graph.CreateTexture( History::Desc( texture, extent ), name ); };
+        { return graph.CreateTexture( History::Desc( texture, extent, history.Cycle() ), name ); };
         const RDG::TextureRef diffuse  = integrated( History::DiffuseIndirect, "ScreenProbes.Diffuse" );
         const RDG::TextureRef specular = integrated( History::RoughSpecularIndirect, "ScreenProbes.Specular" );
         const RDG::TextureRef backface = integrated( History::BackfaceDiffuseIndirect, "ScreenProbes.Backface" );
@@ -869,8 +891,11 @@ namespace Desert::Graphic::GlobalIllumination
         params.RayClamp =
              glm::vec4( kScreenProbeMaxRayIntensity / std::max( inputs.PreExposure, 1e-30f ), 0.0f, 0.0f, 0.0f );
         // The temporal filter's history cap and largest fast update amount (GILayout.hpp Temporal; Scalability
-        // GlobalIllumination.ScreenProbeTemporalMaxFrames / ScreenProbeTemporalFastUpdatePercent).
-        params.Temporal = glm::vec4( inputs.TemporalMaxFrames, inputs.TemporalMaxFastUpdate, 0.0f, 0.0f );
+        // GlobalIllumination.ScreenProbeTemporalMaxFrames / ScreenProbeTemporalFastUpdatePercent), and the view's
+        // rest cycle (RestCycleOf, through the view's history set): its length (0 = none) and this frame's phase.
+        const RestCycle cycle = history.Cycle();
+        params.Temporal       = glm::vec4( inputs.TemporalMaxFrames, inputs.TemporalMaxFastUpdate,
+                                           static_cast<float>( cycle.Length ), static_cast<float>( cycle.Phase ) );
         params.Jitter             = glm::vec4( inputs.JitterNdc, inputs.PrevJitterNdc );
         params.Grid               = glm::uvec4( layout.Grid, layout.UniformProbes, layout.AdaptiveProbes );
         const glm::uvec2 jitter   = ScreenProbeJitter( inputs.NoiseIndex, layout.Downsample );
@@ -1053,7 +1078,15 @@ namespace Desert::Graphic::GlobalIllumination
                                    ScreenProbeGatherTemporalShaderParameters::NewHistoryBackfaceDiffuseIndirect,
                                    current[H::BackfaceDiffuseIndirect], kW )
                               .Storage( ScreenProbeGatherTemporalShaderParameters::NewHistoryGuide,
-                                        current[H::Guide], kW );
+                                        current[H::Guide], kW )
+                              .Storage( ScreenProbeGatherTemporalShaderParameters::NewCycleDiffuse,
+                                        current[H::CycleDiffuse], kW )
+                              .Storage( ScreenProbeGatherTemporalShaderParameters::NewCycleSpecular,
+                                        current[H::CycleSpecular], kW )
+                              .Storage( ScreenProbeGatherTemporalShaderParameters::NewCycleBackface,
+                                        current[H::CycleBackface], kW )
+                              .Storage( ScreenProbeGatherTemporalShaderParameters::NewCycleOpen,
+                                        current[H::CycleOpen], kW );
                          if ( historyReadable )
                          {
                              using P = ScreenProbeGatherTemporalShaderParameters;
@@ -1068,6 +1101,14 @@ namespace Desert::Graphic::GlobalIllumination
                                             kS, all )
                                   .Sampler( P::PointClampSampler, RDG::SamplerDesc::PointClamp() )
                                   .Texture( P::HistoryGuide, previous[H::Guide], kS, all )
+                                  .Sampler( P::PointClampSampler, RDG::SamplerDesc::PointClamp() )
+                                  .Texture( P::CycleDiffuseHistory, previous[H::CycleDiffuse], kS, all )
+                                  .Sampler( P::PointClampSampler, RDG::SamplerDesc::PointClamp() )
+                                  .Texture( P::CycleSpecularHistory, previous[H::CycleSpecular], kS, all )
+                                  .Sampler( P::PointClampSampler, RDG::SamplerDesc::PointClamp() )
+                                  .Texture( P::CycleBackfaceHistory, previous[H::CycleBackface], kS, all )
+                                  .Sampler( P::PointClampSampler, RDG::SamplerDesc::PointClamp() )
+                                  .Texture( P::CycleOpenHistory, previous[H::CycleOpen], kS, all )
                                   .Sampler( P::PointClampSampler, RDG::SamplerDesc::PointClamp() );
                          }
                          gbuf( block );
@@ -1858,13 +1899,23 @@ namespace Desert::Graphic::GlobalIllumination
                                             previous[H::RoughSpecularIndirect], kS, all )
                                   .Texture( IntegrateSlots::BackfaceDiffuseIndirectHistory,
                                             previous[H::BackfaceDiffuseIndirect], kS, all )
-                                  .Texture( IntegrateSlots::HistoryGuide, previous[H::Guide], kS, all );
+                                  .Texture( IntegrateSlots::HistoryGuide, previous[H::Guide], kS, all )
+                                  .Texture( IntegrateSlots::CycleDiffuseHistory, previous[H::CycleDiffuse], kS, all )
+                                  .Texture( IntegrateSlots::CycleSpecularHistory, previous[H::CycleSpecular], kS,
+                                            all )
+                                  .Texture( IntegrateSlots::CycleBackfaceHistory, previous[H::CycleBackface], kS,
+                                            all )
+                                  .Texture( IntegrateSlots::CycleOpenHistory, previous[H::CycleOpen], kS, all );
                          block.Storage( IntegrateSlots::NewHistoryDiffuseIndirect, current[H::DiffuseIndirect], kW )
                               .Storage( IntegrateSlots::NewHistoryRoughSpecularIndirect,
                                         current[H::RoughSpecularIndirect], kW )
                               .Storage( IntegrateSlots::NewHistoryBackfaceDiffuseIndirect,
                                         current[H::BackfaceDiffuseIndirect], kW )
-                              .Storage( IntegrateSlots::NewHistoryGuide, current[H::Guide], kW );
+                              .Storage( IntegrateSlots::NewHistoryGuide, current[H::Guide], kW )
+                              .Storage( IntegrateSlots::NewCycleDiffuse, current[H::CycleDiffuse], kW )
+                              .Storage( IntegrateSlots::NewCycleSpecular, current[H::CycleSpecular], kW )
+                              .Storage( IntegrateSlots::NewCycleBackface, current[H::CycleBackface], kW )
+                              .Storage( IntegrateSlots::NewCycleOpen, current[H::CycleOpen], kW );
                          for ( const RDG::TextureRef& texture : current )
                              builder.SkipBarrier( texture );
                      }

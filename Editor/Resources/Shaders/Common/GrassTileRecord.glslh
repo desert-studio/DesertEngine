@@ -21,10 +21,10 @@ const uint kFlagAlignToSurface = 2u;
 const uint kFlagWeightAttenuates = 4u;
 const uint kFlagBlade = 8u;
 const float kNoHeight = -1.0e30;
-// Mirror GrassRenderer.cpp kGrassTilePageRecords / kGrassTileRecordBytes: a pool page's records, a record's
-// uvec4 words.
+// Mirror GrassRendererDetail.hpp kGrassTilePageRecords / kGrassTileRecordBytes: a pool page's records, a record's
+// uvec4 words (MEM-BUDGET2 D11: 32 bytes, GrassPackRecord).
 const uint kGrassTilePageRecords = 64u;
-const uint kGrassTilePoolWords   = 3u;
+const uint kGrassTilePoolWords   = 2u;
 
 uint SamplesX() { return GRASS_FIELD_WORD( 0 ); }
 uint SamplesZ() { return GRASS_FIELD_WORD( 1 ); }
@@ -118,18 +118,59 @@ mat3 BasisFromQuat( vec4 q )
                  vec3( 2.0 * ( x * z + w * y ), 2.0 * ( y * z - w * x ), 1.0 - 2.0 * ( x * x + y * y ) ) );
 }
 
-// A record from its kGrassTilePoolWords words (GrassGenerate.shader StoreRecord packs them).
-TileRecord GrassUnpackRecord( uvec4 a, uvec4 b, uvec4 c )
+// MEM-BUDGET2 D11, THE RECORD'S 32 BYTES (two uvec4): the root as unorm16 of its cluster's root box @p lo .. @p hi
+// (the build's Count writes the box into the cluster's header words, WriteTileChunk into its chunk, which the cull
+// reads: position error <= the box's extent / 65535), the scale and a blade's clump height as halves, the draws
+// as unorm16, the rotation as snorm16.
+//   a.x = position x | y, a.y = position z | fade, a.z = thin | clump (half), a.w = scale x | y (halves)
+//   b.x = scale z (half) | draw 0, b.y = draw 1 | draw 2, b.z = rotation x | y, b.w = rotation z | w
+// The build stores what it reads back: GrassOnHalf puts the scale and the clump on the record's grid before the
+// chunk's largest scale is taken from them, so the cull's reach is the build's.
+float GrassOnHalf( float v )
+{
+    return unpackHalf2x16( packHalf2x16( vec2( v, 0.0 ) ) ).x;
+}
+uint GrassPackLow16( uint low, uint high )
+{
+    return ( low & 0xffffu ) | ( high << 16u );
+}
+uint GrassUnorm16( float v )
+{
+    return packUnorm2x16( vec2( v, 0.0 ) ) & 0xffffu;
+}
+uint GrassHalf16( float v )
+{
+    return packHalf2x16( vec2( v, 0.0 ) ) & 0xffffu;
+}
+
+void GrassPackRecord( TileRecord r, vec3 lo, vec3 hi, out uvec4 a, out uvec4 b )
+{
+    vec3 local = clamp( ( r.Position - lo ) / max( hi - lo, vec3( 1.0e-30 ) ), 0.0, 1.0 );
+    a = uvec4( packUnorm2x16( local.xy ), packUnorm2x16( vec2( local.z, r.Fade ) ),
+               GrassPackLow16( GrassUnorm16( r.Thin ), GrassHalf16( r.Clump ) ), packHalf2x16( r.Scale.xy ) );
+    b = uvec4( GrassPackLow16( GrassHalf16( r.Scale.z ), GrassUnorm16( r.Draws.x ) ), packUnorm2x16( r.Draws.yz ),
+               packSnorm2x16( r.Rotation.xy ), packSnorm2x16( r.Rotation.zw ) );
+}
+
+// The fade draw of a record's first word (the cull's run test reads it before the rest).
+float GrassRecordFade( uvec4 a )
+{
+    return unpackUnorm2x16( a.y ).y;
+}
+
+// A record from its kGrassTilePoolWords words and its cluster's root box (GrassPackRecord).
+TileRecord GrassUnpackRecord( uvec4 a, uvec4 b, vec3 lo, vec3 hi )
 {
     TileRecord r;
-    r.Position = uintBitsToFloat( a.xyz );
-    vec2 drawn = unpackUnorm2x16( a.w );
-    r.Fade     = drawn.x;
-    r.Thin     = drawn.y;
-    r.Scale    = uintBitsToFloat( b.xyz );
-    r.Clump    = uintBitsToFloat( b.w );
-    r.Rotation = vec4( unpackSnorm2x16( c.x ), unpackSnorm2x16( c.y ) );
-    r.Draws    = vec3( unpackUnorm2x16( c.z ), unpackUnorm2x16( c.w ).x );
+    vec2 xy    = unpackUnorm2x16( a.x );
+    vec2 zFade = unpackUnorm2x16( a.y );
+    r.Position = lo + vec3( xy, zFade.x ) * ( hi - lo );
+    r.Fade     = zFade.y;
+    r.Thin     = unpackUnorm2x16( a.z ).x;
+    r.Clump    = unpackHalf2x16( a.z >> 16u ).x;
+    r.Scale    = vec3( unpackHalf2x16( a.w ), unpackHalf2x16( b.x ).x );
+    r.Draws    = vec3( unpackUnorm2x16( b.x ).y, unpackUnorm2x16( b.y ) );
+    r.Rotation = vec4( unpackSnorm2x16( b.z ), unpackSnorm2x16( b.w ) );
     return r;
 }
 

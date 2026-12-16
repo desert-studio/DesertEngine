@@ -33,6 +33,15 @@ namespace Desert::Editor
         Cook
     };
 
+    // What a material import does with a .demat already on disk. `Keep`: it is the artist's (UE re-import keeps
+    // the material asset). `Replace`: its importer wrote it and nobody edited it since (SourceSceneImport keeps
+    // the hash of every .demat it wrote), so a newer importer's material takes its place under the same GUID.
+    enum class ExistingMaterial
+    {
+        Keep,
+        Replace
+    };
+
     class IAssetImporter
     {
     public:

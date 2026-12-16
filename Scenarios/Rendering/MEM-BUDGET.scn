@@ -1,0 +1,100 @@
+# MEM-BUDGET2: FIELD_Barn at High, measured by the MEMORY WINDOW: each `profile-dump` prints the window of the `frames N` before it
+# (MemoryWindow.hpp) - «[Profiler] memory: vma X MB (blocks B MB) over N counted frame(s), last L MB, owed O MB, process peak ..., host tagged ...»
+# is the high-water over those counted frames, transient heaps placed, never the idle instant between two steps; «memory window: <owner> M MB» splits
+# the last counted frame by allocation name and «memory host: <kind> M MB» the host side (profile:vma-mb, blocks-mb, owed-mb, mem-<owner>-mb, host-<kind>-mb).
+# Measure mode holds the texture streamer blocking from `measure on` to `measure off`, so a dump never reads a streamer in mid re-read.
+# MEM-BUDGET5: every GPU store is sized by its content (Graphic/ContentCapacity.hpp) - geometry pages by the closure, the two upload rings by the bytes
+# a frame staged and released when idle, BLAS compacted. Before: rest 5119-5281 MB, PT 5613-5774 (runs scn-1215-204834, scn-1215-205806).
+# Reference frames: S:/DesertEngine-scratch/MEM-BUDGET/frames/scn-1216-185000 (re-shot 12-16 on the SMEAR/MEM batch: the old reference
+# scn-1215-205806 carried the pale veil on the meadow, speckle on the fence and bales and a grassless puddle the batch removed);
+# floors of two plays: rest_meadow 1.27, rest_turn 0.50, pt_meadow 0.56.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination Medium"
+Дано run Quality "Quality: Reflections Medium"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: ResolutionScale Medium"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run Quality "Quality: Resolution.Percent 100"
+# The TSR still-field gate (TSR-REST's tsr100 block): the cuts must not make the resting meadow flicker.
+Когда frames 200
+Тогда-вид tsr100_0 TSR 100 %, still camera, shot 0
+Когда frames 1
+Тогда-вид tsr100_1 TSR 100 %, shot 1
+Когда frames 1
+Тогда-вид tsr100_2 TSR 100 %, shot 2
+Когда frames 1
+Тогда-вид tsr100_3 TSR 100 %, shot 3
+Когда frames 1
+Тогда-вид tsr100_4 TSR 100 %, shot 4
+Когда frames 1
+Тогда-вид tsr100_5 TSR 100 %, shot 5
+Когда frames 1
+Тогда-вид tsr100_6 TSR 100 %, shot 6
+Когда frames 1
+Тогда-вид tsr100_7 TSR 100 %, shot 7
+Когда frames 1
+Тогда-вид tsr100_8 TSR 100 %, shot 8
+Когда frames 1
+Тогда-вид tsr100_9 TSR 100 %, shot 9
+Когда frames 1
+Тогда-вид tsr100_10 TSR 100 %, shot 10
+Когда frames 1
+Тогда-вид tsr100_11 TSR 100 %, shot 11
+Когда frames 1
+Тогда-вид tsr100_12 TSR 100 %, shot 12
+Когда frames 1
+Тогда-вид tsr100_13 TSR 100 %, shot 13
+Когда frames 1
+Тогда-вид tsr100_14 TSR 100 %, shot 14
+Когда frames 1
+Тогда-вид tsr100_15 the still TSR meadow does not flicker, the same picture as the reference tsr100_15.
+# Measured poses: frozen noise, the world steps only inside `frames N`.
+Мерило
+Когда frames 60
+Когда profile-dump
+Тогда-вид rest_meadow the same field, barn and sky as the reference frame - no blade moved, thinned or changed colour; frames_triage distance to the reference frame at most 1.90 (floor of two plays 1.27).
+Когда --subject viewport set Camera.Direction -0.85,-0.12,-0.5
+Когда frames 60
+Когда profile-dump
+Тогда-вид rest_turn the barn side as the reference frame; its grass and meshes rows within 50 MB of rest_meadow's; distance to the reference at most 0.75 (floor 0.50).
+Когда run Quality "Quality: GlobalIllumination.Method PathTraced"
+Когда run Quality "Quality: Reflections.Method PathTraced"
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Когда frames 64
+Когда profile-dump
+Тогда-вид pt_meadow the converged PathTraced meadow as the reference frame, the trees and grass in place in the reflections and shadows; distance to the reference at most 0.85 (floor 0.56); the log has a «[RT] BLAS compaction» line.
+Порог tsr100_15 flickerblock:tsr100_0 < 1.49
+Порог rest_meadow profile:vma-mb <= 4530
+Порог rest_turn profile:vma-mb <= 4530
+Порог pt_meadow profile:vma-mb <= 5020
+# The process peak is the private (committed) high-water of the whole run, through the PathTraced switch: run_capped's
+# peak=N MB. profile:process-peak-mb is the resident high-water, which leaves paged-out private memory out.
+Порог pt_meadow peak-mb <= 11440
+# The window's rows by owner (MemoryWindow.hpp kMemoryOwnerParts): each package of the following design gates its own row.
+Порог rest_meadow profile:mem-grass-mb <= 1500
+Порог rest_meadow profile:mem-rdg-heaps-mb <= 330
+# meshes 800, not the design's 670: the closure pages fit exactly (406.2 + 87.0 + 147.9 MiB for 7.6 M vertices), the
+# 121 MB left over is the +load pages #2 at the 64 MiB floor (64 + 13.7 + 64 MiB) a mesh loaded after the closure
+# opens - MEM-BUDGET6 owns it with the 56 B vertex layout (run scn-1215-232857, [GeometryPool] lines).
+Порог rest_meadow profile:mem-meshes-mb <= 800
+Порог rest_meadow profile:mem-other-mb <= 330
+Порог rest_meadow profile:gpu-frame-ms <= 17.3
+Порог pt_meadow profile:mem-rdg-heaps-mb <= 400
+Порог pt_meadow profile:mem-ray-tracing-mb <= 590
+Порог pt_meadow profile:mem-gi-mb <= 80

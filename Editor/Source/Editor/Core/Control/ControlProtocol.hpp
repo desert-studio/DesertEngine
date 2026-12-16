@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Common/Core/ResultStr.hpp>
 #include <Common/Core/FrameBurst.hpp>
 #include <Common/Json/Document.hpp>
 #include <Common/Json/Json.hpp>
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -89,8 +91,24 @@ namespace Desert::Editor::Control
         Lua, ///< run a Luau chunk in the open (or played) scene's world, as the editor's Lua console does
         Spawn, ///< place an asset (a mesh or a prefab) at a world point as a new entity, through the viewport's
                ///< own drop body (one undo step), under the UUID the caller names (UE Remote Control SpawnActor)
+        FrameLog, ///< open, close or summarise a named segment of the Play session's frame log (UE CSV profiler's
+                  ///< named capture): one [FrameLog] row per frame, flight = a frame stepped inside an `advance`
+        LwcProbe, ///< log how far the float render and physics paths put an entity from its world position, mm
+                  ///< ([LWC] line, Editor/Core/LwcProbe.hpp)
         Measure, ///< the measuring mode on/off: frozen per-frame sequences, the world and the camera step only on
                  ///< counted frames (`frames N`), GPU timing on, every viewport shot also writes its linear PFM
+        Migrate, ///< migrate an asset of the open project and its dependency closure into another project
+                 ///< (UE Asset Actions -> Migrate), through the Content Browser's one path (MigrateDialog.hpp)
+        ImportScene, ///< import a whole source scene (a .blend) into the open project as assets and one .desce
+                     ///< (UE Datasmith / USD stage import), through Import/SourceScene.hpp ImportSourceScene
+    };
+
+    /// Op::FrameLog — what the request does to the segment (FrameLogRecorder Begin / End / Summary).
+    enum class FrameLogAction
+    {
+        Begin,
+        End,
+        Summary,
     };
 
     /**
@@ -153,7 +171,11 @@ namespace Desert::Editor::Control
          { "select", Op::Select, RequiresReady::Yes },
          { "lua", Op::Lua, RequiresReady::Yes },
          { "spawn", Op::Spawn, RequiresReady::Yes },
+         { "frame-log", Op::FrameLog, RequiresReady::Yes },
+         { "lwc-probe", Op::LwcProbe, RequiresReady::Yes },
          { "measure", Op::Measure, RequiresReady::Yes },
+         { "migrate", Op::Migrate, RequiresReady::Yes },
+         { "import-scene", Op::ImportScene, RequiresReady::Yes },
     };
 
     /// The longest `advance`. Its reply waits behind the settle gate (ControlPipeline.hpp
@@ -267,8 +289,13 @@ namespace Desert::Editor::Control
         std::string Property;
 
         /// Subject::Entity — the entity's UUID, decimal. Op::Spawn — the UUID the new entity takes (empty: a
-        /// fresh one, as a drop by mouse gets).
+        /// fresh one, as a drop by mouse gets). Op::LwcProbe — the entity measured.
         std::string Entity;
+
+        /// Op::FrameLog — begin, end or summary ('action'), and of which segment ('segment'; required for begin,
+        /// optional for end and summary: absent = the open one / the last one begun).
+        FrameLogAction LogAction = FrameLogAction::Begin;
+        std::string    Segment;
 
         /// Op::Set on Subject::Entity / Subject::World — the value as text, parsed by the field's own type
         /// (Panels/PropertyEditor/ReflectedFieldText.hpp): a float array cannot carry an int64 asset id.
@@ -287,6 +314,20 @@ namespace Desert::Editor::Control
 
         /// Op::SaveAs — the scene's new name; the file is <scene dir>/<name with spaces as _>.desce.
         std::string SceneName;
+
+        /// Op::Migrate — the asset, by its key under the open project's assets root
+        /// ("Materials/FieldBarn/M_X.demat"), and the target project's .deproj: absolute, else relative to the
+        /// engine directory, then to its parent (MigrateDialog.hpp ResolveMigrationTarget).
+        std::string MigrateAsset;
+        std::string MigrateTarget;
+
+        /// Op::ImportScene — the source file (absolute, else relative to the open project's folder), the scene
+        /// written, by its key under the assets root ("Scenes/X.desce"; the Content Browser's "Content/Scenes/
+        /// X.desce" names the same key), and the prefab Play spawns, by its key the same way; an empty pawn writes
+        /// the scene without one (SourceSceneBuildOptions::DefaultPawn).
+        std::string ImportSource;
+        std::string ImportScene;
+        std::string ImportPawn;
 
         /// Op::ShotWindow / Op::ShotViewport — where the PNG goes. Op::Spawn — the asset placed, as the Content
         /// Browser names it (Content/... or a path under the project); Value holds the world point (x, y, z, cm).
@@ -342,6 +383,17 @@ namespace Desert::Editor::Control
                 return {};
             const auto text = field->AsString();
             return text ? text.GetValue() : std::string{};
+        }
+
+        /// An asset's key under the open project's assets root from either way a client names it: the key itself
+        /// ("Scenes/X.desce") or the Content Browser's path ("Content/Scenes/X.desce"), whose first folder IS that
+        /// root. The one spelling of that rule: import-scene's keys and Spawn's relative `path` both read through it.
+        [[nodiscard]] inline std::string AssetKeyOf( std::string named )
+        {
+            for ( const std::string_view root : { std::string_view( "Content/" ), std::string_view( "Content\\" ) } )
+                if ( std::string_view( named ).starts_with( root ) )
+                    return named.substr( root.size() );
+            return named;
         }
 
         /// An OPTIONAL integer field: nullopt when the request does not state it, a refusal naming the field
@@ -661,11 +713,63 @@ namespace Desert::Editor::Control
                 }
                 break;
             }
+            case Op::Migrate:
+            {
+                request.MigrateAsset  = ReadString( fields, "asset" );
+                request.MigrateTarget = ReadString( fields, "target" );
+                if ( request.MigrateAsset.empty() || request.MigrateTarget.empty() )
+                    return Common::MakeError<Request>(
+                         "'migrate' needs 'asset' (its key under the open project's assets root) and 'target' (the "
+                         "other project's .deproj)." );
+                break;
+            }
+            case Op::ImportScene:
+            {
+                request.ImportSource = ReadString( fields, "source" );
+                request.ImportScene  = AssetKeyOf( ReadString( fields, "scene" ) );
+                request.ImportPawn   = AssetKeyOf( ReadString( fields, "pawn" ) );
+                if ( request.ImportSource.empty() || request.ImportScene.empty() )
+                    return Common::MakeError<Request>(
+                         "'import-scene' needs 'source' (the scene file, absolute or relative to the open project) "
+                         "and 'scene' (the .desce written, by its key under the assets root); 'pawn' is optional." );
+                if ( !std::string_view( request.ImportScene ).ends_with( ".desce" ) )
+                    return Common::MakeError<Request>( std::format(
+                         "'import-scene' writes a scene: 'scene' must name a .desce, not '{}'.", request.ImportScene ) );
+                if ( !request.ImportPawn.empty() && !std::string_view( request.ImportPawn ).ends_with( ".deprefab" ) )
+                    return Common::MakeError<Request>( std::format(
+                         "'import-scene': 'pawn' must name a .deprefab, not '{}'.", request.ImportPawn ) );
+                break;
+            }
             case Op::Lua:
             {
                 request.Code = ReadString( fields, "code" );
                 if ( request.Code.empty() )
                     return Common::MakeError<Request>( "'lua' needs 'code' (the Luau chunk to run)." );
+                break;
+            }
+            case Op::FrameLog:
+            {
+                const std::string action = ReadString( fields, "action" );
+                request.Segment          = ReadString( fields, "segment" );
+                if ( action == "begin" )
+                    request.LogAction = FrameLogAction::Begin;
+                else if ( action == "end" )
+                    request.LogAction = FrameLogAction::End;
+                else if ( action == "summary" )
+                    request.LogAction = FrameLogAction::Summary;
+                else
+                    return Common::MakeError<Request>(
+                         "'frame-log' needs 'action': begin, end or summary, and 'segment' (its name) for begin." );
+                if ( request.LogAction == FrameLogAction::Begin && request.Segment.empty() )
+                    return Common::MakeError<Request>( "'frame-log' begin needs 'segment', the segment's name." );
+                break;
+            }
+            case Op::LwcProbe:
+            {
+                request.Entity = ReadString( fields, "entity" );
+                if ( request.Entity.empty() )
+                    return Common::MakeError<Request>(
+                         "'lwc-probe' needs 'entity' (the UUID of the entity measured, decimal)." );
                 break;
             }
             case Op::Select:
@@ -900,6 +1004,12 @@ namespace Desert::Editor::Control
             response.m_Ok      = true;
             response.m_Payload = std::move( payload );
             return response;
+        }
+
+        /// The reply to an operation whose whole answer is its success or its error.
+        [[nodiscard]] static Response From( int64_t id, const Common::BoolResultStr& done )
+        {
+            return done ? Success( id ) : Failure( id, done.GetError() );
         }
 
         [[nodiscard]] static Response Failure( int64_t id, std::string reason )

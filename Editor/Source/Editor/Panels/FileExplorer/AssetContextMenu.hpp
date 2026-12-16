@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Editor/Panels/FileExplorer/ContentBrowserCommands.hpp>
+#include <Editor/Panels/FileExplorer/MigrateDialog.hpp>
 #include <Common/Core/ResultStr.hpp>
 
 #include <functional>
@@ -53,6 +54,8 @@ namespace Desert::Editor
         /// One ContentBrowserCommand on the selection in @p folder. Refused, with the reason, when the selection
         /// does not fit the command.
         Common::BoolResultStr Run( ContentBrowserCommand command, const DirectoryInformation* folder );
+        /// The «Migrate…» window (UE Asset Actions -> Migrate) the menu and the palette open.
+        MigrateDialog& Migrate() noexcept { return m_Migrate; }
 
     private:
         // One menu row for @p command: its label and shortcut from the command's info, Run on click, a refusal
@@ -65,6 +68,7 @@ namespace Desert::Editor
         ContentBrowserSelection& m_Selection;
         ThumbnailEditMode&       m_ThumbnailEdit;
         Delegates                m_On;
+        MigrateDialog            m_Migrate;
 
         bool                     m_ShowRenamePopup = false;
         std::string              m_RenamePath;

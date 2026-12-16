@@ -1,15 +1,15 @@
 #include "Editor/LevelEditor/ProfilerWindow.hpp"
 
-#include "Editor/Core/ShotOptions.hpp"
-#include "Editor/LevelEditor/PlaySession.hpp"
 #include "Editor/LevelEditor/SceneWorkspace.hpp"
-#include "Editor/LevelEditor/ShotDirector.hpp"
 
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Core/Profiler.hpp>
+#include <Common/Utilities/ProcessMemory.hpp>
 #include <Common/Utilities/FileSystem.hpp>
 #include <Engine/Core/Application.hpp>
 #include <Engine/Core/Scene.hpp>
 #include <Engine/Core/WorldStreamer.hpp>
+#include <Engine/Graphic/API/Vulkan/VulkanAllocator.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Engine/Graphic/DrawCounters.hpp>
 #include <Engine/Graphic/GpuDriven/DrawCommandCache.hpp>
@@ -17,7 +17,6 @@
 #include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/RDG/GpuStat.hpp>
 #include <Engine/Graphic/SceneRenderer.hpp>
-#include <Engine/Graphic/ResourceLedger.hpp>
 #include <ImGui/imgui.h>
 
 #include <algorithm>
@@ -48,113 +47,6 @@ namespace Desert::Editor
     //
     // The GPU column comes from the backend's timestamp queries, so it is device time, not the CPU's wait
     // for it; the two columns disagreeing is the interesting case rather than a fault.
-    void ProfilerWindow::RecordFlightFrame( bool counted )
-    {
-        const ShotOptions&           shot     = ShotOptions::Get();
-        Common::Profiling::Profiler& profiler = Common::Profiling::Profiler::Get();
-        // The caller records only while a flight is armed; without a route there is no position to log.
-        if ( !shot.FlightRoute.has_value() )
-            return;
-        const Flight::Route& route = *shot.FlightRoute;
-
-        double gpuMs    = Flight::kNotMeasured;
-        double streamMs = 0.0;
-        for ( const Common::Profiling::ScopeResult& scope : profiler.LastFrame() )
-        {
-            if ( scope.Name == Common::Profiling::kGpuFrameTotalScope && profiler.GpuEnabled() )
-                gpuMs = scope.GpuMs;
-            else if ( scope.Name == "WorldStreamer::Tick" )
-                streamMs = scope.TotalMs;
-        }
-        m_FlightLog.TimeLast( profiler.LastFrameMs(), gpuMs, streamMs );
-        if ( m_Shots.Frame() > Flight::kWarmupFrames )
-            LogFlightHitch( m_Shots.Frame() - 1, profiler.LastFrameMs() );
-
-        Flight::FrameRow row;
-        row.Frame = m_Shots.Frame();
-        if ( m_Shots.Frame() < Flight::kWarmupFrames )
-            row.Kind = Flight::Phase::Warmup;
-        else if ( counted )
-            row.Kind = Flight::Phase::Flight;
-        else
-            row.Kind = Flight::Phase::Settling;
-        row.Distance = Flight::DistanceAt( m_Shots.Frame(), shot.FlightSpeed, ShotOptions::PlayStepSeconds );
-        row.Position = Flight::PoseAt( route, row.Distance ).Position;
-        row.Entities = m_Workspace.ActiveScene()->GetAllEntities().size();
-        if ( m_Play.Streamer() != nullptr && m_Play.Streamer()->Streams( *m_Workspace.ActiveScene() ) )
-        {
-            const auto& report   = m_Play.Streamer()->LastTick();
-            row.ResidentRecords  = report.LiveRecords;
-            row.UnitsActivated   = report.Tick.UnitsActivated;
-            row.UnitsDeactivated = report.Tick.UnitsDeactivated;
-            row.RecordsActivated = report.Tick.RecordsActivated;
-            row.RecordsDestroyed = report.Tick.RecordsDestroyed;
-            row.ActivationMs     = report.ActivationMs;
-            row.ActivatedUnits   = report.ActivatedUnits;
-        }
-        row.AssetGpuBytes = Graphic::ResourceLedger::Take().BytesForOwner( Graphic::ResourceOwner::AssetService );
-        m_FlightLog.Append( std::move( row ) );
-    }
-
-    void ProfilerWindow::LogFlightHitch( const uint32_t frame, const double frameMs )
-    {
-        m_FlightFrameMs.push_back( frameMs );
-        std::vector<double> sorted = m_FlightFrameMs;
-        const auto          mid    = sorted.begin() + static_cast<std::ptrdiff_t>( sorted.size() / 2 );
-        std::nth_element( sorted.begin(), mid, sorted.end() );
-        const double medianMs = *mid;
-        if ( sorted.size() < 2 || frameMs <= Common::Profiling::kHitchFactor * medianMs )
-            return;
-
-        const Common::Profiling::Profiler&                 profiler = Common::Profiling::Profiler::Get();
-        std::vector<const Common::Profiling::ScopeResult*> rows;
-        for ( const Common::Profiling::ScopeResult& scope : profiler.LastFrame() )
-            if ( scope.SelfMs > 0.0 )
-                rows.push_back( &scope );
-        const std::size_t topCount = std::min<std::size_t>( rows.size(), Common::Profiling::kHitchTopScopes );
-        std::partial_sort( rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>( topCount ), rows.end(),
-                           []( const auto* a, const auto* b ) { return a->SelfMs > b->SelfMs; } );
-        std::string top;
-        for ( std::size_t i = 0; i < topCount; ++i )
-            top += std::format( "{}{} {:.3f}", i == 0 ? "" : ", ", std::string_view( rows[i]->Name ),
-                                rows[i]->SelfMs );
-        // The frame thread's time outside every scope it opened: a hitch whose excess lands here and not in a
-        // row was spent where nothing is instrumented, or with the thread not running at all.
-        const double unnamedMs = std::max( 0.0, frameMs - profiler.LastFrameNamedMs() );
-        LOG_INFO( "[Hitch] flight frame {}: {:.3f} ms = {:.2f}x flight median {:.3f} ms; frame thread unnamed "
-                  "{:.3f} ms; "
-                  "top self: {}",
-                  frame, frameMs, frameMs / medianMs, medianMs, unnamedMs, top );
-    }
-
-    bool ProfilerWindow::FinishFlight()
-    {
-        const ShotOptions& shot = ShotOptions::Get();
-        if ( !shot.FlightRoute.has_value() )
-        {
-            LOG_ERROR( "[Flight] finished with no flight route armed; there is no flight to write" );
-            return false;
-        }
-        const Flight::Route& route = *shot.FlightRoute;
-        const auto           rows  = m_FlightLog.Rows();
-        const auto           written =
-             Common::Utils::FileSystem::WriteContentToFileAtomic( shot.FlightCsv, Flight::Csv( rows ) );
-        if ( !written.IsSuccess() )
-        {
-            LOG_ERROR( "[Flight] the CSV was not written to '{}': {}", shot.FlightCsv, written.GetError() );
-            return false;
-        }
-        const auto summary = Flight::Summarise( rows );
-        if ( !summary.IsSuccess() )
-        {
-            LOG_ERROR( "[Flight] '{}': {}", route.Spec, summary.GetError() );
-            return false;
-        }
-        LOG_INFO( "[Flight] '{}' at {:.0f} cm/s, {} row(s) in '{}': {}", route.Spec, shot.FlightSpeed, rows.size(),
-                  shot.FlightCsv, Flight::Describe( summary.GetValue(), rows ) );
-        return true;
-    }
-
     namespace
     {
         // WATER-Z0 D3: the wholeness of the active world's water surface (GOALS 1) - MeasureFlowSurface of the
@@ -226,6 +118,50 @@ namespace Desert::Editor
                       Water::kFlowSurfaceDumpPrefix, m.Ratio, m.OutlierCm, m.AllowedCm, m.WorldXZ.x, m.WorldXZ.y,
                       m.Level, m.WetTexels );
         }
+
+        // MEM-BUDGET2 D1/D3/D4: the dump's memory lines, the numbers the goal gates (frames_metric.py profile:vma-mb,
+        // blocks-mb, owed-mb, mem-<owner>-mb, host-<kind>-mb, process-peak-mb, host-mb). VMA: the LAST CLOSED MEMORY
+        // WINDOW (MemoryWindow.hpp) - the high-water of the allocator's live allocations over the `frames` step's
+        // counted frames and its split by owner, taken while their transients were placed - never an instant read
+        // here, between two steps, after the transient heaps were freed. Process peak: the footprint's high-water
+        // mark (ProcessFootprint::Peak). Host: operator new's live bytes, and the process's committed memory by
+        // region kind (ReadHostRegions). A value nobody measured is printed `unknown (<why>)`, which the metric
+        // refuses, never a 0.
+        void LogMemoryTotals()
+        {
+            constexpr double                        MB        = 1024.0 * 1024.0;
+            const ::Common::Utils::ProcessFootprint footprint = ::Common::Utils::ReadProcessFootprint();
+            const std::string peak = footprint.Known ? std::format( "process peak {:.0f} MB (resident high-water)",
+                                                                    static_cast<double>( footprint.Peak ) / MB )
+                                                     : std::string( "process peak unknown (the footprint query failed)" );
+            const ::Common::Memory::HostMemorySnapshot host = ::Common::Memory::ReadHostMemory();
+            const std::string hostTagged = std::format(
+                 "host tagged {:.0f} MB (operator new live; Untagged {:.0f} MB)",
+                 static_cast<double>( host.TaggedLiveBytes ) / MB,
+                 static_cast<double>(
+                      host.Rows[static_cast<std::size_t>( ::Common::Memory::HostMemoryTag::Untagged )].LiveBytes ) /
+                      MB );
+            const Graphic::MemoryWindow window = Graphic::MemoryWatch::LastWindow();
+            if ( !window.Closed )
+            {
+                LOG_ERROR( "[Profiler] memory: vma unknown (no counted frame closed a memory window: run `frames N` "
+                           "before the dump), {}, {}",
+                           peak, hostTagged );
+            }
+            else
+            {
+                LOG_INFO( "[Profiler] memory: vma {:.0f} MB (blocks {:.0f} MB) over {} counted frame(s), last {:.0f} MB, "
+                          "owed {:.0f} MB, {}, {}",
+                          static_cast<double>( window.AllocatedPeak ) / MB, static_cast<double>( window.BlocksPeak ) / MB,
+                          window.Frames, static_cast<double>( window.AllocatedLast ) / MB,
+                          static_cast<double>( window.OwedPeak ) / MB, peak, hostTagged );
+                for ( std::size_t owner = 0; owner < Graphic::kMemoryOwnerCount; ++owner )
+                    LOG_INFO( "[Profiler] memory window: {} {:.1f} MB", Graphic::kMemoryOwnerKeys[owner],
+                              static_cast<double>( window.Owners[owner] ) / MB );
+            }
+            for ( const std::string& row : ::Common::Utils::ReadHostRegions().Rows() )
+                LOG_INFO( "[Profiler] {}", row );
+        }
     } // namespace
 
     void ProfilerWindow::DumpProfilerToLog( const Graphic::SceneRenderer* const renderer, ::Desert::Core::Scene* const scene )
@@ -287,6 +223,7 @@ namespace Desert::Editor
                       static_cast<double>( usage ) / MB, static_cast<double>( budget ) / MB, state,
                       static_cast<double>( Graphic::MemoryWatch::PeakDeviceLocalUsage() ) / MB );
         }
+        LogMemoryTotals();
         LogFlowSurface( scene );
         // cpu self: the row with its nested CPU scopes subtracted; cpu wait: the part of cpu ms blocked in a
         // Wait scope (fence, acquire, present, pacer) - cpu ms minus cpu wait is the row's real work.

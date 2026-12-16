@@ -10,19 +10,26 @@
 #include <Engine/Core/FrameManager.hpp>
 #include <Common/Core/DevInstruments.hpp>
 #include <Common/Core/JobSystem.hpp>
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Utilities/ProcessMemory.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
+#include <Engine/Graphic/DeviceLost.hpp>
+#include <Engine/Graphic/API/UnreadRelease.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanRenderGraph.hpp>
 #include <Engine/Graphic/API/Vulkan/VulkanFrameLoop.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <mutex>
 #include <string_view>
+#include <thread>
 
 #include <algorithm>
 #include <cstdlib>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <format>
 #include <string>
 #include <vector>
@@ -33,47 +40,42 @@ namespace Desert::Graphic::API::Vulkan
     {
         static VmaAllocator s_VmaAllocator = VK_NULL_HANDLE;
 
-#if DESERT_DEV_INSTRUMENTS
-        // THE DETAILED MAP, SUMMED BY NAME (BISTRO-MEM-2 p4). Every allocation the engine makes is named at
-        // creation (the ledger tag, "RDG <resource>", "RDG heap <graph>"), so VMA's own detailed map
-        // (vmaBuildStatsString, detailedMap) is the census nothing can slip past: an allocation without a name
-        // is one no creation path recorded, grouped by its suballocation type and Vulkan usage flags so the
-        // group says what it is. Read at the census only (a footprint peak), never per frame.
-        std::string DetailedMapByName( VmaAllocator allocator, std::size_t rows )
+        // THE DETAILED MAP, ONE ALLOCATION AT A TIME. Every allocation the engine makes is named at creation (the
+        // ledger tag, "RDG <resource>", "RDG heap <graph>"), so VMA's own detailed map (vmaBuildStatsString,
+        // detailedMap) is the account nothing can slip past. One walker, read only through CollectByName below.
+        // Milliseconds over a large scene: never per frame.
+        std::string_view JsonStringAfter( const std::string_view object, const std::string_view key )
+        {
+            const std::size_t at = object.find( key );
+            if ( at == std::string_view::npos )
+                return {};
+            const std::size_t open  = object.find( '"', at + key.size() );
+            const std::size_t close = open == std::string_view::npos ? open : object.find( '"', open + 1 );
+            return close == std::string_view::npos ? std::string_view{} : object.substr( open + 1, close - open - 1 );
+        }
+
+        uint64_t JsonNumberAfter( const std::string_view object, const std::string_view key )
+        {
+            const std::size_t at = object.find( key );
+            if ( at == std::string_view::npos )
+                return 0;
+            std::size_t digit = object.find_first_of( "0123456789", at + key.size() );
+            uint64_t    value = 0;
+            for ( ; digit < object.size() && object[digit] >= '0' && object[digit] <= '9'; ++digit )
+                value = value * 10 + static_cast<uint64_t>( object[digit] - '0' );
+            return value;
+        }
+
+        // @p visit( type, size, name, object ) for every live allocation; false when VMA returned no map (and then
+        // nothing was visited).
+        template <typename Visit>
+        bool WalkDetailedMap( VmaAllocator allocator, Visit&& visit )
         {
             char* json = nullptr;
             vmaBuildStatsString( allocator, &json, VK_TRUE );
             if ( json == nullptr )
-                return " (vmaBuildStatsString returned nothing)";
+                return false;
             const std::string_view map( json );
-            struct Group
-            {
-                std::size_t Bytes = 0;
-                std::size_t Count = 0;
-            };
-            std::unordered_map<std::string, Group> named;
-            std::unordered_map<std::string, Group> unnamed;
-            const auto stringAfter = []( std::string_view object, std::string_view key ) -> std::string_view
-            {
-                const std::size_t at = object.find( key );
-                if ( at == std::string_view::npos )
-                    return {};
-                const std::size_t open  = object.find( '"', at + key.size() );
-                const std::size_t close = open == std::string_view::npos ? open : object.find( '"', open + 1 );
-                return close == std::string_view::npos ? std::string_view{}
-                                                       : object.substr( open + 1, close - open - 1 );
-            };
-            const auto numberAfter = []( std::string_view object, std::string_view key ) -> uint64_t
-            {
-                const std::size_t at = object.find( key );
-                if ( at == std::string_view::npos )
-                    return 0;
-                std::size_t digit = object.find_first_of( "0123456789", at + key.size() );
-                uint64_t    value = 0;
-                for ( ; digit < object.size() && object[digit] >= '0' && object[digit] <= '9'; ++digit )
-                    value = value * 10 + static_cast<uint64_t>( object[digit] - '0' );
-                return value;
-            };
             // Each allocation is one flat JSON object: {"Offset"?, "Type", "Size", "Usage", "Name"?}.
             for ( std::size_t at = map.find( "\"Type\"" ); at != std::string_view::npos;
                   at             = map.find( "\"Type\"", at + 1 ) )
@@ -83,21 +85,111 @@ namespace Desert::Graphic::API::Vulkan
                 const std::string_view object = map.substr( begin, end - begin );
                 if ( object.find( '{', 1 ) != std::string_view::npos )
                     continue; // a block or pool object, not an allocation
-                const std::string_view type = stringAfter( object, "\"Type\"" );
+                const std::string_view type = JsonStringAfter( object, "\"Type\"" );
                 if ( type == "FREE" )
                     continue;
-                const uint64_t         size = numberAfter( object, "\"Size\"" );
-                const std::string_view name = stringAfter( object, "\"Name\"" );
-                Group&                 group =
-                     name.empty()
-                                          ? unnamed[std::format( "{} usage {:#x}", type, numberAfter( object, "\"Usage\"" ) )]
-                                          : named[name.starts_with( "RDG heap " ) ? std::string( name )
-                                                  : name.starts_with( "RDG " ) ? std::string( "RDG extracted (all)" )
-                                                                               : std::string( "ledger tags (all)" )];
-                group.Bytes += size;
-                ++group.Count;
+                visit( type, JsonNumberAfter( object, "\"Size\"" ), JsonStringAfter( object, "\"Name\"" ), object );
             }
             vmaFreeStatsString( allocator, json );
+            return true;
+        }
+
+        // THE DETAILED MAP, SUMMED BY NAME (BISTRO-MEM-2 p4, MEM-BUDGET5 D8): the one walk-by-name its three
+        // readers share - the memory window's split by owner (ReadAllocatorOwners, once per `frames` step), the
+        // palette's log of every name (VulkanAllocator::AllocationsByName) and the dev census (DetailedMapByName)
+        // - so the log and the window cannot disagree about which name is whose. An allocation without a name is
+        // one no creation path recorded, grouped by its suballocation type and Vulkan usage flags so the group
+        // says what it is. A named row's class is left Direct: only the allocator, which holds the ledgers,
+        // refines it. The rows partition VMA's allocation total; largest first, ties by name. Empty when VMA
+        // returned no map.
+        std::optional<std::vector<NamedAllocations>> CollectByName( VmaAllocator allocator )
+        {
+            std::unordered_map<std::string, NamedAllocations> byName;
+            const bool                                        read = WalkDetailedMap(
+                 allocator,
+                 [&byName]( const std::string_view type, const uint64_t size, const std::string_view name,
+                            const std::string_view object )
+                 {
+                     std::string key = name.empty() ? std::format( "(unnamed) {} usage {:#x}", type,
+                                                                                                          JsonNumberAfter( object, "\"Usage\"" ) )
+                                                                                           : std::string( name );
+                     const auto [found, inserted] = byName.try_emplace( key );
+                     NamedAllocations& row = found->second;
+                     if ( inserted )
+                     {
+                         row.Name  = std::move( key );
+                         row.Owner = MemoryOwnerOf( name );
+                         row.Class = name.empty() ? AllocationNameClass::Unnamed : AllocationNameClass::Direct;
+                     }
+                     ++row.Count;
+                     row.Bytes += size;
+                 } );
+            if ( !read )
+                return std::nullopt;
+            std::vector<NamedAllocations> rows;
+            rows.reserve( byName.size() );
+            for ( auto& [key, row] : byName )
+                rows.push_back( std::move( row ) );
+            std::ranges::sort( rows, []( const NamedAllocations& a, const NamedAllocations& b )
+                               { return a.Bytes != b.Bytes ? a.Bytes > b.Bytes : a.Name < b.Name; } );
+            return rows;
+        }
+
+#if DESERT_DEV_INSTRUMENTS
+        // THE CENSUS'S VIEW OF THE MAP (read at a footprint peak only): its printed groups, its four class sums
+        // and its owner rows: every live allocation falls in exactly one class and one owner, so each set sums to
+        // VMA's allocation total. The classes here are by NAME PREFIX on purpose - the gap rows ask which ledger
+        // SHOULD hold a name and subtract that ledger's own sum from it.
+        struct DetailedMap
+        {
+            std::string Text;
+            bool        Read         = false; // vmaBuildStatsString returned a map; the sums below are zero otherwise
+            std::size_t LedgerTags   = 0;     // named, not "RDG ...": the allocator's tag ledger should hold them
+            std::size_t RdgExtracted = 0;     // "RDG <resource>": RdgDedicatedLedger should hold them
+            std::size_t RdgHeaps     = 0;     // "RDG heap <graph>": the ResourceLedger's transient heap rows
+            std::size_t Unnamed      = 0;     // no creation path named them
+            // By MemoryOwnerOf (MemoryWindow.hpp): the memory window's rows, at the census's moment.
+            std::array<uint64_t, kMemoryOwnerCount>    OwnerBytes{};
+            std::array<std::size_t, kMemoryOwnerCount> OwnerCount{};
+        };
+
+        DetailedMap DetailedMapByName( VmaAllocator allocator, std::size_t rows )
+        {
+            DetailedMap result;
+            struct Group
+            {
+                std::size_t Bytes = 0;
+                std::size_t Count = 0;
+            };
+            std::unordered_map<std::string, Group> named;
+            std::unordered_map<std::string, Group> unnamed;
+            const std::optional<std::vector<NamedAllocations>> byName = CollectByName( allocator );
+            result.Read                                               = byName.has_value();
+            if ( !result.Read )
+            {
+                result.Text = " (vmaBuildStatsString returned nothing)";
+                return result;
+            }
+            for ( const NamedAllocations& row : *byName )
+            {
+                const std::string_view name    = row.Name;
+                const bool             noName  = row.Class == AllocationNameClass::Unnamed;
+                const bool             rdgHeap = !noName && name.starts_with( "RDG heap " );
+                const bool             rdg     = !noName && !rdgHeap && name.starts_with( "RDG " );
+                ( noName    ? result.Unnamed
+                  : rdgHeap ? result.RdgHeaps
+                  : rdg     ? result.RdgExtracted
+                            : result.LedgerTags ) += static_cast<std::size_t>( row.Bytes );
+                const auto owner = static_cast<std::size_t>( row.Owner );
+                result.OwnerBytes[owner] += row.Bytes;
+                result.OwnerCount[owner] += row.Count;
+                Group& group = noName ? unnamed[row.Name]
+                                      : named[rdgHeap ? row.Name
+                                              : rdg   ? std::string( "RDG extracted (all)" )
+                                                      : std::string( "ledger tags (all)" )];
+                group.Bytes += static_cast<std::size_t>( row.Bytes );
+                group.Count += row.Count;
+            }
             const auto print = [&]( std::string_view title, const std::unordered_map<std::string, Group>& groups )
             {
                 std::vector<std::pair<std::string, Group>> sorted( groups.begin(), groups.end() );
@@ -113,8 +205,9 @@ namespace Desert::Graphic::API::Vulkan
                                         static_cast<double>( sorted[i].second.Bytes ) / ( 1024.0 * 1024.0 ) );
                 return out;
             };
-            return print( "named (ledger / RDG extracted / RDG heaps by graph)", named ) +
-                   print( "UNNAMED (no creation path recorded it)", unnamed );
+            result.Text = print( "named (ledger / RDG extracted / RDG heaps by graph)", named ) +
+                          print( "UNNAMED (no creation path recorded it)", unnamed );
+            return result;
         }
 #endif
 
@@ -370,10 +463,12 @@ namespace Desert::Graphic::API::Vulkan
 
     void VulkanAllocator::RT_DestroyBuffer( VkBuffer buffer, VmaAllocation allocation )
     {
-        if ( !buffer || !allocation ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !buffer || !allocation )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_BufferDeletionQueue.push_back( { buffer, allocation, queuedFrame } );
+        m_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
     }
 
     void VulkanAllocator::RT_ReleaseStaging( VkBuffer buffer, VmaAllocation allocation,
@@ -462,82 +557,65 @@ namespace Desert::Graphic::API::Vulkan
 #if DESERT_DEV_INSTRUMENTS
         // THE CENSUS BY SUBSYSTEM, at every new resident peak (BISTRO-MEM-2). The line above names the six largest
         // tags; a view killed for its memory (Bistro Lit, 6386 MB) needs the whole account at the peak: the
-        // ledger rolled up by the subsystem its tags name, the allocations no ledger row covers (the render
+        // allocator's rows by owner (the memory window's split), the allocations no ledger row covers (the render
         // graph's transient heaps and resources, VulkanRdgTransient / VulkanRenderGraph), the owners
         // (ResourceLedger) and the process/device readout - all at one moment, so they subtract.
         // The peak and its threshold were read above, before the level gate.
         if ( peakDue )
         {
             m_CensusPeakReported = peak;
-            struct Subsystem
+            // THE ROWS BY OWNER (MEM-BUDGET2 D3): the memory window's split - MemoryOwnerOf over VMA's detailed map
+            // (MemoryWindow.hpp) - at the census's peak, so a census and a profile dump name the same owners and a
+            // package's row reads the same in both. Owed deletion is inside the rows: its allocations are live.
+            const DetailedMap map = DetailedMapByName( s_VmaAllocator, 16 );
+            std::string       bySubsystem;
+            if ( map.Read )
             {
-                std::string_view Name;
-                std::size_t      Bytes = 0;
-                std::size_t      Count = 0;
-            };
-            std::array<Subsystem, 11> rollup{ { { "textures (.detex)" },
-                                                { "mesh vertex/index buffers" },
-                                                { "distance fields" },
-                                                { "surface cache" },
-                                                { "shadows" },
-                                                { "swapchain" },
-                                                { "view targets (attachments)" },
-                                                { "uniform/storage buffers" },
-                                                { "staging" },
-                                                { "other images/buffers" },
-                                                { "owed deletion (freed after its frame)" } } };
-            const auto subsystemOf = []( std::string_view tag ) -> std::size_t
-            {
-                const auto has = [&]( std::string_view part ) { return tag.find( part ) != std::string_view::npos; };
-                if ( has( ".detex" ) )
-                    return 0;
-                if ( tag == "VertexBuffer" || tag == "IndexBuffer" )
-                    return 1;
-                if ( has( "DistanceField" ) )
-                    return 2;
-                if ( has( "SurfaceCache" ) )
-                    return 3;
-                if ( has( "Shadow" ) || has( "Cascade" ) )
-                    return 4;
-                if ( has( "SwapChain" ) || has( "Swapchain" ) )
-                    return 5;
-                if ( has( "_attachment" ) || has( "GBuffer" ) )
-                    return 6;
-                if ( has( "UniformBuffer" ) || has( "StorageBuffer" ) )
-                    return 7;
-                if ( has( "Staging" ) )
-                    return 8;
-                return 9;
-            };
-            for ( const auto& total : byTag )
-            {
-                Subsystem& into = rollup[subsystemOf( total.Tag )];
-                into.Bytes += total.Bytes;
-                into.Count += total.Count;
+                for ( std::size_t owner = 0; owner < kMemoryOwnerCount; ++owner )
+                    bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", kMemoryOwnerKeys[owner],
+                                                map.OwnerCount[owner],
+                                                static_cast<double>( map.OwnerBytes[owner] ) / MB );
             }
             {
-                const std::lock_guard lock( m_DeletionMutex );
-                const auto addOwed = [&rollup]( const auto& owed )
+                std::size_t owedCount = 0;
                 {
-                    rollup[10].Bytes += AllocationSize( owed.Allocation );
-                    ++rollup[10].Count;
-                };
-                m_BufferDeletionQueue.ForEach( addOwed );
-                m_ImageDeletionQueue.ForEach( addOwed );
+                    const std::lock_guard lock( m_DeletionMutex );
+                    owedCount = m_BufferDeletionQueue.size() + m_ImageDeletionQueue.size();
+                }
+                bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", "  of which owed deletion (in the rows above)",
+                                            owedCount, static_cast<double>( OwedBytes() ) / MB );
             }
-            std::string bySubsystem;
-            for ( const Subsystem& subsystem : rollup )
-                bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", subsystem.Name, subsystem.Count,
-                                            static_cast<double>( subsystem.Bytes ) / MB );
             std::size_t allocated = 0;
+            std::size_t vmaBlocks = 0;
             for ( const VmaBudget& budget : budgets )
+            {
                 allocated += static_cast<std::size_t>( budget.statistics.allocationBytes );
+                vmaBlocks += static_cast<std::size_t>( budget.statistics.blockBytes );
+            }
+            // UNUSED BLOCK BYTES BY HEAP AND MEMORY TYPE (MEM-BUDGET2 D6 experiment): what the allocator holds from
+            // the driver and placed nothing in (blocks - allocations), beside the blocks, per memory type - the
+            // number that says whether a block size or a pool's growth is the waste.
+            {
+                VmaTotalStatistics stats{};
+                vmaCalculateStatistics( s_VmaAllocator, &stats );
+                for ( uint32_t type = 0; props != nullptr && type < props->memoryTypeCount; ++type )
+                {
+                    const VmaStatistics& typeStats = stats.memoryType[type].statistics;
+                    if ( typeStats.blockBytes == 0 )
+                        continue;
+                    bySubsystem += std::format(
+                         "\n  VMA heap{} type{} (flags {:#x}): blocks {:.1f} MB x{}, allocations {:.1f} MB, unused {:.1f} MB",
+                         props->memoryTypes[type].heapIndex, type, props->memoryTypes[type].propertyFlags,
+                         static_cast<double>( typeStats.blockBytes ) / MB, typeStats.blockCount,
+                         static_cast<double>( typeStats.allocationBytes ) / MB,
+                         static_cast<double>( typeStats.blockBytes - typeStats.allocationBytes ) / MB );
+                }
+            }
             const std::size_t ledgered = m_Ledger.LiveBytes();
             // The render graph's transient heaps are VMA allocations outside the tag ledger: their own row, from
             // the ResourceLedger rows VulkanRdgTransientAllocator opens with each heap (retired heaps included).
             const ResourceCensus owners = ResourceLedger::Take();
             const auto transient = static_cast<std::size_t>( owners.BytesFor( ResourceOwner::Device, ResourceKind::TransientHeap ) );
-            const std::size_t untagged = allocated > ledgered ? allocated - ledgered : 0;
             bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", "render graph transient heaps (RDG)",
                                         owners.KnownFor( ResourceOwner::Device, ResourceKind::TransientHeap ),
                                         static_cast<double>( transient ) / MB );
@@ -547,14 +625,44 @@ namespace Desert::Graphic::API::Vulkan
             const std::size_t       dedicatedBytes = dedicated.LiveBytes();
             bySubsystem += std::format( "\n  {:<40} x{:<6} {:9.1f} MB", "render graph extracted resources (RDG)",
                                         dedicated.LiveCount(), static_cast<double>( dedicatedBytes ) / MB );
-            const std::size_t accounted = transient + dedicatedBytes;
-            bySubsystem +=
-                 std::format( "\n  {:<40} {:<7} {:9.1f} MB (VMA allocations {:.1f} MB - ledger {:.1f} MB - RDG "
-                              "heaps - RDG extracted)",
-                              "not in any ledger", "",
-                              static_cast<double>( untagged > accounted ? untagged - accounted : 0 ) / MB,
-                              static_cast<double>( allocated ) / MB, static_cast<double>( ledgered ) / MB );
-            bySubsystem += DetailedMapByName( s_VmaAllocator, 16 );
+            // THE GAP ROWS SUBTRACT THE MAP, NOT THE CATEGORIES (MEM-BUDGET D1). VMA's detailed map puts every live
+            // allocation in one class by its name; each class minus the ledger that should hold it is the bytes
+            // that ledger misses (signed: a ledger can also still hold what VMA already freed). The four map classes
+            // sum to the map's total - VMA's allocation total - as the owner rows above do, and no row is a
+            // difference between two counts of different objects.
+            const auto signedMB = []( std::size_t from, std::size_t minus )
+            { return ( static_cast<double>( from ) - static_cast<double>( minus ) ) / MB; };
+            if ( map.Read )
+            {
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:+9.1f} MB (VMA named tags {:.1f} - ledger {:.1f})",
+                                            "ledger misses (VMA map - ledger rows)", "",
+                                            signedMB( map.LedgerTags, ledgered ),
+                                            static_cast<double>( map.LedgerTags ) / MB,
+                                            static_cast<double>( ledgered ) / MB );
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:+9.1f} MB (VMA 'RDG heap' {:.1f} - heap rows {:.1f})",
+                                            "RDG heaps the ResourceLedger misses", "",
+                                            signedMB( map.RdgHeaps, transient ),
+                                            static_cast<double>( map.RdgHeaps ) / MB,
+                                            static_cast<double>( transient ) / MB );
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:+9.1f} MB (VMA 'RDG' {:.1f} - its ledger {:.1f})",
+                                            "RDG extracted its ledger misses", "",
+                                            signedMB( map.RdgExtracted, dedicatedBytes ),
+                                            static_cast<double>( map.RdgExtracted ) / MB,
+                                            static_cast<double>( dedicatedBytes ) / MB );
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:9.1f} MB", "unnamed in VMA (no creation path)", "",
+                                            static_cast<double>( map.Unnamed ) / MB );
+                const std::size_t mapTotal = map.LedgerTags + map.RdgHeaps + map.RdgExtracted + map.Unnamed;
+                bySubsystem += std::format( "\n  {:<40} {:<7} {:9.1f} MB (VMA budget allocations {:.1f} MB)",
+                                            "rows sum = VMA detailed map total", "",
+                                            static_cast<double>( mapTotal ) / MB,
+                                            static_cast<double>( allocated ) / MB );
+            }
+            else
+                bySubsystem += std::format( "\n  gap rows not printed: VMA returned no detailed map (allocations "
+                                            "{:.1f} MB, ledger {:.1f} MB)",
+                                            static_cast<double>( allocated ) / MB,
+                                            static_cast<double>( ledgered ) / MB );
+            bySubsystem += map.Text;
             {
                 const auto byName = dedicated.ByTag();
                 for ( std::size_t i = 0; i < byName.size() && i < 12; ++i )
@@ -584,7 +692,32 @@ namespace Desert::Graphic::API::Vulkan
             // The CPU side of the same peak: the device rows above are what the GPU allocator holds; the rest of
             // the footprint is named by the kind of region charging it.
             LOG_INFO( "[Memory] {}", Common::Utils::ReadFootprintBreakdown().Describe( peak ) );
+            // MEM-BUDGET2 D4/D5: the host side by owner, the rows the profile dump prints - at every census, the
+            // first one at boot included.
+            for ( const std::string& row : Common::Utils::ReadHostRegions().Rows() )
+                LOG_INFO( "[Memory] {}", row );
             LOG_INFO( "[Resources] {}", ResourceLedger::Report() );
+            // THE HOST CENSUS (MEM-BUDGET D2, UE LLM): operator new's live bytes by the scope open at the
+            // allocation (HostMemoryTag.hpp), at the same peak, and what neither it nor VMA's blocks name.
+            {
+                const ::Common::Memory::HostMemorySnapshot host = ::Common::Memory::ReadHostMemory();
+                std::string                                rows;
+                for ( std::size_t tag = 0; tag < host.Rows.size(); ++tag )
+                    rows += std::format( "\n  {:<16} live {:9.1f} MB  peak {:9.1f} MB  x{}",
+                                         ::Common::Memory::HostMemoryTagName(
+                                              static_cast<::Common::Memory::HostMemoryTag>( tag ) ),
+                                         static_cast<double>( host.Rows[tag].LiveBytes ) / MB,
+                                         static_cast<double>( host.Rows[tag].PeakBytes ) / MB,
+                                         host.Rows[tag].LiveCount );
+                LOG_INFO( "[Memory] host census (operator new live {:.1f} MB):{}\n  not tagged = private {:.1f} MB - "
+                          "tagged {:.1f} MB - VMA blocks {:.1f} MB = {:+.1f} MB (direct malloc, vendor DLL heaps, "
+                          "driver, images)",
+                          static_cast<double>( host.TaggedLiveBytes ) / MB, rows, static_cast<double>( peak ) / MB,
+                          static_cast<double>( host.TaggedLiveBytes ) / MB, static_cast<double>( vmaBlocks ) / MB,
+                          ( static_cast<double>( peak ) - static_cast<double>( host.TaggedLiveBytes ) -
+                            static_cast<double>( vmaBlocks ) ) /
+                               MB );
+            }
         }
 #endif
 
@@ -609,25 +742,29 @@ namespace Desert::Graphic::API::Vulkan
     void VulkanAllocator::RT_DestroyImage( VkImage image, VmaAllocation allocation, VkImageView imageView,
                                            const std::vector<VkImageView>& mipImageViews )
     {
-        if ( !image || !allocation ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !image || !allocation )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_ImageDeletionQueue.push_back( { image, allocation, imageView, mipImageViews, queuedFrame } );
+        m_OwedBytes.fetch_add( AllocationSize( allocation ), std::memory_order_relaxed );
     }
 
     void VulkanAllocator::RT_DestroyFramebuffer( VkFramebuffer framebuffer )
     {
-        if ( !framebuffer ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !framebuffer )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_FramebufferDeletionQueue.push_back( { framebuffer, queuedFrame } );
     }
 
     void VulkanAllocator::RT_DestroyRenderPass( VkRenderPass renderPass )
     {
-        if ( !renderPass ) return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        if ( !renderPass )
+            return;
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_RenderPassDeletionQueue.push_back( { renderPass, queuedFrame } );
     }
 
@@ -635,8 +772,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( queryPool == VK_NULL_HANDLE )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_QueryPoolDeletionQueue.push_back( { queryPool, queuedFrame } );
     }
 
@@ -644,8 +781,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( pipeline == VK_NULL_HANDLE && layout == VK_NULL_HANDLE )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_PipelineDeletionQueue.push_back( { pipeline, layout, queuedFrame } );
     }
 
@@ -654,8 +791,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( accelerationStructure == VK_NULL_HANDLE || destroy == nullptr )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_AccelerationStructureDeletionQueue.push_back( { accelerationStructure, destroy, queuedFrame } );
     }
 
@@ -663,8 +800,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( descriptorPool == VK_NULL_HANDLE )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_DescriptorPoolDeletionQueue.push_back( { descriptorPool, queuedFrame, {} } );
     }
 
@@ -672,8 +809,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( !destroy )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_HostObjectDeletionQueue.push_back( { std::move( destroy ), queuedFrame } );
     }
 
@@ -681,8 +818,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( !retire )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_ServiceRetireQueue.push_back( { std::move( retire ), queuedFrame } );
     }
 
@@ -712,8 +849,8 @@ namespace Desert::Graphic::API::Vulkan
     {
         if ( pool == VK_NULL_HANDLE || sets.empty() )
             return;
-        const uint64_t        queuedFrame = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
         const std::lock_guard lock( m_DeletionMutex );
+        const uint64_t        queuedFrame = QueuedFrameLocked();
         m_DescriptorPoolDeletionQueue.push_back( { pool, queuedFrame, std::move( sets ) } );
     }
 
@@ -895,12 +1032,9 @@ namespace Desert::Graphic::API::Vulkan
 
     std::size_t VulkanAllocator::OwedBytes() const
     {
-        const std::lock_guard lock( m_DeletionMutex );
-        std::size_t           owed = 0;
-        const auto            add  = [&owed]( const auto& entry ) { owed += AllocationSize( entry.Allocation ); };
-        m_BufferDeletionQueue.ForEach( add );
-        m_ImageDeletionQueue.ForEach( add );
-        return owed;
+        // The sum kept beside the buffer and image queues (m_OwedBytes), not a walk of them: one source for the
+        // scene-open peak, the census and the memory window.
+        return static_cast<std::size_t>( m_OwedBytes.load( std::memory_order_relaxed ) );
     }
 
     void VulkanAllocator::LogSceneOpenPeak( std::string_view when ) const
@@ -968,6 +1102,54 @@ namespace Desert::Graphic::API::Vulkan
               pass             = DestroyQueued( []( uint64_t ) { return true; } ) )
             total += pass;
         return total;
+    }
+
+    uint64_t VulkanAllocator::QueuedFrameLocked() const
+    {
+        if ( m_UnreadReleaseThread != std::thread::id{} && m_UnreadReleaseThread == std::this_thread::get_id() )
+            return m_UnreadReleaseFrame;
+        return Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+    }
+
+    Graphic::UnreadRelease VulkanAllocator::ReleaseUnreadNow( const std::function<void()>& release )
+    {
+        // WHY current - 1 AND NOT "EVERYTHING" (DrainDeletionQueue). The device idles first: every SUBMITTED frame
+        // is finished. But the current frame is not submitted: another view of it may have recorded already (a
+        // reflection capture before the main view) with an object its owner dropped since, queued at `current`.
+        // That entry must wait for the per-frame drain. What @p release drops the caller proves unread by any
+        // recording of the current frame (UnreadRelease.hpp), so it is tagged as queued by the frame before -
+        // finished, by the idle - and destroyed here with everything older.
+        Graphic::UnreadRelease result;
+        result.OwedBefore = m_OwedBytes.load( std::memory_order_relaxed );
+        if ( Graphic::DeviceLost::AllowWork() )
+            EngineContext::GetInstance().GetDevice()->WaitIdle();
+        const uint64_t current   = Engine::FrameManager::GetInstance().GetAbsoluteFrameCount();
+        const uint64_t lastFrame = current > 0 ? current - 1 : 0;
+        const auto     tagThread = [this, lastFrame]( std::thread::id thread )
+        {
+            const std::lock_guard lock( m_DeletionMutex );
+            m_UnreadReleaseThread = thread;
+            m_UnreadReleaseFrame  = lastFrame;
+        };
+        tagThread( std::this_thread::get_id() );
+        release();
+        tagThread( std::thread::id{} );
+        // On the submit thread, in queue order (ProcessDeletionQueue has why), tagged too: a host-object destroy
+        // there queues further objects, which the next pass must take. Repeated until a pass finds nothing.
+        std::size_t destroyed = 0;
+        VulkanFrameLoop::DeferRelease(
+             [this, lastFrame, &destroyed, &tagThread]()
+             {
+                 tagThread( std::this_thread::get_id() );
+                 const auto take = [lastFrame]( uint64_t queued ) { return queued <= lastFrame; };
+                 for ( std::size_t pass = DestroyQueued( take ); pass > 0; pass = DestroyQueued( take ) )
+                     destroyed += pass;
+                 tagThread( std::thread::id{} );
+             } );
+        VulkanFrameLoop::DrainSubmitThread();
+        result.Destroyed = destroyed;
+        result.OwedAfter = m_OwedBytes.load( std::memory_order_relaxed );
+        return result;
     }
 
     template <typename TakeFrame>
@@ -1044,6 +1226,7 @@ namespace Desert::Graphic::API::Vulkan
 
         for ( const BufferDeletionEntry& entry : buffers )
         {
+            m_OwedBytes.fetch_sub( AllocationSize( entry.Allocation ), std::memory_order_relaxed );
             m_Ledger.Release( LedgerKey( entry.Allocation ) );
             vmaDestroyBuffer( s_VmaAllocator, entry.Buffer, entry.Allocation );
             ++destroyed;
@@ -1056,6 +1239,7 @@ namespace Desert::Graphic::API::Vulkan
             for ( VkImageView view : entry.MipImageViews )
                 vkDestroyImageView( device, view, nullptr );
 
+            m_OwedBytes.fetch_sub( AllocationSize( entry.Allocation ), std::memory_order_relaxed );
             m_Ledger.Release( LedgerKey( entry.Allocation ) );
             vmaDestroyImage( s_VmaAllocator, entry.Image, entry.Allocation );
             ++destroyed;
@@ -1115,6 +1299,41 @@ namespace Desert::Graphic::API::Vulkan
         return QueuedCountLocked();
     }
 
+    Common::ResultStr<std::vector<NamedAllocations>> VulkanAllocator::AllocationsByName() const
+    {
+        using Rows = std::vector<NamedAllocations>;
+        if ( s_VmaAllocator == VK_NULL_HANDLE )
+            return Common::MakeError<Rows>( "no device allocator to walk" );
+        std::optional<Rows> rows = CollectByName( s_VmaAllocator );
+        if ( !rows )
+            return Common::MakeError<Rows>( "vmaBuildStatsString returned no detailed map" );
+        // The ledgers are read AFTER the walk: every creation path names its allocation (vmaSetAllocationName)
+        // before it records the ledger row, so a name the walk saw is already in its ledger by now - unless the
+        // allocation was destroyed in between, and then its row is gone from VMA too.
+        std::unordered_set<std::string> tags;
+        for ( const AllocationLedger::TagTotal& total : m_Ledger.ByTag() )
+            tags.insert( total.Tag );
+        // RdgDedicatedLedger records the bare resource name; VMA holds it as "RDG <resource>".
+        std::unordered_set<std::string> rdgResources;
+        for ( const AllocationLedger::TagTotal& total : RdgDedicatedLedger().ByTag() )
+            rdgResources.insert( total.Tag );
+        constexpr std::string_view kRdgPrefix     = "RDG ";
+        constexpr std::string_view kRdgHeapPrefix = "RDG heap ";
+        for ( NamedAllocations& row : *rows )
+        {
+            if ( row.Class == AllocationNameClass::Unnamed )
+                continue;
+            const std::string_view name = row.Name;
+            if ( tags.contains( row.Name ) )
+                row.Class = AllocationNameClass::TagLedger;
+            else if ( name.starts_with( kRdgHeapPrefix ) ||
+                      ( name.starts_with( kRdgPrefix ) &&
+                        rdgResources.contains( std::string( name.substr( kRdgPrefix.size() ) ) ) ) )
+                row.Class = AllocationNameClass::RenderGraph;
+        }
+        return Common::MakeSuccess( std::move( *rows ) );
+    }
+
     std::size_t VulkanAllocator::QueuedCountLocked() const
     {
         return m_BufferDeletionQueue.size() + m_ImageDeletionQueue.size() + m_FramebufferDeletionQueue.size() +
@@ -1143,3 +1362,52 @@ namespace Desert::Graphic::API::Vulkan
     }
 
 } // namespace Desert::Graphic::API::Vulkan
+
+// The two allocator reads MemoryReadout.hpp declares: defined here, the one file that sees the allocator.
+namespace Desert::Graphic
+{
+    AllocatorTotals ReadAllocatorTotals()
+    {
+        const VmaAllocator allocator = API::Vulkan::s_VmaAllocator;
+        if ( allocator == VK_NULL_HANDLE )
+            return {};
+        const VkPhysicalDeviceMemoryProperties* props = nullptr;
+        vmaGetMemoryProperties( allocator, &props );
+        if ( props == nullptr )
+            return {};
+        // vmaGetHeapBudgets reads VMA's own per-heap counters (no walk, no driver call unless the budget is
+        // stale): the same sums the census prints, every heap, so `vma` is every byte the allocator placed.
+        std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+        vmaGetHeapBudgets( allocator, budgets.data() );
+        AllocatorTotals totals{ .Known = true };
+        for ( uint32_t heap = 0; heap < props->memoryHeapCount; ++heap )
+        {
+            totals.Allocated += budgets[heap].statistics.allocationBytes;
+            totals.Blocks += budgets[heap].statistics.blockBytes;
+        }
+        totals.Owed = API::Vulkan::VulkanAllocator::Current().OwedBytes();
+        return totals;
+    }
+
+    Common::ResultStr<std::array<uint64_t, kMemoryOwnerCount>> ReadAllocatorOwners()
+    {
+        using Owners = std::array<uint64_t, kMemoryOwnerCount>;
+        const VmaAllocator allocator = API::Vulkan::s_VmaAllocator;
+        if ( allocator == VK_NULL_HANDLE )
+            return Common::MakeError<Owners>( "no device allocator to walk" );
+        // The palette's log (VulkanAllocator::AllocationsByName) walks the same rows: its owner totals are these.
+        const std::optional<std::vector<API::Vulkan::NamedAllocations>> rows =
+             API::Vulkan::CollectByName( allocator );
+        if ( !rows )
+            return Common::MakeError<Owners>( "vmaBuildStatsString returned no detailed map" );
+        Owners owners{};
+        for ( const API::Vulkan::NamedAllocations& row : *rows )
+            owners[static_cast<std::size_t>( row.Owner )] += row.Bytes;
+        return Common::MakeSuccess( owners );
+    }
+
+    UnreadRelease ReleaseUnreadNow( const std::function<void()>& release )
+    {
+        return API::Vulkan::VulkanAllocator::Current().ReleaseUnreadNow( release );
+    }
+} // namespace Desert::Graphic

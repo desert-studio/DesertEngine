@@ -106,6 +106,7 @@ namespace Desert::Graphic::API::Vulkan
         m_Capabilities.StorageBufferAlignment       = deviceProperties.limits.minStorageBufferOffsetAlignment;
         m_Capabilities.SupportsWideLines            = m_DeviceCaps.Has( Capability::WideLines );
         m_Capabilities.MaxLineWidth                 = deviceProperties.limits.lineWidthRange[1];
+        m_Capabilities.StandardSampleLocations      = deviceProperties.limits.standardSampleLocations == VK_TRUE;
         m_Capabilities.SupportsAnisotropy           = m_DeviceCaps.Has( Capability::SamplerAnisotropy );
         m_Capabilities.SupportsNonSolidFill         = m_DeviceCaps.Has( Capability::FillModeNonSolid );
         m_Capabilities.SupportsTextureCompressionBC = m_DeviceCaps.Has( Capability::TextureCompressionBC );

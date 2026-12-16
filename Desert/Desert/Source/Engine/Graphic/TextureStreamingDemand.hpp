@@ -20,6 +20,17 @@ namespace Desert::Graphic
     struct TextureDemandBuffer;
     struct InstanceFieldBounds;
 
+    /// ONE TAKE OF THE DEMAND (TextureStreamingDemand::TakeFrame). @p Pixels: the largest screen size in pixels
+    /// per texture asset, every thread's notes merged once; the map is the demand object's own and reused, it
+    /// holds until the next take. @p ViewDrew: at least one view opened a frame in the taken epoch (a NoteWarmups
+    /// call marked it, also one with no warmup ask to append). A take with ViewDrew false is not "nothing was
+    /// asked": no view rendered, so the streamer's clock, counted in view frames, stands.
+    struct TextureDemandFrame
+    {
+        const std::unordered_map<Common::AssetHandle, float>& Pixels;
+        bool                                                  ViewDrew = false;
+    };
+
     /**
      * WHAT THE FRAME ASKED OF THE TEXTURES (TEX-STREAMING). UE FRenderAssetStreamingManager reads, per texture,
      * the largest screen size any primitive drawing it covers (FRenderAssetInstanceView: bounds + texel factor)
@@ -88,15 +99,19 @@ namespace Desert::Graphic
         /// Replaces every ask @p owner (one world streamer) made about world @p world (the scene it streams); an
         /// empty list withdraws them.
         void SetWarmups( const void* owner, const void* world, std::vector<std::shared_ptr<WarmupAsk>> asks );
-        /// One view of world @p world (the renderer, per view): measures every standing ask about that world and
-        /// notes its textures, @p mipBias mips coarser (BiasedPixels). A view of another world (an asset preview, a second scene) measures none of them.
+        /// One view of world @p world (the renderer, per view): OPENS THE VIEW'S FRAME FOR THE TAKE -- called once
+        /// per view frame (SceneRenderer::BeginScene, game thread), it marks the current epoch as one a view drew
+        /// in (TextureDemandFrame::ViewDrew), on every call, also with no standing ask. Then it measures every
+        /// standing ask about that world and notes its textures, @p mipBias mips coarser (BiasedPixels). A view of
+        /// another world (an asset preview, a second scene) measures none of them, and still opens its frame.
         void NoteWarmups( const void* world, const Geometry::LODView& view, uint32_t viewHeight,
                           float mipBias );
 
-        /// The frame's demand per texture asset (largest screen size in pixels): every thread's notes merged
-        /// once. The map is this object's own and reused; it holds until the next TakeFrame. One taker (the
-        /// texture service's frame loop).
-        [[nodiscard]] const std::unordered_map<Common::AssetHandle, float>& TakeFrame();
+        /// The frame's demand per texture asset (largest screen size in pixels), every thread's notes merged
+        /// once, and whether a view opened a frame in the taken epoch (ViewDrew: some NoteWarmups call marked it).
+        /// The map is this object's own and reused; it holds until the next TakeFrame. One taker (the texture
+        /// service's frame loop).
+        [[nodiscard]] TextureDemandFrame TakeFrame();
 
         TextureStreamingDemand();
         ~TextureStreamingDemand();
@@ -109,10 +124,16 @@ namespace Desert::Graphic
         TextureDemandBuffer& LocalBuffer();
         /// Appends (asset, @p screenPixels) per non-zero asset to this thread's buffer of the current epoch.
         void Append( std::span<const Common::AssetHandle> assets, float screenPixels );
+        /// THE ONE PUBLISHED-EPOCH SCOPE: runs @p write( buffer, half ) on this thread's buffer with the current
+        /// epoch published in its Writing, @p half the epoch's parity, then marks the buffer idle. Append's notes
+        /// and NoteWarmups' view mark are both written through it. Defined and instantiated in the .cpp only.
+        template <typename Write> void WriteEpoch( Write&& write );
 
         // THE NOTE/TAKE HAND-OVER. A note publishes the epoch it writes into its buffer's Writing and re-reads
         // m_Epoch; TakeFrame advances m_Epoch, then waits per buffer until no note still writes the taken epoch,
-        // and merges that epoch's half. A note never waits and never takes a lock.
+        // and merges that epoch's half: its notes and its view mark (ViewOpened, set by NoteWarmups through the
+        // same scope), ORed into TextureDemandFrame::ViewDrew and cleared. A note never waits and never takes a
+        // lock.
         std::atomic<uint64_t>                             m_Epoch{ 0 };
         std::mutex                                        m_BuffersLock; // guards m_Buffers' list; the take
         std::vector<std::unique_ptr<TextureDemandBuffer>> m_Buffers;

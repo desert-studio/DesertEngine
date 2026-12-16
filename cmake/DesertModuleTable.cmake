@@ -26,7 +26,7 @@ desert_module(Common UE "Core" FOLDER "Desert/Common/Source/Common")
 # L1
 desert_module(Render2DCore DEPS Common UE "SlateCore")
 desert_module(CoreReflection DEPS Common UE "CoreUObject (reflection)")
-desert_module(Projects DEPS Common UE "Projects")
+desert_module(Projects DEPS Common CoreReflection UE "Projects" REFLECTED)
 desert_module(ImageCore DEPS Common UE "ImageCore")
 desert_module(PhysicsCore DEPS Common UE "PhysicsCore")
 desert_module(Audio DEPS Common UE "AudioMixer")
@@ -96,7 +96,9 @@ desert_placement(ImageCore [[Engine/Core/(Formats|IO)/]])
 desert_placement(ApplicationCore [[Engine/Core/(WindowCloseGate|Glfw|GlfwVulkan)\.|^Platform/MacOS/MacOSDisplayLuminance\.]])
 # the asset framework (CoreUObject package loading + AssetRegistry)
 # AssetEviction sweeps the feature modules' hooks (Core::ModuleHooks) and the RHI's ResourceLedger, so it is Engine's.
-desert_placement(AssetCore [[Engine/Assets/(AssetBase|AssetManager|AssetRef|AssetRefSerialization|AssetGuidRef|AssetRootPin|AssetRootSet|AssetEvents|AssetMetadata|AsyncAssetLoader|ContentRegistry|ContentRegistryCook|ContentGate|ContentWork|ContentDirectoryWatch|ContentGatherWatch|RegistryDiscovery|TextAssetHeader\w*|ContainerBytes|FrameRetireQueue|SyncLoadLedger|EvictionDeadline|DDCShipRegister|Common)\.|Engine/Core/WorkSink\.]])
+# ContentWork.cpp counts the texture service and the pipeline caches, so its body is the Renderer's; the header stays AssetCore's.
+desert_placement(Renderer [[Engine/Assets/ContentWork\.cpp]])
+desert_placement(AssetCore [[Engine/Assets/(AssetBase|AssetManager|AssetRef|AssetRefSerialization|AssetGuidRef|AssetRootPin|AssetRootSet|AssetEvents|AssetMetadata|AsyncAssetLoader|ContentRegistry|ContentRegistryCook|ContentGate|ContentDirectoryWatch|ContentGatherWatch|RegistryDiscovery|TextAssetHeader\w*|ContainerBytes|FrameRetireQueue|SyncLoadLedger|EvictionDeadline|DDCShipRegister|Common)\.|Engine/Assets/ContentWork\.hpp|Engine/Core/WorkSink\.]])
 desert_placement(Localization [[Engine/Localization/|Engine/Assets/StringTable(Asset|Source)\.]])
 # geometry / animation runtime cores
 desert_placement(Engine [[Engine/Geometry/(Mesh|StaticMesh|SkinnedMesh|MeshFactory|PrimitiveMeshFactory|ProceduralCharacter\w*|AutoRig|MeshAssetArrays|DynamicMesh|DynamicMeshAsset|DynamicMeshRenderConversion|RenderMeshData|LODSelection|PosedBounds)\.]])
@@ -110,8 +112,10 @@ desert_placement(ShaderCompiler [[Engine/Core/ShaderCompiler/]])
 desert_placement(RenderCore [[Engine/Graphic/ShaderDataType\.hpp]])
 # EngineContext (window, device, renderer context, frame manager) is read by the Vulkan RHI throughout, so its one
 # instance lives in RenderCore, the lowest module that reads it (BINT-STATE).
-desert_placement(RenderCore [[Engine/Graphic/API/|Engine/Graphic/Rhi/|Engine/Graphic/RDG/|Engine/ShaderResources/|Engine/Core/(Device|GpuBenchmark|FrameManager|EngineContext|RenderTask|Window|GlfwWindowMode)\.|^Platform/(Windows/WindowsWindow|MacOS/MacOSWindow)\.]])
-desert_placement(RenderCore [[Engine/Graphic/(Image|ImageFactory|ImageTraits|IndexBuffer|VertexBuffer|Framebuffer|RenderPass|RenderPassDeclaration|ExternalRenderPass|Pipeline|PipelineCache|PipelineCacheFile|PipelineBuilds|Shader|SwapChain|SwapchainAcquire|GeometryPool|MeshGeometry|GpuBatch|ComputeImages|MipMapGenerator|DeviceLost|DrawCounters|MemoryReadout|MemoryReadoutSource|MappedMemory|AllocationLedger|ResourceLedger|RendererAPI|RendererTypes|Texture|FallbackTextures|DefaultTextures|PixelPack|GpuTimestampLayout|ShaderBindingLayoutCache|DynamicResources|RenderGraphBuilder|RenderGraphSort|RenderPhase|RenderPhaseRegistry|FrameGraphRefs|ViewMemory|View/ViewFrame|GraphImageImporter|Renderer|RendererContext|RenderConfig|ViewResources|ViewDescriptorSets|ViewTargetFormats|ShadowCascades|BindlessTextureTable|RayTracingPipeline)\.]])
+# the loading presenter drives the swap chain from its own thread and reads the engine core (LOADING-GAP-3)
+desert_placement(Engine [[Engine/Graphic/API/Vulkan/VulkanLoadingPresenter\.]])
+desert_placement(RenderCore [[Engine/Graphic/API/|Engine/Graphic/Rhi/|Engine/Graphic/RDG/|Engine/ShaderResources/|Engine/Core/(Device|GpuBenchmark|FrameManager|EngineContext|RenderTask|Window|GlfwWindowMode)\.|^Platform/(Windows/WindowsWindow|MacOS/MacOSWindow|MacOS/MacOSWindowCocoa)\.]])
+desert_placement(RenderCore [[Engine/Graphic/(Image|ImageFactory|ImageTraits|IndexBuffer|VertexBuffer|Framebuffer|RenderPass|RenderPassDeclaration|ExternalRenderPass|Pipeline|PipelineCache|PipelineCacheFile|PipelineBuilds|Shader|SwapChain|SwapChainSurface|SwapchainAcquire|GeometryPool|GeometryPoolSpan|MemoryWindow|MeshGeometry|GpuBatch|ComputeImages|MipMapGenerator|DeviceLost|DrawCounters|MemoryReadout|MemoryReadoutSource|MappedMemory|AllocationLedger|ResourceLedger|RendererAPI|RendererTypes|Texture|FallbackTextures|DefaultTextures|PixelPack|GpuTimestampLayout|ShaderBindingLayoutCache|DynamicResources|RenderGraphBuilder|RenderGraphSort|RenderPhase|RenderPhaseRegistry|FrameGraphRefs|ViewMemory|View/ViewFrame|GraphImageImporter|Renderer|RendererContext|RenderConfig|ViewResources|ViewDescriptorSets|ViewTargetFormats|ShadowCascades|BindlessTextureTable|RayTracingPipeline|ContentCapacity)\.]])
 # the RHI's ray-tracing interfaces (BLAS geometry, skinned / procedural BLAS, the view's TLAS) + the dynamic-BLAS
 # pass (RDG only); the Vulkan side implements them, the renderer's caches drive them
 desert_placement(RenderCore [[Engine/Graphic/Systems/RayTracing/(RayTracingSbtWrites\.|RayTracingGeometry\.hpp|RayTracingDynamicGeometry\.|SkinnedRayTracingGeometry\.hpp|ProceduralRayTracingGeometry\.hpp|RayTracingSceneTarget\.hpp|RayTracingHitGroupTable\.hpp|RayTracingLayout\.hpp)]])

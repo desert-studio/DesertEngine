@@ -22,29 +22,29 @@ Per directory: files, lines, the classes its headers declare.
 - `Animation/Rig` — 12 files, 4,529 lines: ControlBoneDrive, ControlDrag, ControlElement, ControlHierarchy, ControlKeyTarget, ControlKeyer, ControlLimit, ControlRigStage, ControlShape, ControlShapeDraw, ControlShapeLibrary, ControlShapePolyline, … (+16)
 - `Animation/Solvers` — 2 files, 270 lines: TwoBoneIKChain, TwoBoneIKGoal, TwoBoneIKSolution
 - `Animation/Timeline` — 18 files, 5,146 lines: AnimationSample, AnimationSectionContent, ApplyReport, AudioCommand, AudioSample, AudioSectionContent, AudioVoices, Binding, BindingGuid, BoneBindingTable, BoneLayerRequest, BoneLayerSample, … (+28)
-- `Assets` — 145 files, 32,139 lines: AnimGraphAsset, AssetBase, AssetDependency, AssetEviction, AssetEvictionSchedule, AssetEvictionSettings, AssetEvictionSweep, AssetGuidRef, AssetKey, AssetManager, AssetMetadata, AssetRef, … (+151)
+- `Assets` — 148 files, 32,590 lines: AnimGraphAsset, AssetBase, AssetDependency, AssetEviction, AssetEvictionSchedule, AssetEvictionSettings, AssetEvictionSweep, AssetGuidRef, AssetKey, AssetManager, AssetMetadata, AssetRef, … (+153)
 - `Assets/Mesh` — 14 files, 3,057 lines: AnimationAsset, MeshAsset, ReloadTwinTag, SkeletonAsset, SkeletonReferrers, SkinnedMeshAsset, StaticMeshAsset, SurfaceMaterialAsset
 - `Assets/Prefab` — 12 files, 2,162 lines: AnimationComponentSer, EntityData, InstanceRootTransform, InstancedStaticMeshComponentSer, MaterialComponentSer, MaterialParamSer, MaterialTextureSer, Member, PackedPrefabGroupSer, PackedPrefabSer, PrefabAsset, PrefabBoundsSer, … (+10)
 - `Assets/Serialization` — 42 files, 11,409 lines: AnimationAssetData, Box, ControlDriveData, ControlElementData, ControlLimitData, ControlRigData, ControlSpaceData, CookedPanorama, DataAssetContents, DataAssetFileData, Document, FoliageAxisScale, … (+67)
-- `Assets/Shader` — 2 files, 325 lines: ShaderAsset
+- `Assets/Shader` — 2 files, 369 lines: ShaderAsset
 - `Assets/Skybox` — 2 files, 123 lines: SkyboxAsset
 - `Assets/StaticLighting` — 3 files, 263 lines: AtlasPlacement, BakedLightRecord, BakedPrimitiveRecord, LightingBuildDataAsset, MeshLightmapUVSettings, StaticLightingInput, StaticLightingInputs, VolumetricLightmapData
 - `Audio` — 7 files, 316 lines: LoadedClass, ProjectAudioSettings, SoundClassDef, SoundClassRegistry
-- `Core` — 93 files, 20,460 lines: ActiveWork, Application, ApplicationInfo, ApproximateShell, AssetAnnouncer, AssetParamLabel, AssetReferenceVisitor, AxisRow, BootTimeline, Camera, CameraEntityView, CameraSourceTicket, … (+126)
+- `Core` — 106 files, 22,609 lines: ActiveWork, Application, ApplicationInfo, ApproximateShell, AssetAnnouncer, AssetParamLabel, AssetReferenceVisitor, AxisRow, BootCover, BootCoverHost, BootReport, BootSequence, … (+142)
 - `Core/Formats` — 11 files, 3,568 lines: BC6HCeilingCensus, BlockEncodeSettings, BlockPolicy, Image2DSpecification, Image3DSpecification, ImageCubeSpecification, MaterialLayout, MaterialLayoutBindings, MaterialLayoutParam, MaterialLayoutPushField, MaterialLayoutTexture, MipLevelSpan, … (+9)
 - `Core/IO` — 2 files, 89 lines: ImageReader, ImageReaderGifInfo
-- `Core/SceneUpgrade` — 4 files, 520 lines: SceneGenerations, SceneUpgradeReport, StepOutcome, UpgradeContext, UpgradeStep
-- `Core/SceneUpgrade/Steps` — 31 files, 1,800 lines: ComposedGIReport, ExposureKeyReport, FilmicDefaultReport, GrassRasterPathReport, LandscapeSplineEntitiesReport, PostProcessBloomReport, ReflectedAssetRefsReport, SunRotationReport, TracedRequestReport, UnbuiltLightmapsReport, WaterBodyRetiredKeysReport
-- `Core/Serialize` — 79 files, 22,866 lines: ActivationCostModel, ActivationDone, ActivationFrame, ActivationJob, ActivationKindComponent, AxisSpan, BuiltHLODCell, BuiltHLODIndex, CellBounds, CellCoord, CellHLODPart, CellPayload, … (+160)
+- `Core/SceneUpgrade` — 4 files, 522 lines: SceneGenerations, SceneUpgradeReport, StepOutcome, UpgradeContext, UpgradeStep
+- `Core/SceneUpgrade/Steps` — 33 files, 1,963 lines: ComposedGIReport, ExposureKeyReport, FilmicDefaultReport, GrassRasterPathReport, LandscapeSplineEntitiesReport, LoadingScreenReport, PostProcessBloomReport, ReflectedAssetRefsReport, SunRotationReport, TracedRequestReport, UnbuiltLightmapsReport, WaterBodyRetiredKeysReport
+- `Core/Serialize` — 79 files, 22,871 lines: ActivationCostModel, ActivationDone, ActivationFrame, ActivationJob, ActivationKindComponent, AxisSpan, BuiltHLODCell, BuiltHLODIndex, CellBounds, CellCoord, CellHLODPart, CellPayload, … (+160)
 - `Core/ShaderCompiler` — 21 files, 3,705 lines: BindlessShaderDefine, CookedProgramVariant, DxilDescriptorRange, DxilHlslProgram, DxilHlslStage, DxilRootParameter, DxilVertexInput, GeneratedShaderInclude, RootSignatureDesc, SceneBindingName, ScopedShaderPhase, ShaderBinaryDXIL, … (+11)
 - `Core/ShaderCompiler/DShader` — 2 files, 4,261 lines: DShaderParseResult, DShaderParser, DShaderPass, SurfaceTemplateInfo
 - `Core/ShaderCompiler/Includer` — 2 files, 459 lines: ShaderIncluder
 - `Core/ShaderCompiler/ShaderPreprocess` — 2 files, 140 lines: PreprocessedPass, ShaderPreprocess
 - `Core/ShaderCompiler/ShadingModels` — 6 files, 1,188 lines: LoadedShadingModels, PayloadSlot, ShadingModelEntry, ShadingModelManifest, ShadingModelRegistry, ShadingWordField
 - `Core/Traits` — 1 files, 17 lines
-- `ECS` — 86 files, 11,621 lines: AnimationComponent, AppliedLayerLink, AtmosphereSunPick, Attached, AudioSourceComponent, AudioSourceData, BoneSectionBlend, Bound, CameraComponent, CameraData, Channel, Cloth, … (+132)
-- `ECS/System` — 45 files, 9,726 lines: Actor, AnimationECSSystem, ArmSolve, AtmosphereSunSelection, AttachPoint, AttachmentSystem, AudioECSSystem, BonePalette, ColliderMesh, ComponentEventCursor, ComponentEventSystem, DecalECSSystem, … (+39)
-- `Gameplay` — 7 files, 1,318 lines: CharacterControllerRecord, CharacterPawnMover, DrawnPawn, Frame, IPawnMoveWorld, LiveCharacter, Outcome, PawnActions, PawnCapsule, PawnMoveSettings, PawnMovement, PawnTeleporter, … (+7)
+- `ECS` — 86 files, 11,682 lines: AnimationComponent, AppliedLayerLink, AtmosphereSunPick, Attached, AudioSourceComponent, AudioSourceData, BoneSectionBlend, Bound, CameraComponent, CameraData, Channel, Cloth, … (+133)
+- `ECS/System` — 46 files, 10,615 lines: Actor, AnimationECSSystem, ArmSolve, AtmosphereSunSelection, AttachPoint, AttachmentSystem, AudioECSSystem, BodySource, BonePalette, ColliderMesh, ComponentEventCursor, ComponentEventSystem, … (+40)
+- `Gameplay` — 8 files, 1,428 lines: CharacterControllerRecord, CharacterPawnMover, ControlRotationComponent, DrawnPawn, Frame, IPawnMoveWorld, LiveCharacter, Outcome, PawnActions, PawnCapsule, PawnMoveSettings, PawnMovement, … (+8)
 - `GameplayDebugger` — 13 files, 1,833 lines: CategorySlot, GameplayDebugger, GameplayDebuggerCategoryBasic, GameplayDebuggerCategoryData, GameplayDebuggerCategoryPhysics, GameplayDebuggerCategoryRendering, GameplayDebuggerCategoryScript, GameplayDebuggerCategoryWorldPartition, GameplayDebuggerShape, IGameplayDebuggerCategory, SeenContact, View
 - `GameplayTags` — 1 files, 111 lines: GameplayTag, GameplayTagContainer, GameplayTagRegistry
 - `Geometry` — 94 files, 23,591 lines: AutoUVSettings, BakeOptions, BakeSurface, BoneBounds, BooleanOutcome, Cell, ClusterDag, ClusterDagBuild, ClusterDagSettings, ClusterGroupRecord, ClusterHierarchyNode, ClusterPageRecord, … (+126)
@@ -64,10 +64,10 @@ Per directory: files, lines, the classes its headers declare.
 - `Geometry/MeshCore/Selections` — 4 files, 411 lines: Component, MeshConnectedComponents, QuadGridPatch
 - `Geometry/MeshCore/Solvers` — 2 files, 528 lines: SparseLDLT, SparseMatrixD, SpectralConformalMeshUVSolver, Triplet
 - `Geometry/MeshCore/Spatial` — 3 files, 1,208 lines: BoxesSet, DynamicMeshAABBTree3, FastWindingTree, IntersectionsQueryResult, MeshQueryOptions, MeshTriInfoCache, PointHashGrid3, SegmentIntersection, WNInfo
-- `Graphic` — 157 files, 41,077 lines: ActiveViewScope, AllocationLedger, Arena, AtlasTile, AtmosphereEnv, AtmosphereLight1, AtmosphereLight1Frame, BinDraw, BindlessOccupancy, BindlessSamplerSlot, BindlessSlotAllocator, BindlessTextureSlot, … (+284)
-- `Graphic/API` — 4 files, 295 lines: CooperativeMatrixShape, NeuralComputeCaps
-- `Graphic/API/D3D12` — 3 files, 2,193 lines: AdapterChoice, BarrierState, BarrierTarget, BufferDesc, CommandContext, CpuDescriptor, D3D12BarrierBatch, D3D12BindlessHeap, D3D12CommandPool, D3D12CpuDescriptorHeap, D3D12Device, D3D12Heap, … (+7)
-- `Graphic/API/Vulkan` — 97 files, 38,408 lines: AccelerationStructureDeletionEntry, AllocatedData, BindlessBindingFlags, Block, BoundSetsEntry, BoundSetsShard, Bucket, BufferDeletionEntry, BufferKey, BuiltCompute, CachedSet, CachedSetEntry, … (+169)
+- `Graphic` — 162 files, 42,233 lines: ActiveViewScope, AllocationLedger, AllocatorTotals, Arena, AtlasTile, AtmosphereEnv, AtmosphereLight1, AtmosphereLight1Frame, BinDraw, BindlessOccupancy, BindlessSamplerSlot, BindlessSlotAllocator, … (+292)
+- `Graphic/API` — 5 files, 329 lines: CooperativeMatrixShape, NeuralComputeCaps, UnreadRelease
+- `Graphic/API/D3D12` — 3 files, 2,194 lines: AdapterChoice, BarrierState, BarrierTarget, BufferDesc, CommandContext, CpuDescriptor, D3D12BarrierBatch, D3D12BindlessHeap, D3D12CommandPool, D3D12CpuDescriptorHeap, D3D12Device, D3D12Heap, … (+7)
+- `Graphic/API/Vulkan` — 99 files, 40,643 lines: AccelerationStructureDeletionEntry, AllocatedData, BindlessBindingFlags, Block, BoundSetsEntry, BoundSetsShard, Bucket, BufferDeletionEntry, BufferKey, BuiltCompute, CachedSet, CachedSetEntry, … (+173)
 - `Graphic/API/Vulkan/FidelityFX` — 2 files, 225 lines: DeviceRequirements
 - `Graphic/API/Vulkan/Streamline` — 2 files, 1,403 lines: DlssEvaluation, DlssImage, DlssOptions, DlssRenderRange, FeatureState, Runtime
 - `Graphic/API/Vulkan/VulkanUtils` — 4 files, 590 lines: DescriptorSetBuilder
@@ -75,62 +75,62 @@ Per directory: files, lines, the classes its headers declare.
 - `Graphic/Deformation` — 3 files, 847 lines: DeformStampApplyShaderParameters, DeformationFieldFrame, DeformationFieldRenderer, DeformationFieldViewShaderParameters, DeformationLevel, StampProgram
 - `Graphic/Denoise` — 3 files, 709 lines: IImageDenoiser, OidnDenoiser, OidnStatus, SharedDenoiseBuffer, SharedDenoiseImage, SharedDenoiseImages
 - `Graphic/DistanceField` — 8 files, 3,124 lines: BrickAllocator, DistanceFieldSceneData, DistanceFieldStreamingStats, FieldSlot, FrameField, FrameUpdate, GlobalDistanceField, GlobalDistanceFieldCompositeShaderParameters, GlobalDistanceFieldHeightfield, GlobalDistanceFieldObject, GlobalDistanceFieldObjectSet, GlobalDistanceFieldView, … (+12)
-- `Graphic/Environment` — 7 files, 1,030 lines: Environment, EnvironmentCacheEntry, EnvironmentCacheWriter, EnvironmentConvolution, EnvironmentManager, OwnedEnvironment, SampledCube, SkyLook, Write
+- `Graphic/Environment` — 7 files, 1,034 lines: Environment, EnvironmentCacheEntry, EnvironmentCacheWriter, EnvironmentConvolution, EnvironmentManager, OwnedEnvironment, SampledCube, SkyLook, Write
 - `Graphic/Fog` — 4 files, 458 lines: HeterogeneousVolumeInstance, VolumetricFogQuality
-- `Graphic/GlobalIllumination` — 21 files, 9,266 lines: AtlasRect, Bin, CaptureTextures, Card, CardCapture, CardMip, CardPageCopy, Clipmap, DirectLightingInputs, Frame, FrameBuffers, FrameUpdate, … (+43)
+- `Graphic/GlobalIllumination` — 21 files, 9,349 lines: AtlasRect, Bin, CaptureTextures, Card, CardCapture, CardMip, CardPageCopy, Clipmap, DirectLightingInputs, Frame, FrameBuffers, FrameUpdate, … (+43)
 - `Graphic/GpuDriven` — 17 files, 6,012 lines: CullPhaseCounts, CullPhaseSource, CullPhaseViewCount, CullViewInput, CulledDraws, CulledRowStore, DrawCommandBuffers, DrawCommandCache, EntityScratch, Entry, FieldHeld, GpuScene, … (+45)
-- `Graphic/Materials` — 23 files, 4,765 lines: ContactShadowSettings, DataDrivenMaterial, DirectionalShadowView, DrawPushFields, Entry, Material, MaterialBackend, MaterialExecutor, MaterialInstance, MaterialLayoutStamp, MaterialOverrideHandles, MaterialOverrides, … (+18)
+- `Graphic/Materials` — 23 files, 4,773 lines: ContactShadowSettings, DataDrivenMaterial, DirectionalShadowView, DrawPushFields, Entry, Material, MaterialBackend, MaterialExecutor, MaterialInstance, MaterialLayoutStamp, MaterialOverrideHandles, MaterialOverrides, … (+18)
 - `Graphic/Materials/Clouds` — 2 files, 30 lines: MaterialCloudComposite
 - `Graphic/Materials/Debug` — 7 files, 269 lines: MaterialCubemapSphere, MaterialCubemapSphereShaderParameters, MaterialDebugLine, MaterialDebugLineShaderParameters, MaterialGrid, MaterialGridShaderParameters, MaterialOverdraw, MaterialOverdrawResolve
 - `Graphic/Materials/Deferred` — 2 files, 280 lines: DeferredCascadeShadow, DeferredEnvironmentInput, DeferredGIInput, DeferredScreenShadowMask, DeferredShadowInput, MaterialDeferredLighting, MaterialDepthExpand
 - `Graphic/Materials/Mesh` — 8 files, 1,158 lines: DefaultVertexStreamsBinding, MaterialShadow, MaterialShadowInstanced, MaterialShadowSkinned, MaterialSilhouette, MaterialSilhouetteSkinned, MeshCellPipelineKey, MeshCellPipelineKeyHash
-- `Graphic/Materials/PostProcessing` — 6 files, 176 lines: MaterialFXAA, MaterialJFAFinal, MaterialTonemap, Params
+- `Graphic/Materials/PostProcessing` — 6 files, 180 lines: MaterialFXAA, MaterialJFAFinal, MaterialTonemap, Params
 - `Graphic/Materials/Properties` — 9 files, 1,107 lines: FieldProperty, IProperty, IPropertyOwner, MaterialProperty, StorageBufferProperty, TProperty, Texture2DProperty, TextureCubeProperty, UniformBufferProperty
 - `Graphic/Materials/Reflection` — 1 files, 48 lines: UBFieldDescriptor, UBReflectionCache
 - `Graphic/Materials/Skybox` — 3 files, 188 lines: MaterialProceduralSky, MaterialProceduralSkyShaderParameters, MaterialSkybox, UpdateMaterialSkyboxInfo
 - `Graphic/Neural` — 7 files, 2,310 lines: Element, FusedMlpCheckRun, FusedMlpCompute, FusedMlpError, FusedMlpGraphInputs, FusedMlpGraphOutputs, FusedMlpPathCheck, FusedMlpProblem, FusedMlpResult, FusedMlpShape, Kernel, NeuralRadianceCache, … (+9)
 - `Graphic/PostProcessing` — 9 files, 730 lines: AutoExposureWindow, BloomFFTSize, ExposureReadout, Kernel, LocalExposureParams, Stage, SunScreen
-- `Graphic/RDG` — 25 files, 11,922 lines: AccessInfo, AccessState, AliasingPlan, Allocation, AsyncBalance, AsyncComputeFallbackLog, AttachmentDecision, AttachmentRecord, Barrier, BasicLayoutCacheSet, BindingBlockBuilder, BindingBlockRef, … (+86)
+- `Graphic/RDG` — 25 files, 11,934 lines: AccessInfo, AccessState, AliasingPlan, Allocation, AsyncBalance, AsyncComputeFallbackLog, AttachmentDecision, AttachmentRecord, Barrier, BasicLayoutCacheSet, BindingBlockBuilder, BindingBlockRef, … (+86)
 - `Graphic/ReflectionCaptures` — 3 files, 1,511 lines: ReflectionCaptureEntry, ReflectionCaptureLighting, ReflectionCaptureRenderer, SharedArray
 - `Graphic/Render` — 5 files, 474 lines: Chunk, InstancedSceneFrame, InstancedSceneRow, InstancedSceneRowFrame, InstancedSceneSnapshot, MaterialDemand, Page, RenderCommand, RenderCommandBuffer, StaticSceneAdmission, StaticSceneChunk, StaticSceneSection, … (+3)
 - `Graphic/Render/Commands` — 18 files, 990 lines: DecalCommand, DecalImpactsCommand, DrawGenericMeshCommand, DrawInstancedSceneCommand, DrawLandscapeGrassCommand, DrawLandscapeTileCommand, DrawSkinnedMeshCommand, DrawSlotMaterialMeshCommand, DrawStaticMeshCommand, DrawStaticSceneCommand, GenericMeshDrawParams, HeightFogCommand, … (+9)
 - `Graphic/Render2D` — 10 files, 2,581 lines: BoundExecutor, CachedExecutor, Capture, Demand, Draw, Entry, PreparedDraws, Render2D, ResolvedCommand, RetainedJob, RetainedPicture, RetainedTarget, … (+5)
 - `Graphic/Rhi` — 8 files, 588 lines: AdapterPreference, DeviceProfile, IRhi, RhiSelection, RhiSelectionInputs
-- `Graphic/ShaderProtocols` — 13 files, 1,203 lines: DirectionLight, PointLight, ShaderBinding, ShaderBlockDecl, ShaderConstantDecl, ShaderField, ShaderIncludeDecl, ShaderStructDecl, SkinnedUB, SpotLight, VertexInputField, VertexInputSpec
+- `Graphic/ShaderProtocols` — 13 files, 1,215 lines: DirectionLight, PointLight, ShaderBinding, ShaderBlockDecl, ShaderConstantDecl, ShaderField, ShaderIncludeDecl, ShaderStructDecl, SkinnedUB, SpotLight, VertexInputField, VertexInputSpec
 - `Graphic/StaticLighting` — 2 files, 235 lines: BakeProgress, ILightmassBake, LightmapRowGpu, LightmassSettings, StaticLightingFrame, StaticLightingRenderer
 - `Graphic/SubsurfaceProfiles` — 3 files, 268 lines: SubsurfaceProfileRegistry
 - `Graphic/Systems` — 1 files, 38 lines: RenderSystem
-- `Graphic/Systems/RayTracing` — 33 files, 7,893 lines: EmissiveLevelRuns, EmissiveLightsBuildShaderParameters, EmissiveLightsClustersShaderParameters, EmissiveLightsFrame, EmissiveLightsGridShaderParameters, EmissiveLightsMoveShaderParameters, EmissiveLightsPart, EmissiveLightsReduceShaderParameters, EmissiveLightsRenderer, EmissiveMaterialEstimate, EmissiveMaterialTable, EmissiveTreeRuns, … (+74)
+- `Graphic/Systems/RayTracing` — 33 files, 8,128 lines: EmissiveLevelRuns, EmissiveLightsBuildShaderParameters, EmissiveLightsClustersShaderParameters, EmissiveLightsFrame, EmissiveLightsGridShaderParameters, EmissiveLightsMoveShaderParameters, EmissiveLightsPart, EmissiveLightsReduceShaderParameters, EmissiveLightsRenderer, EmissiveMaterialEstimate, EmissiveMaterialTable, EmissiveTreeRuns, … (+75)
 - `Graphic/Systems/Scene` — 5 files, 510 lines: CausticsFrame, CausticsInputs, ISceneFXSystem, IShadowCaster, ISingleLayerWaterPass, LocalShadowCasterLight, ParticleViewEmitterCull, ShadowCasterEntry, ShadowSignatureHash, VirtualShadowCasterDraw, WaterFrameImports, WaterFrameRefs
 - `Graphic/Systems/Scene/Clouds` — 2 files, 3,952 lines: CloudMarchCounters, FrameResult, MediumPipelineSet, PendingUpload, VolumetricCloudCompositeShaderParameters, VolumetricCloudRenderer
 - `Graphic/Systems/Scene/Debug` — 2 files, 508 lines: DebugDrawRenderer
 - `Graphic/Systems/Scene/Decals` — 3 files, 681 lines: DecalProxy, DecalRenderer, DecalShaderParameters, Draw, FrameDecal, Program, RetiredProgram
-- `Graphic/Systems/Scene/Deferred` — 20 files, 5,478 lines: CompositeProgram, CopyBindingShaderParameters, CopyRenderer, DeclaredModel, DeferredCompositeInputs, DeferredCompositeLights, DeferredLightBufferStore, DeferredLightingCompositeShaderParameters, DeferredLightingRenderer, DeferredLightingWorldViewShaderParameters, DeferredTileLists, DeferredTileShaderParameters, … (+57)
+- `Graphic/Systems/Scene/Deferred` — 21 files, 5,813 lines: ArmReads, CompositeProgram, CopyBindingShaderParameters, CopyRenderer, CycleTextures, DeclaredModel, DeferredCompositeInputs, DeferredCompositeLights, DeferredLightBufferStore, DeferredLightingCompositeShaderParameters, DeferredLightingRenderer, DeferredLightingWorldViewShaderParameters, … (+62)
 - `Graphic/Systems/Scene/Fog` — 6 files, 2,340 lines: HeightFogApplyShaderParameters, HeightFogFogShaderParameters, HeightFogRenderer, HeterogeneousVolumeLightingCacheShaderParameters, HeterogeneousVolumeMarchShaderParameters, HeterogeneousVolumeRenderer, HeterogeneousVolumeShadowInput, HeterogeneousVolumeUpsampleShaderParameters, SparseResident, VolumetricFogFrameResult, VolumetricFogIntegrationShaderParameters, VolumetricFogLightScatteringShaderParameters, … (+2)
-- `Graphic/Systems/Scene/Grass` — 11 files, 6,189 lines: BladeKey, BladeSetupVariety, BufferPool, CameraCullKey, CascadeGuard, Desert, DrawBinBuffers, FieldGpu, FrameSubmit, GrassBladeDraw, GrassBladeRayTracing, GrassBladeStripLevel, … (+21)
+- `Graphic/Systems/Scene/Grass` — 14 files, 7,756 lines: BladeKey, BladeSetupVariety, BufferPool, CameraCullKey, CascadeGuard, Desert, DrawBinBuffers, DropStat, FieldGpu, FrameSubmit, GrassBladeDraw, GrassBladeRayTracing, … (+32)
 - `Graphic/Systems/Scene/Lights` — 3 files, 565 lines: Draw, FrameTile, LightFunctionAtlas, LightFunctionProxy, LightFunctionShaderParameters, Program, RetiredProgram, Tile
-- `Graphic/Systems/Scene/Mesh` — 22 files, 27,837 lines: Bake, BinnedCarrier, BinnedFeedSlot, BinnedIssue, BinnedPrimitiveFeed, BladeCasterLod, Block, BucketScratch, BuildKey, CardCaptureSection, CardCaptureSource, CardGatherGroup, … (+154)
-- `Graphic/Systems/Scene/PathTracing` — 1 files, 2,147 lines: AccumulationRefs, AccumulationTarget, CacheInputs, CacheRefusal, DenoiseProgram, FrameInputs, HistoryRefs, HistoryTarget, LightGridTargets, OidnKey, OidnState, PathTracer, … (+19)
-- `Graphic/Systems/Scene/PostProcessing` — 23 files, 19,139 lines: AutoExposureAverageShaderParameters, AutoExposureClearShaderParameters, AutoExposureHistogramShaderParameters, AutoExposureParams, AutoExposureRenderer, BackdropBlurDownsampleShaderParameters, BackdropBlurRenderer, BloomConvolutionKernelShaderParameters, BloomConvolutionPackShaderParameters, BloomConvolutionUnpackShaderParameters, BloomConvolveShaderParameters, BloomDownsampleShaderParameters, … (+40)
-- `Graphic/Systems/Scene/Shadows` — 10 files, 3,647 lines: DistanceFieldShadowCullOffsetsShaderParameters, DistanceFieldShadowCullShaderParameters, DistanceFieldShadowInputs, DistanceFieldShadowRenderer, DistanceFieldShadowSlotNames, DistanceFieldShadowTraceShaderParameters, DistanceFieldShadowUpsampleShaderParameters, HistorySlot, KernelProgram, LightState, LocalPlacement, MegaLightsInputs, … (+33)
-- `Graphic/Systems/Scene/Skybox` — 10 files, 3,724 lines: AtmosphereLutFingerprint, Program, RouteImage, SceneAtmosphere, SceneSkyLight, SkyCapture, SkyCaptureFaceSlice, SkyCaptureFrameReads, SkyCapturePanorama, SkyCaptureSource, SkyDraw, SkyLightStamps, … (+4)
-- `Graphic/Systems/Scene/Terrain` — 10 files, 7,292 lines: BoundTextures, BuildKey, DiceCullCensus, DiceCullJob, DiceOcclusion, DicePoolJob, DicePoolKey, FeedbackSlot, FrameDraw, FrameGroup, GroupExecutorRange, Iterator, … (+34)
+- `Graphic/Systems/Scene/Mesh` — 23 files, 28,028 lines: Bake, BinnedCarrier, BinnedFeedSlot, BinnedIssue, BinnedPrimitiveFeed, BladeCasterLod, Block, BucketScratch, BuildKey, CardCaptureSection, CardCaptureSource, CardGatherGroup, … (+154)
+- `Graphic/Systems/Scene/PathTracing` — 1 files, 2,164 lines: AccumulationRefs, AccumulationTarget, CacheInputs, CacheRefusal, DenoiseProgram, FrameInputs, HistoryRefs, HistoryTarget, LightGridTargets, OidnKey, OidnState, PathTracer, … (+19)
+- `Graphic/Systems/Scene/PostProcessing` — 23 files, 19,107 lines: AutoExposureAverageShaderParameters, AutoExposureClearShaderParameters, AutoExposureHistogramShaderParameters, AutoExposureParams, AutoExposureRenderer, BackdropBlurDownsampleShaderParameters, BackdropBlurRenderer, BloomConvolutionKernelShaderParameters, BloomConvolutionPackShaderParameters, BloomConvolutionUnpackShaderParameters, BloomConvolveShaderParameters, BloomDownsampleShaderParameters, … (+41)
+- `Graphic/Systems/Scene/Shadows` — 10 files, 3,667 lines: DistanceFieldShadowCullOffsetsShaderParameters, DistanceFieldShadowCullShaderParameters, DistanceFieldShadowInputs, DistanceFieldShadowRenderer, DistanceFieldShadowSlotNames, DistanceFieldShadowTraceShaderParameters, DistanceFieldShadowUpsampleShaderParameters, HistorySlot, KernelProgram, LightState, LocalPlacement, MegaLightsInputs, … (+33)
+- `Graphic/Systems/Scene/Skybox` — 10 files, 3,741 lines: AtmosphereLutFingerprint, Program, RouteImage, SceneAtmosphere, SceneSkyLight, SkyCapture, SkyCaptureFaceSlice, SkyCaptureFrameReads, SkyCapturePanorama, SkyCaptureSource, SkyDraw, SkyLightStamps, … (+4)
+- `Graphic/Systems/Scene/Terrain` — 12 files, 7,616 lines: BoundTextures, BuildKey, DiceCullCensus, DiceCullJob, DiceOcclusion, DicePoolJob, DicePoolKey, FrameDraw, FrameGroup, GroupExecutorRange, Iterator, LandscapeDrawSplit, … (+38)
 - `Graphic/Systems/Scene/Translucency` — 5 files, 874 lines: RayTracedTranslucencyInputs, RayTracedTranslucencyRenderer, RayTracedTranslucencyShaderParameters, RefractionOutputs, TranslucencyLightingVolumeQuality, TranslucencyLightingVolumeRenderer, TranslucencyLightingVolumeShaderParameters
 - `Graphic/Systems/Scene/Weather` — 3 files, 215 lines: RainStreakRenderer, RainStreaksFrameInputs, RainStreaksShaderParameters
-- `Graphic/Upscalers/DLSS` — 2 files, 828 lines: DLSSUpscaler, Guides
-- `Graphic/Upscalers/FSR` — 2 files, 494 lines: Fsr3Upscaler
-- `Graphic/View` — 27 files, 6,371 lines: DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, MotionBlur, MotionBlurInputs, MotionBlurSettings, … (+25)
-- `Graphic/VirtualGeometry` — 9 files, 2,830 lines: ClusterCandidates, ClusterCullResult, ClusterCullView, ClusterCutCount, ClusterCutCounts, ClusterLodMeasure, ClusterView, ClusterViewDraw, Entry, GpuVirtualMesh, RasterBins, Slot, … (+9)
-- `Input` — 11 files, 1,481 lines: ActionRuntime, ActiveContext, EnhancedInputPlayerComponent, EnhancedInputPlayerData, EnhancedInputSubsystem, InputKey, KeyState, LocalPlayerInput, MappingRuntime, RawInputFrame, TriggerEvents, TriggerRuntime, … (+2)
-- `Libraries` — 34 files, 3,871 lines: AnimatorLibrary, AudioLibrary, CharacterLibrary, DebugDrawLibrary, DeformCall, EntityLibrary, GameModeLibrary, GameplayDebuggerLibrary, HitResult, InputLibrary, LanguageInfo, LevelLibrary, … (+15)
+- `Graphic/Upscalers/DLSS` — 2 files, 835 lines: DLSSUpscaler, Guides
+- `Graphic/Upscalers/FSR` — 2 files, 582 lines: Fsr3Upscaler
+- `Graphic/View` — 30 files, 7,779 lines: DepthOfField, DepthOfFieldInputs, DepthOfFieldSettings, DofLens, FrameDeterminism, GrassCoverage, GrassCoverageGBuffer, GrassCoverageTargets, HistoryRefs, HistoryTextureDesc, ITemporalUpscaler, ITemporalUpscalerHistory, … (+32)
+- `Graphic/VirtualGeometry` — 9 files, 2,878 lines: ClusterCandidates, ClusterCullResult, ClusterCullView, ClusterCutCount, ClusterCutCounts, ClusterLodMeasure, ClusterView, ClusterViewDraw, Entry, GpuVirtualMesh, GrassVisibilitySections, RasterBins, … (+10)
+- `Input` — 11 files, 1,603 lines: ActionRuntime, ActiveContext, EnhancedInputPlayerComponent, EnhancedInputPlayerData, EnhancedInputSubsystem, GamepadState, InputKey, KeyState, LocalPlayerInput, MappingRuntime, RawInputFrame, TriggerEvents, … (+3)
+- `Libraries` — 34 files, 3,912 lines: AnimatorLibrary, AudioLibrary, CharacterLibrary, DebugDrawLibrary, DeformCall, EntityLibrary, GameModeLibrary, GameplayDebuggerLibrary, HitResult, InputLibrary, LanguageInfo, LevelLibrary, … (+16)
 - `Localization` — 10 files, 2,112 lines: CalendarDate, CurrencyRow, FormatArguments, FormattedText, LocaleRow, Localization, LocalizedEntry, PluralOperands, Resolved, Row, RowTable, Snapshot, … (+2)
-- `Media` — 13 files, 2,479 lines: Av1VideoDecoder, ClusterEntry, CueEntry, IMediaAudioSink, MediaAudioOutput, MediaColorCoefficients, MediaPacket, MediaPlane, MediaPlayer, MediaSource, MediaTexture, OpusAudioDecoder, … (+6)
+- `Media` — 13 files, 3,031 lines: Av1VideoDecoder, ClusterEntry, CueEntry, IMediaAudioSink, MediaAudioOutput, MediaColorCoefficients, MediaPacket, MediaPlane, MediaPlayer, MediaSource, MediaTexture, OpusAudioDecoder, … (+5)
 - `Net` — 3 files, 1,302 lines: ClientNetDriver, ClientNetOptions, DrawnProxy, NetPredictionStats, NetRoleComponent
-- `Physics` — 10 files, 1,122 lines: CharacterControllerComponent, CharacterControllerData, ColliderComponent, ColliderData, PhysicsAssetGenerationSettings, ProjectileComponent, ProjectileData, RigidBodyComponent, RigidBodyData
+- `Physics` — 10 files, 1,138 lines: CharacterControllerComponent, CharacterControllerData, ColliderComponent, ColliderData, PhysicsAssetGenerationSettings, ProjectileComponent, ProjectileData, RigidBodyComponent, RigidBodyData
 - `Reflection` — 15 files, 2,769 lines: AssetResolver, Callable, EntityRef, EnumBits, EnumValue, EventInfo, EventMetadata, EventSignature, FieldInfo, FunctionInfo, FunctionMetadata, Map, … (+14)
 - `Runtime` — 7 files, 1,363 lines: AssetHotReload, ImageHandle, Probe, ResourceRegistry, SelectionContext
 - `Runtime/Factory` — 2 files, 673 lines: PackedPrefabComponent, PrefabFactory
-- `Runtime/Services` — 5 files, 903 lines: ClosureResidency, IVideoService, OnDemandAssets, SoundRequest
+- `Runtime/Services` — 5 files, 947 lines: ClosureResidency, IVideoService, OnDemandAssets, SoundRequest
 - `Runtime/Services/AnimatedImage` — 2 files, 171 lines: Anim, AnimatedImageService
 - `Runtime/Services/CloudLayout` — 2 files, 337 lines: CloudLayoutService, Entry
 - `Runtime/Services/CloudModelling` — 2 files, 469 lines: CloudModellingAtlasBinding, CloudModellingService, Entry
@@ -141,23 +141,24 @@ Per directory: files, lines, the classes its headers declare.
 - `Runtime/Services/Icon` — 2 files, 387 lines: Icon, IconService, LayerBitmap
 - `Runtime/Services/Image` — 2 files, 269 lines: ImageService
 - `Runtime/Services/Lights` — 4 files, 329 lines: IesProfileService, RectLightLtcService, Slot
-- `Runtime/Services/Material` — 3 files, 2,188 lines: CellLookup, MaterialService, MaterialTemplate, ViewVariant, ViewVariantAnswer
+- `Runtime/Services/Material` — 3 files, 2,364 lines: BuiltOrigin, CellLookup, MaterialService, MaterialTemplate, RetiredBuild, ViewVariant, ViewVariantAnswer
 - `Runtime/Services/Mesh` — 4 files, 973 lines: Entry, IMeshUploader, LateFailure, MeshService, RigAwaited
 - `Runtime/Services/Physics` — 2 files, 154 lines: PhysicsAssetService
-- `Runtime/Services/Shader` — 3 files, 1,285 lines: MediumEntry, Refusal, ShaderService, VariantCompile, VariantEntry, VariantLookup
+- `Runtime/Services/Shader` — 3 files, 1,438 lines: MediumEntry, PreparedShader, Refusal, ShaderFileBuild, ShaderService, VariantCompile, VariantEntry, VariantLookup
 - `Runtime/Services/Skybox` — 2 files, 166 lines: SkyboxService
 - `Runtime/Services/Subsurface` — 2 files, 84 lines: SubsurfaceProfileService
-- `Runtime/Services/Texture` — 4 files, 1,647 lines: CookAdmission, Entry, Item, RecordingUpload, TextureCookOutcome, TextureService, TextureStreamingSettings, TextureUploadQueue, TextureUploadSettings, TextureWaiters
+- `Runtime/Services/Texture` — 4 files, 1,875 lines: CookAdmission, Entry, Item, RecordingUpload, TextureCookOutcome, TextureService, TextureStreamingSettings, TextureUploadQueue, TextureUploadSettings, TextureWaiters
 - `Runtime/Services/UITheme` — 2 files, 248 lines: Entry, UIThemeService
 - `Runtime/Services/Video` — 2 files, 224 lines: VideoPlayback, VideoService
 - `Runtime/Services/Weather` — 2 files, 112 lines: WeatherPresetService
 - `Runtime/Services/WorldParameters` — 2 files, 88 lines: WorldParametersService
 - `Scripting` — 6 files, 668 lines: DebugBreakpoint, DebugFrame, DebugScope, DebugVariable, IScriptDebugHost, IScriptDebugger, LiveProperty, ScriptComponent, ScriptEditorFunction, ScriptEngine, ScriptProperty, ScriptPropertyDecl, … (+4)
 - `Scripting/Luau` — 14 files, 4,879 lines: Container, FileBreakpoints, LuauBinding, LuauDebugTarget, LuauDebugger, LuauEntityRef, LuauLimits, LuauLoadedScript, LuauPropertyWorld, LuauRuntime, LuauTableEntry, ScriptEngine, … (+2)
-- `Settings` — 2 files, 599 lines: AudioVolumes, GameUserSettings, LoadedGameUserSettings, ScalabilityLevels
+- `Settings` — 2 files, 612 lines: AudioVolumes, GameUserSettings, LoadedGameUserSettings, ScalabilityLevels
 - `ShaderResources` — 16 files, 1,499 lines: AccelerationStructure, BaseBuffer, DescriptorCopyRecord, FillClaim, HandOver, IBlockCopy, Image2DData, Image2DSampler, Image3DSampler, ImageCubeData, ImageCubeSampler, PushConstantRange, … (+13)
 - `ShaderResources/API/Vulkan` — 10 files, 1,129 lines: GraphRecord, MappedBufferCopy, ViewCopyBinding, VulkanStorageBuffer, VulkanUniformBuffer, VulkanUniformImage2D, VulkanUniformImageCube
 - `UI/Ecs` — 50 files, 2,492 lines: EcsUITree, LocalizationUITextSource, RegistryUICanvasResources, TimelineUIAnimationSource, UIAnimComponent, UIAnimData, UIBindingComponent, UIButtonComponent, UICanvasComponent, UIDraggableComponent, UIDropTargetComponent, UIDropdownComponent, … (+28)
+- `UI/LoadingScreen` — 6 files, 1,236 lines: BackdropKey, Key, LoadingArt, LoadingRect, LoadingScreenArt, LoadingScreenBackdrop, LoadingScreenComposer, LoadingScreenLayout, LoadingScreenPainter, LoadingScreenPicture, LoadingScreenState
 - `World/Decals` — 2 files, 259 lines: DecalImpactPool, DecalImpactSpawn, Record
 - `World/Deformation` — 2 files, 127 lines: DeformContact, DeformStampParams, DeformationWorld
 - `World/Foliage` — 7 files, 567 lines: FoliageCellField, FoliageComponent, FoliageGathered, PrefabFoliageHost, PrefabFoliagePlan, PrefabRealization
@@ -166,12 +167,12 @@ Per directory: files, lines, the classes its headers declare.
 
 ## Common — `Desert/Common/Source/Common`
 - `.` — 2 files, 31 lines
-- `Content` — 33 files, 6,688 lines: AssetEnvelope, AssetFolderMoveRecord, AssetGuid, AssetHeader, AssetHeaderReadContext, AssetMoveRecord, AssetRedirector, AssetTrashRecord, ChunkFolderRow, ChunkManifest, ChunkPlan, ChunkRule, … (+28)
-- `Core` — 60 files, 10,504 lines: AssetHandle, ContentDirSpec, CrashWorld, DirtySet, DirtySetIndexOf, DrawSplitCounts, DrawSplitResult, EngineResourcePaths, EngineState, Entry, Error, FieldDescriptor, … (+40)
+- `Content` — 35 files, 7,653 lines: AssetEnvelope, AssetFolderMoveRecord, AssetGuid, AssetHeader, AssetHeaderReadContext, AssetMoveRecord, AssetRedirector, AssetTrashRecord, ChunkFolderRow, ChunkManifest, ChunkPlan, ChunkRule, … (+32)
+- `Core` — 60 files, 10,686 lines: AssetHandle, ContentDirSpec, CrashWorld, DirtySet, DirtySetIndexOf, DrawSplitCounts, DrawSplitResult, EngineResourcePaths, EngineState, Entry, Error, FieldDescriptor, … (+41)
 - `Core/Algorithms` — 1 files, 55 lines: ScopeExit, ScopeExitTag
 - `Core/Events` — 7 files, 964 lines: DispatchScope, EmplacedNode, EventHandlerTable, EventNodeId, EventNodeLink, EventReply, EventTree, EventTypeList, EventWindowClose, EventWindowFileDrop, EventWindowResize, KeyEvent, … (+10)
 - `Core/Math` — 9 files, 888 lines: AABB, AABBLanes, AABBQuad, Float4, Float8, Mask4, Pcg32, RandomStream, Ray, SphereQuad
-- `Core/Memory` — 7 files, 1,131 lines: AllocationCounts, ArenaAllocator, Buffer, CommandBuffer, DestructorNode, FrameArena, Mark, Ops, ScopedMark, Stats
+- `Core/Memory` — 11 files, 1,548 lines: AllocationCounts, ArenaAllocator, Buffer, CommandBuffer, DestructorNode, FrameArena, HostHeapCommitted, HostMemoryRow, HostMemoryScope, HostMemorySnapshot, Mark, Ops, … (+2)
 - `Core/Serialization` — 2 files, 244 lines: ReflType, SerializationProvider
 - `Core/Subsystems` — 2 files, 204 lines: Entry, Holder, HolderOf, SubsystemCollection, WorldSubsystems
 - `Json` — 11 files, 3,375 lines: CarryRule, FormatInfo, HasNoRawPointerMember, Issue, Node, ObjectBuilder, Path, Segment, Template, TemplateSet, TextDocument
@@ -179,11 +180,11 @@ Per directory: files, lines, the classes its headers declare.
 - `Platform` — 3 files, 132 lines: ThreadCpuClock
 - `Platform/MacOS` — 1 files, 20 lines
 - `Project` — 2 files, 23 lines
-- `Settings` — 16 files, 5,908 lines: AntiAliasingPreset, ApplyReport, BenchmarkCacheKey, BenchmarkPass, BenchmarkReference, BenchmarkResult, CapabilityCatalog, DisplaySettings, Fallback, GroupLevel, GroupLevels, MachineSettings, … (+14)
-- `Utilities` — 28 files, 6,033 lines: AssetRegistry, AssetRegistryEntry, CameraCapture, ContentDiff, ContentManifest, ContentManifestEntry, ContentUpdatePlan, ContentUpdateReport, ContentUpdateStep, Entry, FileSystem, FootprintBreakdown, … (+13)
+- `Settings` — 16 files, 5,953 lines: AntiAliasingPreset, ApplyReport, BenchmarkCacheKey, BenchmarkPass, BenchmarkReference, BenchmarkResult, CapabilityCatalog, DisplaySettings, Fallback, GroupLevel, GroupLevels, MachineSettings, … (+14)
+- `Utilities` — 28 files, 6,330 lines: AssetRegistry, AssetRegistryEntry, CameraCapture, ContentDiff, ContentManifest, ContentManifestEntry, ContentUpdatePlan, ContentUpdateReport, ContentUpdateStep, Entry, FileSystem, FootprintBreakdown, … (+14)
 
 ## Audio — `Desert/Audio/Source`
-- `Audio` — 5 files, 946 lines: AudioEngine, AudioMix, SoundClassDesc, SoundSource, VoiceHandle
+- `Audio` — 7 files, 1,261 lines: AudioEngine, AudioMix, SoundClassDesc, SoundSource, StreamingVoice, VoiceHandle
 
 ## CoreReflection — `Desert/CoreReflection/Source`
 - `CoreReflection` — 1 files, 74 lines
@@ -196,8 +197,8 @@ Per directory: files, lines, the classes its headers declare.
 - `Hair/Public` — 2 files, 177 lines: GroomAsset, GroomBinding, GroomStepContext, HairCurves, HairGroup, HairGuideInterpolation, HairRenderFrame, HairRenderGroup, HairRootAttachment, IGroomRenderDataSource, IGroomSimulation, IGroomSimulationFactory
 
 ## Landscape — `Desert/Landscape/Source`
-- `Landscape/Private` — 23 files, 6,268 lines
-- `Landscape/Public` — 26 files, 3,256 lines: Built, BuiltRoot, CoverLook, Draw, DrawableLandscape, FlattenValues, GrassCoverValues, GrassDrawCache, GrassDrawSlot, GrassRootCache, GrassRootTiles, GrassSections, … (+67)
+- `Landscape/Private` — 23 files, 6,234 lines
+- `Landscape/Public` — 26 files, 3,250 lines: Built, BuiltRoot, CoverLook, Draw, DrawableLandscape, FlattenValues, GrassCoverValues, GrassDrawCache, GrassDrawSlot, GrassRootCache, GrassRootTiles, GrassSections, … (+67)
 - `LandscapeCore/Private` — 8 files, 1,981 lines
 - `LandscapeCore/Public` — 10 files, 1,348 lines: LandscapeEditLayer, LandscapeEditLayerStack, LandscapeEditLayerTarget, LandscapeEditLayerTileData, LandscapeFrame, LandscapeLayerRule, LandscapeRect, LandscapeRoot, LandscapeSplineControlPoint, LandscapeSplineCurve, LandscapeSplineInterpPoint, LandscapeSplineMeshEntry, … (+6)
 
@@ -205,11 +206,11 @@ Per directory: files, lines, the classes its headers declare.
 - `Net` — 31 files, 10,178 lines: AckedMove, Authority, CatchUpRun, Cell, CellResidencyMessage, CommitRow, Committed, ConnectToken, ConnectTokenVerifier, Connection, ConnectionStats, Decision, … (+101)
 
 ## PhysicsCore — `Desert/PhysicsCore/Source`
-- `PhysicsCore` — 12 files, 4,061 lines: BodyDesc, CharacterCapsule, CharacterDesc, CollisionChannelConfig, CollisionProfileConfig, CollisionProfiles, CollisionProfilesConfig, CollisionResponseConfig, CompoundBodyDesc, ContactEvent, ContactImpulse, ConvexHullGeometry, … (+16)
+- `PhysicsCore` — 12 files, 4,125 lines: BodyDesc, CharacterCapsule, CharacterDesc, CollisionChannelConfig, CollisionProfileConfig, CollisionProfiles, CollisionProfilesConfig, CollisionResponseConfig, CompoundBodyDesc, ContactEvent, ContactImpulse, ConvexHullGeometry, … (+16)
 - `PhysicsCore/Cloth` — 2 files, 261 lines: ClothCapsuleCollider, ClothConfig, ClothMeshBinding, ClothPhysicalMesh, ClothSimulationOutput, ClothSphereCollider, ClothStepContext, ClothVertexMaps, ClothingAsset, ClothingSimulationFactoryRegistry, IClothingSimulation, IClothingSimulationFactory
 
 ## Projects — `Desert/Projects/Source`
-- `Projects` — 16 files, 1,618 lines: EngineConfig, EngineConfigLayers, EngineDirLookup, EngineRootLookup, GameSettings, NetRateBand, NetSettings, ProjectContext, RendererSettings, TextureEncodingSettings, WorldPartitionSettings
+- `Projects` — 17 files, 1,720 lines: EngineConfig, EngineConfigLayers, EngineDirLookup, EngineRootLookup, GameSettings, LoadingArtRef, LoadingScreenOverride, LoadingScreenSettings, NetRateBand, NetSettings, ProjectContext, RendererSettings, … (+2)
 
 ## Render2DCore — `Desert/Render2DCore/Source`
 - `Render2DCore` — 5 files, 1,407 lines: ClipRegion2D, DrawCommand, DrawList2D, RetainerEffect, Vertex2D
@@ -238,21 +239,22 @@ Per directory: files, lines, the classes its headers declare.
 ## Editor — `Editor/Source/Editor`
 - `Baking` — 4 files, 1,150 lines: FlattenedMaterial, MaterialBake, MaterialBakeRequest
 - `Builders` — 3 files, 648 lines: BuilderCell, BuilderContext, IWorldPartitionBuilder, WorldPartitionBuilderRow, WorldPartitionBuilderRun
-- `Core` — 124 files, 26,486 lines: AssetEditorToolbar, AssetFieldRequest, AssetFieldRequests, AssetReferenceIndex, BakedImages, BakedMaterial, Barrier, BuilderRunOptions, ByteCommand, Capture, Choice, ClosedDocument, … (+103)
+- `Core` — 126 files, 26,297 lines: ActivationRow, AssetEditorToolbar, AssetFieldRequest, AssetFieldRequests, AssetReferenceIndex, BakedImages, BakedMaterial, Barrier, BuilderRunOptions, ByteCommand, Capture, Choice, … (+104)
 - `Core/Commands` — 23 files, 7,586 lines: AnimGraphEditCommand, AnimGraphEditTransaction, AnimGraphOwner, AssetFolderMoveCommand, AssetMoveCommand, AssetTrashCommand, BindPoseGesture, BoneDelta, BoneGizmoGesture, CommandRegistry, ControlAutoKey, ControlEdit, … (+30)
-- `Core/Control` — 12 files, 3,802 lines: AuthoringSnapshot, BackgroundReport, ClosedDocumentSnapshot, CommandAddress, ControlChannelOptions, ControlSocket, DeviceSnapshot, DocumentSnapshot, DrawBinViewSnapshot, EditorQuiescence, EditorSnapshot, EntitySnapshot, … (+27)
+- `Core/Control` — 12 files, 3,912 lines: AuthoringSnapshot, BackgroundReport, ClosedDocumentSnapshot, CommandAddress, ControlChannelOptions, ControlSocket, DeviceSnapshot, DocumentSnapshot, DrawBinViewSnapshot, EditorQuiescence, EditorSnapshot, EntitySnapshot, … (+27)
 - `Core/GraphCanvas` — 4 files, 908 lines: CanvasPlan, CanvasRect, DeferredFrameAll, ElementIdMap, ElementLedger, FindPopup, PlannedLink, PlannedNode, Resolved
 - `Core/Rigging` — 2 files, 296 lines: Bone, RigBuilder
 - `Core/Selection` — 29 files, 5,178 lines: AuthoringContext, AuthoringContextHost, AuthoringOwner, BakeNormalMapArgs, BooleanToolArgs, LandscapeSculptSettings, LandscapeSculptState, LandscapeToolControl, LandscapeToolProperty, MergeInputs, MeshElementSelection, MeshOperationArgs, … (+13)
 - `ImGuiIntegration` — 5 files, 1,184 lines: ImGuiLayer, VulkanImGui
-- `Import` — 52 files, 11,081 lines: AsyncMeshLoader, DdsBlockChain, DdsSourceImage, Done, IAssetImporter, ImportManager, ImportOutcome, ImportResult, ImportSettingsEdit, ImportTemplate, ImportedLight, ImportedMaterial, … (+17)
-- `Import/Assimp` — 12 files, 2,251 lines: AssimpImporter, SceneVertexStreams, SourceAlpha, SourceMaterialRead, SourceTextureFile
-- `Import/Blend` — 2 files, 238 lines: BlendImporter
-- `LevelEditor` — 57 files, 19,182 lines: AssetCompiling, BuiltFrame, ControlService, DockLayout, DocumentHost, EditorImGuiHost, EditorPanelHandles, EditorStartup, EntityCommands, FrameCensus, FrameCensusSources, FrameCopy, … (+33)
-- `LiveCoding` — 7 files, 1,014 lines: BuildIndex, ILiveCodingBackend, IPreparedPatch, ImageRecord, LiveCodingSession, PatchReport, SourceRecord
+- `Import` — 55 files, 11,468 lines: AsyncMeshLoader, DdsBlockChain, DdsSourceImage, Done, ExrSourceImage, IAssetImporter, ImportManager, ImportOutcome, ImportResult, ImportSettingsEdit, ImportTemplate, ImportedLight, … (+30)
+- `Import/Assimp` — 12 files, 2,267 lines: AssimpImporter, SceneVertexStreams, SourceAlpha, SourceMaterialRead, SourceTextureFile
+- `Import/Blend` — 5 files, 923 lines: BlendImporter
+- `Import/Scene` — 5 files, 1,073 lines: SourceSceneAssets, SourceSceneMeshAsset
+- `LevelEditor` — 60 files, 20,233 lines: AssetCompiling, BuiltFrame, ControlService, DockLayout, DocumentHost, EditorImGuiHost, EditorPanelHandles, EditorStartup, EntityCommands, FrameCensus, FrameCensusSources, FrameCopy, … (+40)
+- `LiveCoding` — 7 files, 1,051 lines: BuildIndex, CompilerVariable, ILiveCodingBackend, IPreparedPatch, ImageRecord, LiveCodingSession, PatchReport, SourceRecord
 - `Packaging` — 8 files, 2,967 lines: CookStats, PackageOptions, PackageResult, PackagedTree, TargetPlatformInfo
 - `Panels` — 1 files, 42 lines
-- `Panels/Animation` — 12 files, 4,441 lines: AnimGraphCanvas, AnimGraphPanel, BlendSpaceEditResult, ControlRigPanel, PoseFieldEdit, PoseGraphCanvas, PoseGraphTarget, PosePinRef, PoseWireRef, StatePosition, TransitionRef, WarningTarget
+- `Panels/Animation` — 12 files, 4,484 lines: AnimGraphCanvas, AnimGraphPanel, BlendSpaceEditResult, ControlRigPanel, PoseFieldEdit, PoseGraphCanvas, PoseGraphTarget, PosePinRef, PoseWireRef, StatePosition, TransitionRef, WarningTarget
 - `Panels/AnimationEditor` — 9 files, 3,802 lines: AnimationEditorBase, AnimationEditorDocument, AnimationTransport, BoneTransformRows, NamedFrameRate, SkeletonTreeRow
 - `Panels/AssetReferences` — 2 files, 266 lines: AssetReferencesPanel
 - `Panels/Build` — 6 files, 725 lines: BuildSettingsPanel, ContentChunksPanel
@@ -261,12 +263,13 @@ Per directory: files, lines, the classes its headers declare.
 - `Panels/ControlRig` — 4 files, 1,632 lines: ControlRigDocument, ControlRigDocumentModel, PinRef
 - `Panels/DataAsset` — 2 files, 272 lines: DataAssetDocument
 - `Panels/Debug` — 4 files, 751 lines: ParticleDebuggerPanel, UIDebuggerPanel
-- `Panels/FileExplorer` — 40 files, 6,536 lines: AssetCommands, AssetContextMenu, AssetFileCensus, AssetThumbnailPool, AssetTileThumbnail, AssetViewState, ContentBrowserAssetView, ContentBrowserHistory, ContentBrowserPathView, ContentBrowserSelection, ContentBrowserToolbar, ContentDirectoryModel, … (+14)
+- `Panels/FileExplorer` — 42 files, 7,060 lines: AssetCommands, AssetContextMenu, AssetFileCensus, AssetThumbnailPool, AssetTileThumbnail, AssetViewState, ContentBrowserAssetView, ContentBrowserHistory, ContentBrowserPathView, ContentBrowserSelection, ContentBrowserToolbar, ContentDirectoryModel, … (+15)
 - `Panels/Foliage` — 8 files, 1,814 lines: FoliageFootprint, FoliagePaint, FoliageToolRow, FoliageTypeCost, PalettePresetEntry
 - `Panels/Fracture` — 6 files, 881 lines: FileStamp, FracturePanel, FractureTool
 - `Panels/History` — 2 files, 103 lines: HistoryPanel
 - `Panels/Input` — 2 files, 539 lines: InputActionPanel, InputMappingContextPanel
 - `Panels/Landscape` — 6 files, 2,626 lines: LandscapePanel, LandscapeSplinePointRef
+- `Panels/LoadingScreen` — 2 files, 567 lines: Composed, LoadingScreenEdit, LoadingScreenEditor
 - `Panels/Localization` — 4 files, 229 lines: LocalizationPanel
 - `Panels/Logs` — 2 files, 463 lines: LogEntry, LogsPanel
 - `Panels/LuaConsole` — 2 files, 234 lines: Line, LuaConsolePanel
@@ -275,7 +278,7 @@ Per directory: files, lines, the classes its headers declare.
 - `Panels/NodeGraph` — 8 files, 3,377 lines: NodeGraphPanel, NodeSpec, PinSpec, ShadowRayScope, VolumeParam, VolumeParamOutOfScope
 - `Panels/Photogrammetry` — 2 files, 1,296 lines: PhotogrammetryPanel
 - `Panels/PhysicsAssetEditor` — 5 files, 1,272 lines: PhysicsAssetEditCommand, PhysicsAssetEditorBase, PhysicsAssetEditorDocument, PhysicsAssetPreviewSimulation
-- `Panels/ProjectSettings` — 2 files, 619 lines: ProjectSettingsPanel
+- `Panels/ProjectSettings` — 2 files, 636 lines: ProjectSettingsPanel
 - `Panels/PropertyEditor` — 10 files, 3,409 lines: ComponentEditContext, ComponentEditorEntry, ComponentWidgetRegistry, PinnableRow, PropertyEditSignals, PropertyEditorBuilder, ReflectedFieldRow
 - `Panels/Retarget` — 4 files, 1,184 lines: RetargetDocument, RetargetDocumentModel, Side
 - `Panels/Scalability` — 6 files, 942 lines: ScalabilityPanel
@@ -294,52 +297,53 @@ Per directory: files, lines, the classes its headers declare.
 - `Panels/VFXModule` — 2 files, 676 lines: Drafts, VFXModuleDocument
 - `Panels/VFXSystem` — 4 files, 2,284 lines: Gesture, ModuleChoice, VFXSystemDocument
 - `Panels/Validation` — 2 files, 243 lines: Issue, SceneValidationPanel
-- `Panels/ViewportPanel` — 21 files, 7,535 lines: CameraPilot, LightGizmoRenderer, PerfHudOverlay, ViewportCameraAim, ViewportCameraPresetRow, ViewportCommandKey, ViewportData, ViewportPanel
+- `Panels/ViewportPanel` — 21 files, 7,533 lines: CameraPilot, LightGizmoRenderer, PerfHudOverlay, ViewportCameraAim, ViewportCameraPresetRow, ViewportCommandKey, ViewportData, ViewportPanel
 - `Panels/ViewportPanel/Tools` — 46 files, 14,089 lines: ActiveToolLabel, CameraFrustumGizmo, CancelOnDrop, CreateShapeTool, CubeGridTool, EditMaterialsTool, ElementSelectTool, FeatureEdge, FoliageBrushDab, FoliageBrushStats, FoliageBrushWorld, FoliageFieldPlace, … (+36)
 - `Panels/WorldParameters` — 2 files, 327 lines: WorldParametersPanel
 - `Panels/WorldPartition` — 14 files, 5,718 lines: DataLayerOutlinerPanel, EditorHLODView, EditorHLODs, FootprintOnScreen, LegendRow, MadeHLOD, MiniMapBuilder, PendingDebugColor, PendingUnload, RegionRequest, Tile, View, … (+1)
-- `Panels/WorldSettings` — 2 files, 147 lines: WorldSettingsPanel
-- `Platform` — 1 files, 25 lines: DesktopPlatform
-- `Platform/Windows` — 1 files, 83 lines
-- `Platform/Windows/LiveCoding` — 13 files, 3,668 lines: Carriers, CompileJob, CompileResult, Definition, Entry, ImageSymbols, LinkerMap, Object, OriginalObject, PatchHistory, PatchImage, Redirect, … (+3)
+- `Panels/WorldSettings` — 2 files, 238 lines: WorldSettingsPanel
+- `Platform` — 2 files, 63 lines: DesktopPlatform
+- `Platform/MacOS` — 1 files, 63 lines
+- `Platform/Windows` — 2 files, 211 lines
+- `Platform/Windows/LiveCoding` — 13 files, 3,711 lines: Carriers, CompileJob, CompileResult, Definition, Entry, ImageSymbols, LinkerMap, Object, OriginalObject, PatchHistory, PatchImage, Redirect, … (+3)
 - `RenderSystems` — 2 files, 112 lines: RenderRegistry
 - `RenderSystems/Passes` — 10 files, 1,467 lines: EditorColliderPass, EditorCubemapPreviewPass, EditorGridPass, EditorToolPreviewPass, EditorUIPass, GatheredSource, ToolPreview, ToolPreviewMesh
-- `Splash` — 6 files, 760 lines: ButtonTracker, DesignPoint, Layout, Rect, RevealState, SplashContent, SplashPixels, SplashScreen
+- `Splash` — 6 files, 761 lines: ButtonTracker, DesignPoint, Layout, Rect, RevealState, SplashContent, SplashPixels, SplashScreen
 - `Splash/Windows` — 1 files, 755 lines
 - `Widgets` — 55 files, 11,003 lines: Acquired, AssetThumbnailRenderer, ButtonColour, CaptureBudget, Decoded, Encoded, Entry, EquirectMap, FaceTracker, Frame, FramedSubject, InFlight, … (+33)
 - `Widgets/Controls` — 2 files, 104 lines: Widgets
 - `Widgets/UIHelper` — 5 files, 348 lines: Entry, ImageTextureIds, UICacheTextureImGui, UIHelper
 
 ## Runtime — `Runtime/Source`
-- `.` — 8 files, 3,064 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, RuntimeLayer, RuntimeShot
+- `.` — 12 files, 5,078 lines: ContentMountResult, CrashTestRequest, MovieRenderRequest, QualityMenu, RegistryRead, RuntimeLayer, RuntimeShot, RuntimeStartup, RuntimeTravelRequest
 
 ## Shaders — `Editor/Resources/Shaders`
-- `Common` — 164 files, 25,652 lines
+- `Common` — 169 files, 27,168 lines
 - `Deformation` — 4 files, 164 lines
 - `Editor` — 1 files, 135 lines
 - `Generated` — 3 files, 205 lines
 - `Mesh` — 19 files, 2,905 lines
 - `Mesh/Generic` — 1 files, 21 lines
-- `Mesh/Surface` — 41 files, 6,263 lines
+- `Mesh/Surface` — 41 files, 6,776 lines
 - `Programs/AutoExposure` — 3 files, 302 lines
 - `Programs/Bloom` — 8 files, 426 lines
 - `Programs/Clouds` — 5 files, 3,677 lines
 - `Programs/Composite` — 4 files, 458 lines
 - `Programs/Compute` — 15 files, 2,658 lines
-- `Programs/Debug` — 10 files, 650 lines
+- `Programs/Debug` — 11 files, 682 lines
 - `Programs/Decals` — 1 files, 144 lines
-- `Programs/Deferred` — 13 files, 2,706 lines
+- `Programs/Deferred` — 13 files, 2,710 lines
 - `Programs/Deformation` — 2 files, 229 lines
-- `Programs/Denoise` — 6 files, 878 lines
+- `Programs/Denoise` — 6 files, 1,004 lines
 - `Programs/DepthOfField` — 6 files, 371 lines
 - `Programs/DistanceField` — 6 files, 645 lines
 - `Programs/EmissiveLights` — 1 files, 544 lines
-- `Programs/FXAA` — 1 files, 80 lines
+- `Programs/FXAA` — 2 files, 128 lines
 - `Programs/Fog` — 4 files, 465 lines
-- `Programs/GlobalIllumination` — 20 files, 6,382 lines
+- `Programs/GlobalIllumination` — 20 files, 6,354 lines
 - `Programs/GpuDriven` — 2 files, 771 lines
 - `Programs/Graph` — 4 files, 146 lines
-- `Programs/Grass` — 4 files, 2,462 lines
+- `Programs/Grass` — 9 files, 3,531 lines
 - `Programs/HeterogeneousVolumes` — 3 files, 433 lines
 - `Programs/JFA` — 3 files, 203 lines
 - `Programs/LensFlare` — 2 files, 257 lines
@@ -352,36 +356,36 @@ Per directory: files, lines, the classes its headers declare.
 - `Programs/PathTracing` — 5 files, 2,760 lines
 - `Programs/Preview` — 1 files, 142 lines
 - `Programs/ProceduralSky` — 1 files, 251 lines
-- `Programs/RayTracing` — 2 files, 405 lines
+- `Programs/RayTracing` — 2 files, 437 lines
 - `Programs/ReflectionCapture` — 5 files, 412 lines
-- `Programs/SMAA` — 3 files, 122 lines
-- `Programs/Shadows` — 32 files, 2,158 lines
+- `Programs/SMAA` — 4 files, 157 lines
+- `Programs/Shadows` — 34 files, 2,363 lines
 - `Programs/Silhouette` — 2 files, 102 lines
 - `Programs/Sky` — 5 files, 831 lines
-- `Programs/Skybox` — 1 files, 107 lines
+- `Programs/Skybox` — 1 files, 108 lines
 - `Programs/Subsurface` — 2 files, 306 lines
-- `Programs/Surface` — 12 files, 1,215 lines
+- `Programs/Surface` — 13 files, 1,438 lines
 - `Programs/SurfaceCache` — 12 files, 818 lines
-- `Programs/TemporalAA` — 7 files, 901 lines
-- `Programs/TemporalSuperResolution` — 10 files, 1,884 lines
-- `Programs/Terrain` — 18 files, 2,827 lines
+- `Programs/TemporalAA` — 6 files, 558 lines
+- `Programs/TemporalSuperResolution` — 11 files, 2,843 lines
+- `Programs/Terrain` — 18 files, 2,910 lines
 - `Programs/Text` — 3 files, 141 lines
 - `Programs/Toon` — 2 files, 177 lines
 - `Programs/Translucency` — 2 files, 528 lines
 - `Programs/UI` — 7 files, 517 lines
 - `Programs/Unlit` — 1 files, 49 lines
-- `Programs/VirtualGeometry` — 7 files, 1,345 lines
+- `Programs/VirtualGeometry` — 7 files, 1,401 lines
 - `Programs/Water` — 17 files, 1,861 lines
 - `Programs/Weather` — 1 files, 127 lines
 - `ShadingModels` — 1 files, 457 lines
 - `Water` — 11 files, 1,114 lines
 
 ## Tools — `Tools`
-- `AssetClosure/Source` — 1 files, 159 lines
+- `AssetClosure/Source` — 1 files, 290 lines
 - `AssetRegistryTool/Source` — 1 files, 156 lines
 - `BuildPool/Include/BuildPool` — 5 files, 706 lines: Acquire, Await, CacheExited, ChildJob, ChildSpec, ClassPolicy, Connection, Error, Grant, Heartbeat, Hello, Invocation, … (+19)
 - `BuildPool/Source/Client` — 8 files, 1,112 lines: DaemonLink, Options
-- `BuildPool/Source/Daemon` — 9 files, 2,219 lines: Action, Build, Client, CostClass, Entry, Inflight, Ledger, Now, Outbox, RunRecord, Scheduler, Session
+- `BuildPool/Source/Daemon` — 9 files, 2,225 lines: Action, Build, Client, CostClass, Entry, Inflight, Ledger, Now, Outbox, RunRecord, Scheduler, Session
 - `BuildPool/Source/Invocation` — 2 files, 1,009 lines
 - `BuildPool/Source/Platform` — 2 files, 140 lines: FrameReader
 - `BuildPool/Source/Platform/Linux` — 2 files, 427 lines
@@ -394,7 +398,7 @@ Per directory: files, lines, the classes its headers declare.
 - `CrashReporter/Resources/Icon` — 1 files, 706 lines
 - `CrashReporter/Source` — 5 files, 1,779 lines: CaptionLayout, Report, ReportView, StackFrame, SummaryLine
 - `DShaderTool/Source` — 1 files, 125 lines
-- `DesertCtl/Source` — 1 files, 967 lines
+- `DesertCtl/Source` — 1 files, 1,572 lines
 - `DesertCtl/mcp` — 1 files, 396 lines
 - `DesertHeaderTool` — 1 files, 2,066 lines
 - `DesertHeaderTool/Source` — 12 files, 2,138 lines: ComponentBlock, Diagnostic, HeaderModel, ModuleInfo, ModulePlacement, ModuleTable, ReflectedTypeName, RoutedEventName, ScannedFile, SchemaBlock, SchemaField, SchemaLockVerdict, … (+5)
@@ -407,12 +411,12 @@ Per directory: files, lines, the classes its headers declare.
 - `LatticePeak/Source` — 2 files, 1,476 lines: ChordCensus, Peak
 - `LineJump/Source` — 1 files, 161 lines
 - `PakTool/Source` — 1 files, 297 lines
-- `SceneMigrator/Source` — 26 files, 14,056 lines: AnimationAssetData, AnimationClip, AnimationCurve, AnimationNotify, AssetKeysReport, BlockCanonicalisationReport, BoneTrack, ChannelData, ClipMigrationOutcome, ClipSection, CollisionProfilesReport, CurveData, … (+56)
-- `ShaderProtocolGen/Source` — 15 files, 1,457 lines: GeneratedInclude, GeneratedShape, TwinAllow, TwinFinding
+- `SceneMigrator/Source` — 26 files, 14,079 lines: AnimationAssetData, AnimationClip, AnimationCurve, AnimationNotify, AssetKeysReport, BlockCanonicalisationReport, BoneTrack, ChannelData, ClipMigrationOutcome, ClipSection, CollisionProfilesReport, CurveData, … (+56)
+- `ShaderProtocolGen/Source` — 15 files, 1,455 lines: GeneratedInclude, GeneratedShape, TwinAllow, TwinFinding
 - `ShaderRename` — 1 files, 306 lines
 - `Shared` — 4 files, 223 lines: OpenedToolProject, StartedToolModules, ToolModule
 - `TextureCook/Source` — 1 files, 256 lines
 - `UIMockup/Source` — 3 files, 585 lines: Fonts, Mockup
 - `UIMockup/Source/Mockups` — 2 files, 810 lines
 - `WorldCook/Source` — 3 files, 509 lines
-- `WorldGen/Source` — 5 files, 1,963 lines: FoliageTypeRef, LandscapeContent, LandscapeLayerRef, LandscapeWorld, LandscapeWorldSpec, LandscapeWorldTile, MaterialRef, MeshRef, PropRef, PropTheme, WorldSpec, WorldStats
+- `WorldGen/Source` — 8 files, 2,952 lines: FoliageTypeRef, LandscapeContent, LandscapeLayerRef, LandscapeWorld, LandscapeWorldSpec, LandscapeWorldTile, MaterialRef, MeshRef, PropRef, PropTheme, RectCm, StressContent, … (+3)

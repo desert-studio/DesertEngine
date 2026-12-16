@@ -43,7 +43,9 @@ namespace Desert::Graphic::RDG
     // so a call site cannot bind a texture without saying how it is filtered and addressed (the six-field
     // constructor is the only one, so SamplerDesc is not an aggregate and has no default constructor). Level of
     // detail is unclamped (every mip of the bound view is reachable); a Mip(m) range already limits the view to
-    // one mip.
+    // one mip. Anisotropy is the description's ceiling (1 = off, what the six-field constructor gives); the
+    // backend narrows it to the resolved Filtering.Anisotropy level, so a device or tier without anisotropy
+    // samples the same description isotropically.
     struct SamplerDesc
     {
         SamplerFilter  MinFilter;
@@ -52,12 +54,21 @@ namespace Desert::Graphic::RDG
         SamplerAddress AddressU;
         SamplerAddress AddressV;
         SamplerAddress AddressW;
+        uint8_t        MaxAnisotropy;
 
         constexpr SamplerDesc( SamplerFilter minFilter, SamplerFilter magFilter, SamplerMipMode mipMode,
                                SamplerAddress addressU, SamplerAddress addressV, SamplerAddress addressW )
              : MinFilter( minFilter ), MagFilter( magFilter ), MipMode( mipMode ), AddressU( addressU ),
-               AddressV( addressV ), AddressW( addressW )
+               AddressV( addressV ), AddressW( addressW ), MaxAnisotropy( 1 )
         {
+        }
+
+        // A copy whose anisotropy ceiling is n (0 reads as 1: off).
+        [[nodiscard]] constexpr SamplerDesc WithAnisotropy( uint8_t n ) const
+        {
+            SamplerDesc copy   = *this;
+            copy.MaxAnisotropy = n > 1 ? n : uint8_t{ 1 };
+            return copy;
         }
 
         static constexpr SamplerDesc LinearClamp()
@@ -81,7 +92,8 @@ namespace Desert::Graphic::RDG
         {
             return static_cast<uint32_t>( MinFilter ) | ( static_cast<uint32_t>( MagFilter ) << 2 ) |
                    ( static_cast<uint32_t>( MipMode ) << 4 ) | ( static_cast<uint32_t>( AddressU ) << 6 ) |
-                   ( static_cast<uint32_t>( AddressV ) << 9 ) | ( static_cast<uint32_t>( AddressW ) << 12 );
+                   ( static_cast<uint32_t>( AddressV ) << 9 ) | ( static_cast<uint32_t>( AddressW ) << 12 ) |
+                   ( static_cast<uint32_t>( MaxAnisotropy ) << 15 );
         }
 
         friend constexpr bool operator==( const SamplerDesc&, const SamplerDesc& ) = default;

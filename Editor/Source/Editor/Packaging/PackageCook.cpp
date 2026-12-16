@@ -28,7 +28,7 @@
 #include <Engine/Core/Serialize/SceneFormat.hpp>
 #include <Landscape/Public/LandscapeGrassTypeService.hpp>
 #include <Engine/Runtime/Services/Material/MaterialService.hpp>
-#include <Engine/Graphic/View/TemporalAA.hpp>
+#include <Engine/Graphic/View/GrassCoverage.hpp>
 #include <Engine/Graphic/View/TemporalSuperResolution.hpp>
 #include <Engine/Runtime/ResourceRegistry.hpp>
 #include <Engine/Runtime/Services/Shader/ShaderService.hpp>
@@ -226,8 +226,8 @@ namespace Desert::Editor
         //                           WorldRadianceCache, SurfaceCacheRenderer, SSRRenderer ProgramVariants;
         //   the traced refraction   RayTracedTranslucencyRenderer ProgramVariants (RayTracedTranslucencyTracer
         //                           x both reorder values);
-        //   the untraced systems    DeferredLightingRenderer, TemporalAA, TemporalSuperResolution,
-        //                           TerrainRenderer, VolumetricFogRenderer ProgramVariants
+        //   the untraced systems    DeferredLightingRenderer, TemporalSuperResolution (the one temporal chain
+        //                           of TAA, TAAU and TSR), TerrainRenderer, VolumetricFogRenderer ProgramVariants
         //                           (and SSR's untraced front layer in SSRRenderer's);
         //   the mesh materials      every registered `.demat` (ContentRegistry) under its forward cell's
         //                           permutations (MeshRenderer::MaterialProgramVariants), the id-list one
@@ -256,6 +256,7 @@ namespace Desert::Editor
             append( GI::ReSTIRGather::ProgramVariants() );
             append( Graphic::SurfaceCache::SurfaceCacheRenderer::ProgramVariants() );
             append( Graphic::System::SSRRenderer::ProgramVariants() );
+            append( Graphic::GrassCoverage::ProgramVariants() );
             append( Graphic::System::RayTracedTranslucencyRenderer::ProgramVariants() );
             append( Graphic::System::DeferredLightingRenderer::ProgramVariants() );
             append( Graphic::System::SSAORenderer::ProgramVariants() );
@@ -264,7 +265,6 @@ namespace Desert::Editor
             append( Graphic::System::VolumetricFogRenderer::ProgramVariants() );
             append( Graphic::System::HeterogeneousVolumeRenderer::ProgramVariants() );
             append( Graphic::System::TranslucencyLightingVolumeRenderer::ProgramVariants() );
-            append( Graphic::TemporalAA::ProgramVariants() );
             append( Graphic::TemporalSuperResolution::ProgramVariants() );
 
             if ( const auto shaders = Runtime::ResourceRegistry::GetShaderService() )

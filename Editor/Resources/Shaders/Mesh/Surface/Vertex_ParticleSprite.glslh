@@ -8,6 +8,7 @@
 // gl_VertexIndex / 6 is an entry of the alive list and every drawn particle is alive. Under a view sort the list
 // read is the view's sorted copy of the same entries — the same binding, a different buffer.
 #include <Common/CameraUB.glslh>
+#include <Common/Velocity.glslh>
 #include <Common/VFXRandom.glslh>
 #include <Common/ParticleDrawLayout.glslh>
 
@@ -94,10 +95,15 @@ void main()
     // frame, through the previous camera - a fast spark reprojects to where it was, no TAA / upscaler trail. The
     // quad's axes and size are this frame's (no previous size / rotation / velocity attribute).
     const vec3 prevWorldPos = worldPos + ( ParticlePreviousWorldPosition( n ) - position );
-#ifndef DESERT_SURFACE_CLIP_FROM_PIXEL // a G-buffer cell takes its clip position from the pixel (SurfaceTypes.glslh)
+#ifdef DESERT_SURFACE_CLIP_FROM_PIXEL
+    // A G-buffer cell's clip position is its pixel's (SurfaceTypes.glslh): its velocity travels as ONE interpolant,
+    // the unjittered motion of both ends formed by one route (Common/Velocity.glslh DesertClipMotion).
+    v_Surface.ClipMotion = DesertClipMotion( cameraUB.ViewProjection, cameraUB.PrevViewProjection,
+                                             vec4( worldPos, 1.0 ), vec4( prevWorldPos, 1.0 ) );
+#else
     v_Surface.Clip     = cameraUB.ViewProjection * vec4( worldPos, 1.0 );
-#endif
     v_Surface.PrevClip = cameraUB.PrevViewProjection * vec4( prevWorldPos, 1.0 );
+#endif
     // The object-motion flag (Common/Velocity.glslh DesertVelocity w): a particle moves on its own.
     v_Surface.ObjectMoved = 1.0;
 

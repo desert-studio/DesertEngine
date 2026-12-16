@@ -1,0 +1,214 @@
+# GRASS-STRATEGY: the meadow of FIELD_Barn under a camera raised 0.04 deg a frame (0.89 px at 100 %), no wind - every anti-aliasing method the device offers on the same poses: the methods with a history (TAA, TSR, DLSS, FSR) against the poses held 32 frames, the methods without one (None, FXAA, SMAA) against their own one-sample input; then Runtime under a 1 px sway and the GPU cost of each method
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано run Quality "Quality: Textures High"
+Дано run Quality "Quality: Filtering Epic"
+Дано run Quality "Quality: Shadows High"
+Дано run Quality "Quality: GlobalIllumination High"
+Дано run Quality "Quality: Reflections High"
+Дано run Quality "Quality: PostProcess High"
+Дано run Quality "Quality: Effects High"
+Дано run Quality "Quality: ViewDistance High"
+Дано run Quality "Quality: AntiAliasing High"
+Дано run Quality "Quality: Shading High"
+Дано run Quality "Quality: PathTracing Medium"
+Дано run Quality "Quality: Foliage High"
+Дано run Quality "Quality: Resolution.Percent Level"
+Дано run Quality "Quality: ResolutionScale High"
+Дано --subject viewport set Camera.FOV 70
+Дано set 8180000000000004 WindSourceData.Speed 0
+Когда run Quality "Quality: Resolution.Percent 100"
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series n100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид n100_15 None at 100 %: one sample a pixel a frame, the input of FXAA and SMAA
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series f100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид f100_15 FXAA at 100 %, the same poses: no calmer and no busier than n100_15, no lit pixel n100_15 lacks
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series s100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид s100_15 SMAA at 100 %, the same poses: no busier than n100_15
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series a100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид a100_15 TAA at 100 %, the same poses in motion: blades and seed heads keep their shape and brightness, as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series t100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид t100_15 TSR at 100 %, the same poses in motion: the same calm blades as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series d100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид d100_15 DLSS at 100 % (DLAA), the same poses in motion: the same calm blades as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series q100 --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид q100_15 FSR at 100 % (Native AA), the same poses in motion: the same calm blades as r100_15
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series r100 --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид r100_15 TAA at 100 %, every pose held 32 frames: the reference without aliasing
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series tl --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид tl_15 TSR at the level's render scale, the shipped default: the same calm blades as rl_15
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series dl --warmup 30
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид dl_15 DLSS at the level's render scale: the same calm blades as rl_15
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда run View "View mode: Lit"
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.35,-1
+Когда --subject viewport set Camera.Tilt 0.04
+Когда frames 16 --series rl --warmup 30 --hold 32
+Когда --subject viewport set Camera.Tilt 0
+Тогда-вид rl_15 TAA at the level's render scale, every pose held 32 frames: the reference of tl and dl
+Когда runtime-burst rtnone Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa None --sway 1,30 --step 0.0333
+Тогда-вид rtnone_15 Runtime, None, the camera swayed 1 px a frame, no wind: the one-sample input
+Когда runtime-burst rttaa Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa TAA --sway 1,30 --step 0.0333
+Тогда-вид rttaa_15 Runtime, TAA, the camera swayed 1 px a frame, no wind: blades and seed heads keep their shape and brightness from frame to frame
+Когда runtime-burst rttsr Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa TSR --sway 1,30 --step 0.0333
+Тогда-вид rttsr_15 Runtime, TSR, the camera swayed 1 px a frame, no wind: blades and seed heads keep their shape and brightness from frame to frame
+Когда runtime-burst rtdlss Projects/Desert/Desert.deproj --frames 16 --at 900 --scene Projects/Desert/Content/Scenes/FIELD_Barn_Calm.desce --aa DLSS --sway 1,30 --step 0.0333
+Тогда-вид rtdlss_15 Runtime, DLSS, the camera swayed 1 px a frame, no wind: blades and seed heads keep their shape and brightness from frame to frame
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.FOV 70
+Когда --subject viewport set Camera.Position 0,250,2500
+Когда --subject viewport set Camera.Direction 0.15,-0.15,-1
+Мерило
+Когда run Anti-Aliasing "Anti-Aliasing: None"
+Когда frames 16 --series cnone --warmup 200
+Когда profile-dump
+Когда run Anti-Aliasing "Anti-Aliasing: FXAA"
+Когда frames 16 --series cfxaa --warmup 200
+Когда profile-dump
+Когда run Anti-Aliasing "Anti-Aliasing: SMAA"
+Когда frames 16 --series csmaa --warmup 200
+Когда profile-dump
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 16 --series ctsr --warmup 200
+Когда profile-dump
+Когда run Anti-Aliasing "Anti-Aliasing: DLSS"
+Когда frames 16 --series cdlss --warmup 200
+Когда profile-dump
+Когда run Anti-Aliasing "Anti-Aliasing: FSR"
+Когда frames 16 --series cfsr --warmup 200
+Когда profile-dump
+Когда run Quality "Quality: AntiAliasing Low"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series ctaalow --warmup 200
+Когда profile-dump
+Когда run Quality "Quality: AntiAliasing Low"
+Когда run Anti-Aliasing "Anti-Aliasing: TSR"
+Когда frames 16 --series ctsrlow --warmup 200
+Когда profile-dump
+Когда run Quality "Quality: AntiAliasing High"
+Когда run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда frames 16 --series ctaa --warmup 200
+Когда profile-dump
+Тогда-вид ctaa_15 TAA, the meadow at rest from the camera 0,250,2500 looking 0.15,-0.15,-1: the same grass, nothing missing
+Порог a100_15 flickermovedmatched:a100_0,r100 < 1.0
+Порог a100_15 posepop:a100,r100 < 5
+Порог t100_15 flickermovedmatched:t100_0,r100 < 1.0
+Порог t100_15 posepop:t100,r100 < 5
+Порог d100_15 flickermovedmatched:d100_0,r100 < 1.0
+Порог d100_15 posepop:d100,r100 < 5
+Порог q100_15 flickermovedmatched:q100_0,r100 < 1.0
+Порог q100_15 posepop:q100,r100 < 5
+Порог tl_15 flickermovedmatched:tl_0,rl < 1.0
+Порог tl_15 posepop:tl,rl < 5
+Порог dl_15 flickermovedmatched:dl_0,rl < 1.0
+Порог dl_15 posepop:dl,rl < 5
+Порог n100_15 flickermovedmatched:n100_0,r100 < 3.6
+Порог n100_15 posepop:n100,r100 < 5
+Порог f100_15 flickermovedmatched:f100_0,n100 < 0.3
+Порог f100_15 posepop:f100,r100 < 5
+Порог s100_15 flickermovedmatched:s100_0,n100 < 0.3
+Порог s100_15 posepop:s100,r100 < 5
+Порог n100_15 sharp > 36
+Порог a100_15 sharp > 36
+Порог n100_15 shiftmean:n100_0 > 0.5
+Порог r100_15 shiftmean:r100_0 > 0.5
+Порог a100_15 shiftmean:a100_0 > 0.5
+Порог rttaa_15 flickermovedat:rttaa_0,14 < 1.5
+Порог rttsr_15 flickermovedat:rttsr_0,14 < 1.5
+Порог rtdlss_15 flickermovedat:rtdlss_0,14 < 1.5
+Порог rttaa_15 shiftmean:rttaa_0 > 0.5

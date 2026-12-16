@@ -2,8 +2,11 @@
 
 #include <Common/Utilities/ProcessMemory.hpp>
 #include <Engine/Core/Device.hpp>
+#include <Engine/Graphic/MemoryWindow.hpp>
 #include <Engine/Graphic/ResourceLedger.hpp>
+#include <Common/Core/ResultStr.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -52,6 +55,27 @@ namespace Desert::Graphic
         uint32_t Capacity = 0;
     };
 
+    // THE DEVICE ALLOCATOR'S OWN SUMS (MEM-BUDGET2 D1): what its live allocations hold, the blocks they are carved
+    // from, and the bytes queued for deferred destruction (still allocated, read by no frame). Three counters, no
+    // walk: the per-frame sample carries them into the memory window. Known is false where no allocator exists yet
+    // (a suite with no device), and then the bytes mean nothing.
+    struct AllocatorTotals
+    {
+        bool     Known     = false;
+        uint64_t Allocated = 0;
+        uint64_t Blocks    = 0;
+        uint64_t Owed      = 0;
+    };
+
+    // Both implemented by the device's allocator (API/Vulkan/VulkanAllocator.cpp), the one place that sees it - the
+    // seam BindlessTextureTable.hpp's GetBindlessTextureTable already uses.
+    // ReadAllocatorTotals: the three sums, cheap enough for every frame.
+    // ReadAllocatorOwners: ONE walk of the allocator's detailed map, every live allocation's bytes added to the row
+    // MemoryOwnerOf names for its allocation name (MemoryWindow.hpp) - milliseconds, once per `frames` step, never
+    // per frame. An error when there is no allocator or it returned no map; never a row of zeros.
+    [[nodiscard]] AllocatorTotals ReadAllocatorTotals();
+    [[nodiscard]] Common::ResultStr<std::array<uint64_t, kMemoryOwnerCount>> ReadAllocatorOwners();
+
     struct MemoryReadout
     {
         Engine::DeviceMemoryReport      Device;
@@ -61,6 +85,8 @@ namespace Desert::Graphic
         // (no line) until the device has made the table — never a 0 that reads as "empty". Filled by both takers:
         // two counters, no walk, so the per-frame sample carries it to the viewport HUD.
         std::optional<BindlessOccupancy> Bindless;
+        // The device allocator's sums (ReadAllocatorTotals), filled by both takers: the window's per-frame sample.
+        AllocatorTotals Allocator;
 
         /**
          * @brief Three live queries. Cached by nothing, at any layer.
@@ -158,6 +184,20 @@ namespace Desert::Graphic
         /// `MemoryReadout::Report()` because one is an instant and the other is a history, and a reader
         /// who cannot tell which he is holding will quote the wrong one.
         [[nodiscard]] static std::string Report();
+
+        // THE MEMORY WINDOW (MemoryWindow.hpp, MEM-BUDGET2 D1): the one live window and the last closed one. The
+        // control service opens it when a `frames N` step starts and closes it after the step's last counted frame
+        // with one allocator walk; the renderer's frame sample folds the allocator's sums into it while it is open.
+        // Open again discards a window that was never closed. The profile dump reads LastWindow and nothing else.
+        static void                 OpenWindow();
+        [[nodiscard]] static bool   WindowOpen();
+        static void                 SampleWindow( uint64_t allocated, uint64_t blocks, uint64_t owed );
+        static void                 CloseWindow( const std::array<uint64_t, kMemoryOwnerCount>& owners );
+        /// Ends the open window with no split (the walk failed and said why): LastWindow is then not Closed, and the
+        /// dump says that no counted frame closed a window instead of printing rows nobody measured.
+        static void                 DiscardWindow();
+        /// The last window CloseWindow or DiscardWindow ended; Closed false (Frames 0) before the first.
+        [[nodiscard]] static MemoryWindow LastWindow();
 
         /// Forget everything sampled, so the next frame becomes the baseline again. For tests, and for
         /// nothing else: a caller resetting this in the editor would silently move the origin of every

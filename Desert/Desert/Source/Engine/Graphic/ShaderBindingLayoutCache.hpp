@@ -84,7 +84,6 @@ namespace Desert::Graphic
         DeformationFieldParams,
         WaterCausticsFrame, // its frame row (SceneViewInputs::WaterCausticsFrame)
         LandscapeVirtualPageTable,
-        LandscapeVirtualFeedback,
         GpuSceneInstances,
         GpuSceneVisibleInstances,
         GpuSceneDrawSlots,

@@ -3,7 +3,7 @@
     "Groups": {
         "AntiAliasing": {
             "Low": {
-                "AntiAliasing.Method": "TSR",
+                "AntiAliasing.Method": "DLSS",
                 "AntiAliasing.TemporalQuality": 0,
                 "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 0,
@@ -19,7 +19,7 @@
                 "AntiAliasing.DLSSRRPreset.UltraPerformance": "D"
             },
             "Medium": {
-                "AntiAliasing.Method": "TSR",
+                "AntiAliasing.Method": "DLSS",
                 "AntiAliasing.TemporalQuality": 1,
                 "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 1,
@@ -34,7 +34,6 @@
                 "AntiAliasing.DLSSRRPreset.UltraPerformance": "D"
             },
             "High": {
-                "AntiAliasing.TSR.HistoryScreenPercentage": 100,
                 "AntiAliasing.TSR.HistoryUpdateQuality": 2,
                 "AntiAliasing.TSR.RejectionAntiAliasingQuality": 1
             },
@@ -300,7 +299,6 @@
                 "GlobalIllumination.SurfaceCacheAtlasSize": 2048,
                 "GlobalIllumination.CardTexelDensityScale": 50,
                 "GlobalIllumination.CardMaxResolution": 256,
-                "GlobalIllumination.DirectLightingUpdateFactor": 128,
                 "GlobalIllumination.RadiosityUpdateFactor": 128,
                 "GlobalIllumination.RadiosityHemisphereProbeResolution": 3,
                 "GlobalIllumination.RadianceCacheProbeResolution": 16,
@@ -318,7 +316,6 @@
                 "GlobalIllumination.SurfaceCacheAtlasSize": 2048,
                 "GlobalIllumination.CardTexelDensityScale": 50,
                 "GlobalIllumination.CardMaxResolution": 256,
-                "GlobalIllumination.DirectLightingUpdateFactor": 128,
                 "GlobalIllumination.RadiosityUpdateFactor": 128,
                 "GlobalIllumination.RadiosityHemisphereProbeResolution": 3,
                 "GlobalIllumination.RadianceCacheProbeResolution": 16,
@@ -332,7 +329,6 @@
                 "GlobalIllumination.Method": "SoftwareTraced",
                 "GlobalIllumination.SurfaceCacheAtlasSize": 3584,
                 "GlobalIllumination.CardMinResolution": 4,
-                "GlobalIllumination.DirectLightingUpdateFactor": 64,
                 "GlobalIllumination.RadiosityUpdateFactor": 128,
                 "GlobalIllumination.RadiosityProbeSpacing": 8,
                 "GlobalIllumination.RadiosityHemisphereProbeResolution": 3,
@@ -403,13 +399,16 @@
             "Medium": {
                 "PostProcess.AmbientOcclusionSamples": 8,
                 "PostProcess.BloomQuality": 4,
-                "PostProcess.MotionBlurQuality": 1,
+                "PostProcess.MotionBlurQuality": 0,
                 "PostProcess.DepthOfFieldQuality": 1
             },
             "High": {
-                "PostProcess.AmbientOcclusionSamples": 16
+                "PostProcess.AmbientOcclusionSamples": 16,
+                "PostProcess.MotionBlurQuality": 0
             },
-            "Epic": {},
+            "Epic": {
+                "PostProcess.MotionBlurQuality": 0
+            },
             "Cinematic": {
                 "PostProcess.AmbientOcclusionSamples": 32
             }
@@ -465,14 +464,16 @@
                 "Foliage.GrassDensityScalePercent": 30,
                 "Foliage.GrassCullDistanceScalePercent": 50,
                 "Foliage.GrassLodScreenPixels": 48,
-                "Foliage.GrassMeshLodDistanceScalePercent": 400
+                "Foliage.GrassMeshLodDistanceScalePercent": 400,
+                "Foliage.GrassCoverageSamples": 2
             },
             "Medium": {
                 "Foliage.InstanceDensityScalePercent": 40,
                 "Foliage.GrassDensityScalePercent": 60,
                 "Foliage.GrassCullDistanceScalePercent": 75,
                 "Foliage.GrassLodScreenPixels": 32,
-                "Foliage.GrassMeshLodDistanceScalePercent": 300
+                "Foliage.GrassMeshLodDistanceScalePercent": 300,
+                "Foliage.GrassCoverageSamples": 4
             },
             "High": {
                 "Foliage.InstanceDensityScalePercent": 80,

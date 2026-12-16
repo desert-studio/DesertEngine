@@ -13,6 +13,7 @@
 #include <Engine/Graphic/Image.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <optional>
 
@@ -678,16 +679,8 @@ namespace Desert::Graphic::API::Vulkan
         VulkanLogicalDevice& owner = *SP_CAST( VulkanLogicalDevice, EngineContext::GetInstance().GetDevice() );
         // The record moves to the compile: from here on only the compile writes it, and publishes it.
         std::shared_ptr<BuiltPipeline> next = std::move( m_Building );
-        // EVERY COMPILE IS COUNTED AND NAMED, on this thread and on a worker alike: the splash names the
-        // pipeline while it is in the driver. A compile on the calling thread is pending only while this call
-        // runs it, so the reveal gate's Pending(Engine) still means "a worker holds one".
+        // EVERY COMPILE IS COUNTED AND NAMED: the splash names the pipeline while it is in the driver.
         const uint64_t ticket = PipelineBuilds::Get().OnStarted( m_Role, m_Specification.DebugName );
-        if ( where == CompileOn::CallingThread )
-        {
-            Compile( owner, device, std::move( next ) );
-            PipelineBuilds::Get().OnFinished( ticket );
-            return;
-        }
         m_State.store( BuildState::Compiling, std::memory_order_release );
         ::Desert::Graphic::PipelineReadinessCounter().fetch_add( 1u, std::memory_order_acq_rel );
         // A DRIVER SLOT FIRST, THEN A WORKER (PSO-DRIVER-OOM): one compile per worker took the driver's compiler
@@ -706,9 +699,17 @@ namespace Desert::Graphic::API::Vulkan
         auto work = std::make_shared<WorkerCompile>(
              WorkerCompile{ this, &owner, device, ticket, std::move( next ), std::promise<void>() } );
         m_Compile = work->Done.get_future();
+        // THE SYNCHRONOUS ANSWER IS THE SAME COMPILE, WAITED FOR (RUNTIME-BOOT-SHOW D11): Create promises a built
+        // pipeline (Pipeline.hpp), and a cold driver took 2-4 s per pipeline on the window's thread with no call
+        // into the message queue ("Not Responding"). The compile goes to a worker through the same driver slots
+        // (at the front of its role's queue: its caller is blocked) and the caller waits in WaitUntil, the one
+        // wait where the window's thread is kept alive. The cost is the same compile; the slots now bound it too.
+        // A waited compile runs at High priority: at Normal it queued behind the boot's shader Prepare jobs and
+        // held the loading screen still for ~1.5 s (LOADING-GAP D1).
+        const bool callerWaits = where == CompileOn::CallingThread;
         PipelineBuilds::Get().Admit(
-             ticket,
-             [work]
+             ticket, callerWaits ? PipelineBuilds::AdmitOrder::CallerWaits : PipelineBuilds::AdmitOrder::InTurn,
+             [work, callerWaits]
              {
                  const auto run = [work]() noexcept
                  {
@@ -718,9 +719,16 @@ namespace Desert::Graphic::API::Vulkan
                      work->Done.set_value();
                  };
                  // The pool shutting down refuses the job: it runs here, so the promise is kept (as Async does).
-                 if ( !Common::JobSystem::Get().Submit( run ) )
+                 const auto priority = callerWaits ? Common::JobPriority::High : Common::JobPriority::Normal;
+                 if ( !Common::JobSystem::Get().Submit( run, priority ) )
                      run();
              } );
+        if ( !callerWaits )
+            return;
+        // Built or Failed is stored by Compile before its OnFinished wakes the wait; the promise (which Unbuild
+        // waits for) is kept right after.
+        PipelineBuilds::Get().WaitUntil(
+             [this] { return m_State.load( std::memory_order_acquire ) != BuildState::Compiling; } );
     }
 
     void VulkanPipeline::Compile( VulkanLogicalDevice& owner, VkDevice device, std::shared_ptr<BuiltPipeline> next )
@@ -731,11 +739,44 @@ namespace Desert::Graphic::API::Vulkan
         const VkPipelineCache pipelineCache = owner.GetPipelineCache();
         VkPipeline built = VK_NULL_HANDLE;
         VkResult   result{};
+        // WHAT EACH COMPILE COST AND WHETHER THE CACHE HELD IT (RUNTIME-BOOT-SHOW D16): the driver's own answer,
+        // VkPipelineCreationFeedback (core in Vulkan 1.3; a device at the engine's 1.2 floor does not give it, and
+        // the line says so). Chained on a copy of the create info, so the record keeps no pointer into this call.
+        const bool feedbackKnown =
+             owner.GetPhysicalDevice()->GetDeviceCaps().UsedApiVersion >= VK_API_VERSION_1_3;
+        VkPipelineCreationFeedback           feedback{};
+        VkPipelineCreationFeedbackCreateInfo feedbackInfo{
+             .sType                              = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
+             .pNext                              = nullptr,
+             .pPipelineCreationFeedback          = &feedback,
+             .pipelineStageCreationFeedbackCount = 0,
+             .pPipelineStageCreationFeedbacks    = nullptr };
+        VkGraphicsPipelineCreateInfo createInfo = next->PipelineInfo;
+        if ( feedbackKnown )
+        {
+            feedbackInfo.pNext = createInfo.pNext;
+            createInfo.pNext   = &feedbackInfo;
+        }
+        const auto began = std::chrono::steady_clock::now();
         {
             const Core::ScopedShaderPhase timer( Core::ShaderPhase::PipelineCreate );
             const PipelineCreateScope     naming( m_Specification.DebugName );
-            result =
-                 vkCreateGraphicsPipelines( device, pipelineCache, 1, &next->PipelineInfo, nullptr, &built );
+            result = vkCreateGraphicsPipelines( device, pipelineCache, 1, &createInfo, nullptr, &built );
+        }
+        const auto wall = std::chrono::steady_clock::now() - began;
+        if ( result == VK_SUCCESS )
+        {
+            const bool valid = feedbackKnown && ( feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT ) != 0;
+            const bool cacheHit =
+                 valid && ( feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT ) != 0;
+            const std::chrono::nanoseconds took =
+                 valid ? std::chrono::nanoseconds( feedback.duration )
+                       : std::chrono::duration_cast<std::chrono::nanoseconds>( wall );
+            PipelineBuilds::RecordCompile( m_Specification.DebugName,
+                                           std::chrono::duration<double, std::milli>( took ).count(), cacheHit );
+            LOG_INFO( "[PipelineCompile] '{}' {:.1f} ms cache-hit={}{}", m_Specification.DebugName,
+                      std::chrono::duration<double, std::milli>( took ).count(), cacheHit ? 1 : 0,
+                      valid ? "" : " (no creation feedback on this device: wall time, cache unknown)" );
         }
         if ( result != VK_SUCCESS )
         {
@@ -758,7 +799,6 @@ namespace Desert::Graphic::API::Vulkan
         Publish( std::move( next ), true );
         m_State.store( BuildState::Built, std::memory_order_release );
         ::Desert::Graphic::PipelineReadinessCounter().fetch_add( 1u, std::memory_order_acq_rel );
-        LOG_INFO( "Created {} VulkanPipeline", m_Specification.DebugName );
         // THE CACHE GOES TO DISK AS PIPELINES LAND, NOT ONLY FROM THE FRAME (PSO-DRIVER-OOM): a frame waiting
         // for a batch of compiles (DeferredLighting's submit-then-wait) reaches no frame-end write for minutes,
         // and a run the driver kills meanwhile lost every pipeline it had compiled. The device's schedule decides

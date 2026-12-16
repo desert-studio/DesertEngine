@@ -1,0 +1,55 @@
+# GRASS-DOME: the circle on the meadow around the camera (owner video 12-07, t038-t134): inside it sparse blades over dark soil with pale litter, outside a flat yellow-green carpet, one sharp line between them that follows the view. The camera stands where the pawn's camera does (3.2 m over the ground at the pawn's start, FOV 60, pitched down) and looks three ways over the field; the same view in Albedo; then the knock-outs that move the line today (cull distance scale, render resolution, Foliage level) and one frame straight down. bandstep = the largest step of mean luma between two adjacent bands of rows (40 rows per 1080 of the frame's height), one above the other, down the given strip of the frame (scripts/Dev/frames_metric.py). The strip is x 0.58-0.70 (design S:/aftmp/DESIGN-GROUND-FIX.md D7): the centre strip x 0.42-0.58 read the edge of a patch of the grass layer at y 0.65 (sparse pale blades above, dark rosettes below), the same 23.39 in ring_s and 23.18 in ring_cull50 on the same row, so it is tied to the world and not to the blades' distance - not the circle. Without the patch the strip reads the circle: before the batch int/GRASS-FLICKER-FINAL (scn-1207-181114 / scn-1207-181521) ring_s 31.63 / 30.86, ring_s_albedo 8.39 / 7.58, ring_cull50 20.32 / 15.57; after it (scn-1207-193031) 12.18, 4.22, 7.43.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 60
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Position -600,920,1800
+Когда --subject viewport set Camera.Direction 0,-0.5,1
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда set 8180000000000003 PostProcessVolumeData.Settings.AutoExposure false
+Когда frames 200
+Тогда-вид ring_s away from the barn: the meadow is one field from the feet to the horizon, no line across it
+Порог ring_s bandstep:0.58,0.12,0.70,0.95 < 15
+Когда frames 1
+Тогда-вид ring_s2 the same view a frame later (the noise of ring_s)
+Когда --subject viewport set Camera.Direction 1,-0.5,0
+Когда frames 200
+Тогда-вид ring_e to the east: no line across the meadow
+Когда --subject viewport set Camera.Direction -1,-0.5,0
+Когда frames 200
+Тогда-вид ring_w to the west: no line across the meadow
+Когда --subject viewport set Camera.Direction 0,-0.5,1
+Когда run View "View mode: Albedo"
+Когда frames 200
+Тогда-вид ring_s_albedo Albedo view: the ground under the grass has one colour at every distance
+Порог ring_s_albedo bandstep:0.58,0.12,0.70,0.95 < 6
+Когда run View "View mode: Shading Model"
+Когда frames 60
+Тогда-вид ring_s_model Shading Model view: the ground under the grass is one model at every distance
+Когда run View "View mode: Shadow Factor"
+Когда frames 60
+Тогда-вид ring_s_shadow Shadow Factor view: no circle in the shadow term
+Когда run View "View mode: Lit"
+Когда run Quality "Quality: Foliage.GrassCullDistanceScalePercent 50"
+Когда frames 200
+Тогда-вид ring_cull50 cull distances halved: the blades end nearer, the ground does not change and shows no line
+Порог ring_cull50 bandstep:0.58,0.12,0.70,0.95 < 15
+Когда run Quality "Quality: Foliage.GrassCullDistanceScalePercent Level"
+Когда run Quality "Quality: Resolution.Percent 50"
+Когда frames 200
+Тогда-вид ring_res50 half render resolution: the ground does not change and shows no line
+Когда run Quality "Quality: Resolution.Percent Level"
+Когда run Quality "Quality: Foliage Low"
+Когда frames 200
+Тогда-вид ring_low Foliage Low: fewer blades over the same ground, no line
+Когда run Quality "Quality: Foliage Epic"
+Когда frames 200
+Тогда-вид ring_epic Foliage Epic: more blades over the same ground, no line
+Когда run Quality "Quality: Foliage High"
+Когда --subject viewport set Camera.Direction 0.05,-1,0.3
+Когда frames 200
+Тогда-вид feet straight down at the feet: blades over a grass-coloured ground, the soil of the layer shows only where the layer is thin
+Когда run View "View mode: Albedo"
+Когда frames 60
+Тогда-вид feet_albedo Albedo view of the same: the share of soil between the blades

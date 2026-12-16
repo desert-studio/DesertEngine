@@ -300,6 +300,9 @@ namespace Desert::Graphic
                 // height fog reads back as a texture, so its precision is the precision of every distance it
                 // reconstructs.
                 gbufferSpec.Attachments.Attachments.emplace_back( ViewTargetFormats::kGBufferDepth );
+                // The colours are storage images too: "Grass: Coverage Merge" blends the grass into them in place.
+                for ( FramebufferAttachment& colour : gbufferSpec.Attachments.Attachments )
+                    colour.Storage = colour.Format != ViewTargetFormats::kGBufferDepth;
                 m_GBuffer = Graphic::Framebuffer::Create( gbufferSpec );
                 m_GBuffer->Resize( width, height );
 
@@ -635,23 +638,21 @@ namespace Desert::Graphic
             }
             case 21:
             {
-                const auto& tonemapSystem = m_Systems.Tonemap;
-                // FXAA consumes the tonemapped image (LDR). It only runs when the machine's post AA is FXAA
-                // (Common::Settings::MachineSettings::AA — it left SceneSettings with К3).
-                RegisterSystem<System::FXAARenderer>( m_Systems.FXAA, this,
-                                                      tonemapSystem->GetSystemFramebuffer() );
+                // FXAA filters the scene colour before any upscale on graph textures: no target framebuffer
+                // (GRASS-COVERAGE D9, AddFrameTemporal). It only runs when the machine's post AA is FXAA.
+                RegisterSystem<System::FXAARenderer>( m_Systems.FXAA, this, std::shared_ptr<Framebuffer>{} );
                 if ( !m_Systems.FXAA->Initialize() )
-                    LOG_ERROR( "[SceneRenderer] FXAA did not initialise; the image is drawn without post AA." );
+                    LOG_ERROR( "[SceneRenderer] FXAA did not initialise; every frame under it names the refusal "
+                               "(AddFrameTemporal)." );
                 return "FXAA";
             }
             case 22:
             {
-                const auto& tonemapSystem = m_Systems.Tonemap;
-                // SMAA consumes the same tonemapped image. Runs only when the machine's post AA is SMAA.
-                RegisterSystem<System::SMAARenderer>( m_Systems.SMAA, this,
-                                                      tonemapSystem->GetSystemFramebuffer() );
+                // SMAA filters the same scene colour, as FXAA does. Runs only when the machine's post AA is SMAA.
+                RegisterSystem<System::SMAARenderer>( m_Systems.SMAA, this, std::shared_ptr<Framebuffer>{} );
                 if ( !m_Systems.SMAA->Initialize() )
-                    LOG_ERROR( "[SceneRenderer] SMAA did not initialise; the image is drawn without post AA." );
+                    LOG_ERROR( "[SceneRenderer] SMAA did not initialise; every frame under it names the refusal "
+                               "(AddFrameTemporal)." );
 
                 return "SMAA";
             }
@@ -704,24 +705,6 @@ namespace Desert::Graphic
 #endif
     }
 
-    void SceneRendererImpl::ResetTemporalHistory()
-    {
-        BetweenRecordings(
-             [this]
-             {
-                 CheckWriteBetweenRecordings( "SceneRendererImpl::ResetTemporalHistory" );
-                 // In registration order, as RebindScene walks them.
-                 for ( IRenderSystem* const system : m_RenderSystemOrder )
-                     system->OnTemporalHistoryReset();
-                 // The view's own history (previous matrices, history textures, motion records) resets with the
-                 // next frame: an explicit camera cut (ViewInputs::CameraCut), consumed by the BeginFrame that
-                 // succeeds.
-                 m_CameraCutPending = true;
-                 LOG_INFO( "[SceneRenderer] {}: temporal history reset over {} render system(s).",
-                           m_ViewResources.GetName(), m_RenderSystemOrder.size() );
-             } );
-    }
-
     void SceneRendererImpl::ReleaseWorldResources()
     {
         // What is released below is what this view's job reads (RenderTask::JoinOnGameThread: a fence for a
@@ -731,17 +714,17 @@ namespace Desert::Graphic
         const ResourceAttributionScope ledger = OpenViewLedgerScope();
         // A lent distance field is its lender's (a reflection capture's), released with it; the view's surface
         // cache is its scene's (Graphic::SceneRenderState::GetSurfaceCache), released with the scene's world.
-        m_RadianceCache.reset();
-        m_ScreenProbeGather.reset();
-        m_IrradianceFieldGather.reset();
-        m_GlobalDistanceFieldView.reset();
-        m_OwnGlobalDistanceField.reset();
-        if ( const auto& it = m_Systems.Terrain )
-            it->ReleaseWorldCaches();
+        const UnreadRelease released = ReleaseUnreadNow( [this] {
+            m_RadianceCache.reset();
+            m_ScreenProbeGather.reset();
+            m_IrradianceFieldGather.reset();
+            m_GlobalDistanceFieldView.reset();
+            m_OwnGlobalDistanceField.reset();
+            if ( const auto& it = m_Systems.Terrain )
+                it->ReleaseWorldCaches(); } );
         ResetTemporalHistory();
-        LOG_INFO( "[SceneRenderer] {}: the old world's view resources released (surface cache, radiance cache, "
-                  "probe gathers, global distance field, terrain materials, landscape virtual texture).",
-                  m_ViewResources.GetName() );
+        TrimAndLogRelease( "the old world's view resources (radiance cache, probe gathers, global distance field, "
+                           "terrain materials, landscape virtual texture)", released );
     }
 
     namespace
@@ -1228,8 +1211,6 @@ namespace Desert::Graphic
         // What the frame renders, handed to SceneViewState::BeginFrame as resolved: TAA stays TAA (its
         // PostProcess is None, so no FXAA/SMAA runs after it and the tonemap output is the final image).
         m_RenderedAntiAliasing = aa;
-        m_TemporalAAQuality    = static_cast<TemporalAAQuality>(
-             quality.As<int>( Common::Scalability::Parameter::TemporalAAQuality ) );
         ApplySceneSampleCount( static_cast<uint32_t>( aa.Samples ) );
         m_EnableSSAO = post.EnableSSAO;
         // The grass visibility buffer (FPS-GRASS-VISBUF): what the view's volume asks for (Core::GrassRasterPath),
@@ -1297,7 +1278,19 @@ namespace Desert::Graphic
                                    m_RenderPath == Core::RenderPath::Deferred && m_GBuffer, m_ProgramRefusals );
         m_GIPipeline    = GlobalIllumination::PipelineFor( m_RenderMethods.GlobalIllumination.Effective, quality,
                                                            Common::Scalability::QualityState::Catalog() );
+        // The tier's final gather on that pipeline: ReSTIR only where its tracer is (ReSTIRGatherRuns: the
+        // hardware one) and while its programs are not refused (m_ProgramRefusals.FinalGather); otherwise the
+        // screen probes gather, and the methods row says why.
+        {
+            const auto finalGather = static_cast<Common::Scalability::ScreenProbeGatherMethod>(
+                 quality.As<int>( Parameter::ScreenProbeGatherMethod ) );
+            ResolveFinalGather( m_RenderMethods, finalGather, m_GIPipeline.Traced && m_GIPipeline.ScreenProbes,
+                                GlobalIllumination::ReSTIRGatherRuns( finalGather, m_GIPipeline ),
+                                m_ProgramRefusals );
+            m_ReSTIRGather = ReSTIRGathers( m_RenderMethods );
+        }
         ReportRenderMethods( m_RenderMethods );
+        ReleaseUnread();
         // A PATH-TRACED VIEW renders its own anti-aliasing: each path starts at a random point of its pixel and
         // the accumulation averages them (UE RenderPathTracing bypasses TAA/TSR the same way). No temporal method,
         // no FXAA/SMAA after it, no jitter; the view resolution is native (OnUpdate). The sample count stays the
@@ -1357,12 +1350,6 @@ namespace Desert::Graphic
         m_ScreenProbeTemporalMaxFastUpdate =
              static_cast<float>( quality.As<int>( Parameter::ScreenProbeTemporalFastUpdatePercent ) ) / 100.0f;
         m_ScreenProbeSpatialFilter = quality.As<int>( Parameter::ScreenProbeSpatialFilter ) != 0;
-        // The tier's final gather, run only where its tracer is (ReSTIRGatherRuns: the hardware one); every other
-        // traced view gathers with the screen probes.
-        m_ReSTIRGather =
-             GlobalIllumination::ReSTIRGatherRuns( static_cast<Common::Scalability::ScreenProbeGatherMethod>(
-                                                        quality.As<int>( Parameter::ScreenProbeGatherMethod ) ),
-                                                   m_GIPipeline );
         m_SurfaceCacheAsyncRadiosity = quality.As<int>( Parameter::SurfaceCacheAsyncRadiosity ) != 0;
         m_ScreenProbeDownsample      = quality.As<uint32_t>( Parameter::ScreenProbeDownsample );
         m_ScreenProbeTracedTexels    = quality.As<uint32_t>( Parameter::ScreenProbeTracedTexels );
@@ -1399,8 +1386,8 @@ namespace Desert::Graphic
                                                  Parameter::ShadowRainOcclusionRefreshPercent ) ) } );
         }
         {
-            // One Foliage quality for the blades and the ground's far cover that takes over where they thin
-            // (GrassFieldLens): both read the same value.
+            // One Foliage quality for the grass generator and the view's lens made of it (GrassFieldLens); the
+            // ground under grass does not read it (GRASS-DOME).
             const System::GrassQuality grassQuality{
                  .DensityScale =
                       0.01f * static_cast<float>( quality.As<int>( Parameter::FoliageGrassDensityScalePercent ) ),
@@ -1413,10 +1400,11 @@ namespace Desert::Graphic
                  .BladeSegmentPixels =
                       static_cast<float>( quality.As<int>( Parameter::FoliageGrassBladeSegmentPixels ) ),
                  .BladeCardHull  = quality.As<int>( Parameter::FoliageGrassBladeCardHull ) != 0,
-                 .TextureMipBias = TextureMipBiasOf( quality ) };
+                 .CoverageSamples = quality.As<uint32_t>( Parameter::FoliageGrassCoverageSamples ),
+                 .TextureMipBias  = TextureMipBiasOf( quality ) };
             if ( const auto& grass = m_Systems.Grass )
                 grass->SetQuality( grassQuality );
-            // The ground's far cover reads the lens through the view's frame (ViewFrame::GrassLens, OnUpdate).
+            // The scene view's frame carries the lens made of it (ViewFrame::GrassLens, OnUpdate).
             m_GrassQuality = grassQuality;
         }
         m_ShadowDenoiserRadius = quality.As<uint32_t>( Parameter::ShadowRayTracedDenoiserRadius );
@@ -1927,6 +1915,11 @@ namespace Desert::Graphic
         // accumulation is the image, and an upscaler's history would only blur the converging estimate.
         int                settingPercent  = m_Quality.As<int>( Parameter::RenderScalePercent );
         std::optional<int> overridePercent = m_DebugView.ScreenPercentage;
+        // An explicit Resolution.Percent (a scalability override, not the level's value) is a percent the user
+        // asked for, as the viewport's is: ResolveViewResolution keeps it whatever the method (GRASS-COVERAGE D8,
+        // a method with no history renders the LEVEL's percent at 100 %). The viewport's own wins over it.
+        if ( !overridePercent && m_Quality.Overridden[static_cast<std::size_t>( Parameter::RenderScalePercent )] )
+            overridePercent = settingPercent;
         // The wireframe view renders without anti-aliasing (BeginScene): no temporal method to reconstruct with. A
         // path-traced view under PathTracing.Denoiser RR keeps Ray Reconstruction and the render scale, at most
         // 100 %: the network takes no supersampled input (SupersampleRefusal), and a supersampled path-traced
@@ -1986,7 +1979,6 @@ namespace Desert::Graphic
         inputs.RenderScalePercent                = resolved.GetValue().Split.RenderScalePercent;
         inputs.AntiAliasing                      = m_RenderedAntiAliasing;
         inputs.Upscaler                          = resolved.GetValue().Upscaler; // the view's, not the setting's
-        inputs.Quality                           = m_TemporalAAQuality;
         inputs.Scalability                       = &m_Quality;
         inputs.TextureMipBias                    = TextureMipBiasOf( m_Quality );
         inputs.TimeSeconds                       = m_SceneTimeSeconds;
@@ -2009,8 +2001,8 @@ namespace Desert::Graphic
         }
         m_CameraCutPending = false;
         // THE VIEW'S GRASS FIELD LENS (ViewFrame::GrassLens): the Foliage quality through this frame's camera and
-        // render extent, written once here: the view block (CameraUB) carries it to the landscape's raster and to
-        // its ray tracing hits, and the grass generator reads it from this frame (GrassRenderer::PrepareVariety).
+        // render extent, written once here: the grass generator reads it from this frame (GrassRenderer::
+        // PrepareVariety) and the view block (CameraUB) carries it to the blades' thin-geometry floor.
         ViewFrame viewFrame = begun.GetValue();
         viewFrame.GrassLens =
              System::PackGrassFieldLens( System::MakeGrassFieldLens( m_GrassQuality, viewFrame ) );
@@ -2797,24 +2789,35 @@ namespace Desert::Graphic
             // GRASS-VIS: the visibility buffer is allocated and cleared BEFORE the G-buffer's setup decides which
             // blade sections leave it, so a buffer that could not be made keeps every blade on the G-buffer path.
             VirtualGeometry::VisibilityBufferFrame grassVisibility;
-            // The grass's raster-stream rows past what a visibility word addresses alias ids: the path is refused
-            // this frame, by name when the overflow starts, and the blades draw through the G-buffer.
-            const bool rowsOverflow = m_Systems.Grass->VisibilityRowsOverflow();
+            // GRASS-GPU-BASES: the grass's rows are the blades' [0, B) and the view's mesh range [B, E), E capped at
+            // what a visibility word addresses (GrassCull's FIRSTS cuts the mesh instances past it). Only the
+            // blades' rows can pass it: then the path is refused this frame, said with B and E when it starts,
+            // and the grass draws through the G-buffer.
+            const uint64_t   grassRows    = m_Systems.Grass->VisibilityRows();
+            const glm::uvec2 meshRows     = m_Systems.Grass->VisibilityMeshRows();
+            const bool       rowsOverflow = m_Systems.Grass->VisibilityRowsOverflow();
             if ( m_GrassVisibilityBuffer && rowsOverflow && !m_GrassVisibilityRowsOverflow )
-                LOG_ERROR( "[SceneRenderer] {}: the grass draws through the G-buffer: its instances need more "
-                           "visibility-buffer rows than a visibility word addresses (32 - kVisTriangleBits bits)",
-                           m_ViewResources.GetName() );
+                LOG_ERROR( "[SceneRenderer] {}: the grass draws through the G-buffer: its rows (blades [0, {}), "
+                           "meshes [{}, {})) pass the {} a visibility word addresses (32 - kVisTriangleBits bits)",
+                           m_ViewResources.GetName(), grassRows, meshRows.x, meshRows.y,
+                           uint64_t{ 1 } << ( 32u - VirtualGeometry::kVisTriangleBits ) );
             m_GrassVisibilityRowsOverflow = m_GrassVisibilityBuffer && rowsOverflow;
             // VG-SW-RASTER R2: the view keeps the buffer for the grass, for the VG's SW clusters, or for both; the
-            // grass's sections join it only when the grass draws through it (an empty span: no grass section).
+            // grass's sections join it only when the grass draws through it (empty spans: no grass section).
             const bool grassOnVisibility = m_GrassVisibilityBuffer && !rowsOverflow;
             const bool vgOnVisibility    = m_FrameVirtualGeometry && m_FrameVirtualGeometry->SoftwareRaster;
             if ( ( grassOnVisibility || vgOnVisibility ) && meshRenderer != nullptr )
             {
+                VirtualGeometry::GrassVisibilitySections grassSections{};
+                if ( grassOnVisibility )
+                {
+                    grassSections.BladeFirstRows     = m_Systems.Grass->VisibilitySectionFirstRows();
+                    grassSections.MeshSectionRecords = m_Systems.Grass->VisibilityMeshSectionRecords();
+                    if ( !grassSections.MeshSectionRecords.empty() )
+                        grassSections.SetupRecords = m_Systems.Grass->BladeSetupRef();
+                }
                 auto made =
-                     m_GrassVisibility.AddFrame( graph, m_RenderExtent.Width, m_RenderExtent.Height,
-                                                 grassOnVisibility ? m_Systems.Grass->VisibilitySectionFirstRows()
-                                                                   : std::span<const uint32_t>{} );
+                     m_GrassVisibility.AddFrame( graph, m_RenderExtent.Width, m_RenderExtent.Height, grassSections );
                 if ( made )
                 {
                     grassVisibility = made.GetValue();
@@ -3294,7 +3297,7 @@ namespace Desert::Graphic
         AddExtensionPoint( graph, textures, RDG::ExtensionPoint::AfterOpaque, {} );
 
         // AutoExposure's build-time step, before the first node that reads last frame's adapted luminance: the
-        // temporal method's opaque passes below and the temporal node.
+        // temporal node (a vendor upscaler's exposure input) and the adaptation pass after it.
         DESERT_PROFILE_PHASE( addPhases, "Add passes: Exposure + post" );
         const RDG::TextureRef exposurePrevious = PrepareFrameAutoExposure( textures );
         // The temporal method's passes over the OPAQUE scene, before the translucency composites into the scene
@@ -3312,8 +3315,7 @@ namespace Desert::Graphic
                  TemporalUpscalerOpaqueInputs{
                       .SceneColor =
                            textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
-                      .Exposure = exposurePrevious.IsValid() ? exposurePrevious : textures.System.White,
-                      .Quality  = &m_Quality } );
+                      .Quality = &m_Quality } );
             if ( measured )
                 opaqueLuma = measured.GetValue();
             else
@@ -3411,15 +3413,6 @@ namespace Desert::Graphic
             AddFrameLightShafts( graph, textures, postInput, values );
             AddFrameLensFlare( graph, textures, postInput, values );
             AddFrameTonemap( graph, textures, outlined.IsValid() ? outlined : postSource, frame );
-
-            if ( m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA )
-            {
-                AddFrameFXAA( graph, textures );
-            }
-            else if ( m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA )
-            {
-                AddFrameSMAA( graph, textures );
-            }
 
             // THE GAME UI OVER THE FINAL IMAGE (UE: Slate/UMG draw over the display-referred final image, after
             // the tonemapper). The canvas holds display-encoded colours: drawn before the post chain it was
@@ -4646,6 +4639,18 @@ namespace Desert::Graphic
                        Common::Scalability::kShadowMethodNames, program, error );
     }
 
+    bool SceneRendererImpl::EnsureReSTIRGatherPrograms()
+    {
+        const auto built = m_ScreenProbeGather->EnsureReSTIRPrograms( m_GIPipeline );
+        if ( built )
+            return true;
+        static constexpr std::array kReSTIR{ Common::Scalability::ScreenProbeGatherMethod::ReSTIR };
+        RefuseMethods( m_ProgramRefusals.FinalGather, m_RetriedProgramRefusals.FinalGather,
+                       std::span<const Common::Scalability::ScreenProbeGatherMethod>( kReSTIR ), "Final gather",
+                       Common::Scalability::kScreenProbeGatherMethodNames, "ReSTIRGather", built.GetError() );
+        return false;
+    }
+
     void SceneRendererImpl::RefuseShadowPrograms( const ProgramRefusals& deferred )
     {
         for ( const MethodRefusal<Common::Scalability::ShadowMethod>& refusal : deferred.Shadows )
@@ -4680,6 +4685,7 @@ namespace Desert::Graphic
         m_RetriedProgramRefusals.GlobalIllumination = std::exchange( m_ProgramRefusals.GlobalIllumination, {} );
         m_RetriedProgramRefusals.Reflections        = std::exchange( m_ProgramRefusals.Reflections, {} );
         m_RetriedProgramRefusals.Shadows            = std::exchange( m_ProgramRefusals.Shadows, {} );
+        m_RetriedProgramRefusals.FinalGather        = std::exchange( m_ProgramRefusals.FinalGather, {} );
         // The deferred composite's refused permutations are acquired and built again now (they are not made
         // lazily on use): the ones still refused are refused again, said only when the reason changed.
         const auto& deferredSystem = m_Systems.DeferredLighting;
@@ -4800,10 +4806,9 @@ namespace Desert::Graphic
         // buffer is still recording or submitted frames are executing.
         renderer.WaitDeviceIdle();
         renderer.ResizeWindowEvent( width, height );
-        // THE OUTPUT SET (ViewTargetSet::Output): the post-process chain after the temporal resolve.
+        // THE OUTPUT SET (ViewTargetSet::Output): the post-process chain after the temporal resolve (FXAA and SMAA
+        // run before it on graph textures and have no target of their own).
         m_Systems.Tonemap->Resize( width, height );
-        m_Systems.FXAA->Resize( width, height );
-        m_Systems.SMAA->Resize( width, height );
         // THE RENDER SET at the last accepted frame's scale; the next frame's own split corrects it if the
         // scale changed (OnUpdate -> ResizeRenderTargets( frame.Split.Render )).
         if ( const auto split = MakeResolutionSplit( m_ViewExtent, m_LastRenderScalePercent ) )
@@ -5581,18 +5586,24 @@ namespace Desert::Graphic
         const bool spatial     = IsSpatialUpscale( frame );
         const bool supersample = frame.Split.Mode == Common::Scalability::ScaleMode::Supersample;
         const bool temporal    = frame.Method != TemporalMethod::None && m_TemporalUpscaler != nullptr;
+        const bool probe       = TsrProbeRuns( temporal ); // DeferredDebugMode::TSRProbe: no sharpen, DOF, blur
         // MR2: motion blur runs on the resolved colour at the end of this function (View/MotionBlur.hpp WHERE IT
         // RUNS), so a frame with motion blur and no resolve still comes here and builds the overlay target set:
         // the overlays draw onto the blurred colour, never under it. A multisampled scene target has no
         // single-sample overlay set (the refusal below), so MSAA frames have no motion blur - a rule of the
         // combination, not a fault: they never enter this function for it.
-        const bool motionBlur = MotionBlurRuns( m_MotionBlurSettings, frame ) && m_TargetFramebuffer &&
+        const bool motionBlur = !probe && MotionBlurRuns( m_MotionBlurSettings, frame ) && m_TargetFramebuffer &&
                                 m_TargetFramebuffer->GetSpecification().Samples == 1;
         // MR3: depth of field (View/DepthOfField.hpp) runs here too, on the resolved colour before motion blur
         // (UE: TAA -> DOF -> MotionBlur), under the same single-sample rule.
-        const bool depthOfField = DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
+        const bool depthOfField = !probe && DepthOfFieldRuns( m_DepthOfFieldSettings, frame ) && m_TargetFramebuffer &&
                                   m_TargetFramebuffer->GetSpecification().Samples == 1;
-        if ( !m_TargetFramebuffer || ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur ) )
+        // FXAA / SMAA filter the scene colour at the render extent, before any upscale or downsample (GRASS-COVERAGE
+        // D9; FSR 1 guide, UE PrimaryUpscale). A temporal method's post AA is None (BeginScene).
+        const bool postAA = m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA ||
+                            m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA;
+        if ( !m_TargetFramebuffer ||
+             ( !spatial && !supersample && !temporal && !depthOfField && !motionBlur && !postAA ) )
             return {};
         // Every refusal below renders the frame WITHOUT the resolve and says so by name: an invalid set, so the
         // caller post-processes the scene colour and draws the overlays into the scene target.
@@ -5615,13 +5626,22 @@ namespace Desert::Graphic
         // and the SSAA downsample have no history.
         const std::vector<HistoryRefs> histories =
              temporal ? m_ViewState.History().Register( graph ) : std::vector<HistoryRefs>{};
-        const TemporalUpscalerInputs inputs{
+        // The upscaler's exposure as two operands (TemporalUpscalerInputs::ExposureScale); the tonemap owns its mode
+        // and manual scale. The AutoExposure node runs in manual mode too, but only auto mode tonemaps by it.
+        // Auto mode hands scale 1, not middle grey: at middle grey the vendor resolves see a 5.5x darker frame and
+        // flash single blade pixels (GRASS-AA-FINISH posepop d100 36 -> 1, q100 52.5 -> 10.5).
+        const System::TonemapRenderer& tonemap  = *m_Systems.Tonemap;
+        const bool                     fromNode = tonemap.IsAutoExposureEnabled() && exposure.IsValid();
+        const float exposureScale = fromNode ? 1.0f
+                                  : tonemap.IsAutoExposureEnabled() && m_LastExposure > 0.0f ? m_LastExposure
+                                                                                              : tonemap.GetExposure();
+        TemporalUpscalerInputs inputs{
              .SceneColor   = textures.Import( m_TargetFramebuffer->GetColorAttachmentImage( 0 ), "SceneColor" ),
              .SceneDepth   = textures.Depth( m_TargetFramebuffer, "SceneColor" ),
              .Velocity     = textures.Transients.Velocity,
              .ResponsiveAA = textures.Transients.ResponsiveAA,
-             // No exposure node this frame: unit luminance (System.White), the weight of a neutral exposure.
-             .Exposure             = exposure.IsValid() ? exposure : textures.System.White,
+             .Exposure             = fromNode ? exposure : textures.System.White,
+             .ExposureScale        = exposureScale,
              .ThinGeometryCoverage = textures.Transients.ThinGeometryCoverage,
              .OpaqueLuma           = opaqueLuma,
              .Black                = textures.System.Black,
@@ -5633,7 +5653,18 @@ namespace Desert::Graphic
              .PathGuides    = textures.Transients.PathGuides,
              .History              = histories,
              .PrevHistory          = temporal ? m_ViewState.UpscalerHistory() : nullptr,
-             .Quality              = &m_Quality };
+             .Quality              = &m_Quality, .Probe = probe };
+        if ( postAA )
+        {
+            // The colour the upscale, the downsample or the post chain starts from.
+            const Common::ResultStr<RDG::TextureRef> antiAliased =
+                 m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA
+                      ? AddFrameFXAA( graph, inputs.SceneColor )
+                      : AddFrameSMAA( graph, textures, inputs.SceneColor );
+            if ( !antiAliased )
+                return withoutTemporal( antiAliased.GetError() );
+            inputs.SceneColor = antiAliased.GetValue();
+        }
         RDG::TextureRef resolvedColor;
         if ( spatial )
         {
@@ -5655,8 +5686,9 @@ namespace Desert::Graphic
                 resolvedColor = added.GetValue().SceneColor;
                 m_ViewState.SetUpscalerHistory( added.GetValue().NewHistory );
             }
-            // Above 100 % the temporal output is at RenderExtent; the downsample brings it to OutputExtent, where
-            // the overlay target set and the post chain are.
+            // Above 100 % the temporal output is at RenderExtent (the chain under TAA resolves on the render grid,
+            // TsrResolveExtent); the downsample brings it to OutputExtent, where the overlay target set and the
+            // post chain are.
             if ( supersample )
             {
                 const Common::ResultStr<RDG::TextureRef> downsampled =
@@ -5668,7 +5700,7 @@ namespace Desert::Graphic
         }
         // The post sharpen (Resolution.Sharpness) on the resolved colour, outside the history.
         const int sharpness = m_Quality.As<int>( Common::Scalability::Parameter::UpscalerSharpness );
-        if ( SharpenRuns( frame, sharpness ) )
+        if ( !probe && SharpenRuns( frame, sharpness ) )
         {
             const Common::ResultStr<RDG::TextureRef> sharpened =
                  m_Sharpen.AddPasses( graph, frame, resolvedColor, sharpness );
@@ -5805,19 +5837,11 @@ namespace Desert::Graphic
 
     std::shared_ptr<Desert::Graphic::Framebuffer> SceneRendererImpl::GetDisplayFramebuffer() const
     {
-        // FXAA/SMAA write their own framebuffer downstream of tonemap; otherwise tonemap output IS final.
-        System::RenderSystem* finalSystem = m_Systems.Tonemap.get();
-        if ( m_AAMode == Common::Scalability::AntiAliasingMethod::FXAA )
-        {
-            finalSystem = m_Systems.FXAA.get();
-        }
-        else if ( m_AAMode == Common::Scalability::AntiAliasingMethod::SMAA )
-        {
-            finalSystem = m_Systems.SMAA.get();
-        }
-        if ( finalSystem == nullptr )
+        // The tonemap's output is the final image under every AA mode: FXAA and SMAA run before it, on the scene
+        // colour at the render extent (AddFrameTemporal, GRASS-COVERAGE D9).
+        if ( !m_Systems.Tonemap )
             return nullptr;
-        return finalSystem->GetSystemFramebuffer();
+        return m_Systems.Tonemap->GetSystemFramebuffer();
     }
 
     const std::shared_ptr<Desert::Graphic::Image2D> SceneRendererImpl::GetFinalImage()
@@ -5926,7 +5950,7 @@ namespace Desert::Graphic
         return SceneResources::ContactShadowSettings{
              .Steps                  = hasOpaqueDepth && m_RenderMethods.ContactShadows ? m_ContactShadowSteps : 0,
              .TanHalfFovY            = 1.0f / std::max( std::abs( frame.Projection[1][1] ), 1e-6f ),
-             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) % 8u ),
+             .DitherFrame            = static_cast<uint32_t>( SceneResources::ViewNoiseFrame( frame ) ),
              .SunLength              = m_SunContactShadowLength,
              .SunInWorldSpace        = m_SunContactShadowLengthInWorldSpace,
              .SunCastingIntensity    = m_SunContactShadowCastingIntensity,

@@ -12,8 +12,8 @@
 #include "Editor/Core/ToastManager.hpp"
 #include <Common/Core/AssetHandle.hpp>
 #include <Common/Core/Constants.hpp>
+#include <Common/Core/Memory/HostMemoryTag.hpp>
 #include <Common/Utilities/FileSystem.hpp>
-#include <Engine/Graphic/SceneRenderState.hpp>
 #include <Engine/Assets/GrassCoverLook.hpp>
 #include <Editor/Import/GrassCoverLookBuilder.hpp>
 #include <Engine/Assets/Serialization/MeshBinary.hpp>
@@ -42,17 +42,14 @@
 #include <Engine/Assets/SyncLoadLedger.hpp>
 #include <Engine/Assets/TextureSourceAsset.hpp>
 #include <Engine/Core/Scene.hpp>
-#include <Engine/Graphic/ReflectionCaptures/ReflectionCaptureRenderer.hpp>
 #include <Engine/Core/ShaderCompiler/ShaderSpirvCache.hpp>
 #include <Engine/Assets/AssetManager.hpp>
 #include <Common/Core/Logger.hpp>
 #include <Engine/Graphic/MemoryReadout.hpp>
 #include <Engine/Graphic/PipelineBuilds.hpp>
-#include <Engine/Runtime/ResourceRegistry.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <Engine/Runtime/Services/Texture/TextureService.hpp>
 
 namespace Desert::Editor
 {
@@ -370,7 +367,12 @@ namespace Desert::Editor
             // this layer's own arrangement and has nothing to do with timing.
             StartupStage& stage = m_StartupStages[m_StartupNext];
             BeginPhase( stage.Key );
-            stage.Run( m_Startup.get() );
+            {
+                // A stage's host memory on this thread is the host census's Boot row (HostMemoryTag.hpp); the
+                // asset loads it starts are re-tagged by type inside the loader's own scopes.
+                const ::Common::Memory::HostMemoryScope hostTag( ::Common::Memory::HostMemoryTag::Boot );
+                stage.Run( m_Startup.get() );
+            }
             ++m_StartupNext;
 
             if ( !StartupLoading() )
@@ -579,8 +581,7 @@ namespace Desert::Editor
     {
         return [this, finishedBefore]( const Assets::LoadProgress& now )
         {
-            ShowContentLine( Assets::ContentProgressSince(
-                 now, finishedBefore, Graphic::PipelineBuilds::Get().Pending( Graphic::PipelineRole::Engine ) ) );
+            ShowContentLine( Assets::ContentProgressSince( now, finishedBefore, WorldContentWork() ) );
         };
     }
 
@@ -595,24 +596,26 @@ namespace Desert::Editor
     void EditorStartup::BeginContentSettle( const uint64_t finishedBefore )
     {
         m_SettleBase      = finishedBefore;
-        m_ContentProgress = Assets::ContentProgressNow( m_SettleBase );
-        m_Content.BeginWorld( Assets::ContentWorkNow().Started );
-        // THE START'S SETTLE IS A PHASE OF ITS OWN (its tail -- the reads and engine pipelines ContentWorkNow
-        // counts -- ran 29.6 s on 11-27), counted from here. A later open, after the start, begins nothing.
+        const Assets::ContentWork work = WorldContentWork();
+        m_ContentProgress =
+             Assets::ContentProgressSince( Assets::AsyncAssetLoader::Get().Progress(), m_SettleBase, work );
+        m_Content.BeginWorld( work.Started );
+        // THE START'S SETTLE IS A PHASE OF ITS OWN (its tail -- the work ContentWorkNow counts -- ran 29.6 s on
+        // 11-27), counted from here. A later open, after the start, begins nothing.
         if ( SceneLoadSink() == nullptr )
             return;
         m_StartupScene = StartupScene::Settling;
         BeginPhase( "scene.settle", SceneSettleSource() );
     }
 
-    void EditorStartup::ReportRevealWait( const Splash::RevealState& state )
+    void EditorStartup::ReportRevealWait( const Splash::RevealState& state, const Assets::ContentWork& work )
     {
         // scene.stream begins once the scene's content has settled (and covers the start whose scene asked for
         // nothing, which has no settle at all).
         if ( m_StartupFinished || state.StartupLoading || state.SceneLoadPending || m_SceneFiles.HasPendingNew() ||
              state.ContentSettling )
             return;
-        const uint64_t inFlight = Runtime::ResourceRegistry::GetTextureService()->InFlight();
+        const uint64_t inFlight = work.TextureMoves;
         if ( m_StartupScene != StartupScene::Streaming )
         {
             m_StartupScene = StartupScene::Streaming;
@@ -626,12 +629,19 @@ namespace Desert::Editor
             m_Stream->Done.fetch_add( m_StreamLast - inFlight, std::memory_order_relaxed );
         m_StreamLast = inFlight;
         m_Stream->InFlight.store( inFlight, std::memory_order_relaxed );
-        // What the reveal still waits for, read here because the capture state is main-thread-only. The names are
-        // stable (their seconds run from the first frame that named them); the count is the detail.
+        // What the reveal still waits for: each part of ContentWork still outstanding, read here because the
+        // texture moves and the capture state are main-thread-only. The names are stable (their seconds run from
+        // the first frame that named them); the count is the detail.
         std::vector<::Desert::Core::StartupWait> waits;
-        if ( state.TexturesStreaming )
-            waits.push_back( { "textures streaming", std::format( "{} in flight", inFlight ) } );
-        if ( state.ReflectionCapturesFilling )
+        if ( work.Reads > 0 )
+            waits.push_back( { "asset reads", std::format( "{} outstanding", work.Reads ) } );
+        if ( work.EnginePipelines > 0 )
+            waits.push_back( { "engine pipelines", std::format( "{} compiling", work.EnginePipelines ) } );
+        if ( work.MaterialPipelines > 0 )
+            waits.push_back( { "material pipelines", std::format( "{} compiling", work.MaterialPipelines ) } );
+        if ( work.TextureMoves > 0 )
+            waits.push_back( { "textures streaming", std::format( "{} in flight", work.TextureMoves ) } );
+        if ( work.ReflectionFill > 0 )
             waits.push_back( { "reflection captures", "first fill" } );
         if ( !state.RealFrameDrawn )
             waits.push_back( { "first real frame", {} } );
@@ -666,8 +676,9 @@ namespace Desert::Editor
     // surface it reveals already holds the editor, and the splash crossfades into it from this instant.
     void EditorStartup::RevealWhenReady()
     {
-        const Splash::RevealState state = CurrentRevealState();
-        ReportRevealWait( state );
+        const Assets::ContentWork work  = WorldContentWork();
+        const Splash::RevealState state = RevealStateFor( work );
+        ReportRevealWait( state, work );
         if ( !m_Splash )
         {
             // A RUN WITH NO SPLASH (a builder run) has nothing to hand over, but its start ends at the same
@@ -704,6 +715,11 @@ namespace Desert::Editor
 
     Splash::RevealState EditorStartup::CurrentRevealState() const
     {
+        return RevealStateFor( WorldContentWork() );
+    }
+
+    Splash::RevealState EditorStartup::RevealStateFor( const Assets::ContentWork& work ) const
+    {
         Splash::RevealState state;
         state.HasSplash           = m_Splash != nullptr;
         state.Revealed            = m_Revealed;
@@ -711,16 +727,13 @@ namespace Desert::Editor
         state.SceneLoadPending    = m_SceneFiles.HasPendingLoad();
         state.ContentSettling     = ContentSettling();
         state.RealFrameDrawn      = m_RealFrameDrawn;
-        state.TexturesStreaming   = Runtime::ResourceRegistry::GetTextureService()->InFlight() > 0;
-        state.ReflectionCapturesFilling = ReflectionCapturesFilling();
+        state.ContentOutstanding  = work.Outstanding;
         return state;
     }
 
-    bool EditorStartup::ReflectionCapturesFilling() const
+    Assets::ContentWork EditorStartup::WorldContentWork() const
     {
-        const auto& scene = m_Workspace.ActiveScene();
-        return scene && scene->GetRenderState() != nullptr &&
-               Graphic::RenderStateOf( *scene ).GetReflectionCaptures().FirstFillPending();
+        return Assets::ContentWorkNow( m_Workspace.ActiveScene().get() );
     }
 
     void EditorStartup::ReportUnproducedThumbnailKinds()
@@ -734,8 +747,11 @@ namespace Desert::Editor
 
     void EditorStartup::UpdateContentSettling()
     {
+        // An open gate ticks to nothing (ContentGate::Tick): the census of the texture table is not taken for it.
+        if ( !m_Content.Loading() )
+            return;
         const auto& loader  = Assets::AsyncAssetLoader::Get();
-        const auto  work    = Assets::ContentWorkNow();
+        const auto  work    = WorldContentWork();
         const bool  settled = m_Content.Tick( work.Outstanding, work.Started );
         if ( !settled )
         {
@@ -744,7 +760,7 @@ namespace Desert::Editor
             // between a load and a hang. The splash is pushed when the line changes; after the reveal the
             // editor's own overlay draws the same line (EditorLayer::OnUIRender).
             if ( ContentSettling() )
-                ShowContentLine( Assets::ContentProgressNow( m_SettleBase ) );
+                ShowContentLine( Assets::ContentProgressSince( loader.Progress(), m_SettleBase, work ) );
             return;
         }
 
@@ -755,15 +771,14 @@ namespace Desert::Editor
         // PSO1: the content pipelines went to workers; what they still cost the frame is this line.
         const auto& pipelines = Graphic::PipelineBuilds::Get();
         const auto  blocked   = pipelines.CallerBlocked();
-        // AL1-12: the gate waited for the engine's; material ones may still be compiling behind the default
-        // surface.
-        LOG_INFO(
-             "[Content] pipelines: {} engine compiled on workers before the reveal, {} material requested "
-             "on demand ({} still compiling); the frame was blocked {:.1f} ms in total, {:.2f} ms at most for one",
-             pipelines.Started( Graphic::PipelineRole::Engine ),
-             pipelines.Started( Graphic::PipelineRole::Material ),
-             pipelines.Pending( Graphic::PipelineRole::Material ),
-             std::chrono::duration<double, std::milli>( blocked.Total ).count(),
-             std::chrono::duration<double, std::milli>( blocked.Max ).count() );
+        // LOAD-POPIN D7: the gate waited for the engine's and the material ones alike (ContentWork).
+        LOG_INFO( "[Content] pipelines: {} engine and {} material compiled on workers before the gate opened; the "
+                  "frame was blocked {:.1f} ms in total, {:.2f} ms at most for one",
+                  pipelines.Started( Graphic::PipelineRole::Engine ),
+                  pipelines.Started( Graphic::PipelineRole::Material ),
+                  std::chrono::duration<double, std::milli>( blocked.Total ).count(),
+                  std::chrono::duration<double, std::milli>( blocked.Max ).count() );
+        // What the gate opened on, the same census the runtime logs (LOAD-POPIN D11's experiment).
+        LOG_INFO( "[Content] the gate opened on: {}", Assets::ContentWorkCensus( WorldContentWork() ) );
     }
 } // namespace Desert::Editor
