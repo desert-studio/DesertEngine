@@ -76,6 +76,24 @@ def unbuilt_refusal(s, code):
             "после сборки пачки: studio.py merge, build_land.sh.")
 
 
+HUNT_LINE = re.compile(r"^Охота:\s*\S", re.M)
+
+
+def hunt_brief_refusal(path, text):
+    """A knockout hunt (line «Охота: <question>») commits nothing: it flips one knob per run, measures and reverts.
+    The fix-brief form (Архитектура, a red run, Тогда [frame]) does not fit it - 12-16 one hunt brief took 4 refusals.
+    It needs only what it does and the scenario it measures with (an existing .scn and its threshold line)."""
+    if P.section(text, "Сделать") is None:
+        return f"бриф охоты {path}: нет «## Сделать» (ручки по одной на прогон, замер, откат)."
+    scen = P.section(text, "Сценарий") or ""
+    scn = re.search(r"[\w:./\\-]+\.scn\b", scen)
+    if not scn or not os.path.exists(scn.group(0)):
+        return f"бриф охоты {path}: в «## Сценарий» нет существующего .scn, которым мерить."
+    if not re.search(r"^\s*(Порог|Тогда)\b", scen, re.M):
+        return f"бриф охоты {path}: в «## Сценарий» нет строки «Порог …» (число, по которому ручка виновна)."
+    return None
+
+
 def fix_brief_refusal(path, text):
     body = P.section(text, "Сделать")
     if body is None:
@@ -262,6 +280,8 @@ def lead_launch_refusal(tin, s, disk_gb=None):
         text = open(found.group(0), encoding="utf-8").read()
     except OSError:
         return f"бриф {found.group(0)} не читается."
+    if HUNT_LINE.search(text) and kind not in ("engineer", "fixer"):
+        return hunt_brief_refusal(found.group(0), text)
     stall = (s.get("stalls") or {}).get(code, {}).get("n", 0)
     if stall >= limits.STALL_PASSES and "## Пересмотр" not in text:
         return (f"{code}: {stall} сдачи без продвижения — тем же путём не запускать: впиши в бриф «## Пересмотр» "

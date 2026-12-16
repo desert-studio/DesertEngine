@@ -50,9 +50,9 @@ Who does what: an engineer writes the scenario and never runs the editor; the le
 ## Finding the mechanism: instrument, knock out, then change
 No defect here was found by reading code and guessing. Step one is the instrument of the symptom (table in skill `desert-engine-debuggers`); its artifact is the brief's `Прибор:`. Knock-out is step two, once the instrument named a suspect pass.
 1. Render the suspect quantity as colour (sample count, the tier a ray ended in, a fade weight) or use an existing view mode. A frame that is entirely red is an argument no review produces.
-2. Knock out one contributor at a time and measure the artefact each time; publish the table. Changing resolution or a period tells a screen-locked artefact from a world-locked one.
+2. Knock out one contributor at a time and measure the artefact each time; publish the table. Delegated hunt brief: `Охота:` line, `## Сделать`, `## Сценарий` (.scn + `Порог`). Changing resolution or a period tells a screen-locked artefact from a world-locked one.
 3. State the mechanism with numbers before changing anything: "the stride is 700 m where the structure is 391 m" is a finding; "the far field is noisy" is not.
-4. Build the ground truth when you can (tiny steps, huge budget): it turns "better" into "17 % below the reference instead of 25 % above".
+4. Build the ground truth when you can (tiny steps, huge budget): "better" becomes a number.
 5. A hypothesis you disproved is a result: write it down where the next run will find it.
 
 Most defects here were two individually correct values that disagreed (a fade end against a view distance, a C++ mirror against the shader's formula). Ask what the two sides of the change are and state their agreement in code: a `static_assert`, a derived default, a logged warning that names the number (skill `desert-engine-dev`, «Footguns»). Two properties catch whole classes: a bound ("a step cannot scatter more light than its source") and a monotonicity ("more cloud lies above a low sample than a high one").
