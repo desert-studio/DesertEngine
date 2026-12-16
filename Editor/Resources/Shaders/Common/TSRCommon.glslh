@@ -177,10 +177,17 @@ float DecodeDeviceZError(float prevClosestDeviceZ, uint encodedDeviceZError)
 
 // TSR.DepthErrorMoving (R32UI, written by TSR.DilateVelocity): UE's R8Output slices 1 and 2 (TSRDilateVelocity.usf
 // :390, :399) in one texel. Bits 0-7: the encoded device-Z error (TSR.DecimateHistory reads it); bits 8-15: the
-// IsMovingMask * 255 (TSR.RejectShading reads it).
-uint EncodeDepthErrorMoving(uint encodedDeviceZError, float isMovingMask)
+// IsMovingMask * 255 (TSR.RejectShading reads it); bits 16-23: the world term alone * 255 - the surface's own motion
+// (wind, animation), without the camera's parallax, computed whether or not the flickering heuristic is on
+// (TSR.UpdateHistory reads it: a moving surface takes the soft input, GRASS-WIND-REBUILD 12-16).
+uint EncodeDepthErrorMoving(uint encodedDeviceZError, float isMovingMask, float worldMoving)
 {
-    return (encodedDeviceZError & 0xFFu) | (uint(round(clamp(isMovingMask, 0.0, 1.0) * 255.0)) << 8u);
+    return (encodedDeviceZError & 0xFFu) | (uint(round(clamp(isMovingMask, 0.0, 1.0) * 255.0)) << 8u) |
+           (uint(round(clamp(worldMoving, 0.0, 1.0) * 255.0)) << 16u);
+}
+float DecodeWorldMoving(uint encoded)
+{
+    return float((encoded >> 16u) & 0xFFu) * (1.0 / 255.0);
 }
 uint DecodeEncodedDeviceZError(uint encoded)
 {

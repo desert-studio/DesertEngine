@@ -313,6 +313,26 @@ Shader "TSRDilateVelocity"
             // says it was (both through the unjittered matrices), over two pixel radii; a point at infinity does
             // not move in the world, a surface that came from infinity did. The parallax term: the camera
             // translation's share of this pixel's own reprojection (UE ThisClip: the centre depth).
+            // UE's world term (moved over two pixel radii) feeds the mask; the surface's own motion from a twentieth
+            // to a quarter of a pixel radius per frame is stored on its own, always: TSR.UpdateHistory takes the soft
+            // input where the surface itself moves - a blade swaying in the wind moves sub-pixel, under UE's term
+            // (GRASS-WIND-REBUILD 12-16). A static surface under a moving camera reads 0 (its velocity is the camera's).
+            float worldMoving = 0.0;
+            float ownMotion   = 0.0;
+            if (depth > 0.0)
+            {
+                worldMoving = 1.0;
+                ownMotion   = 1.0;
+                if (prevDepth > 0.0)
+                {
+                    const vec4  world       = InverseViewProjection * vec4(ndc, depth, 1.0);
+                    const vec4  prevWorld   = PreviousInverseViewProjection * vec4(ndc - velocity.xy, prevDepth, 1.0);
+                    const float pixelRadius = TsrDepthPixelRadius(TsrViewDepth(depth));
+                    const float travel      = length(world.xyz / world.w - prevWorld.xyz / prevWorld.w) / pixelRadius;
+                    worldMoving = clamp(travel * 0.5 - 1.0, 0.0, 1.0);
+                    ownMotion   = smoothstep(0.05, 0.25, travel);
+                }
+            }
             float isMovingMask = 0.0;
             if (EnableFlickeringHeuristic > 0.5)
             {
@@ -321,23 +341,12 @@ Shader "TSRDilateVelocity"
                 const vec4  rotationalPrevClip = RotationalClipToPrevClip * thisClip;
                 const float pixelParallaxVelocity =
                      0.5 * length((rotationalPrevClip.xy / rotationalPrevClip.w - prevClip.xy / prevClip.w) * RenderSize);
-                isMovingMask = clamp(pixelParallaxVelocity * InvFlickeringMaxParallaxVelocity - 0.5, 0.0, 1.0);
-                if (depth > 0.0)
-                {
-                    float worldMoving = 1.0;
-                    if (prevDepth > 0.0)
-                    {
-                        const vec4  world     = InverseViewProjection * vec4(ndc, depth, 1.0);
-                        const vec4  prevWorld = PreviousInverseViewProjection * vec4(ndc - velocity.xy, prevDepth, 1.0);
-                        const float staticWorldRadius = TsrDepthPixelRadius(TsrViewDepth(depth)) * 2.0;
-                        worldMoving = clamp(length(world.xyz / world.w - prevWorld.xyz / prevWorld.w) / staticWorldRadius - 1.0,
-                                            0.0, 1.0);
-                    }
-                    isMovingMask = max(isMovingMask, worldMoving);
-                }
+                isMovingMask = max(clamp(pixelParallaxVelocity * InvFlickeringMaxParallaxVelocity - 0.5, 0.0, 1.0),
+                                   worldMoving);
             }
             imageStore(DepthErrorMovingTexture, pixel,
-                       uvec4(EncodeDepthErrorMoving(EncodeDeviceZError(prevDepth, parallaxDepthError), isMovingMask)));
+                       uvec4(EncodeDepthErrorMoving(EncodeDeviceZError(prevDepth, parallaxDepthError), isMovingMask,
+                                                    ownMotion)));
 
             // UE ScatterClosestOccluder (TSRClosestOccluder.ush :105-112, :148-155; called from TSRDilateVelocity.usf
             // :422 with InputPixelPosToScreenPos): the scatter position is this pixel's CENTRE in the jittered input

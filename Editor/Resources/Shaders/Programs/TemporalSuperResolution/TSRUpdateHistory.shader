@@ -88,6 +88,8 @@ Shader "TSRUpdateHistory"
         Uniform(10) utexture2D ReprojectionBoundaryTexture;
         #define ReprojectionBoundaryTexture usampler2D(ReprojectionBoundaryTexture, PointClampSampler)
         Uniform(11) texture2D ResurrectionHistoryTexture;  // the persistent TSR.History.Color.Persistent* frame
+        Uniform(2) utexture2D DepthErrorMovingTexture;     // TSR.DilateVelocity: Common/TSRCommon.glslh DecodeWorldMoving
+        #define DepthErrorMovingTexture usampler2D(DepthErrorMovingTexture, PointClampSampler)
         layout(binding = 12, rgba16f) restrict writeonly uniform image2D HistoryOutTexture;
         #if TSR_WRITE_OUTPUT
         layout(binding = 13, rgba16f) restrict writeonly uniform image2D OutputTexture;
@@ -463,7 +465,13 @@ Shader "TSRUpdateHistory"
             // shifted pixel: the tight sample where the history refines, the rebuild (softened by the noise filter)
             // where it does not.
             const TsrFilteredInput frameInput = TsrFilterInput(inputPixel, dInputKO, exposure);
-            const vec3 filtered = TsrComposeInput(frameInput.rebuilt, frameInput.soft, frameInput.tight, noiseFiltering,
+            // The rebuild is for content the camera moves over (SMEAR-WALK); a surface that moves on its own (grass in
+            // the wind) is rejected every frame, and its sharp, jitter-phased rebuild of sub-pixel blades would go
+            // straight into the history (GRASS-ROOT w_47, GRASS-WIND-REBUILD 12-16): it takes the soft bell, as UE
+            // (TSRUpdateHistory.usf :1158-1161).
+            const float worldMoving  = DecodeWorldMoving(texelFetch(DepthErrorMovingTexture, inputPixel, 0).r);
+            const vec3  rebuildInput = mix(frameInput.rebuilt, frameInput.soft, noHistory ? 0.0 : worldMoving);
+            const vec3 filtered = TsrComposeInput(rebuildInput, frameInput.soft, frameInput.tight, noiseFiltering,
                                                   refineShare);
             vec3       boxMin   = frameInput.boxMin;
             vec3       boxMax   = frameInput.boxMax;

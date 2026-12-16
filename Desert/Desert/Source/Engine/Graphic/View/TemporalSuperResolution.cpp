@@ -213,6 +213,7 @@ namespace Desert::Graphic
             DESERT_SHADER_PARAMETER( Texture, ReprojectionJacobianTexture );
             DESERT_SHADER_PARAMETER( Texture, ReprojectionBoundaryTexture );
             DESERT_SHADER_PARAMETER( Texture, ResurrectionHistoryTexture );
+            DESERT_SHADER_PARAMETER( Texture, DepthErrorMovingTexture );
             DESERT_SHADER_PARAMETER( Sampler, LinearClampSampler );
             DESERT_SHADER_PARAMETER( Sampler, PointClampSampler );
             DESERT_SHADER_PARAMETER( StorageTexture, CycleEnvelopeTexture );
@@ -421,6 +422,9 @@ namespace Desert::Graphic
                                                { "ReprojectionJacobianTexture", Kind::Texture },
                                                { "ReprojectionBoundaryTexture", Kind::Texture },
                                                { "ResurrectionHistoryTexture", Kind::Texture },
+                                               // The surface's own world motion (TSR.DilateVelocity), for the input
+                                               // rebuild rule (Common/TSRCommon.glslh DecodeWorldMoving).
+                                               { "DepthErrorMovingTexture", Kind::Texture },
                                                { "LinearClampSampler", Kind::Sampler },
                                                { "PointClampSampler", Kind::Sampler },
                                                // The temporal cycle's three read-write images
@@ -1208,6 +1212,8 @@ namespace Desert::Graphic
                       .Texture( TSRUpdateHistoryShaderParameters::ReprojectionBoundaryTexture, reprojBoundary,
                                 sampled, all )
                       .Texture( TSRUpdateHistoryShaderParameters::ResurrectionHistoryTexture, resurrectionColor,
+                                sampled, all )
+                      .Texture( TSRUpdateHistoryShaderParameters::DepthErrorMovingTexture, depthErrorMoving,
                                 sampled, all )
                       .Sampler( TSRUpdateHistoryShaderParameters::LinearClampSampler, linear )
                       .Sampler( TSRUpdateHistoryShaderParameters::PointClampSampler, point )
