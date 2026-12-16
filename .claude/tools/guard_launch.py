@@ -178,7 +178,9 @@ def free_gb():
         return float(limits.MIN_FREE_DISK_GB)
 
 
-GOAL_LINES = (("Цель:", r"Цель:\s*\S"), ("Сцена:", r"Сцена:[^\n]*\.scn\b"), ("Число:", r"Число:[^\n]*\d"),
+# A process feature (the wrapper, the queue, the panel) is measured on the tool it changes, not a frame: its «Сцена:»
+# names that program (.py/.sh) - 12-16 a landing-queue architect took 2 refusals for a .scn it does not need.
+GOAL_LINES = (("Цель:", r"Цель:\s*\S"), ("Сцена:", r"Сцена:[^\n]*\.(scn|py|sh)\b"), ("Число:", r"Число:[^\n]*\d"),
               ("Не входит:", r"Не входит:\s*\S"))
 
 
