@@ -14,8 +14,8 @@ Your brief names the work (a package with `Файлы:` and the `D` ids it close
 
 ## Your loop
 1. Red first where it can be. Non-visual logic: a unit test failing for the reason the brief names. Visible work: the scenario step; a scenario plays only in a tree that has a linked `build/Bin/*/Editor` (`python scripts/Dev/oasis.py --agent <CODE> run|capture|passdiff|wait ...`) - yours if the brief gave you a built tree, else you write the step and the lead plays it after the batch build.
-2. Change the code. `bash scripts/Dev/check.sh` in your tree after every meaningful edit: it compiles your branch's objects (no link) and prints the first errors. Fix until `OK`. Exit 3 means the GPU was busy and nothing ran — keep working, call again.
-3. Non-visual logic: `bash scripts/Dev/check.sh --suite <Suite>` green. Shader-only work in a built tree: the scenario red before, green after, through Oasis (shaders cook at run time, no build needed).
+2. Change the code. `bash S:/DesertEngine/scripts/Dev/check.sh` from inside your tree (always this path, never your tree's copy) after every meaningful edit: it compiles your tree's objects (no link) and prints the first errors. Fix until `OK`. Exit 3: the GPU was busy, nothing ran — keep working, call again. Exit 4: your tree is source-only and cannot be compiled — re-read your diff as a compiler would and say `not compiled` in the report.
+3. Non-visual logic: `bash S:/DesertEngine/scripts/Dev/check.sh --suite <Suite>` green. Shader-only work in a built tree: the scenario red before, green after, through Oasis (shaders cook at run time, no build needed).
 4. `python scripts/Dev/arch_census.py` shows no rise; owned serialized data migrated in this branch.
 5. Commit `wip: <CODE> - …`, push the task branch.
 

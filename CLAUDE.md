@@ -10,7 +10,7 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 
 ## Machine (the PC has crashed 9 times — these are refused by hooks)
 - One GPU program at a time, and no build beside it. GPU runs and full builds go through the Oasis queue: `python scripts/Dev/oasis.py run|capture|passdiff|build|wait ...`.
-- Compile and unit tests of your own tree: `bash scripts/Dev/check.sh` / `check.sh --suite <Suite>` (waits for the GPU itself; exit 3 = stayed busy).
+- Compile check of the tree you stand in: `bash S:/DesertEngine/scripts/Dev/check.sh` (always this path; waits for the GPU itself). Exit 3 = GPU stayed busy, 4 = a source-only worktree without third-party sources, which compiles only after it is merged into a built tree. `--suite <Suite>` runs unit suites (not yet proven on this machine).
 - Kill by PID, never by image name. Never `sed -i` on a CRLF file. `int/*` branches are local, never pushed.
 - Never commit frames, generated projects (`*.vcxproj*`), `Editor/Resources/Assets/`, `ThirdParty/*` extras, autosaves.
 
@@ -19,7 +19,7 @@ Pick the lightest path that fits; the judgment is yours.
 - **Small change** (one cause, a few files): do it yourself in a worktree under `S:/wt` — no agents, no design. Subagents cost a context hand-off each way; use them for parallel independent work or a fresh-eyes check, not as a ritual.
 - **Feature, look complaint, rework**: `architect` writes one design with packages over disjoint files → one `engineer` per package in parallel, each in its own worktree → `reviewer` (has not seen the author's reasoning) per branch → merge into one local `int/*` tree, one `oasis.py build`, `acceptance` judges the frames → `scripts/Dev/land_dev.sh` lands on `dev`.
 - **Proof before the fix**: a defect gets a red scenario step or a failing unit test first, then the change turns it green. Non-visual logic (math, serialization, migration, parsers, containers, net) is proven by a unit suite; what changes the screen — by an opened frame beside its reference. A red check is fixed, never disabled, loosened or skipped.
-- **The author verifies its own work**: whoever wrote the code compiles it (`check.sh`), runs its unit suite, and plays its scenario when its tree has a linked Editor (shader-only work in a built tree always can). C++ that changes the screen is seen only after the batch build - the hand-in says exactly what was not run and why, and the lead plays it.
+- **The author verifies its own work**: whoever wrote the code compiles it (`check.sh`, when its tree can be compiled), runs its unit suite, and plays its scenario when its tree has a linked Editor (shader-only work in a built tree always can). C++ that changes the screen is seen only after the batch build - the hand-in says exactly what was not run and why, and the lead plays it.
 - **Land small and often**: a branch joins `dev` the day it is accepted; unlanded branches and stale worktrees are debt — land or drop them before starting more.
 - Model per task is your choice (haiku … fable); the agent files carry defaults.
 

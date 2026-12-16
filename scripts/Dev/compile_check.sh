@@ -15,7 +15,10 @@ dev_configure "$LOG" "" || exit 1
 dev_drop_foreign_pch
 cd "$DEV_BUILD" || exit 1
 
-ninja -t inputs "${TARGETS[@]}" 2>"$LOG/inputs.err" | grep -E '\.(o|obj)$' > "$LOG/objects.txt"
+# The Windows ninja prints object paths with backslashes; xargs would eat them as escapes, and ninja takes '/' on
+# every host, so the list is kept with forward slashes (compile_commands.json outputs are compared the same way).
+dev_msvc_env || exit 1
+ninja -t inputs "${TARGETS[@]}" 2>"$LOG/inputs.err" | tr '\\' '/' | grep -E '\.(o|obj)$' > "$LOG/objects.txt"
 [ -s "$LOG/objects.txt" ] || { echo "compile_check: no objects for ${TARGETS[*]} (ninja -t inputs: $(head -1 "$LOG/inputs.err"))"; exit 1; }
 # The branch's own sources -> their DEV_CONFIG objects (compile_commands.json: file -> output), only those the targets use.
 base=$(git -C "$DEV_ROOT" merge-base HEAD origin/dev 2>/dev/null || git -C "$DEV_ROOT" rev-parse HEAD)
@@ -23,11 +26,12 @@ base=$(git -C "$DEV_ROOT" merge-base HEAD origin/dev 2>/dev/null || git -C "$DEV
 python3 - "$DEV_ROOT" "$LOG/changed.txt" "$LOG/objects.txt" "$DEV_CONFIG" > "$LOG/own.txt" <<'EOF'
 import json, os, sys
 root, changed, objects, config = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-mine = {os.path.join(root, l.strip()) for l in open(changed) if l.strip()}
+key = lambda p: os.path.normcase(os.path.normpath(p))
+mine = {key(os.path.join(root, l.strip())) for l in open(changed) if l.strip()}
 wanted = {l.strip() for l in open(objects)}
 for e in json.load(open('compile_commands.json')):
-    out = e.get('output', '')
-    if '/' + config + '/' in out and os.path.normpath(os.path.join(e['directory'], e['file'])) in mine and out in wanted:
+    out = e.get('output', '').replace('\\', '/')
+    if '/' + config + '/' in out and key(os.path.join(e['directory'], e['file'])) in mine and out in wanted:
         print(out)
 EOF
 
@@ -41,7 +45,6 @@ report() {  # report <pass log>: the first errors, paths relative to the tree
     grep -E '(error|fatal error):|^FAILED: ' "$LOG/$1.log" | grep -v '^FAILED: ' | sed -E 's#^(\.\./)+##' | awk '!seen[$0]++' | head -15
     echo "objects that failed: $(grep -c '^FAILED: ' "$LOG/$1.log")"
 }
-dev_msvc_env || exit 1
 run_pass own "$LOG/own.txt" || { report own; exit 1; }
 run_pass all "$LOG/objects.txt" || { report all; exit 1; }
 compiled=$(cat "$LOG/own.log" "$LOG/all.log" 2>/dev/null | grep -cE '^\[[0-9]+/[0-9]+\] Building')

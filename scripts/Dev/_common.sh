@@ -2,7 +2,8 @@
 # Shared by scripts/Dev/*.sh: the tree root, a per-run log directory, and a per-test time cap.
 # Logs live under build/DevLogs (ignored by git, one copy per worktree) so parallel agents never share them.
 
-DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# DEV_TREE names another tree to work on with this copy of the scripts (check.sh: a worktree cut before a script fix).
+DEV_ROOT="${DEV_TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 # The host's configure preset (CMakePresets.json) and its build tree. Single-config Ninja: one tree per configuration
 # (build/cmake/<preset>). DEV_CONFIG is the host's row of scripts/Dev/dev_config.txt (play_scenario.py reads the same
 # row) and names the preset: Development -> <host>-dev, DebugGame -> <host>-debug, Shipping -> <host>-ship.
