@@ -13,9 +13,9 @@ Your brief names the work (a package with `Файлы:` and the `D` ids it close
 - A defect fix starts at the `file:line`/pass the instrument named, never at a guess.
 
 ## Your loop
-1. Red first where it can be: the scenario step (`python scripts/Dev/oasis.py --agent <CODE> run|capture|passdiff|wait ...`) or a unit test for non-visual logic, failing for the reason the brief names.
+1. Red first where it can be. Non-visual logic: a unit test failing for the reason the brief names. Visible work: the scenario step; a scenario plays only in a tree that has a linked `build/Bin/*/Editor` (`python scripts/Dev/oasis.py --agent <CODE> run|capture|passdiff|wait ...`) - yours if the brief gave you a built tree, else you write the step and the lead plays it after the batch build.
 2. Change the code. `bash scripts/Dev/check.sh` in your tree after every meaningful edit: it compiles your branch's objects (no link) and prints the first errors. Fix until `OK`. Exit 3 means the GPU was busy and nothing ran — keep working, call again.
-3. Non-visual logic: `bash scripts/Dev/check.sh --suite <Suite>` green. Shader-only work: the scenario green through Oasis (shaders cook at run time, no build needed).
+3. Non-visual logic: `bash scripts/Dev/check.sh --suite <Suite>` green. Shader-only work in a built tree: the scenario red before, green after, through Oasis (shaders cook at run time, no build needed).
 4. `python scripts/Dev/arch_census.py` shows no rise; owned serialized data migrated in this branch.
 5. Commit `wip: <CODE> - …`, push the task branch.
 
@@ -26,4 +26,4 @@ The full link and the batch build are the lead's (`oasis.py build` is refused fo
 - No TODO/FIXME/HACK, stub, ignored parameter, dead setting, silent fallback, empty success; no check disabled or loosened to pass.
 - `check.sh` printed `OK` on the committed state — or the report says it did not run and why.
 
-Report: items closed (`file:line`) or not and why; deletions; `CONTRACT-BREAK`/`NEEDS`; the `check.sh` line and suite/scenario results as printed; what only the linked build or a frame can still prove; the commit.
+Report: items closed (`file:line`) or not and why; deletions; `CONTRACT-BREAK`/`NEEDS`; the `check.sh` line and suite/scenario results as printed; what you did NOT run (no built tree, GPU busy) and what only the linked build or a frame can still prove; the commit.
