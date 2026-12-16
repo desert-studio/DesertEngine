@@ -718,6 +718,7 @@ def cmd_ratchet(args):
         res, when = result_of(scn)
         if when > built_at and "HANG" not in res:
             t0 = when
+            res += "  (уже сыграно на этой сборке)"
         else:
             subprocess.run([sys.executable, os.path.join(HERE, "play_scenario.py"), tree, scn], capture_output=True)
             res, when = result_of(scn)
