@@ -15,7 +15,7 @@ import time
 import limits
 import pipeline as P
 
-READ_ONLY_AGENTS = ("explore", "board", "architect", "reviewer", "acceptance", "observer")  # no code edits: no work brief needed
+READ_ONLY_AGENTS = ("explore", "plan", "board", "architect", "reviewer", "acceptance", "observer")  # no code edits: no work brief needed
 CODE_RE = r"[A-Z][A-Z0-9]*(?:-[A-Z0-9+]+)*"
 ARCH_KEYS = ("Эталон", "Варианты", "Выбор")
 BRIEF_PATH = re.compile(r"(?:[A-Za-z]:)?/[^\s'\";|&]*BRIEF[A-Za-z0-9_-]*\.md")
