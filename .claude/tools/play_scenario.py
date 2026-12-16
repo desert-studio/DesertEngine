@@ -175,6 +175,16 @@ def play(rec, tree, scn, extra):
     from guard_shell import gpu_programs_running, process_names
     import atexit
     lock = limits.GPU_LOCK  # one machine, one lock: two waiters never both start; the panel reads the same path
+    def drop_lock():  # 12-16: a waiter reading the owner's pid holds the file open; Windows refuses the remove (ratchet lost NEXTGEN-STABLE-GI)
+        for _ in range(40):
+            try:
+                os.remove(lock)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                time.sleep(0.25)
+        os.remove(lock)
     waited = progress.awake_s()  # a sleep while waiting is no wait (12-15: a wall clock turned a sleep into a red)
     while True:
         try:
@@ -183,9 +193,9 @@ def play(rec, tree, scn, extra):
             os.close(fd)
             others = gpu_programs_running()
             if not others:
-                atexit.register(os.remove, lock)
+                atexit.register(drop_lock)
                 break
-            os.remove(lock)  # a GPU program started outside a scenario: wait for it without holding the lock
+            drop_lock()  # a GPU program started outside a scenario: wait for it without holding the lock
             rec.wait(f"ждёт видеокарту: {', '.join(others)} вне прогона")
         except FileExistsError:
             try:
@@ -194,7 +204,7 @@ def play(rec, tree, scn, extra):
                 owner = 0
             alive = owner and owner in process_names()
             if not alive and time.time() - os.path.getmtime(lock) > 30:
-                os.remove(lock)  # its owner died (a crash, a kill) without its exit hook
+                drop_lock()  # its owner died (a crash, a kill) without its exit hook
                 continue
             rec.wait(f"ждёт видеокарту: pid {owner}")
         if progress.awake_s() - waited > 1800:
