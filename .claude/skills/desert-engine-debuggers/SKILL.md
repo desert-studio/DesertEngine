@@ -23,7 +23,7 @@ The brief says `Дефект: <kind>`; the guard accepts only an instrument of t
 ## Nsight Graphics (installed: `C:/Program Files/NVIDIA Corporation/Nsight Graphics 2026.4.1/host/windows-desktop-nomad-x64/`)
 Capture from the CLI, in the background (the MCP `ngfx_launch_session` fails after dispatch on this machine):
 ```
-"$NG/ngfx-capture.exe" --no-block-on-interfering-application -e '<tree>\build\Bin\Development\Runtime.exe' --wd '<tree>' \
+"$NG/ngfx-capture.exe" --no-block-on-interfering-application --no-low-disk-space-check -e '<tree>\build\Bin\Development\Runtime.exe' --wd '<tree>' \
   --capture-countdown-timer 150000 --terminate-after-capture --no-hud --output-dir 'S:\aftmp\ngfx' -o NAME -n 1 \
   --args "--project <tree>\\Projects\\Desert\\Desert.deproj --scene Content/Scenes/<Level>.desce" < /dev/null
 ```

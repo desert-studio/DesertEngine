@@ -103,7 +103,7 @@ def capture_run(tree, config, out, words):
     if not os.path.isfile(exe) or not os.path.isfile(ng):
         return [f"capture refused: {exe if not os.path.isfile(exe) else ng} does not exist"]
     proj = os.path.join(tree, "Projects", "Desert", "Desert.deproj")
-    r = subprocess.run([ng, "--no-block-on-interfering-application", "-e", exe, "--wd", tree,
+    r = subprocess.run([ng, "--no-block-on-interfering-application", "--no-low-disk-space-check", "-e", exe, "--wd", tree,
                         "--capture-countdown-timer", str(limits.CAPTURE_COUNTDOWN_MS), "--terminate-after-capture",
                         "--no-hud", "--output-dir", out, "-o", "capture", "-n", str(n),
                         "--args", f"--project {proj} --scene {scene}"],
