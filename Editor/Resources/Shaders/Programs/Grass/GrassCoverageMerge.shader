@@ -18,6 +18,9 @@ Shader "GrassCoverageMerge"
         #endif
         #include <Common/GrassCoverage.glslh>
         #include <Common/GBufferOcclusion.glslh>
+        // A compute node has no screen derivatives: the aggregate's form alone (DesertSpecularAAOfMean).
+        #define DESERT_SPECULAR_AA_NO_DERIVATIVES
+        #include <Common/SpecularAA.glslh>
         #include <ShadingModels/ShadingModelContract.glslh> // DesertMarkContactShadowCast
 
         Uniform(0) sampler PointClampSampler;
@@ -98,7 +101,10 @@ Shader "GrassCoverageMerge"
             const float length2     = dot(mixedNormal, mixedNormal);
             const vec3  normal =
                  length2 > 1e-8 ? mixedNormal * inversesqrt(length2) : (owns ? grassB.xyz : backB.xyz);
-            imageStore(GBufferB, pixel, vec4(normal, mix(backB.w, grassB.w, share)));
+            // The spread of the two normals widens the mixed roughness (Common/SpecularAA.glslh): the mean normal
+            // of a blade and the ground under it is a direction neither reflects along.
+            imageStore(GBufferB, pixel,
+                       vec4(normal, DesertSpecularAAOfMean(mix(backB.w, grassB.w, share), sqrt(length2))));
 
             // Emission and occlusion mix; whether the pixel transmits is its owner's (Common/GBufferOcclusion.glslh).
             const vec4  backEmissive = imageLoad(GBufferEmissive, pixel);

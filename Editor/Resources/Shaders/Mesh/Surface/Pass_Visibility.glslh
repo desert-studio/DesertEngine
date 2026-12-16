@@ -15,8 +15,8 @@
 //    of a dithered LOD transition discards the fragment);
 //  - a blade row the thin floor drew wider than the blade (Mesh/Surface/GrassBladeHull.glslh BladeRowFloored): the
 //    strip is the blade, its mask cuts nothing, and what the width costs is the row's opacity as samples
-//    (GrassCoverageOpacityMask), phased by a hash of the blade's row so two blades of one pixel keep different
-//    samples and one blade keeps the same samples at every pose.
+//    (GrassCoverageOpacityMask): that share of the samples the strip covers in the pixel (gl_SampleMaskIn), phased
+//    by a hash of the blade's row so two blades of one pixel keep different samples.
 // An empty mask discards. A cell that writes a mask cannot take the early fragment tests (the depth of every
 // covered sample would be written before the mask is known): only the unmasked cell keeps them.
 #include <Common/MaterialTransport.glslh>
@@ -89,7 +89,7 @@ void main()
 #ifdef DESERT_SURFACE_PATH_GrassBlade
     // A floored row is the blade: no mask cut, its opacity as samples.
     if ( BladeRowFloored( v_BladeRowOpacity ) )
-        mask = GrassCoverageOpacityMask( v_BladeRowOpacity,
+        mask = GrassCoverageOpacityMask( v_BladeRowOpacity, uint( gl_SampleMaskIn[0] ),
                                          BladeCoveragePhase( GrassCoverageRowOf( payload ) ) );
 #endif
     if ( mask == 0u )

@@ -69,16 +69,28 @@ vec2 GrassCoverageCentroid( const uint mask )
 }
 
 // ---- an opacity as samples ---------------------------------------------------------------------------------------
-// A value in 0..1 (a masked card's alpha against its clip, a floored blade's row opacity) as the samples it keeps:
-// sample i is kept when value > ( rank(i) + 0.5 ) / SAMPLES, rank a fixed order of the samples rotated by @p phase
-// (a hash of the blade, constant for the blade: two blades of one pixel do not drop the same samples, and one blade
-// keeps the same samples at every pose). The count kept is round( value x SAMPLES ): the expectation is the value.
-uint GrassCoverageOpacityMask( const float value, const uint phase )
+// A value in 0..1 (a floored blade's row opacity) as the samples it keeps OF THE SAMPLES ITS PRIMITIVE COVERS in the
+// pixel (@p covered, the raster's gl_SampleMaskIn): round( value x covered count ) of them, taken in a fixed order of
+// the samples rotated by @p phase (a hash of the blade, constant for the blade: two blades of one pixel do not drop
+// the same samples). The share is of the covered samples, never of the pixel's: a mask chosen without the coverage
+// is cut by it afterwards (the raster ANDs the two), and a strip that crosses the pixel off the kept samples left
+// none - the blade's stroke broke into dots along its length (AA-ONE). The expectation is value x the covered count.
+uint GrassCoverageOpacityMask( const float value, const uint covered, const uint phase )
 {
-    const int kept = clamp( int( floor( value * float( GRASS_COVERAGE_SAMPLES ) + 0.5 ) ), 0, GRASS_COVERAGE_SAMPLES );
-    uint      mask = 0u;
-    for ( int k = 0; k < kept; ++k )
-        mask |= 1u << ( ( uint( k ) + phase ) % uint( GRASS_COVERAGE_SAMPLES ) );
+    const uint inside = covered & kGrassCoverageAllSamples;
+    const int  count  = bitCount( inside );
+    const int  kept   = clamp( int( floor( value * float( count ) + 0.5 ) ), 0, count );
+    uint       mask   = 0u;
+    int        taken  = 0;
+    for ( int k = 0; k < GRASS_COVERAGE_SAMPLES && taken < kept; ++k )
+    {
+        const uint bit = 1u << ( ( uint( k ) + phase ) % uint( GRASS_COVERAGE_SAMPLES ) );
+        if ( ( inside & bit ) != 0u )
+        {
+            mask |= bit;
+            ++taken;
+        }
+    }
     return mask;
 }
 

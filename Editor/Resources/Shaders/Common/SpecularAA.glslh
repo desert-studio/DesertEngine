@@ -44,11 +44,28 @@ float DesertSpecularAA( const float roughness, const vec3 dNdx, const vec3 dNdy 
     return sqrt( sqrt( filtered ) );
 }
 
+// The aggregate's form: @p roughness of a surface whose normal is the MEAN of unit normals, @p meanLength long before
+// it was renormalised (two blades of a pixel mixed by their samples, the grass mixed into the surface under it). The
+// length the mean lost is the spread of the normals it stands for (M. Toksvig 2005, "Mipmapping Normal Maps"; as a
+// vMF lobe the variance is ( 1 - r ) / r, Tokuyoshi & Kaplanyan 2019 section 4), added to alpha^2 under the same
+// clamp as the footprint's. Never below @p roughness; a length of 1 (one normal) changes nothing.
+float DesertSpecularAAOfMean( const float roughness, const float meanLength )
+{
+    const float r        = clamp( meanLength, 1.0e-4, 1.0 );
+    const float alpha    = roughness * roughness;
+    const float spread   = min( 2.0 * ( 1.0 - r ) / r, kDesertSpecularAAClamp );
+    const float filtered = clamp( alpha * alpha + spread, 0.0, 1.0 );
+    return sqrt( sqrt( filtered ) );
+}
+
 // The raster's form: @p N is the pixel's unit world shading normal, its change across the pixel the quad's
 // derivatives. A FRAGMENT-stage form; a pass with no quad of one surface (the visibility resolve) supplies the
-// derivatives itself through the form above.
+// derivatives itself through the form above. A stage with no screen derivatives (a compute node: "Grass: Coverage
+// Merge") defines DESERT_SPECULAR_AA_NO_DERIVATIVES before the include and gets the two forms above alone.
+#ifndef DESERT_SPECULAR_AA_NO_DERIVATIVES
 float DesertSpecularAA( const float roughness, const vec3 N )
 {
     return DesertSpecularAA( roughness, dFdx( N ), dFdy( N ) );
 }
+#endif
 #endif

@@ -148,7 +148,10 @@ DesertGBufferTexel DesertGBufferTexelMix( const DesertGBufferTexel a, const Dese
     texel.A                         = mix( a.A, b.A, weight );
     const vec3         normal       = mix( a.B.xyz, b.B.xyz, weight );
     const float        normalLength = length( normal );
-    texel.B        = vec4( normalLength > 1.0e-4 ? normal / normalLength : a.B.xyz, mix( a.B.w, b.B.w, weight ) );
+    // The two normals' spread widens the mixed roughness (Common/SpecularAA.glslh DesertSpecularAAOfMean): one
+    // renormalised normal with the mean roughness would put both blades' highlights on a direction neither has.
+    texel.B        = vec4( normalLength > 1.0e-4 ? normal / normalLength : a.B.xyz,
+                           DesertSpecularAAOfMean( mix( a.B.w, b.B.w, weight ), normalLength ) );
     texel.Emissive = mix( a.Emissive, b.Emissive, weight );
     return texel;
 }
