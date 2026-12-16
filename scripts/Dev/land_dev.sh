@@ -9,6 +9,7 @@
 set -u
 [ $# -ge 2 ] || { sed -n 2,8p "$0"; exit 2; }
 TREE="$1"; shift
+HOLD="$(cd "$(dirname "$0")/../.." && pwd)/.claude/tools/gpu_hold.py"  # beside this copy of land_dev.sh (before the cd)
 cd "$TREE" || exit 2
 # Agent trees carry symlinked submodules (new_tree.sh): a typechange (T) is the tree's layout, not a change.
 [ -z "$(git diff --name-status HEAD -- . ':!.cache' | grep -v '^T')" ] || { echo "land_dev: $TREE has modified tracked files"; exit 2; }
@@ -42,6 +43,11 @@ python3 "$TREE/scripts/Dev/sources_sync.py" --check || { echo "land_dev: a Sourc
 
 source "$TREE/scripts/Dev/_common.sh"
 LOG=$(dev_logdir land)
+# A build and a GPU program never run together (12-16: this build started while a scenario played and the PC has
+# fallen 9 times): hold the machine GPU lock for the configure and build, as a scenario holds it for its run.
+GPU_PID=$(cat /proc/$$/winpid)
+python3 "$HOLD" acquire "$GPU_PID" || { echo "land_dev: the GPU stayed busy, nothing pushed"; exit 2; }
+trap 'python3 "$HOLD" release "$GPU_PID"' EXIT
 dev_configure "$LOG" || { echo "land_dev: configure failed, nothing pushed"; exit 2; }
 # DesertCtl and SceneMigrator too: a scenario drives the editor through DesertCtl, and a stale one refuses the
 # verbs the landed branch added (11-19: 8 WP scenarios failed on wait-idle/spawn after the WP landing).
