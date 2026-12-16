@@ -130,8 +130,7 @@ def main():
     why = decide(data)
     if why:
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                            "permissionDecisionReason": "[safety_guard] " + why}},
-                                    ensure_ascii=False))
+                                                            "permissionDecisionReason": "[safety_guard] " + why}}))
     sys.exit(0)
 
 
