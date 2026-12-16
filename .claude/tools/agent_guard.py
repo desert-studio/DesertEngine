@@ -164,8 +164,55 @@ def map_digest(lane, map_path=None, tree=None):
             "Поиск по многим файлам — Agent(subagent_type \"Explore\", model \"haiku\").\n" + cheat_sheet(lane))
 
 
+HOT_RELOADED = re.compile(r"/(Editor/Resources|Projects)/", re.I)
+
+
+def live_scenario_refusal(path, jobs_root=None):
+    """A refusal when @p path is content the editor hot-reloads (shaders, materials, assets) in a tree an Oasis
+    scenario job is playing on right now. 12-16: a shader edited beside AA-MATRIX was reloaded mid-run against an
+    unbuilt binding and culled the grass from 200 of its 256 frames."""
+    p = path.replace("\\", "/")
+    if not HOT_RELOADED.search(p):
+        return None
+    root = jobs_root or os.path.join(os.path.expanduser(limits.PANEL_HOME.replace("\\", "/")), "jobs")
+    try:
+        ids = sorted(os.listdir(root))[-20:]
+    except OSError:
+        return None
+    for job in ids:
+        d = os.path.join(root, job)
+        if os.path.exists(os.path.join(d, "rc")):
+            continue
+        try:
+            argv = json.load(open(os.path.join(d, "argv.json"), encoding="utf-8")).get("argv") or []
+            pid = int(open(os.path.join(d, "pid")).read().strip())
+        except (OSError, ValueError, json.JSONDecodeError):
+            continue
+        if not any("play_scenario" in str(a) for a in argv) or not pid_alive(pid):
+            continue
+        tree = next((str(a).replace("\\", "/").rstrip("/") for a in argv[3:4]), "")
+        if tree and p.lower().startswith(tree.lower() + "/"):
+            return (f"Сценарий {job} играет на {tree}: редактор подхватит эту правку на лету посреди прогона "
+                    f"(шейдер, материал, ассет). Дождись конца прогона (oasis.py wait {job}) или правь в другом дереве.")
+    return None
+
+
+def pid_alive(pid):
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                             errors="replace").stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def lead_pre(data, s):
     tool, tin = data.get("tool_name") or "", data.get("tool_input") or {}
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        return live_scenario_refusal(str(tin.get("file_path") or ""))
     if tool in ("Bash", "PowerShell"):
         cmd = str(tin.get("command") or "")
         if data.get("panel_job"):  # an Oasis job (studio_panel api.PANEL_JOB_KEY): the server already holds the GPU/build class for it
@@ -260,6 +307,9 @@ def worker_pre(data, agent, agent_type, state, s):
         path = tin.get("file_path") or ""
         if "/.claude/" in path.replace("\\", "/"):
             return "Файлы .claude/ (хуки, навыки, агенты) правит только лид."
+        live = live_scenario_refusal(path)
+        if live:
+            return live
         owned = P.edit_refusal(s(), path)
         if owned:
             return owned

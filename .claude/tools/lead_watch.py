@@ -151,7 +151,7 @@ def main():
                                            "run such queries from a sub-agent or a script")
                         if inp.get("run_in_background") and name in ("Bash", "Agent"):  # owner 12-16: a wait is work time
                             pending.append("something long runs in the background - in this same turn take the top open item "
-                                           "of .claude/PAINS.md (studio.py digest prints it); do not poll the job")
+                                           "of .claude/PAINS.md (studio.py digest prints it), in a tree the job does not use; do not poll the job")
                         if int(inp.get("timeout") or 0) > LONG_WAIT_MS and not inp.get("run_in_background"):
                             pending.append("foreground call longer than the cache TTL — run it in the background and end the turn")
                 if u and rid:
@@ -185,8 +185,7 @@ def main():
     if st["n"] - st["last_report_n"] >= REPORT_EVERY:
         st["last_report_n"] = st["n"]
         read_pct = round(100 * 0.1 * st["read"] / units) if units else 0
-        lines.append(f"{st['n']} requests, {units/1e6:.2f}M units ({read_pct}% cache re-read), context {st['ctx']//1000}k, "
-                     f"idle wakes {st['idle']}, stale waiters {st['stale']}")
+        # 12-16: the spend line goes to the CSV only - in the lead's context it was noise nothing could act on.
         new_file = not os.path.exists(CSV)
         with open(CSV, "a", newline="") as fh:
             w = csv.writer(fh)
@@ -197,7 +196,7 @@ def main():
     with open(spath, "w") as f:
         json.dump(st, f)
     if lines:
-        msg = "[lead_watch] " + " | ".join(lines) + " — fix the cause now (.claude/LEAD_PROTOCOL.md)."
+        msg = "[lead_watch] " + " | ".join(lines)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": data.get("hook_event_name", "PostToolUse"),
                                                  "additionalContext": msg}}))
 
