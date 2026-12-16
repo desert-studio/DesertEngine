@@ -6,7 +6,6 @@
   notion_board.py queue [STATUS]              Windows cards of a status (default «Готово к старту»): code, age
   notion_board.py card CODE                   one card: every property and the page text
   notion_board.py find TEXT                   cards whose «Код» or title contains TEXT: code, status, title
-  notion_board.py sync                        refresh the board mirror limits.BOARD_STATE from every open card
   notion_board.py apply FILE.json             batch of updates: [{"code":..,"status":..,"line":..,"props":{..}}]
                                               a missing «Код» is created as «КОД · line», «Кто ведёт» = Windows · лид
 
@@ -221,23 +220,6 @@ def cmd_find(text):
     print(f"{len(rows)} card(s)")
 
 
-def cmd_sync():
-    """The mirror board_guard keeps (code -> status, zone, priority, who, updated), from every open card at once."""
-    import board_guard
-    sch = schema()
-    rows = []
-    for st in OPEN:
-        for pg in query(status_filter(sch, st)):
-            pr = pg["properties"]
-            rows.append({"url": pg["url"], "Код": text_of(pr.get("Код")), "Статус": st,
-                         "Зона": text_of(pr.get("Зона")), "Приоритет": text_of(pr.get("Приоритет")),
-                         "who": text_of(pr.get("Кто ведёт"))[:60], "upd": pg["last_edited_time"][:10]})
-    s = board_guard.load()
-    board_guard.ingest_rows(s, [json.dumps({"results": rows}, ensure_ascii=False)], full=True)
-    board_guard.save(s)
-    print(f"mirror: {len(rows)} open card(s) -> {board_guard.limits.BOARD_STATE}")
-
-
 def cmd_apply(path):
     batch = json.load(open(path, encoding="utf-8"))
     sch = schema()
@@ -289,8 +271,6 @@ def main(argv):
         cmd_card(argv[1])
     elif c == "find" and len(argv) == 2:
         cmd_find(argv[1])
-    elif c == "sync":
-        cmd_sync()
     elif c == "apply" and len(argv) == 2:
         cmd_apply(argv[1])
     else:

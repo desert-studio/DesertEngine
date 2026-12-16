@@ -9,7 +9,7 @@ count, see that script). 2026-09-24 one editor grew to 13.7 GB of 16 and the ker
 
 Windows (added 2026-09-27 for the render-graph programme, which runs there): the process is put into a Job Object
 with JOB_OBJECT_LIMIT_PROCESS_MEMORY, so the OS itself refuses commits above the ceiling (children inherit the job).
-The guard (agent_guard.py) refused every editor run on Windows because only the macOS wrapper existed.
+The guard of that time refused every editor run on Windows because only the macOS wrapper existed.
 """
 import os
 import subprocess
@@ -58,6 +58,10 @@ def run_windows(argv):
 
     # A WindowedApp gets no std handles unless they are passed explicitly (STARTF_USESTDHANDLES).
     process = subprocess.Popen(argv, stdout=sys.stdout, stderr=sys.stderr)
+    pid_file = os.environ.get("DESERT_PID_FILE")  # play_scenario: the editor's own pid, for hang_stacks on a hang
+    if pid_file:
+        with open(pid_file, "w", encoding="utf-8") as fh:
+            fh.write(str(process.pid))
     handle = kernel32.OpenProcess(0x0100 | 0x0001, False, process.pid)  # SET_QUOTA | TERMINATE
     if not handle or not kernel32.AssignProcessToJobObject(job, handle):
         process.kill()

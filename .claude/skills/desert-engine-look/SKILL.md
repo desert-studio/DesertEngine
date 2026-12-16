@@ -1,21 +1,24 @@
 ---
 name: desert-engine-look
-description: How a visual feature in DesertEngine is judged and closed against a reference — water, foliage, sky, lighting, materials, shadows, characters. Use when the owner says something looks wrong or is not liked, when designing or accepting anything visible, and before saying a picture is better.
+description: How a visible DesertEngine feature (water, foliage, sky, light, materials, shadows, characters) is judged against a reference and closed, and the blind polish loop (gauntlet.py). Use when something looks wrong or is not liked, when designing or accepting anything visible, and before saying a picture is better.
 ---
 # Look
 
-1. **Fix the reference first.** A real frame: photo, UE scene, or a shipped AAA-class shooter's technique. It is named in the design's `## Эталон`. No reference, no work.
-2. **Ask the real path.** The frame is the game view of a real scene (Bistro, the water scenes), day AND night, near and far, moving and still — never a probe scene alone.
-3. **List every difference** between frame and reference: silhouette, density, albedo, normals, roughness, transmission, shadow contact, AO, GI, reflections, fog, LOD pop, temporal ghosting, aliasing, tone. Then group by cause.
-4. **Prove each cause.** A view mode, a channel off, path tracer versus raster (agreement = content/material, disagreement = raster lighting), a number in linear HDR. Content causes (mesh, texture) are fixed in content, not with a constant in a shader.
-5. **One design, one landing.** All causes of the complaint together.
-6. **Accept side by side.** Reference | before | after, same camera, exposure and time. Every row of the list is closed or named open. Then the owner sees the same three frames.
+Goals with numbers: `.claude/GOALS.md` (section: Замысел, Видно — rows with number and threshold, Сцена — still + moving + hard cut, Эталон, Физика, Скорость, Этапы, Не входит). «лучше», «nextgen» are not goals until they are a row with a number. Judged against:
+- Light — our converged path tracer, same scene and camera, by a number.
+- Stability — the deterministic frame (`Мерило`); flicker = neighbour-frame difference above that floor.
+- Behaviour — physical laws, numbers in the scenario.
+- Look — 0/1/2 checklist vs real video of the same composition; clips of the 2–3 best games are the bar, never the template.
+- Speed — a system's ms never rise build to build, no worse than the best known technique at equal quality.
 
-## Traps
-- A thumbnail lies: pixel-diff first. Zero VUID may mean nothing was drawn: check the mean and `did not execute`.
-- `machine.json` caps quality and fakes regressions: compare with default settings.
-- `--shot` needs a visible window; `--camera` needs `--shot`; a view mode persists across launches.
-- One still proves nothing about temporal effects: turn the camera and compare the frames.
-- Locked PC or display off, or VRAM over budget, invalidates timings.
+## Closing a complaint
+1. Reference first: real video/photo, same composition. UE and AAA techniques inform the design; they are not the reference.
+2. Real path: game view of a real scene (Bistro, water scenes), day and night, near and far, moving and still; never a probe scene alone.
+3. List every difference (silhouette, density, albedo, normals, roughness, transmission, shadow contact, AO, GI, reflections, fog, LOD pop, ghosting, aliasing, tone); group by cause. The complaint is the scope: one design over everything that makes it bad.
+4. Prove each cause: view mode, channel off, PT vs raster (agree = content/material, disagree = raster lighting), a number in linear HDR. Content causes are fixed in content, not with a shader constant.
+5. Accept side by side: reference | before | after, same camera, exposure, time; every row closed or named open.
 
-Long polish against a bar: `desert-engine-gauntlet`. How to drive the editor and compare frames: `desert-engine-verify`.
+## Polish loop
+When every named difference is closed and the frame still loses: `python .claude/skills/desert-engine-look/scripts/gauntlet.py init --slug X`, then `next` prints each round's steps (ledger in `.gauntlet/<slug>/`). Blind pairs (never open `key.json`), verdict written before `reveal`, ONE change per round, the rest to `open_gaps.md`; lenses only tighten and coherence judges every frame. Git holds the ledger, never frames.
+
+Anti-aliasing: DLSS judged by eye is the reference (owner 12-16); TSR, FSR, TAA and None are compared to the DLSS frame of the same view, never by frame-difference flicker numbers.

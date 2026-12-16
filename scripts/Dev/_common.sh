@@ -2,7 +2,10 @@
 # Shared by scripts/Dev/*.sh: the tree root, a per-run log directory, and a per-test time cap.
 # Logs live under build/DevLogs (ignored by git, one copy per worktree) so parallel agents never share them.
 
-DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# DEV_TREE names another tree to work on with this copy of the scripts (check.sh: a worktree cut before a script fix).
+DEV_ROOT="${DEV_TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# The helper scripts are this repository's own, whichever tree they work on.
+DEV_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The host's configure preset (CMakePresets.json) and its build tree. Single-config Ninja: one tree per configuration
 # (build/cmake/<preset>). DEV_CONFIG is the host's row of scripts/Dev/dev_config.txt (play_scenario.py reads the same
 # row) and names the preset: Development -> <host>-dev, DebugGame -> <host>-debug, Shipping -> <host>-ship.
@@ -138,7 +141,7 @@ dev_build() {
     dev_drop_foreign_pch >>"$log"
     dev_msvc_env >>"$log" 2>&1 || { echo "dev: no MSVC build environment; log $log"; tail -3 "$log"; return 1; }
     # The branch's own changed sources leave the unity batches (adaptive unity); a changed list reconfigures.
-    "$(command -v python3 || command -v python)" "$DEV_ROOT/scripts/Dev/adaptive_unity.py" "$DEV_BUILD" >>"$log" 2>&1 || return 1
-    bash "$DEV_ROOT/scripts/Dev/pool.sh" run --label "$(basename "$DEV_ROOT") ${args[*]}" --\
+    "$(command -v python3 || command -v python)" "$DEV_SCRIPTS/adaptive_unity.py" "$DEV_BUILD" >>"$log" 2>&1 || return 1
+    bash "$DEV_SCRIPTS/pool.sh" run --label "$(basename "$DEV_ROOT") ${args[*]}" --\
         cmake --build "$DEV_BUILD" "${args[@]}" >>"$log" 2>&1
 }

@@ -36,9 +36,14 @@ must show), result.txt, editor.log and a copy of the scenario; scn-latest points
 result.txt starts with PASS or FAIL; a `Порог` that does not hold (or cannot be measured) makes it FAIL and adds one
 line each: `FAIL порог <frame> <metric> got <x> need <op> <number>`.
 --hold leaves the editor running after a passing run for inspection (quit it yourself: DesertCtl --socket <s> quit 0).
+A hang is instrumented, not guessed (audit 12-08): a step past its deadline, or an editor that does not open its socket
+within limits.SCENARIO_START_S of starting, gets hang-stacks.txt and editor-hang.dmp (.claude/tools/hang_stacks.py,
+Windows) in the run folder, named in result.txt; the hung editor is then stopped instead of waiting out more steps.
 """
 import hashlib
+import json
 import operator
+import re
 import os
 import shlex
 import subprocess
@@ -47,6 +52,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import limits
+import progress  # the run's progress record (STUDIO-PANEL-UX): the panel reads the wait, the run folder, step k of n
 REPO = os.path.dirname(os.path.dirname(HERE))
 WIN = os.name == "nt"
 
@@ -79,9 +87,50 @@ THEN = {"тогда": "shot-window", "then": "shot-window", "тогда-вид":
 THRESHOLD = {"порог"}
 OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
 METRIC = os.path.join(REPO, "scripts", "Dev", "frames_metric.py")
+def tree_metric(tree):  # the played tree measures with its own frames_metric: metrics land with the code that gates on them
+    own = os.path.join(tree, "scripts", "Dev", "frames_metric.py")
+    return own if os.path.isfile(own) else METRIC
 FILESTEP = {"когда-файл", "when-file"}
 MEASURE = {"мерило", "measure"}
 PROJECT = {"проект", "project"}
+CAPTURE = {"захват", "capture"}        # AUDIT-3 #8: `Захват N <scene.desce> X0 Y0 X1 Y1` - GPU capture + passdiff
+VALIDATION = {"валидация", "validation"}  # AUDIT-3 #10: the run under Vulkan validation, `vuid <n>` in result.txt
+
+
+def capture_run(tree, config, out, words):
+    """`Захват N <scene> X0 Y0 X1 Y1`: after the editor closed, Runtime of the same tree plays <scene> under
+    ngfx-capture for N consecutive frames, then ngfx.py passdiff of the first two writes passdiff-capture.txt (headed,
+    the guard's instrument for a temporal defect) into the run folder. Returns the result.txt lines."""
+    n, scene, region = int(words[0]), words[1], words[2:6]
+    exe = os.path.join(tree, "build", "Bin", config, "Runtime" + (".exe" if WIN else ""))
+    ng = os.path.join(limits.NSIGHT_HOST, "ngfx-capture" + (".exe" if WIN else ""))
+    if not os.path.isfile(exe) or not os.path.isfile(ng):
+        return [f"capture refused: {exe if not os.path.isfile(exe) else ng} does not exist"]
+    proj = os.path.join(tree, "Projects", "Desert", "Desert.deproj")
+    r = subprocess.run([ng, "--no-block-on-interfering-application", "--no-low-disk-space-check", "-e", exe, "--wd", tree,
+                        "--capture-countdown-timer", str(limits.CAPTURE_COUNTDOWN_MS), "--terminate-after-capture",
+                        "--no-hud", "--output-dir", out, "-o", "capture", "-n", str(n),
+                        "--args", f"--project {proj} --scene {scene}"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    cap = os.path.join(out, "capture.ngfx-capture")
+    if r.returncode != 0 or not os.path.isfile(cap):
+        return [f"capture refused: ngfx-capture rc {r.returncode}: {(r.stdout + r.stderr).strip()[-200:]}"]
+    ngfx = os.path.join(HERE, "ngfx.py")
+    ps = subprocess.run([sys.executable, ngfx, "passes", cap], capture_output=True, text=True, errors="replace").stdout
+    frames = sorted({int(m) for m in re.findall(r"^f(\d+) ", ps, re.M)})
+    if len(frames) < 2:
+        return [f"capture {cap}: fewer than 2 frames in the capture ({frames})"]
+    pd = os.path.join(out, "passdiff-capture.txt")
+    d = subprocess.run([sys.executable, ngfx, "passdiff", cap, str(frames[0]), str(frames[1]), "--region", *region,
+                        "--out", pd], capture_output=True, text=True, errors="replace")
+    return [f"capture {cap}", (d.stdout.strip().splitlines() or [f"passdiff rc {d.returncode}"])[-1]]
+
+
+def newest_crash(tree, since):
+    """AUDIT-3 #10: the crash report the editor wrote during this run, if any."""
+    found = [os.path.join(dp, "crash.txt") for dp, _, fs in os.walk(os.path.join(tree, "Crashes")) if "crash.txt" in fs]
+    found = [f for f in found if os.path.getmtime(f) >= since]
+    return max(found, key=os.path.getmtime) if found else None
 
 
 def resolve_project(tree, rest):
@@ -117,11 +166,65 @@ def main():
     if len(args) < 2:
         sys.exit(__doc__)
     tree, scn = os.path.abspath(args[0]), os.path.abspath(args[1])
-    if os.path.commonpath([tree, scn]) != tree:
+    jobs = os.path.abspath(os.path.join(limits.PANEL_HOME, "jobs"))  # a scenario the panel derived for one job (api.derived_scenario)
+    if os.path.commonpath([tree, scn]) != tree and os.path.commonpath([jobs, scn]) != jobs:
         # 10-28: a .scn from the agent's tree played against the main tree loaded nothing and still printed PASS.
         sys.exit(f"SCENARIO refused: {scn} is not inside the tree {tree} — pass the tree the scenario belongs to")
-    hold = "--hold" in args[2:]
+    title = os.path.relpath(scn, tree) if os.path.commonpath([tree, scn]) == tree else os.path.basename(scn)
+    # The run's one machine-readable progress: its wait, its run folder, step k of n. A refusal (sys.exit) or an
+    # exception inside play() ends the record failed with its text; play() ends it itself on its way out.
+    with progress.Record("scenario", title.replace("\\", "/"), tree=tree) as rec:
+        play(rec, tree, scn, args[2:])
+
+
+def play(rec, tree, scn, extra):
+    """Plays @p scn against @p tree under its progress record @p rec and exits with the run's code."""
+    hold = "--hold" in extra
     code = os.path.splitext(os.path.basename(scn))[0]
+    # 12-15: two agents played an editor and a Runtime at once and the PC fell (0x50 at 18:07, 0x3B at 15:37 under
+    # parallel editors): one GPU program on the machine, so a run waits for the one alive before it starts.
+    sys.path.insert(0, HERE)
+    from guard_shell import gpu_programs_running, process_names
+    import atexit
+    lock = limits.GPU_LOCK  # one machine, one lock: two waiters never both start; the panel reads the same path
+    def drop_lock():  # 12-16: a waiter reading the owner's pid holds the file open; Windows refuses the remove (ratchet lost NEXTGEN-STABLE-GI)
+        for _ in range(40):
+            try:
+                os.remove(lock)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                time.sleep(0.25)
+        os.remove(lock)
+    waited = progress.awake_s()  # a sleep while waiting is no wait (12-15: a wall clock turned a sleep into a red)
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            others = gpu_programs_running()
+            if not others:
+                atexit.register(drop_lock)
+                break
+            drop_lock()  # a GPU program started outside a scenario: wait for it without holding the lock
+            rec.wait(f"ждёт видеокарту: {', '.join(others)} вне прогона")
+        except FileExistsError:
+            try:
+                owner = int(open(lock).read().strip() or 0)
+            except (OSError, ValueError):
+                owner = 0
+            alive = owner and owner in process_names()
+            if not alive and time.time() - os.path.getmtime(lock) > 30:
+                drop_lock()  # its owner died (a crash, a kill) without its exit hook
+                continue
+            rec.wait(f"ждёт видеокарту: pid {owner}")
+        if progress.awake_s() - waited > 1800:
+            sys.exit(f"SCENARIO {code}: refused, another GPU program is still alive after 30 min - one at a time")
+        time.sleep(15)
+    if progress.awake_s() - waited > 1:
+        print(f"SCENARIO {code}: waited {progress.awake_s() - waited:.0f} s for the GPU program alive before it", flush=True)
+    rec.wait("редактор стартует")
     exe = ".exe" if WIN else ""
     # The newest built config: a Debug editor left from September silently failed six scenarios on 11-24.
     built = []
@@ -145,7 +248,9 @@ def main():
         net = os.path.join(tree, "scripts", "Dev", "net_scenario.py")
         if not os.path.isfile(net):
             sys.exit(f"SCENARIO {code}: role lines need {net} - the tree predates NET-SCENARIO-PLAY")
-        sys.exit(subprocess.call([sys.executable, net, tree, scn]))
+        rc = subprocess.call([sys.executable, net, tree, scn])
+        rec.end("done" if rc == 0 else "failed", rc, f"net_scenario.py rc {rc}")
+        sys.exit(rc)
     named = project_line(tree, lines)
     proj, launch = named if named else (os.path.join(tree, "Projects", "Desert", "Desert.deproj"), [])
     for need in (scn, editor, ctl, proj):
@@ -156,6 +261,7 @@ def main():
     framesdir = os.path.join(scratch, code, "frames")
     out = os.path.join(framesdir, "scn-" + time.strftime("%m%d-%H%M%S"))
     os.makedirs(out)
+    rec.set(run_dir=out)
     latest = os.path.join(framesdir, "scn-latest")
     try:
         if os.path.islink(latest):
@@ -166,30 +272,72 @@ def main():
             f.write(out + "\n")
     with open(os.path.join(out, "scenario.scn"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+    # 12-16: the ratchet tells an old red (red on the batch's dev base too) from a regression by the run's own commit.
+    head = subprocess.run(["git", "-C", tree, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(out, "tree.txt"), "w", encoding="utf-8") as f:
+        f.write(f"{tree}\t{head}\n")
 
     # one log for every editor of the run: a mid-run `Проект` starts the next editor writing after the last
     log = open(os.path.join(out, "editor.log"), "w", encoding="utf-8", errors="replace")
-    env = dict(os.environ, DESERT_ROOT=tree, DESERT_SCENARIO="1")
+    pid_file = os.path.join(out, "editor.pid")
+    env = dict(os.environ, DESERT_ROOT=tree, DESERT_SCENARIO="1", DESERT_PID_FILE=pid_file)
+    validating = any(l.strip().split(" ")[0].lower() in VALIDATION for l in lines)
+    capture_words = next((l.strip().split()[1:] for l in lines if l.strip().split(" ")[0].lower() in CAPTURE), None)
+    if validating:
+        env["DESERT_VULKAN_VALIDATION"] = "1"
     if hold:
         env["DESERT_TIME_CAP_S"] = "0"  # run_capped.sh's 30-min wall-clock cap (11-25) is for unattended runs
-    ed = {"launches": 0}  # the running editor: its run_capped process and control socket
+    # the running editor: its run_capped process and control socket; `started` is the wall time the first editor
+    # itself started (newest_crash), the run's start until then
+    ed = {"launches": 0, "started": time.time()}
 
     def start_editor(project, extra):
         # 11-18: a long tree+code name passed the 104-byte sun_path limit and the editor died at start - a short
         # digest; the launch count keeps a switched-to editor off the socket file the quit one may still hold
         key = f"{tree}|{code}" + (f"|{ed['launches']}" if ed["launches"] else "")
         sock = os.path.join(tempfile.gettempdir(), "dscn-" + hashlib.sha1(key.encode()).hexdigest()[:12] + ".sock")
-        if os.path.exists(sock):
-            os.remove(sock)
+        for stale in (sock, pid_file):
+            if os.path.exists(stale):
+                os.remove(stale)
         log.flush()
         ed["launches"] += 1
         ed["sock"] = sock
         ed["proc"] = subprocess.Popen([sys.executable, os.path.join(HERE, "run_capped.py"), editor, "--project", project,
                                        "--control-socket", sock, *extra], cwd=os.path.join(tree, "Editor"), env=env,
                                       stdout=log, stderr=subprocess.STDOUT)
-        # run_capped may queue the editor for the GPU slot longer than DesertCtl's --wait: wait for the socket itself
+        # run_capped may queue the editor for the GPU slot longer than DesertCtl's --wait: wait for the socket itself.
+        # The start deadline runs from the editor's own start (its pid file), not from the wait in the GPU-slot queue,
+        # in awake seconds.
+        start_awake = None
         while not os.path.exists(sock) and ed["proc"].poll() is None:
+            if start_awake is None and os.path.exists(pid_file):
+                start_awake = progress.awake_s()
+                if ed["launches"] == 1:
+                    ed["started"] = time.time()
+            if start_awake is not None and progress.awake_s() - start_awake > limits.SCENARIO_START_S:
+                hang_dump(f"editor opened no control socket in limits.SCENARIO_START_S ({limits.SCENARIO_START_S} s)")
+                break
             time.sleep(1)
+
+    hang_notes = []
+
+    def hang_dump(why):
+        """Stacks of every editor thread and a small minidump, once per run; then the hung editor is stopped."""
+        if hang_notes:
+            return
+        hang_notes.append(f"HANG {why}")
+        try:
+            pid = int(open(pid_file, encoding="utf-8").read().strip())
+        except (OSError, ValueError):
+            pid = 0
+        if WIN and pid:
+            stacks, dmp = os.path.join(out, "hang-stacks.txt"), os.path.join(out, "editor-hang.dmp")
+            r = subprocess.run([sys.executable, os.path.join(HERE, "hang_stacks.py"), str(pid), "--out", stacks,
+                                "--minidump", dmp], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            hang_notes.append(f"hang stacks: {stacks}; minidump: {dmp} ({(r.stdout or r.stderr).strip()[-160:]})")
+        else:
+            hang_notes.append("hang stacks: not taken (no editor pid" + ("" if WIN else "; Windows-only tool") + ")")
+        ed["proc"].kill()  # the job object closes with run_capped and takes the editor with it
 
     def desertctl(*a):
         proc, sock = ed["proc"], ed["sock"]
@@ -204,11 +352,15 @@ def main():
                              env=dict(os.environ, DESERT_SHOT_DIR=out))
         # a wait-idle longer than the step cap (a Debug HLOD approximation build) keeps its own budget
         waited = int(a[1]) if len(a) > 1 and a[0] == "wait-idle" and a[1].isdigit() else 0
-        deadline = time.time() + max(2700, waited + 300)
+        # awake seconds: a sleep of the PC is no silence of the editor (12-15 GRASS-AA-ALL: a 29701 s sleep against a
+        # 2700 s wall deadline was a HANG red while the editor still wrote its log)
+        deadline = progress.awake_s() + max(2700, waited + 300)
         while c.poll() is None:
-            if proc.poll() is not None or time.time() > deadline:
+            if proc.poll() is not None or progress.awake_s() > deadline:
                 c.kill()
                 c.wait()
+                if proc.poll() is None:
+                    hang_dump(f"step `{' '.join(a)[:80]}` did not answer in {max(2700, waited + 300)} s")
                 return False, [f"editor exited (rc {proc.returncode}) - see editor.log" if proc.poll() is not None
                                else "DesertCtl timed out"]
             time.sleep(1)
@@ -232,15 +384,25 @@ def main():
     thresholds = []  # (frame, metric, op, number as written)
     dump_at = {}     # frame -> profile-dump steps answered before it was shot: the dump a profile metric reads
     measuring = False  # a `Мерило` line ran: viewport shots also write their PFM, the run ends with a profile-dump
+    total = sum(1 for l in lines if l.strip() and not l.strip().startswith("#"))
+    k = 0
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        k += 1
         kw, _, rest = line.partition(" ")
         key = kw.lower()
         if key in THEN:
             thens += 1
         if fail:
+            continue
+        rec.line(k, total, line)
+        if key in VALIDATION:
+            continue
+        if key in CAPTURE:
+            if len(rest.split()) != 6 or not rest.split()[0].isdigit() or int(rest.split()[0]) < 2:
+                fail = f"line {n}: «{kw}» takes `<frames ≥ 2> <scene.desce> X0 Y0 X1 Y1`"
             continue
         if key in PROJECT:
             if not (steps or frames):
@@ -350,22 +512,34 @@ def main():
     if refused and not fail:
         fail = f"editor.log: {refused[:200]}"
     # Thresholds are judged on a run whose steps all answered: a refused step already is the FAIL, its frames are missing.
-    broken = []
+    broken, held, table = [], [], []  # owner 12-16: every number of every run, not just the broken ones
     for name, metric, op, need in ([] if fail else thresholds):
         if name not in dump_at:
             got = f"n/a (no `Тогда {name}` line shot this frame)"
         else:
-            m = subprocess.run([sys.executable, METRIC, out, name, metric, "--dump", str(dump_at[name]), "--root", tree],
+            m = subprocess.run([sys.executable, tree_metric(tree), out, name, metric, "--dump", str(dump_at[name]), "--root", tree],
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             said = (m.stdout.strip() or m.stderr.strip() or f"frames_metric exited {m.returncode}").splitlines()[-1]
             try:
                 value = float(said) if m.returncode == 0 else None
             except ValueError:
                 value = None
-            if value is not None and OPS[op](value, float(need)):
+            table.append({"frame": name, "metric": metric, "op": op, "need": float(need), "got": value,
+                          "held": value is not None and OPS[op](value, float(need))})
+            if table[-1]["held"]:
+                held.append(f"ok порог {name} {metric} got {said} need {op} {need}")
                 continue
             got = said if value is not None else f"n/a ({said})"
         broken.append(f"FAIL порог {name} {metric} got {got} need {op} {need}")
+    if hang_notes and not fail:
+        fail = hang_notes[0]
+    if ed["proc"].returncode not in (0, None):
+        crash = newest_crash(tree, ed["started"])
+        hang_notes.append(f"crash: {crash}" if crash else f"editor rc {ed['proc'].returncode}: no Crashes/*/crash.txt written")
+    if validating:
+        hang_notes.append(f"vuid {sum(1 for l in lines if 'VUID-' in l)}")
+    if capture_words and not fail:
+        hang_notes += capture_run(tree, config, out, capture_words)
     if fail:
         res = f"FAIL {fail}"
     elif broken:
@@ -373,6 +547,10 @@ def main():
     else:
         res = f"PASS {steps} steps, {frames}/{thens} frames, {len(thresholds)} thresholds held"
     res += f"; editor.log errors {errs}"
+    # wall time minus awake time since the record opened: the PC slept inside this run (the ratchet replays such a run)
+    slept = (time.time() - rec.rec["t_start"]) - (progress.awake_s() - rec.rec["awake_start"])
+    if slept > limits.SLEEP_GAP_S:
+        res += f"; проспано {slept:.0f} с"
     gpu_lines = []
     if measuring and not fail:  # one `gpu <System> <ms>` per system of the closing dump (frames_metric's parser)
         sys.path.insert(0, os.path.dirname(METRIC))
@@ -382,12 +560,66 @@ def main():
         except Refused as e:
             fail = res = f"FAIL the measure's GPU table: {e}"
     with open(os.path.join(out, "result.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join([res] + broken + gpu_lines) + "\n")
+        f.write("\n".join([res] + hang_notes + broken + held + gpu_lines) + "\n")
+    with open(os.path.join(out, "thresholds.json"), "w", encoding="utf-8") as f:
+        json.dump(table, f, ensure_ascii=False, indent=1)
+    if broken:
+        red_debug(tree, out, table, broken)
     print(f"SCENARIO {code}: {res}")
     for line in broken:
         print(f"  {line}")
     print(f"frames: {out}  (look at every one: index.txt says what each must show)")
+    rec.end("failed" if fail or broken else "done", 1 if fail or broken else 0, res)
     sys.exit(1 if fail or broken else 0)
+
+
+def red_debug(tree, out, table, broken):
+    """Owner 12-16: a red run keeps what one fix pass needs, so nobody replays it to learn what moved. debug.md in the
+    run folder: the broken thresholds, every threshold against the last green run of the same scenario (its
+    thresholds.json), and frames_triage of this run against that green one (which frames changed, by how much)."""
+    runs = os.path.dirname(out)
+    green = None
+    for d in sorted((d for d in os.listdir(runs) if d.startswith("scn-") and os.path.join(runs, d) != out), reverse=True):
+        try:
+            with open(os.path.join(runs, d, "result.txt"), encoding="utf-8", errors="replace") as f:
+                if f.readline().startswith("PASS"):
+                    green = os.path.join(runs, d)
+                    break
+        except OSError:
+            continue
+    lines = ["# Красный прогон: что поехало", "", "## Не выдержано", *[f"- {b}" for b in broken], ""]
+    if not green:
+        lines += ["## Последний зелёный прогон", "- нет ни одного зелёного прогона этого сценария в " + runs.replace("\\", "/")]
+    else:
+        lines += [f"## Против последнего зелёного: {green.replace(chr(92), '/')}", ""]
+        try:
+            with open(os.path.join(green, "thresholds.json"), encoding="utf-8") as f:
+                was = {(t["frame"], t["metric"]): t["got"] for t in json.load(f)}
+        except (OSError, ValueError):
+            was = None
+        if was is None:  # a green run from before 12-16: its numbers are measured now on its own frames
+            was = {}
+            for t in table:
+                m = subprocess.run([sys.executable, tree_metric(tree), green, t["frame"], t["metric"], "--root", tree],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
+                try:
+                    was[(t["frame"], t["metric"])] = float(m.stdout.strip().splitlines()[-1]) if m.returncode == 0 else None
+                except (ValueError, IndexError):
+                    was[(t["frame"], t["metric"])] = None
+            lines.append("- у зелёного прогона нет thresholds.json (снят до 12-16): его числа посчитаны сейчас по его кадрам")
+        for t in table:
+            before = was.get((t["frame"], t["metric"])) if was else None
+            mark = "ok" if t["held"] else "FAIL"
+            lines.append(f"- {mark} {t['frame']} {t['metric']}: {t['got']} (зелёный: {before}) нужно {t['op']} {t['need']:g}")
+        tri = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "Dev", "frames_triage.py"), out, green],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
+        look = [l for l in tri.stdout.splitlines() if "LOOK" in l]
+        with open(os.path.join(out, "triage.txt"), "w", encoding="utf-8") as f:
+            f.write(tri.stdout + tri.stderr)
+        lines += ["", f"## Кадры против зелёного (frames_triage, весь вывод: triage.txt): {len(look)} изменились",
+                  *[f"- {l.strip()}" for l in look[:40]]]
+    with open(os.path.join(out, "debug.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def keep_awake():

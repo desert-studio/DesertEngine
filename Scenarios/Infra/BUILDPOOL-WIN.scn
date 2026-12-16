@@ -33,7 +33,7 @@
 # bound is dropped: 4-6-action link batches run 6.75-8.83 s per action (09f1ae05a, 1fdcd8d24) with nothing queued.
 # Numbers that must hold: one `listening` per home; min_headroom_mb >= 2048 with two builds;
 # solo waited_ms <= (window - slots) x wall and max_running = slots if waited_ms > 0; 0 memory refusals;
-# scripts/Dev/arch_census.py does not rise; .claude/tools/wrapper_lint.py clean.
+# scripts/Dev/arch_census.py does not rise.
 Дано state
 Тогда one_home после `build_land.sh` в `S:/DesertEngine` и в одном `S:/wt/LAND-*` строка `BUILDPOOL_HOME` обоих `CMakeCache.txt` равна `limits.BUILD_POOL_HOME`; в `daemon.log` этого home одна строка `listening`; частных `build/cmake/win-dev/buildpool/daemon.log` новых записей нет
 Тогда lead_class строка `runs.tsv` сборки лида несёт `class=lead` и метку «дерево HEAD12», не `-`

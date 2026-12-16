@@ -1,65 +1,48 @@
 ---
 name: desert-engine-verify
-description: How a change is proven in DesertEngine — the .scn scenario and its frames, what a frame may and may not be believed for, numeric frame comparison and the noise floor, finding a mechanism by instrumenting and knocking out, and measuring performance on a shared machine. Use when writing a scenario, accepting a batch, comparing frames, hunting the cause of a visual defect, or reporting any timing.
+description: How a change is proven in DesertEngine — .scn scenarios and frames, when a frame can be believed, numeric comparison and noise floor, temporal defects, knock-out hunts, timing on a shared machine. Use when writing a scenario, accepting a build, comparing frames, hunting a visual defect's cause, or reporting a timing.
 ---
-# Proof in DesertEngine
+# Proof
 
-The four most expensive defects of this engine (a tonemapper that reduced to the identity, a radiance five thousand times too large, a cloud shadow marching the far side of the planet, an empty sky at 50 % coverage) shipped built, checked and unseen. Each was a minute's work for anyone looking at a frame. So: what changes the screen is proven by a frame somebody looked at, next to the reference.
+A tonemapper reduced to identity, radiance 5000× too large, a cloud shadow marching the far side of the planet, an empty sky at 50 % coverage: all shipped built and reviewed, each a minute's work for anyone who opened a frame. What changes the screen is proven by an opened frame beside the reference. What does not (math, serialization, migration, parsers, containers, net) is proven by a unit suite: `bash scripts/Dev/check.sh --suite <Suite>` builds and runs it (one line per suite, failed names printed). Either proof is written red first and never loosened to pass.
 
-Who does what: an engineer writes the scenario and never runs the editor; the lead builds the batch once; one `acceptance` agent plays the scenarios, one editor at a time. Writing and running unit tests is off until the owner re-enables it.
-
-## The scenario is the specification
-`Scenarios/<Subsystem>/<CODE>.scn`, written from the design's `## Приёмка` and committed with the code. One step per line, `#` comments, the first comment is the title:
-
+## Scenario
+`Scenarios/<Subsystem>/<CODE>.scn`, committed with the code; `#` comments, first one is the title.
 ```
 # WATER-FALLS: a fall has foam at its foot and mist above it
 Проект     Projects/Desert/Desert.deproj --scene Content/Scenes/Falls.desce
-Дано       <DesertCtl args>                 setup
-Когда      <DesertCtl args>                 the action under test
-Когда-файл touch <path>                     an edit made outside the editor (hot reload)
-Тогда      fall_ui   the Water panel shows the fall's foam row          whole editor, interface included
-Тогда-вид  fall_foot white foam at the foot, none on the calm pool      3D viewport only
-Порог      fall_foot mean > 0.18                                        frame, metric, operator, number
+Дано       <DesertCtl args>               setup
+Когда      <DesertCtl args>               action under test; `Когда lua "…"` runs Lua
+Когда-файл touch <path>                   outside edit (hot reload)
+Мерило                                    frozen noise; .pfm per Тогда-вид; gpu ms per system in result.txt
+Тогда      fall_ui   the Water panel shows the foam row      whole window
+Тогда-вид  fall_foot white foam at the foot, none on the pool    viewport only
+Порог      fall_foot mean > 0.18
 ```
-
-- Played only by `python .claude/tools/play_scenario.py <TREE> <scenario.scn>`. No sleeps: every DesertCtl reply means the step finished and a frame with its result was presented. The first refused step stops the run and shoots `fail.png`.
-- Output: `<scratch>/<CODE>/frames/scn-latest/` with every frame, `index.txt` (frame → what it must show), `result.txt`, `editor.log`.
-- Every «Тогда [кадр]» of the design is a `Тогда` or `Тогда-вид` line with the same frame name; `studio.py merge` refuses a feature whose scenario lacks one.
-- `Порог` is judged by the player after the frames are shot, with the metrics of `scripts/Dev/frames_metric.py`; a red one writes `FAIL порог …` into `result.txt`. A scenario with a `Порог` is replayed on every batch build (`studio.py ratchet`).
-- `Тогда` and `Тогда-вид` never substitute for one another: an interface claim needs the whole window, a pixel comparison needs the viewport.
-- Take at least two frames per change: what it fixed and what it could have broken. They fail in opposite directions.
-- A change to anything temporal (TAA, reprojection, accumulation, streaming) needs a frame after camera motion: under a fixed camera reprojection is exact by construction and proves nothing.
-- macOS: the editor is started only through `scripts/MacOS/RunEditor.sh` (it exports the Vulkan loader environment); the scenario player does that itself.
+- Run: `python scripts/Dev/oasis.py run <TREE> <scn> [--view MODE]`, then `oasis.py wait ID`. No sleeps: a DesertCtl reply means the step finished and its frame was presented; the first refused step stops the run with `fail.png`. Output `<scratch>/<CODE>/frames/scn-latest/`: frames, `index.txt`, `result.txt` (PASS/FAIL first), `editor.log`.
+- `Порог` metrics: docstring of `scripts/Dev/frames_metric.py` (mean, max, ref:, flicker*, shift*, hdr-*, posepop, profile:). Set thresholds after two unchanged runs: valid when they differ by under a third of the threshold.
+- `Тогда` (window) and `Тогда-вид` (viewport) never substitute. Two frames per change: what it fixed, what it could break. Temporal work (TAA, reprojection, accumulation, streaming) needs frames after camera motion — a fixed camera reprojects exactly.
+- Traps: `--shot-frames` < 5 → black PNG; minimised editor → no shots; `--shot` needs a visible window, `--camera` needs `--shot`; a view mode persists across launches; Bistro comes from the project repo (an old copy gave an empty scene, rc=0); check which editor binary ran (a stale Debug one was picked once). macOS: `scripts/MacOS/RunEditor.sh` only (the player does it).
 
 ## Believing a frame
-1. Read `editor.log` first: VUID, `did not execute`, `refused`. Zero validation errors can mean nothing rendered.
-2. Open the frame. A black or blank frame is FAIL, not "identical": two blank files compare equal. `limits.BLANK_FRAME_BYTES` is the size below which a frame is treated as blank.
-3. Compare numerically before claiming any difference or any equality: `python scripts/Dev/frames_compare.py a.png b.png diff.png` prints the share of differing pixels, the max and mean delta and the bounding box. A "washed-out shadow" seen in a thumbnail grid was 0.013/255.
-4. The noise floor is a property of the scene, not a constant: two runs of the same scenario on the same build first. Anything driven by the wall clock (particles) puts it above zero; a claim of "byte-identical" without a measured floor is not a claim.
-5. A zero floor tells you where a change landed, never whether it is an improvement. You still look.
-6. Discard the first render in a fresh worktree and the first render after a shader edit (the shader misses the cook cache and compiles during that load; measured: 100 % of pixels differed once and never again).
-7. Frames from two trees are comparable only with the same `Editor/imgui.ini` (untracked; it sets the viewport size) and with default machine settings (`machine.json` overrides once faked a 3458-pixel regression). The log prints the trace resolution: check it is equal on both sides.
-8. A GI or ray-tracing method override in machine settings is a ceiling, not a request: read the method the log reports before naming the frame after it.
+1. `editor.log` first: VUID, `did not execute`, `refused`. Zero VUIDs + black frame = nothing drawn.
+2. Open it. Black/blank is FAIL (two blanks compare equal).
+3. Numbers before any claim: `scripts/Dev/frames_compare.py a b diff` (share, max, mean, bbox); `frames_triage.py RUN [REF]` picks frames to open. A thumbnail "blurred shadow" was 0.013/255.
+4. Noise floor is per scene: two runs, same build, first. Wall-clock effects lift it. A zero floor locates a change; it never says better.
+5. Discard the first render in a fresh worktree and after a shader edit (cook-cache miss; 100 % of pixels differed once).
+6. Two trees compare only with the same `Editor/imgui.ini` and default machine settings (`machine.json` faked a 3458-pixel regression); check trace resolution in both logs. A GI/RT method in machine settings is a ceiling: read the method the log reports.
 
-## What is not proof
-- "It builds." "The reviewer accepted." "The log is clean." "The number moved."
-- A frame nobody opened; a frame without its reference beside it; a thumbnail grid.
-- A diff over frames whose floor was not measured.
-- One camera angle. Judge the angles that do not flatter.
+Not proof: it builds, review passed, clean log, a number moved, an unopened frame or one without reference, a thumbnail grid, a diff without a floor, one flattering angle.
 
-## Finding the mechanism: instrument, knock out, then change
-No defect in this project's history was found by reading code and guessing.
-1. Render the suspect quantity as colour (sample count, the tier a ray ended in, a fade weight) or use an existing view mode. A frame that is entirely red is an argument no review produces.
-2. Knock out one contributor at a time and measure the artefact each time; publish the table. Changing resolution or a period tells a screen-locked artefact from a world-locked one.
-3. State the mechanism with numbers before changing anything: "the stride is 700 m where the structure is 391 m" is a finding; "the far field is noisy" is not.
-4. Build the ground truth when you can (tiny steps, huge budget): it turns "better" into "17 % below the reference instead of 25 % above".
-5. A hypothesis you disproved is a result: write it down where the next run will find it.
+## Finding the mechanism
+Instrument first (`desert-engine-debuggers`), then: render the suspect quantity as colour or use a view mode; knock out one contributor at a time and publish the table — better, a dose: one knob at 5–6 values in one run names cause and size without a build (FSR VelocityFactor 1000..0 → 1.82..0.41); drop a hypothesis the dose does not move. Resolution change: screen-locked vs world-locked. State the mechanism with numbers ("stride 700 m where the structure is 391 m"); a script reproducing a logged quantity exactly makes the design arithmetic. Build ground truth when possible (converged PT). Record disproved hypotheses.
 
-Most defects here were two individually correct values that disagreed (a noise tile against a layer thickness, a fade end against a view distance, a C++ mirror against the shader's formula). Ask what the two sides of the change are and state their agreement in code: a `static_assert`, a derived default, a logged warning that names the number (skill `desert-engine-dev`, «Footguns»). Two properties catch whole classes: a bound ("a step cannot scatter more light than its source") and a monotonicity ("more cloud lies above a low sample than a high one").
+Most defects were two correct values that disagreed (fade end vs view distance, C++ mirror vs shader): state the agreement in code. Bounds ("a step cannot scatter more light than its source") and monotonicity ("more cloud above a low sample than a high one") catch whole classes.
 
-## Performance
-- Before any timing: the PC is unlocked and the display is on (a locked machine drops the GPU to its lowest power state and every pass reads 1.5–7× slow), and the log's VRAM budget line is under budget (over budget, WDDM paging makes many passes 10–100× slow and looks like a cache regression).
-- The machine is shared. Interleave A and B in one session and take the minimum of N, never the mean; give the spread. Absolute numbers taken twenty minutes apart are not comparable.
-- A shader-only A/B needs no second binary: shaders are cooked at run time, swap the file (and discard the first run after the swap).
-- A timing is reported with its configuration (`scripts/Dev/dev_config.txt`), resolution, scene and floor. A number without its noise floor is not a measurement.
-- A refusal backed by such numbers is a finished task: `desert-engine-contract`, «A measured refusal counts as done».
+Temporal (flicker, smear, pop; GRASS-AA 12-10): truth is the same pose converged (`Когда frames 48 --series held --warmup 30 --hold 32`), compared by index (`posepop`) — absolute flicker has a floor equal to sharpness. One scenario holds every AA method on the same poses, a threshold each; land only when all hold (caught exposure: DLSS posepop 1 → 36). Fix the resolve's input (SDK default, mip bias, exposure), not the resolve. A new red threshold: diff its settings against a passing scenario first (missing Resolution 100 %: TSR 37.9 vs 50.3). An "SDK contract" change with no measured gain does not land.
+
+## Timing
+- PC unlocked, display on (locked: GPU P8, 1.5–7× slow; display off: ~4 FPS, ~200 ms Unaccounted); VRAM budget line under budget (over: WDDM paging, 10–100× slow).
+- Interleave A/B in one session, minimum of N with spread, never the mean; 20 minutes apart is not comparable. Shader-only A/B: swap the file (cooked at run time), discard the first run.
+- Report configuration (`scripts/Dev/dev_config.txt`), resolution, scene, floor.
+- A measured refusal is a finished task: numbers with floor, what it stands on (task nature / our content with a return condition / expired premise), recorded in the commit or at the site. Never: ship what never fires, a knob hiding a defect, a budget raised until one angle looks fine.
