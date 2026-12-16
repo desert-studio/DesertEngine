@@ -30,9 +30,10 @@ elif ! cmp -s "$here/pool.ini" "$BUILDPOOL_HOME/pool.ini"; then
 fi
 label="$(basename "$tree") $(git rev-parse --short=12 HEAD 2>/dev/null)"
 [ "${label##* }" != "" ] || fail "cannot read HEAD of $tree for the runs.tsv label"
+# Runtime too (12-16: the owner judged AA in Runtime walk videos from a Runtime.exe a day older than the Editor).
 # The configure inside BuildWindows.bat takes the environment's BUILDPOOL_HOME over the tree's cached private home.
 bash scripts/Dev/pool.sh run --class lead --label "$label" -- \
-    cmd //c "scripts\Windows\BuildWindows.bat ${DESERT_BUILD_CONFIG:-Development} --no-tests --no-analyze --project DesertHeaderTool --project Editor --project DesertCtl ${DESERT_EXTRA_PROJECTS:-}" \
+    cmd //c "scripts\Windows\BuildWindows.bat ${DESERT_BUILD_CONFIG:-Development} --no-tests --no-analyze --project DesertHeaderTool --project Editor --project DesertCtl --project Runtime ${DESERT_EXTRA_PROJECTS:-}" \
     >> "$log" 2>&1   # launcher: DESERT_COMPILER_LAUNCHER in CMakeCache
 rc=$?
 # pool.sh says why it refused before it hands the shell to the build ("pool.sh: ..." on stderr, now in the log).
