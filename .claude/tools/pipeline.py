@@ -762,8 +762,20 @@ def event(name, code, agent_id="", tags=""):
         pass
 
 
+def boot_time():
+    """Epoch seconds of the machine's last boot (0 when unknown): an agent launched before it died with the machine."""
+    try:
+        import ctypes
+        ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_uint64
+        return time.time() - ctypes.windll.kernel32.GetTickCount64() / 1000.0
+    except (AttributeError, OSError):
+        return 0.0
+
+
 def is_live(run):
-    return not run.get("t1") and time.time() - run.get("t0", 0) < limits.RUNNING_MAX_AGE_H * 3600
+    # 12-16: a BSOD at 20:36 left AA-ONE "live" and refused its relaunch - a run older than the boot is dead.
+    t0 = run.get("t0", 0)
+    return not run.get("t1") and t0 > boot_time() and time.time() - t0 < limits.RUNNING_MAX_AGE_H * 3600
 
 
 def live_runs(s):
