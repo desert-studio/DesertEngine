@@ -3,11 +3,11 @@
 // the VIEWS names are scripts/Dev/studio_panel/api.py's. One EventSource on /api/events; a view is re-read when an
 // event of one of its topics arrives, never on a timer. Buttons POST /api/jobs; a 409 shows the refusal's own text.
 //
-// The fields this page draws from the readers (package B) beyond the contract's records - the page shows a missing
-// one as «нет <поле>», never as an empty success:
-//   /api/state   gpu: gpu_holder() | null;  run: run_progress() + {dir, code} | null;  build: parse_build_log() +
-//                {tree, why, log} | null;  agents: [{id, code, last}];  disks: [{drive, free_gb, low}];
-//                windows: [Window];  bsod: {t, code, job} | null;  alerts: [str];  jobs: [Job];  queue: [job id]
+// The fields this page draws from the readers beyond the contract's records - the page shows a missing one as
+// «нет <поле>», never as an empty success:
+//   /api/state   api.NowView (STUDIO-PANEL-UX): chains and recent are [Activity] trees of the progress records,
+//                gpu {holder: gpu_holder() | null, chain}, agents [{id, code, type, t0, calls}], disks, windows,
+//                sleeps, alerts (what is wrong NOW); the server adds jobs: [Job] and queue: [job id]
 //   view run     run_progress() + {dir, tree, scn, code, refs: {frame: reference png path}, lines: [result.txt], log}
 //   view profile {code, series: [{name, kind, unit, points: [{run, t, v, red, got, need}]}]}
 
@@ -64,8 +64,24 @@ const TOPIC_VIEWS = {
   job: ["now", "jobs", "feed"], gpu: ["now"], build: ["now", "build"], run: ["now", "run", "scenarios"],
   frame: ["now", "run", "scenarios"], agent: ["now", "agents", "pipeline"], pipeline: ["pipeline"], board: ["board"],
   disk: ["now", "machine"], window: ["now", "machine"], bsod: ["now", "machine"], report: ["feed", "agents"],
-  deny: ["feed"], feed: ["feed"], profile: ["profile", "debug"],
+  deny: ["feed"], feed: ["feed"], profile: ["profile", "debug"], progress: ["now", "build"], power: ["now", "machine"],
 };
+// progress.STEP_LABELS in its order: the stepper of a landing draws every step, the ones not reached yet grey
+// (selftest.py checks names, labels and order against progress.py)
+const LAND_STEPS = {
+  merge: "Слияние", build: "Сборка", built: "Отметка сборки", ratchet: "Ратчет", accept: "Приёмка", land: "Посадка",
+};
+const ACT_RU = {  // progress.STATES + the readers' "lost", for an Activity (selftest.py checks the keys)
+  running: "идёт", waiting: "ждёт", done: "готово", failed: "провалено", lost: "оборвано",
+};
+const BANNER = {  // api.STALL_KINDS -> the banner colour above a chain card (selftest.py checks the keys)
+  sleep: "yellow", silent: "red", dialog: "red", iconic: "red", lost: "grey",
+};
+// the progress kinds that run on the GPU: api.KINDS gives them class GPU (selftest.py checks it); the GPU cell names the
+// holder's chain from the first of them down, «занята: Ратчет LAND-X › Прогон GRASS-FINAL»
+const GPU_KINDS = new Set(["ratchet", "scenario"]);
+const PHASE_RU = {"": "начало", configure: "настройка", build: "компиляция", done: "готово"};
+const SLEPT = /^СОН(\s|$)/;  // a ratchet item cut by a sleep: replayed by studio.py ratchet, never a red
 const PALETTE = ["#6aa8ff", "#5fcf7a", "#f0b53c", "#c792ea", "#4dd0e1", "#ff9e64", "#b0bec5", "#e57373", "#aed581",
   "#9575cd", "#4db6ac", "#ffd54f", "#90a4ae", "#f48fb1", "#81c784"];
 
@@ -163,98 +179,252 @@ function jobsInQueue() {
   return live.concat(q);
 }
 
-// ---- the strip: one plain sentence per fact, the details are on «Сейчас» ------------------------------------------
+// ---- time: durations, clocks, and the client-side ticking of what runs -----------------------------------------------
 function cell(k, ...v) { return h("div", {class: "cell"}, h("div", {class: "k"}, k), h("div", {class: "v wrap"}, ...v)); }
 function ago(t) {
   if (!t) return "";
   const m = Math.round((Date.now() / 1000 - t) / 60);
   return m < 1 ? "только что" : m < 60 ? `${m} мин назад` : `${Math.floor(m / 60)} ч ${m % 60} мин назад`;
 }
-function lasted(t0, t1) {
-  const m = Math.round(((t1 || Date.now() / 1000) - t0) / 60);
+function lasted(t0, t1) { return fmtDur((t1 || Date.now() / 1000) - t0); }
+function fmtDur(sec) {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s} с`;
+  const m = Math.floor(s / 60);
   return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`;
 }
+function clock(t) { return new Date(t * 1000).toTimeString().slice(0, 5); }
+// A duration that runs on in the browser between two reads: `value` seconds at wall time `at`, growing (sign 1) or
+// shrinking (sign -1). One timer rewrites the text of every such span; nothing is re-read for it.
+function tick(value, at, sign) {
+  const el = h("span", {class: "tick", "data-tick": value, "data-at": at, "data-sign": sign});
+  el.textContent = fmtDur(value + sign * (Date.now() / 1000 - at));
+  return el;
+}
+setInterval(() => {
+  const now = Date.now() / 1000;
+  for (const el of document.querySelectorAll("[data-tick]"))
+    el.textContent = fmtDur(Number(el.dataset.tick) + Number(el.dataset.sign) * (now - Number(el.dataset.at)));
+}, 1000);
 const ROLE_RU = {architect: "архитектор", engineer: "инженер", fixer: "фиксер", reviewer: "ревьюер",
   acceptance: "приёмка", board: "доска", Explore: "поиск", "general-purpose": "общий", Plan: "план"};
-function gpuText(g) {
-  if (!g || (!g.holder && !(g.runs || []).length)) return h("span", {class: "ok"}, "свободна");
-  const who = g.holder ? [g.holder.lock_pid ? `прогон (pid ${g.holder.lock_pid})` : "", ...(g.holder.programs || [])]
-    .filter(Boolean).join(", ") : "";
-  return h("span", {class: "st-waiting"}, `занята: ${who || "прогон"}`);
+
+// ---- activities: the progress records of a chain (land > build, ratchet > scenario) as the readers derive them --------
+function nodes(root) {  // the tree in pre-order: the root, then each child's subtree in start order
+  const out = [];
+  const walk = a => { out.push(a); for (const c of a.children || []) walk(c); };
+  walk(root);
+  return out;
 }
-function buildText(bs) {
-  if (!Array.isArray(bs) || !bs.length) return h("span", {class: "ok"}, "не идёт");
-  const b = bs[0];
-  return h("a", {href: "#build"}, `идёт: ${base(b.tree)}, ${b.phase || "?"} ${b.n}/${b.m}`);
+function pathTo(roots, id) {  // [root .. the activity `id`], or [] when no chain holds it
+  const find = (a, path) => {
+    const here = path.concat([a]);
+    if (a.id === id) return here;
+    for (const c of a.children || []) { const hit = find(c, here); if (hit.length) return hit; }
+    return [];
+  };
+  for (const r of roots || []) { const hit = find(r, []); if (hit.length) return hit; }
+  return [];
+}
+function isLive(a) { return a.state === "running" || a.state === "waiting"; }
+function shortTitle(a) {  // "посадка A+B" -> "A+B", "ratchet LAND-X" -> "LAND-X", a scenario -> its code
+  const t = String(a.title || "");
+  if (a.kind === "scenario") return base(t).replace(/\.scn$/, "");
+  const w = t.split(" ");
+  return w.length > 1 && [a.kind, String(a.label || "").toLowerCase()].includes(w[0].toLowerCase()) ? w.slice(1).join(" ") : t;
+}
+function named(a) { return `${a.label || a.kind} ${shortTitle(a)}`.trim(); }
+function realReds(a) { return (a.reds || []).filter(r => !SLEPT.test(r.verdict || "")); }
+function sleptItems(a) { return (a.reds || []).filter(r => SLEPT.test(r.verdict || "")); }
+function runOf(a, item) {  // the run folder of the newest scenario child that played `item`
+  const runs = (a.children || []).filter(c => c.kind === "scenario" && c.title === item && c.run_dir);
+  return runs.length ? runs[runs.length - 1].run_dir : "";
+}
+function runLink(dir, text, cls) {
+  return dir ? h("a", {class: cls, href: `#run?dir=${encodeURIComponent(dir)}`}, text) : h("span", {class: cls}, text);
+}
+function bar(n, m) {
+  const pct = m > 0 ? Math.max(0, Math.min(100, 100 * n / m)) : 0;
+  return h("div", {class: "bar", title: `${n} из ${m}`}, h("i", {style: `width:${pct.toFixed(1)}%`}));
+}
+function etaText(a, t) {  // "осталось ≈ 4 ч 10 мин (до 13:20)"; eta_s -1 = no history row and no ended item yet
+  if (!(a.eta_s >= 0)) return h("span", {class: "muted"}, "осталось: нет истории для оценки");
+  return h("span", {class: "eta"}, "осталось ≈ ", tick(a.eta_s, t, -1), ` (до ${clock(t + a.eta_s)})`);
+}
+
+// One line per live chain: «Посадка A+B · Сборка 412 из 1630 · Ратчет 12 из 62 · осталось ≈ 4 ч 10 мин (до 13:20) ·
+// красных 1»; nothing live = «Машина свободна».
+function chainStatus(root, t) {
+  const parts = [h("b", {}, named(root))];
+  if (root.state === "waiting") parts.push(`ждёт: ${root.wait}`);
+  let eta = null, reds = 0, items = false;
+  for (const a of nodes(root)) {
+    reds += realReds(a).length;
+    items = items || a.kind === "ratchet";
+    if (!isLive(a)) continue;
+    const own = a === root ? "" : `${a.label} `;
+    if (a.kind === "build" && a.build && a.build.m) parts.push(`${own}${a.build.n} из ${a.build.m}`);
+    else if (a.kind === "build" && a !== root) parts.push(`${a.label}: ${PHASE_RU[(a.build || {}).phase || ""]}`);
+    if (a.kind === "ratchet" && a.n) parts.push(`${own}${a.k} из ${a.n}`);
+    if (!eta && a.n && a.eta_s >= 0) eta = a;
+  }
+  if (eta) parts.push(etaText(eta, t));
+  if (items) parts.push(h("span", {class: reds ? "red" : "ok"}, `красных ${reds}`));
+  return parts.flatMap((p, i) => i ? [h("span", {class: "sep"}, " · "), p] : [p]);
+}
+function statusLine(st) {
+  if (!Array.isArray(st.chains)) return missing("chains в /api/state");
+  const t = st.t || Date.now() / 1000;
+  const live = st.chains.filter(isLive);
+  if (!live.length) return h("span", {class: "ok"}, "Машина свободна");
+  return live.flatMap((r, i) => i ? [h("span", {class: "sep"}, "  |  "), ...chainStatus(r, t)] : chainStatus(r, t));
+}
+
+// ---- the strip: the status line, then one plain fact per cell ---------------------------------------------------------
+function gpuText(g) {  // the holder named by its chain; a bare pid only when the lock's pid writes no progress record
+  if (!g || !g.holder) return h("span", {class: "ok"}, "свободна");
+  const hold = g.holder;
+  const path = hold.record ? pathTo((snap && snap.chains) || [], hold.record) : [];
+  const from = path.findIndex(a => GPU_KINDS.has(a.kind));
+  const who = path.length ? path.slice(Math.max(0, from)).map(named).join(" › ")
+    : hold.record ? (g.chain || []).join(" › ")
+    : hold.lock_pid > 0 ? `прогон без записи хода (pid ${hold.lock_pid})` : "";
+  return h("span", {class: "st-waiting"}, `занята: ${[who, ...(hold.programs || [])].filter(Boolean).join(", ")}`);
 }
 function drawStrip() {
   const el = document.getElementById("now-strip");
   el.replaceChildren(h("div", {class: "brand"}, "Oasis"));
-  if (!snap) { el.append(cell("связь", "читаю состояние…")); return; }
-  if (snap.refused) { el.append(cell("связь", h("span", {class: "red"}, snap.refused))); return; }
-  el.append(cell("Видеокарта", gpuText(snap.gpu)));
-  el.append(cell("Сборка", buildText(snap.builds)));
+  if (!snap) { el.append(h("div", {class: "status"}, "читаю состояние…")); return; }
+  if (snap.refused) { el.append(h("div", {class: "status red"}, snap.refused)); return; }
+  el.append(h("div", {class: "status", id: "status"}, statusLine(snap)));
+  const facts = h("div", {class: "facts"});
+  facts.append(cell("Видеокарта", h("span", {id: "gpu"}, gpuText(snap.gpu))));
   const q = jobsInQueue();
-  el.append(cell("Очередь", q.length ? q.slice(0, 3).map(j => h("div", {}, `${KIND_RU[j.kind] || j.kind} ${jobWhat(j)} — `,
+  facts.append(cell("Очередь", q.length ? q.slice(0, 3).map(j => h("div", {}, `${KIND_RU[j.kind] || j.kind} ${jobWhat(j)} — `,
     h("span", {class: `st-${j.state}`}, stateText(j)))).concat(q.length > 3 ? [h("a", {href: "#jobs"}, `и ещё ${q.length - 3}`)] : [])
     : h("span", {class: "ok"}, "пусто")));
   const a = Array.isArray(snap.agents) ? snap.agents : [];
-  el.append(cell("Агенты", a.length ? h("a", {href: "#agents"}, `работают ${a.length}: ${a.map(x => x.code || x.id).join(", ")}`)
-    : h("span", {class: "ok"}, "никого")));
+  facts.append(cell("Агенты", a.length ? h("a", {href: "#agents"}, `работают ${a.length}`) : h("span", {class: "ok"}, "никого")));
   const low = (snap.disks || []).filter(x => x.low);
-  el.append(cell(low.length ? "Диски — мало места" : "Диски, свободно", (snap.disks || []).map(x =>
+  facts.append(cell(low.length ? "Диски — мало места" : "Диски, свободно", (snap.disks || []).map(x =>
     h("span", {class: "disk " + (x.low ? "red" : "")}, `${x.drive} ${Number(x.free_gb).toFixed(0)} ГБ`))));
   const alerts = Array.isArray(snap.alerts) ? snap.alerts.length : 0;
-  const dialogs = Array.isArray(snap.windows) ? snap.windows.filter(x => x.dialog).length : 0;
-  el.append(cell("Внимание", alerts + dialogs ? h("a", {href: "#now", class: "red"}, `${alerts + dialogs} — см. «Сейчас»`)
+  facts.append(cell("Внимание", alerts ? h("a", {href: "#now", class: "red"}, `${alerts} — см. «Сейчас»`)
     : h("span", {class: "ok"}, "всё спокойно")));
+  el.append(facts);
 }
 
-// ---- «Сейчас»: what runs, what is wrong, what just ended - in sentences -----------------------------------------------
+// ---- «Сейчас»: what is wrong now, a card per chain, agents, then what ended recently ---------------------------------
 function alertText(x) {
-  return String(x).replace(/^диск (\S+) ([\d.]+) ГБ < (\d+) ГБ/, "Мало места на диске $1: свободно $2 ГБ, нужно не меньше $3 ГБ")
-    .replace(/^BSOD (\S+) (\S+) (\S+)/, "Синий экран (BSOD) $2 в $3, код $1");
+  return String(x).replace(/^диск (\S+) ([\d.]+) ГБ < (\d+) ГБ/, "Мало места на диске $1: свободно $2 ГБ, нужно не меньше $3 ГБ");
+}
+function banners(root) {  // every stall of the chain's activities, above its card: the open one first, then the sleeps
+  return nodes(root).flatMap(a => (a.stalls || []).map(st => h("div",
+    {class: `banner ${BANNER[st.kind]}`, "data-kind": st.kind, "data-of": a.kind},
+    h("b", {}, `${named(a)}: `), st.text || missing(`Stall.text (${st.kind})`))));
+}
+function stepper(root, t) {
+  const got = new Map((root.steps || []).map(s => [s.name, s]));
+  return h("ol", {class: "steps"}, Object.entries(LAND_STEPS).map(([name, label]) => {
+    const s = got.get(name);
+    return h("li", {class: `step st-${s ? s.state : "pending"}`, "data-step": name},
+      h("span", {class: "name"}, label),
+      h("span", {class: "dur"}, !s ? "" : s.state === "running" ? tick(t - s.t_start, t, 1) : fmtDur(s.t_end - s.t_start)));
+  }));
+}
+function headOf(a, t) {
+  return [h("b", {}, named(a)), " · ", h("span", {class: `st-${a.state}`}, a.state === "waiting" && a.wait
+    ? `ждёт: ${a.wait}` : ACT_RU[a.state] || a.state), " · ", isLive(a) ? tick(a.elapsed_s, t, 1) : fmtDur(a.elapsed_s),
+    a.slept_s > 0 ? h("span", {class: "muted"}, ` (из них сон ${fmtDur(a.slept_s)})`) : ""];
+}
+function buildBlock(a, t) {
+  const b = a.build || {};
+  const errors = Array.isArray(b.errors) ? b.errors : [];
+  return h("div", {class: "blk", "data-kind": "build"},
+    h("div", {}, headOf(a, t), " · ", a.build ? PHASE_RU[b.phase || ""] : missing("хода сборки"),
+      b.m ? ` · ${b.n} из ${b.m}` : "", errors.length ? h("span", {class: "red"}, ` · ошибок ${errors.length}`) : ""),
+    b.m ? bar(b.n, b.m) : "", errors.slice(0, 3).map(e => h("div", {class: "mono red"}, e)));
+}
+function ratchetBlock(a, t) {
+  return h("div", {class: "blk", "data-kind": "ratchet"},
+    h("div", {}, headOf(a, t), " · ", h("span", {class: "kn"}, `${a.k} из ${a.n}`), ` · закрыто ${a.done_n}`,
+      isLive(a) ? [" · ", etaText(a, t)] : ""),
+    bar(a.done_n, a.n),
+    a.item && isLive(a) ? h("div", {class: "item"}, "сейчас ", h("b", {}, base(a.item).replace(/\.scn$/, "")), " · ",
+      tick(a.item_elapsed_s, t, 1)) : "",
+    h("div", {class: "chips"}, realReds(a).map(r => runLink(runOf(a, r.item),
+      `${base(r.item).replace(/\.scn$/, "")}: ${String(r.verdict).split(" ")[0]}`, "chip red")),
+    sleptItems(a).map(r => runLink(runOf(a, r.item), `${base(r.item).replace(/\.scn$/, "")}: сон, переигран`, "chip yellow"))));
+}
+function scenarioBlock(a, t) {
+  const f = a.frames || {};
+  return h("div", {class: "blk", "data-kind": "scenario"},
+    h("div", {}, headOf(a, t), a.run_dir ? [" · ", runLink(a.run_dir, "кадры")] : ""),
+    a.line_n ? h("div", {class: "line"}, `шаг ${a.line_k} из ${a.line_n}: `,
+      h("code", {title: a.line}, a.line.length > 80 ? a.line.slice(0, 80) + "…" : a.line)) : "",
+    f.m ? [h("div", {class: "frames-n"}, `кадры ${f.n} из ${f.m}` + (f.last ? `, последний ${f.last}` : "")), bar(f.n, f.m)] : "");
+}
+const BLOCKS = {build: buildBlock, ratchet: ratchetBlock, scenario: scenarioBlock};  // land: its stepper is its block
+function chainCard(root, t) {
+  const shown = nodes(root).filter(a => BLOCKS[a.kind] && (a === root || isLive(a)));
+  return [...banners(root), h("section", {class: `card chain st-${root.state}`, "data-root": root.id, "data-kind": root.kind},
+    h("h3", {}, headOf(root, t), root.job ? [" · задача ", h("a", {href: "#jobs"}, root.job)] : ""),
+    root.kind === "land" ? stepper(root, t) : "",
+    shown.filter(a => a !== root || root.kind !== "land").map(a => BLOCKS[a.kind](a, t)))];
+}
+function recentRows(st) {  // ended chains and Oasis jobs, one list by time; a job that started a chain is that chain's row
+  const roots = Array.isArray(st.recent) ? st.recent : [];
+  const joined = new Set(roots.map(r => r.job).filter(Boolean));
+  const rows = roots.map(r => ({t: r.t_end || r.t_start, kind: r.kind, el: r}))
+    .concat((st.jobs || []).filter(j => TERMINAL.has(j.state) && !joined.has(j.id))
+      .map(j => ({t: j.t_end || j.t_start || j.t_submit, kind: "job", el: j})));
+  return rows.sort((p, q) => q.t - p.t).slice(0, 15);
+}
+function recentRow(row) {
+  if (row.kind === "job") {
+    const j = row.el;
+    return h("tr", {"data-kind": "job"}, h("td", {}, ago(row.t)), h("td", {}, `Задача: ${KIND_RU[j.kind] || j.kind} ${jobWhat(j)}`),
+      h("td", {class: `st-${j.state}`}, j.run_dir ? runLink(j.run_dir,
+        j.state === "failed" ? "пороги не прошли — кадры" : j.state === "done" ? "прошёл — кадры" : STATE_RU[j.state] || j.state)
+        : stateText(j)), h("td", {}, j.t_start ? lasted(j.t_start, j.t_end) : ""));
+  }
+  const a = row.el;
+  const kids = nodes(a).slice(1).filter(c => c.kind !== "scenario").map(c => c.kind === "build"
+    ? `${c.label} ${ACT_RU[c.state] || c.state}${c.build && c.build.m ? ` ${c.build.n} из ${c.build.m}` : ""}`
+    : `${c.label} ${c.done_n} из ${c.n}`);
+  const reds = nodes(a).reduce((s, c) => s + realReds(c).length, 0);
+  return h("tr", {"data-kind": a.kind}, h("td", {}, ago(row.t)),
+    h("td", {}, h("b", {}, named(a)), kids.length ? h("span", {class: "muted"}, ` · ${kids.join(" · ")}`) : "",
+      a.job ? h("span", {class: "muted"}, ` · задача ${a.job}`) : ""),
+    h("td", {class: `st-${a.state}`}, ACT_RU[a.state] || a.state,
+      nodes(a).some(c => c.kind === "ratchet") ? `, красных ${reds}` : ""),
+    h("td", {}, fmtDur(a.elapsed_s)));
 }
 function viewNow(main, st) {
   const box = (title, ...kids) => h("section", {class: "card"}, h("h3", {}, title), ...kids);
-  const dialogs = (st.windows || []).filter(x => x.dialog);
-  const alerts = (st.alerts || []).map(alertText).concat(dialogs.map(x => `Окно-предупреждение: ${x.process} «${x.title}»`));
-  main.append(box("Требует внимания", alerts.length ? h("ul", {}, alerts.map(x => h("li", {class: "red"}, x)))
-    : h("p", {class: "ok"}, "Ничего: дисков хватает, окон-предупреждений нет, синих экранов не было.")));
+  const t = st.t || Date.now() / 1000;
+  const alerts = (st.alerts || []).map(alertText);
+  main.append(box("Требует внимания", alerts.length ? h("ul", {id: "alerts"}, alerts.map(x => h("li", {class: "red"}, x)))
+    : h("p", {class: "ok", id: "alerts"}, "Ничего: сейчас всё в порядке.")));
 
-  const g = st.gpu || {};
-  main.append(box("Видеокарта", h("p", {}, gpuText(g)), (g.runs || []).map(r => h("p", {},
-    "Идёт прогон ", h("a", {href: `#run?dir=${encodeURIComponent(r.dir)}`}, r.code || base(r.dir)),
-    `: шаг ${r.n} из ${r.m}${r.last ? `, последний кадр ${r.last}` : ""}`))));
-
-  const b = (st.builds || [])[0];
-  main.append(box("Сборка", b ? h("p", {}, `Собирается ${base(b.tree)} (${b.why || "без причины"}): ${b.phase || "?"}, ${b.n} из ${b.m}`
-    + (b.errors && b.errors.length ? `, ошибок ${b.errors.length}` : "")) : h("p", {class: "ok"}, "Сейчас ничего не собирается.")));
+  if (!Array.isArray(st.chains)) main.append(missing("chains в /api/state"));
+  else if (!st.chains.length) main.append(h("p", {class: "ok"}, "Ничего не идёт: ни посадки, ни сборки, ни ратчета."));
+  else for (const root of st.chains) main.append(...chainCard(root, t));
 
   const agents = st.agents || [];
-  main.append(box(`Агенты за работой (${agents.length})`, agents.length ? h("table", {},
-    h("tr", {}, ["задача", "роль", "работает", "действий", "последнее действие"].map(c => h("th", {}, c))),
-    agents.map(x => h("tr", {}, h("td", {}, h("b", {}, x.code || x.id)), h("td", {}, ROLE_RU[x.type] || x.type || ""),
-      h("td", {}, x.t0 ? lasted(x.t0) : ""), h("td", {}, String(x.calls ?? "")),
-      h("td", {class: "mono"}, lastText(x.last)))))
+  main.append(box(`Агенты за работой (${agents.length})`, agents.length ? h("div", {class: "chips", id: "agents"},
+    agents.map(x => h("span", {class: "chip"}, h("b", {}, x.code || x.id), ` · ${ROLE_RU[x.type] || x.type || ""}`,
+      x.t0 ? ` · ${lasted(x.t0)}` : "", ` · действий ${x.calls ?? 0}`)))
     : h("p", {class: "ok"}, "Никто не работает.")));
 
-  const jobs = (st.jobs || []).slice().sort((p, q) => (q.t_submit || 0) - (p.t_submit || 0)).slice(0, 6);
-  main.append(box("Последние запуски", jobs.length ? h("table", {},
-    h("tr", {}, ["что", "кто", "когда", "итог"].map(c => h("th", {}, c))),
-    jobs.map(j => h("tr", {}, h("td", {}, `${KIND_RU[j.kind] || j.kind}: ${jobWhat(j)}`), h("td", {}, j.agent || j.by),
-      h("td", {}, ago(j.t_submit)), h("td", {class: `st-${j.state}`},
-        j.run_dir ? h("a", {href: `#run?dir=${encodeURIComponent(j.run_dir)}`},
-          j.state === "failed" ? "пороги не прошли — кадры" : j.state === "done" ? "прошёл — кадры" : STATE_RU[j.state] || j.state)
-          : stateText(j)))))
-    : h("p", {}, "Запусков ещё не было.")));
-
-  main.append(box("Диски", h("p", {}, (st.disks || []).map(x =>
-    h("span", {class: "disk " + (x.low ? "red" : "")}, `${x.drive} ${Number(x.free_gb).toFixed(1)} ГБ свободно`)))));
+  const rows = recentRows(st);
+  main.append(box("Недавно", !Array.isArray(st.recent) ? missing("recent в /api/state") : rows.length
+    ? h("table", {id: "recent"}, h("tr", {}, ["когда", "что", "итог", "длилось"].map(c => h("th", {}, c))), rows.map(recentRow))
+    : h("p", {}, "За сутки ничего не закончилось.")));
 }
 const KIND_RU = {scenario: "прогон", capture: "захват кадра", build: "сборка", passdiff: "сравнение проходов",
   triage: "разбор прогона", open_capture: "открыть захват", ratchet: "ratchet", board_sync: "доска из Notion"};
-function lastText(l) {
+function lastText(l) {  // an agent's last call in the agents view (the drill-down, never «Сейчас»)
   if (!l) return "";
   if (typeof l !== "object") return String(l).slice(0, 90);
   const t = `${l.t ? fmtTime(l.t) + " " : ""}${l.tool || ""}${l.cmd ? ": " + l.cmd : ""}`;
@@ -410,7 +580,7 @@ async function viewRun(main) {
   main.append(h("h2", {}, `${r.code || base(r.dir)} · ${base(r.dir)} · ${r.n}/${r.m}`),
     h("div", {class: r.verdict === "FAIL" ? "red" : r.verdict === "PASS" ? "st-running" : "st-waiting"},
       r.result || "идёт"));
-  main.append(h("div", {class: "steps"}, steps.map((n, i) =>
+  main.append(h("div", {class: "shotlist"}, steps.map((n, i) =>
     h("span", {class: (shot.has(n) ? "shot " : "") + (i === frameAt ? "cur" : "")},
       h("a", {href: "javascript:void 0", onclick: () => { frameAt = i; render(); }}, n)))));
   if (steps.length) {

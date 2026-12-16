@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""selftest - the acceptance of the studio panel (STUDIO-PANEL, design «## Приёмка»): a wrapper feature has no editor
-scenario, this script is its scenario. It runs on the built batch:
+"""selftest - the acceptance of the studio panel (STUDIO-PANEL and STUDIO-PANEL-UX, designs «## Приёмка»): a wrapper
+feature has no editor scenario, this script is its scenario. It runs on the built batch:
 
   python scripts/Dev/studio_panel/selftest.py [--code CODE]
 
-1. A panel server on a temporary PANEL_HOME and port 0, in this process (server.make_server).
+0. Everything the panel reads of the studio lives in a temporary STAGE set before the first import: STUDIO_HOME
+   (pipeline, guard log, ratchet rows, PANEL_HOME with its power.jsonl), DESERT_PROGRESS_DIR and the build ledger.
+   Only the GPU lock, the disks, the event log (BSODs) and the windows are the machine's own.
+1. A panel server on that PANEL_HOME and port 0, in this process (server.make_server).
 2. The machine's GPU lock (limits.GPU_LOCK) taken with this process's pid - only when nobody holds it - then two
    `scenario` jobs: the first must wait «lock pid <ours>», the second stay queued, no GPU job running.
 3. Delay: a submit -> its `job` event, a new run folder with a png under SCRATCH/STUDIO-PANEL-SELFTEST -> a `frame`
@@ -14,12 +17,21 @@ scenario, this script is its scenario. It runs on the built batch:
 5. The page in headless Edge (path from the registry's App Paths, driven over the DevTools protocol): page_now,
    page_queue, page_profile (the code with the newest failed `profile:gpu-system` threshold, or --code), each checked
    in the page's own text, then shot.
-6. Both jobs cancelled, the lock released, the server stopped. Output: limits.SCRATCH/STUDIO-PANEL/frames/
-   selftest-<MMDD-HHMMSS>/ with the three png, index.txt (frame -> what it must show) and result.txt, whose first line
+6. Both scenario jobs cancelled, then fake progress records (STUDIO-PANEL-UX), written as progress.py writes them:
+   page_land - a landing (merge, build, built done; ratchet running) with its build, a ratchet 4 of 8 with one red and
+   a scenario at step 7 of 31 with 3 of 5 frames; ratchet rows for its ETA; a live agent whose last call is a command.
+   The delay from os.replace of a record to the `progress` event in the browser; build_gate.py run as the hook on
+   `BUILD_WHY="x (y)" bash <LAND>/.claude/tools/build_land.sh ...` must answer (no bypass) and write one ledger row.
+   page_stall - a ratchet that ran across a 23:53-08:08 sleep (power.jsonl): its slept scenario and a scenario with no
+   sign of life for 20 minutes. page_history - every chain ended, a build root ended before the jobs: «Недавно» mixes
+   them with the jobs by time, «Требует внимания» holds no old BSOD.
+7. The jobs ended, the lock released, the server stopped. Output: limits.SCRATCH/STUDIO-PANEL/frames/
+   selftest-<MMDD-HHMMSS>/ with the six png, index.txt (frame -> what it must show) and result.txt, whose first line
    is PASS or FAIL and whose `порог` lines carry got/need.
 """
 import argparse
 import base64
+import datetime
 import glob
 import http.client
 import json
@@ -39,8 +51,15 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+# limits reads these at import: the machine's studio state, progress records, sleeps and build ledger stay untouched,
+# and the fake chains below are the only ones the page sees
+STAGE = tempfile.mkdtemp(prefix="panel-selftest-").replace("\\", "/")
+os.environ["DESERT_STUDIO_HOME"] = f"{STAGE}/studio"
+os.environ["DESERT_PROGRESS_DIR"] = f"{STAGE}/progress"
+os.environ["BUILD_GATE_LEDGER"] = f"{STAGE}/build_ledger.jsonl"
 import api  # noqa: E402  puts .claude/tools on sys.path
 import limits  # noqa: E402
+import progress  # noqa: E402
 
 CODE = "STUDIO-PANEL"
 PROBE_CODE = "STUDIO-PANEL-SELFTEST"
@@ -52,8 +71,21 @@ THEN = {  # the design's «Тогда» lines, frame -> what it must show
                   "правило одного GPU (play_scenario.py:165-195).",
     "page_profile": "график мс GPU по системе за прогоны кода с Мерило, точки выше порога сценария красные с подписью "
                     "got/need; эталон — строки `FAIL порог` result.txt того же прогона.",
+    "page_land": "наверху одна строка «Посадка … · Ратчет K из N · осталось ≈ … (до ЧЧ:ММ) · красных R»; ниже карточка "
+                 "цепочки со степпером Слияние → Сборка → Отметка сборки → Ратчет → Приёмка → Посадка, у пройденных "
+                 "шагов — длительность. Видны полоса K/N, текущий сценарий с идущим временем, строка «шаг k из n: …» "
+                 "и полоса кадров, чипы красных. Видеокарта: «занята: Ратчет … › Прогон …». Ни одного «pid » и ни "
+                 "одной команды агента.",
+    "page_stall": "над карточкой жёлтая плашка «ПК спал 23:53–08:08» у прогона, который шёл поперёк сна, и красная "
+                  "плашка «нет хода N мин (последний признак жизни ЧЧ:ММ, …)» у прогона без признаков жизни дольше "
+                  "limits.STALL_MINUTES. Прогон, прерванный сном, не красный.",
+    "page_history": "«Требует внимания» пуст при старых BSOD; под статусом «Недавно» — посадка, сборка и прогоны "
+                    "ратчета вперемешку с Oasis-задачами по времени.",
 }
 DISKS = ("C:", "S:", "F:")
+NIGHT_S = 8 * 3600 + 15 * 60  # the sleep of the design's measurement (12-16): 23:53 -> 08:08
+SECRET_CMD = "git push origin task/selftest-secret-push"  # the fake agent's last call: never on «Сейчас»
+RATCHET_ITEMS = [f"Scenarios/Selftest/SELFTEST-{i}.scn" for i in range(1, 9)]
 GPU_FAIL = re.compile(r"^FAIL порог \S+ profile:gpu-system:(\S+) got ([0-9.]+) need (.+)$")
 
 
@@ -341,6 +373,13 @@ def _without_job(line):
     return payload
 
 
+def page_pairs(name):
+    """The (key, "string") pairs of `const <name> = {...};` of web/app.js, in their order."""
+    with open(os.path.join(HERE, "web", "app.js"), encoding="utf-8") as f:
+        m = re.search(rf"^const {name} = \{{(.*?)^\}};", f.read(), re.S | re.M)
+    return re.findall(r'(\w+):\s*"([^"]*)"', m.group(1)) if m else []
+
+
 def page_set(name):
     """The strings of `const <name> = new Set([...]);` of web/app.js."""
     with open(os.path.join(HERE, "web", "app.js"), encoding="utf-8") as f:
@@ -383,6 +422,120 @@ def tiny_png():
             + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
 
 
+# ---- fake chains (STUDIO-PANEL-UX): progress records as progress.Record writes them ----------------------------------
+def night_of(now):
+    """(t_sleep, t_wake) of a 23:53 -> 08:08 sleep that ended at least an hour before `now`."""
+    d = datetime.datetime.fromtimestamp(now - 3600)
+    wake = d.replace(hour=8, minute=8, second=0, microsecond=0)
+    if wake > d:
+        wake -= datetime.timedelta(days=1)
+    return wake.timestamp() - NIGHT_S, wake.timestamp()
+
+
+class Chains:
+    """The fake records of one selftest: every progress.FIELDS key, this process's pid and boot (so they are live while
+    not ended), the awake clock of each moment with the night's sleep taken out, published with os.replace."""
+
+    def __init__(self, night):
+        self.now, self.awake_now, self.night = time.time(), progress.awake_s(), night
+
+    def awake(self, t):
+        s, w = self.night
+        return self.awake_now - (self.now - t) + (max(0.0, w - max(t, s)) if t < w else 0.0)
+
+    def make(self, rid, kind, title, t_start, **fields):
+        r = {"id": rid, "v": progress.V, "kind": kind, "title": title, "pid": os.getpid(),
+             "boot": progress.boot_epoch(), "parent": "", "job": "", "tree": f"{STAGE}/land", "log": "", "run_dir": "",
+             "state": "running", "wait": "", "rc": None, "reason": "", "t_start": t_start, "t_end": 0.0,
+             "t_beat": t_start, "awake_start": 0.0, "awake_beat": 0.0, "steps": [], "items": [], "k": 0, "n": 0,
+             "item": "", "t_item": 0.0, "awake_item": 0.0, "done": [], "line": "", "line_k": 0, "line_n": 0}
+        r.update(fields)
+        return r
+
+    def publish(self, r):
+        """Writes the record; the wall time just before its os.replace (the reader can see it from then on)."""
+        r["awake_start"], r["awake_beat"] = self.awake(r["t_start"]), self.awake(r["t_beat"])
+        r["awake_item"] = self.awake(r["t_item"]) if r["item"] else 0.0
+        os.makedirs(limits.PROGRESS_DIR, exist_ok=True)
+        path = f"{limits.PROGRESS_DIR}/{r['id']}.json"
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False)
+        t = time.time()
+        os.replace(path + ".tmp", path)
+        return t
+
+    def end(self, r, t_end, state="done"):
+        for st in r["steps"]:
+            if st["state"] == "running":
+                st.update(state=state, t_end=t_end)
+        r.update(state=state, rc=0 if state == "done" else 1, t_end=t_end, t_beat=t_end, item="", wait="")
+        return self.publish(r)
+
+
+def steps_of(*spans):
+    """progress.Record.step entries: (name, state, t_start, t_end)."""
+    return [{"name": n, "label": progress.STEP_LABELS[n], "state": st, "t_start": a, "t_end": b} for n, st, a, b in spans]
+
+
+def run_folder(path, frames, shot, when):
+    """A play_scenario run folder: scenario.scn with one `Тогда` per frame, the first `shot` frames as png, every
+    file and the folder dated `when` (the readers take the newest file as a sign of life)."""
+    os.makedirs(path, exist_ok=True)
+    with open(f"{path}/scenario.scn", "w", encoding="utf-8") as f:
+        f.write("".join(f"Тогда {n} the selftest's frame {n}\n" for n in frames))
+    for n in frames[:shot]:
+        with open(f"{path}/{n}.png", "wb") as f:
+            f.write(tiny_png())
+    for name in os.listdir(path):
+        os.utime(f"{path}/{name}", (when, when))
+    os.utime(path, (when, when))
+    return path
+
+
+def page_state(browser):
+    """What the «Сейчас» page shows, read in one call."""
+    return browser.js("""(() => {
+      const txt = e => e ? e.innerText : "";
+      const land = document.querySelector("section.card.chain[data-kind=land]");
+      const rb = document.querySelector("section.card.chain .blk[data-kind=ratchet]");
+      const sb = document.querySelector("section.card.chain .blk[data-kind=scenario]");
+      return {
+        status: txt(document.getElementById("status")), gpu: txt(document.getElementById("gpu")),
+        text: document.body.innerText,
+        steps: land ? [...land.querySelectorAll("li.step")].map(li => [li.dataset.step, txt(li.querySelector(".name")),
+          li.className, txt(li.querySelector(".dur"))]) : [],
+        kn: txt(rb && rb.querySelector(".kn")), kbar: !!(rb && rb.querySelector(".bar > i")),
+        item: txt(rb && rb.querySelector(".item")), itemTick: !!(rb && rb.querySelector(".item .tick")),
+        line: txt(sb && sb.querySelector(".line")), framesN: txt(sb && sb.querySelector(".frames-n")),
+        framesBar: !!(sb && sb.querySelector(".bar > i")),
+        reds: [...document.querySelectorAll(".chip.red")].map(a => [a.innerText, a.getAttribute("href") || ""]),
+        banners: [...document.querySelectorAll(".banner")].map(b => [b.dataset.kind, b.className, b.innerText]),
+        agents: txt(document.getElementById("agents")),
+        alerts: [...document.querySelectorAll("#alerts li")].map(li => li.innerText),
+        recent: [...document.querySelectorAll("#recent tr[data-kind]")].map(r => [r.dataset.kind, r.innerText]),
+      };
+    })()""") or {}
+
+
+def build_gate_answer(log):
+    """build_gate.py run as Claude Code runs the hook, on the forced-build form with a parenthesis in BUILD_WHY (D4):
+    (its stdout - empty is the bypass: Claude Code then runs the command unasked -, its stderr, the ledger rows naming
+    `log`)."""
+    land = limits.LAND_TREE
+    cmd = f'BUILD_WHY="selftest (a forced rerun)" bash {land}/.claude/tools/build_land.sh {land} {log}'
+    gate = os.path.join(os.path.dirname(os.path.abspath(limits.__file__)), "build_gate.py")
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": land}
+    p = subprocess.run([sys.executable, gate], input=json.dumps(payload), capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
+    rows = 0
+    try:
+        with open(limits.BUILD_LEDGER, encoding="utf-8") as f:
+            rows = sum(1 for l in f if l.strip() and json.loads(l).get("log", "").replace("\\", "/") == log)
+    except FileNotFoundError:
+        rows = 0  # the gate wrote no ledger at all
+    return p.stdout.strip(), p.stderr.strip()[:300], rows
+
+
 # ---- the run --------------------------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -392,8 +545,9 @@ def main():
     out = f"{limits.SCRATCH}/{CODE}/frames/selftest-{time.strftime('%m%d-%H%M%S')}"
     os.makedirs(out, exist_ok=True)
     rep = Report()
-    home = tempfile.mkdtemp(prefix="panel-selftest-").replace("\\", "/")
-    rep.note(f"PANEL_HOME {home}; pid {os.getpid()}; out {out}")
+    home = limits.PANEL_HOME
+    os.makedirs(home, exist_ok=True)  # under STUDIO_HOME: the stage's pipeline, guard log and ratchet rows go beside it
+    rep.note(f"STAGE {STAGE}; PANEL_HOME {home}; pid {os.getpid()}; out {out}")
     try:
         run(args, out, home, rep)
     except Exception as e:  # noqa: BLE001  the selftest's own breakage is a FAIL line with its reason, not a traceback
@@ -419,10 +573,22 @@ def run(args, out, home, rep):
     # the page draws every view of the contract and listens to every topic of it
     lost = sorted(set(api.VIEWS) - page_keys("LABELS"))
     rep.check(not lost, f"page tabs cover api.VIEWS" + (f"; no label for {', '.join(lost)}" if lost else ""))
+    gpu_kinds = {k for k in progress.KINDS if api.KINDS.get(k, {}).get("cls") == "GPU"}
     for what, page, contract in (("job states", page_keys("STATE_RU"), set(api.JOB_STATES)),
-                                 ("terminal states", page_set("TERMINAL"), set(api.TERMINAL))):
+                                 ("terminal states", page_set("TERMINAL"), set(api.TERMINAL)),
+                                 ("activity states", page_keys("ACT_RU"), set(progress.STATES) | {"lost"}),
+                                 ("stall banners", page_keys("BANNER"), set(api.STALL_KINDS)),
+                                 ("GPU progress kinds", page_set("GPU_KINDS"), gpu_kinds)):
         rep.check(page == contract, f"page {what} == api" + ("" if page == contract else
                                                              f"; page {sorted(page)}, api {sorted(contract)}"))
+    steps = page_pairs("LAND_STEPS")
+    rep.check(steps == list(progress.STEP_LABELS.items()), f"page LAND_STEPS == progress.STEP_LABELS, in order" + (
+        "" if steps == list(progress.STEP_LABELS.items()) else f"; page {steps}"))
+    probe = Chains((0.0, 0.0)).make("probe", "scenario", "", 0.0)
+    if not rep.check(set(probe) == set(progress.FIELDS), "the fake records carry exactly progress.FIELDS" + (
+            "" if set(probe) == set(progress.FIELDS) else f"; extra {sorted(set(probe) - set(progress.FIELDS))}, "
+                                                          f"missing {sorted(set(progress.FIELDS) - set(probe))}")):
+        return
     topics = page_keys("TOPIC_VIEWS")
     rep.check(topics == set(api.TOPICS), f"page topics == api.TOPICS" + (
         f"; page lacks {sorted(set(api.TOPICS) - topics)}, extra {sorted(topics - set(api.TOPICS))}"
@@ -469,6 +635,17 @@ def run(args, out, home, rep):
     if not rep.check(not lock_error, f"GPU lock {limits.GPU_LOCK} held by pid {os.getpid()}" if not lock_error
                      else lock_error):
         return
+    # the night's sleep and the ratchet history the readers find when they start (STUDIO-PANEL-UX fixtures)
+    t_run = time.time()
+    night = night_of(t_run)
+    os.makedirs(f"{home}/cache", exist_ok=True)
+    with open(f"{home}/cache/power.jsonl", "w", encoding="utf-8") as f:
+        f.write(json.dumps({"t_sleep": night[0], "t_wake": night[1], "reason": "Application API",
+                            "wake_source": "Power Button", "caller": "", "during": ["selftest-night", "selftest-slept"]},
+                           ensure_ascii=False) + "\n")
+    with open(f"{limits.STUDIO_HOME}/ratchet-selftest0.txt", "w", encoding="utf-8") as f:
+        f.write("ratchet selftest0 (the selftest's history rows for the ETA)\n"
+                + "".join(f"{item}\t5.0 мин\tPASS\n" for item in RATCHET_ITEMS))
     httpd = server.make_server(home, 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     port = httpd.server_address[1]
@@ -596,6 +773,15 @@ def run(args, out, home, rep):
         rep.note(f"started jobs: {', '.join(j['id'] for j in started) or 'none'}")
         rep.threshold("page_now", "started-jobs-without-hooks-line", len(without), "==", 0)
         rep.check(bool(started), f"at least one job started ({len(started)})")
+
+        # the scenario jobs end (the lock stays ours: no real GPU run may start under the fake chains)
+        for jid in (first, second):
+            _, body = panel.call("POST", f"/api/jobs/{jid}/cancel", {})
+            rep.note(f"job {jid} cancelled: {body.get('job', {}).get('state') or body.get('refused')}")
+        chains = Chains(night)
+        page_land(rep, out, browser, page, chains)
+        page_stall(rep, out, browser, page, chains)
+        page_history(rep, out, browser, page, chains, t_run)
     finally:
         if browser:
             browser.close()
@@ -614,6 +800,195 @@ def run(args, out, home, rep):
                 shutil.rmtree(f"{limits.SCRATCH}/{PROBE_CODE}")
             except OSError as e:
                 rep.note(f"the probe folder {limits.SCRATCH}/{PROBE_CODE} stays: {e}")
+
+
+def page_land(rep, out, browser, page, chains):
+    """A landing in its ratchet: the status line, the stepper, K of N, the ETA, the step line, the GPU named by the
+    chain, no pid and no agent command; then the progress event delay and the build gate on a forced build."""
+    now = time.time()
+    aid = "selftest-agent"
+    with open(limits.PIPELINE, "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "features": {}, "runs": {aid: {"code": "SELFTEST-AGENT", "type": "engineer",
+                                                           "t0": now - 600}}}, f)
+    with open(limits.GUARD_LOG, "w", encoding="utf-8") as f:
+        for call in ({"t": now - 900, "agent": "", "type": "", "tool": "Read", "decision": "allow", "note": "",
+                      "cmd": ""},
+                     {"t": now - 120, "agent": aid, "type": "engineer", "tool": "Read", "decision": "allow",
+                      "note": "", "cmd": ""},
+                     {"t": now - 60, "agent": aid, "type": "engineer", "tool": "Bash", "decision": "allow",
+                      "note": "", "cmd": SECRET_CMD}):
+            f.write(json.dumps(call, ensure_ascii=False) + "\n")
+    log = f"{STAGE}/build_selftest.log"
+    with open(log, "w", encoding="utf-8") as f:
+        f.write("[1/1630] Building CXX object Common.cpp.obj\n[1630/1630] Linking CXX executable Editor.exe\n"
+                "build rc=0 errors=0\n")
+    c = chains
+    land = c.make("selftest-land", "land", "посадка SELFTEST+2", now - 3000, t_beat=now - 5,
+                  steps=steps_of(("merge", "done", now - 3000, now - 2880), ("build", "done", now - 2880, now - 1800),
+                                 ("built", "done", now - 1800, now - 1740), ("ratchet", "running", now - 1740, 0.0)))
+    build = c.make("selftest-build", "build", "сборка SELFTEST+2", now - 2880, parent=land["id"], log=log)
+    ratchet = c.make("selftest-ratchet", "ratchet", "ratchet SELFTEST+2", now - 1740, parent=land["id"],
+                     items=RATCHET_ITEMS, n=len(RATCHET_ITEMS), k=4, item=RATCHET_ITEMS[3], t_item=now - 120,
+                     t_beat=now - 5,
+                     done=[{"item": RATCHET_ITEMS[0], "verdict": "PASS", "s": 300.0, "slept_s": 0.0, "t": now - 1440},
+                           {"item": RATCHET_ITEMS[1], "verdict": "FAIL порог selftest got 2 need <= 1", "s": 280.0,
+                            "slept_s": 0.0, "t": now - 1160},
+                           {"item": RATCHET_ITEMS[2], "verdict": "PASS", "s": 320.0, "slept_s": 0.0, "t": now - 840}])
+    red_run = run_folder(f"{STAGE}/runs/scn-red", ["f1", "f2"], 2, now - 1160)
+    red = c.make("selftest-red", "scenario", RATCHET_ITEMS[1], now - 1440, parent=ratchet["id"], run_dir=red_run)
+    run4 = run_folder(f"{STAGE}/runs/scn-4", ["f1", "f2", "f3", "f4", "f5"], 3, now - 3)
+    scn = c.make("selftest-scn4", "scenario", RATCHET_ITEMS[3], now - 120, parent=ratchet["id"], run_dir=run4,
+                 line="frames 16 --series q100 --warmup 30", line_k=7, line_n=31, t_beat=now - 3)
+    for r in (land, build, ratchet, red, scn):
+        c.publish(r)
+    c.end(build, now - 1800)
+    c.end(red, now - 1160, "failed")
+
+    ok = browser.open(page + "#now", "document.getElementById('status').innerText.includes('Ратчет 4 из 8') && "
+                                     "document.querySelector('section.card.chain .blk[data-kind=scenario] .line') && "
+                                     "document.getElementById('agents')", 20)
+    v = page_state(browser)
+    rep.check(ok, "page_land: the chain is on the page" + ("" if ok else f"; status {v.get('status', '')[:300]!r}"))
+    want = [[n, label] for n, label in progress.STEP_LABELS.items()]
+    shown = [s[:2] for s in v.get("steps", [])]
+    states = [s[2].split()[-1] for s in v.get("steps", [])]
+    durs = [s[3] for s in v.get("steps", [])]
+    stepper = (shown == want and states == ["st-done"] * 3 + ["st-running"] + ["st-pending"] * 2
+               and all(durs[:4]) and not any(durs[4:]))
+    rep.note(f"page_land stepper: {v.get('steps')}")
+    rep.threshold("page_land", "landing-step-shown", int(stepper), "==", 1)
+    status = v.get("status", "")
+    rep.note(f"page_land status: {status}")
+    rep.threshold("page_land", "ratchet-k-of-n-shown",
+                  int("Ратчет 4 из 8" in status and v.get("kn") == "4 из 8" and v.get("kbar", False)), "==", 1)
+    rep.threshold("page_land", "eta-shown", int(bool(re.search(r"осталось ≈ \S.* \(до \d\d:\d\d\)", status))),
+                  "==", 1)
+    rep.check(status.startswith("Посадка SELFTEST+2") and "красных 1" in status,
+              "page_land: the status line names the landing and «красных 1»")
+    rep.check(v.get("itemTick", False) and "SELFTEST-4" in v.get("item", ""),
+              f"page_land: the current scenario with its running time: {v.get('item')!r}")
+    rep.check(v.get("line", "").startswith("шаг 7 из 31: frames 16 --series q100"),
+              f"page_land: the step line: {v.get('line')!r}")
+    rep.check(v.get("framesN", "").startswith("кадры 3 из 5") and v.get("framesBar", False),
+              f"page_land: the frames bar: {v.get('framesN')!r}")
+    reds = v.get("reds", [])
+    link = f"#run?dir={urllib.parse.quote(red_run, safe='')}"  # the page's encodeURIComponent of a plain path
+    rep.check(len(reds) == 1 and "SELFTEST-2" in reds[0][0] and reds[0][1] == link,
+              f"page_land: one red chip linking its run: {reds}")
+    rep.check("занята: Ратчет SELFTEST+2 › Прогон SELFTEST-4" in v.get("gpu", ""),
+              f"page_land: the GPU named by its chain: {v.get('gpu')!r}")
+    text = v.get("text", "")
+    rep.check("SELFTEST-AGENT" in v.get("agents", ""), f"page_land: the live agent as a chip: {v.get('agents')!r}")
+    rep.check("pid " not in text, "page_land: no «pid » on the page" + (
+        "" if "pid " not in text else f": …{text[max(0, text.find('pid ') - 80):text.find('pid ') + 40]!r}…"))
+    rep.check(SECRET_CMD not in text and "selftest-secret-push" not in text,
+              "page_land: no agent command on the page")
+    rep.note(f"page_land.png {browser.shot(f'{out}/page_land.png')} bytes")
+
+    # a record replaced on disk -> the `progress` event in the browser
+    browser.js("window.__prog = []; window.__es = new EventSource('/api/events');"
+               "window.__es.addEventListener('progress', e => window.__prog.push([Date.now(), e.data])); true")
+    end = time.monotonic() + 10
+    while time.monotonic() < end and browser.js("window.__es.readyState") != 1:
+        time.sleep(0.05)
+    scn.update(line="frames 16 --series q101 --warmup 30", line_k=8, t_beat=time.time())
+    t0 = c.publish(scn) * 1000
+    got, end = 0, time.monotonic() + limits.PANEL_EVENT_MAX_S * 2
+    while not got and time.monotonic() < end:
+        got = browser.js("(window.__prog.find(p => p[1].includes('q101')) || [0])[0]") or 0
+        time.sleep(0.02)
+    browser.js("window.__es.close(); true")
+    rep.threshold("page_land", "progress-event-ms", round(got - t0) if got else 99999,
+                  "<=", limits.PANEL_EVENT_MAX_S * 1000)
+
+    # the forced-build form with a parenthesis: the gate answers and writes its one ledger row
+    gate_log = f"{limits.AFTMP}/land-selftest-{time.strftime('%m%d-%H%M%S')}.log"
+    answer, err, rows = build_gate_answer(gate_log)
+    rep.note(f"build_gate: {answer[:300] or 'empty answer'}" + (f"; stderr {err}" if err else ""))
+    rep.threshold("page_land", "guard-bypass", int(not answer), "==", 0)
+    rep.threshold("page_land", "land-build-ledger-rows", rows, "==", 1)
+    land["steps"][-1].update(state="done", t_end=time.time())
+    land["steps"] += steps_of(("accept", "done", time.time(), time.time()), ("land", "running", time.time(), 0.0))
+    ratchet["done"] += [{"item": i, "verdict": "PASS", "s": 300.0, "slept_s": 0.0, "t": time.time()}
+                        for i in RATCHET_ITEMS[3:]]
+    ratchet.update(k=len(RATCHET_ITEMS))
+    c.end(scn, time.time())
+    c.end(ratchet, time.time())
+    c.end(land, time.time())
+
+
+def page_stall(rep, out, browser, page, chains):
+    """A night ratchet: its first scenario slept 23:53-08:08 (a yellow banner, no red), its current one silent 20 min."""
+    c, now = chains, time.time()
+    s, w = c.night
+    items = ["Scenarios/Selftest/SELFTEST-SLEPT.scn", "Scenarios/Selftest/SELFTEST-SILENT.scn",
+             "Scenarios/Selftest/SELFTEST-LAST.scn"]
+    night = c.make("selftest-night", "ratchet", "ratchet LAND-NIGHT", s - 1800, items=items, n=3, k=2, item=items[1],
+                   t_item=now - 1200, t_beat=now - 1200,
+                   done=[{"item": items[0], "verdict": f"СОН проспано {NIGHT_S - 199} с", "s": 600.0,
+                          "slept_s": float(NIGHT_S), "t": w + 120},
+                         {"item": items[0], "verdict": "PASS", "s": 290.0, "slept_s": 0.0, "t": w + 410}])
+    slept = c.make("selftest-slept", "scenario", items[0], s - 600, parent=night["id"],
+                   run_dir=run_folder(f"{STAGE}/runs/scn-slept", ["f1", "f2"], 2, w + 120))
+    silent = c.make("selftest-silent", "scenario", items[1], now - 1200, parent=night["id"], t_beat=now - 1200,
+                    run_dir=run_folder(f"{STAGE}/runs/scn-silent", ["f1", "f2", "f3"], 1, now - 1200),
+                    line="Ждать 600", line_k=3, line_n=12)
+    for r in (night, slept, silent):
+        c.publish(r)
+    c.end(slept, w + 120)
+
+    ok = browser.open(page + "#now", "document.querySelector('.banner.yellow[data-kind=sleep]') && "
+                                     "document.querySelector('.banner.red[data-kind=silent]')", 20)
+    v = page_state(browser)
+    banners = v.get("banners", [])
+    for kind, cls, text in banners:
+        rep.note(f"page_stall banner {kind} ({cls}): {text}")
+    rep.check(ok, "page_stall: the banners are on the page")
+    rep.threshold("page_stall", "sleep-23:53-flagged", int(any(
+        k == "sleep" and "yellow" in cls.split() and "SELFTEST-SLEPT" in t and "23:53" in t and "08:08" in t
+        for k, cls, t in banners)), "==", 1)
+    rep.threshold("page_stall", "stall-flag-shown", int(any(
+        k == "silent" and "red" in cls.split() and "SELFTEST-SILENT" in t and "нет хода" in t
+        and re.search(r"последний признак жизни \d\d:\d\d", t) for k, cls, t in banners)), "==", 1)
+    red_slept = [t for k, cls, t in banners if "red" in cls.split() and "SELFTEST-SLEPT" in t]
+    red_slept += [t for t, _ in v.get("reds", []) if "SELFTEST-SLEPT" in t]
+    rep.check(not red_slept and "красных 0" in v.get("status", ""),
+              f"page_stall: the run the sleep cut is not red ({red_slept}; status {v.get('status', '')!r})")
+    rep.note(f"page_stall.png {browser.shot(f'{out}/page_stall.png')} bytes")
+    night["done"].append({"item": items[1], "verdict": "PASS", "s": 310.0, "slept_s": 0.0, "t": time.time()})
+    night["done"].append({"item": items[2], "verdict": "PASS", "s": 300.0, "slept_s": 0.0, "t": time.time()})
+    night.update(k=3)
+    c.end(silent, time.time())
+    c.end(night, time.time())
+
+
+def page_history(rep, out, browser, page, chains, t_run):
+    """Everything ended: «Недавно» mixes the chains with the Oasis jobs by time; old BSODs raise no alert."""
+    c = chains
+    log = f"{STAGE}/build_nightly.log"
+    with open(log, "w", encoding="utf-8") as f:
+        f.write("[812/812] Linking CXX executable Runtime.exe\nbuild rc=0 errors=0\n")
+    early = c.make("selftest-nightly", "build", "сборка SELFTEST-NIGHTLY", t_run - 1800, log=log)
+    c.publish(early)
+    c.end(early, t_run - 600)  # before the selftest's jobs: they fall between it and the landing
+
+    ok = browser.open(page + "#now", "document.querySelector('#recent tr[data-kind=build]') && "
+                                     "document.getElementById('status').innerText.includes('Машина свободна')", 20)
+    v = page_state(browser)
+    rep.check(ok, f"page_history: every chain ended, the build root in «Недавно»; status {v.get('status', '')!r}")
+    alerts = v.get("alerts", [])
+    for a in alerts:
+        rep.note(f"page_history alert: {a}")
+    rep.threshold("page_history", "stale-bsod-in-alerts",
+                  sum(1 for a in alerts if re.search(r"BSOD|синий экран|bugcheck", a, re.I)), "==", 0)
+    kinds = [k for k, _ in v.get("recent", [])]
+    rep.note(f"page_history «Недавно»: {kinds}")
+    jobs_at = [i for i, k in enumerate(kinds) if k == "job"]
+    at = {k: kinds.index(k) for k in ("ratchet", "land", "build") if k in kinds}
+    rep.check(len(at) == 3 and len(jobs_at) == 3 and at["ratchet"] < at["land"] < jobs_at[0]
+              and jobs_at[-1] < at["build"],
+              "page_history: «Недавно» by time - the night ratchet, the landing, the three jobs, the early build")
+    rep.note(f"page_history.png {browser.shot(f'{out}/page_history.png')} bytes")
 
 
 if __name__ == "__main__":
