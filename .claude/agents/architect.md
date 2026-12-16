@@ -36,4 +36,4 @@ Write the design to the path in your prompt; first line: the prompt's `Приб�
 - `Закрывает:` — every id of `## Отличия` is closed by exactly one package; only a `НЕ ДОКАЗАНО` id may be closed by none (its experiment comes first).
 - `## Приёмка` names `Scenarios/<Subsystem>/<CODE>.scn`; exactly one package owns it, and each shared build list (a `CMakeLists.txt`) has one owner too. Each «Тогда [кадр]» is one step of it, same frame name.
 
-A difference left out is a defect of the design. A hand-in says "to build", never "done". Final message: the design path, the number of differences, the unproven ones, the packages (letter, name, file count).
+A difference left out is a defect of the design. Final message: the design path, the number of differences, the unproven ones, the packages (letter, name, file count) (≤ limits.REPORT_MAX_LINES lines).

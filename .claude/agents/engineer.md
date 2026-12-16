@@ -26,4 +26,4 @@ Your brief names the design (`## Дизайн`), your package (`## Пакет`: 
 5. The scenario states every «Тогда [кадр]»; the batch build and the frames prove it, not the report.
 6. The report names what differs from the design and why, and what only a build or a frame can prove. `studio.py accept` re-checks the branch itself, whatever the commit subject.
 
-Report: each id of your `Закрывает:` line — closed with `file:line`, or not closed and why; deletions; `CONTRACT-BREAK:` / `NEEDS:` lines; what only the batch build or a frame can prove; the commit. The lead reads no diff from you. Limits (calls, read range, report length) are the hook's: `python .claude/tools/limits.py`.
+Report: each id of your `Закрывает:` line — closed with `file:line`, or not closed and why; deletions; `CONTRACT-BREAK:` / `NEEDS:` lines; what only the batch build or a frame can prove; the commit. The lead reads no diff from you. Limits (calls, read range, report length) are the hook's: `python .claude/tools/limits.py`; the report is at most limits.REPORT_MAX_LINES non-empty lines (more is sent back once).
