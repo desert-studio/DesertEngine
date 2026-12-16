@@ -469,11 +469,54 @@ def main():
         f.write("\n".join([res] + hang_notes + broken + held + gpu_lines) + "\n")
     with open(os.path.join(out, "thresholds.json"), "w", encoding="utf-8") as f:
         json.dump(table, f, ensure_ascii=False, indent=1)
+    if broken:
+        red_debug(out, table, broken)
     print(f"SCENARIO {code}: {res}")
     for line in broken:
         print(f"  {line}")
     print(f"frames: {out}  (look at every one: index.txt says what each must show)")
     sys.exit(1 if fail or broken else 0)
+
+
+def red_debug(out, table, broken):
+    """Owner 12-16: a red run keeps what one fix pass needs, so nobody replays it to learn what moved. debug.md in the
+    run folder: the broken thresholds, every threshold against the last green run of the same scenario (its
+    thresholds.json), and frames_triage of this run against that green one (which frames changed, by how much)."""
+    runs = os.path.dirname(out)
+    green = None
+    for d in sorted((d for d in os.listdir(runs) if d.startswith("scn-") and os.path.join(runs, d) != out), reverse=True):
+        try:
+            with open(os.path.join(runs, d, "result.txt"), encoding="utf-8", errors="replace") as f:
+                if f.readline().startswith("PASS"):
+                    green = os.path.join(runs, d)
+                    break
+        except OSError:
+            continue
+    lines = ["# Красный прогон: что поехало", "", "## Не выдержано", *[f"- {b}" for b in broken], ""]
+    if not green:
+        lines += ["## Последний зелёный прогон", "- нет ни одного зелёного прогона этого сценария в " + runs.replace("\\", "/")]
+    else:
+        lines += [f"## Против последнего зелёного: {green.replace(chr(92), '/')}", ""]
+        try:
+            with open(os.path.join(green, "thresholds.json"), encoding="utf-8") as f:
+                was = {(t["frame"], t["metric"]): t["got"] for t in json.load(f)}
+        except (OSError, ValueError):
+            was = None
+        if was is None:
+            lines.append("- у зелёного прогона нет thresholds.json (снят до 12-16): числа сравнить не с чем")
+        for t in table:
+            before = was.get((t["frame"], t["metric"])) if was else None
+            mark = "ok" if t["held"] else "FAIL"
+            lines.append(f"- {mark} {t['frame']} {t['metric']}: {t['got']} (зелёный: {before}) нужно {t['op']} {t['need']:g}")
+        tri = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "Dev", "frames_triage.py"), out, green],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
+        look = [l for l in tri.stdout.splitlines() if "LOOK" in l]
+        with open(os.path.join(out, "triage.txt"), "w", encoding="utf-8") as f:
+            f.write(tri.stdout + tri.stderr)
+        lines += ["", f"## Кадры против зелёного (frames_triage, весь вывод: triage.txt): {len(look)} изменились",
+                  *[f"- {l.strip()}" for l in look[:40]]]
+    with open(os.path.join(out, "debug.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def keep_awake():
