@@ -5,6 +5,7 @@ C++20 / Vulkan game engine: EnTT ECS, RDG renderer, ImGui editor, Lua, its own s
 ## Layout
 - `Desert/` — modules (`Common`, `CoreReflection`, `Schema`, `PhysicsCore`, `Audio`, `Net`, `Water`, `Landscape`, `Hair`, `Destruction`, `VFX`, `UI`, `TextCore`, `Render2DCore`) and the engine `Desert/Desert`. Layers: Common → modules → engine → `Editor/`, `Runtime/`, `Server/`.
 - `Editor/Resources/Shaders/` — `.shader` programs, `.glslh`. `Projects/` — content. `Scenarios/` — `.scn` acceptance scripts. `scripts/Dev/` — land, build, census. `Tools/` — header tool, DesertCtl, migrators.
+- Code map: `.claude/CODEMAP.md` (regenerated on every landing by `land_dev.sh`) — read it before searching the tree.
 - Skills: `desert-engine-dev` (conventions), `desert-engine-architecture`, `desert-engine-verify` (scenarios, frames), `desert-engine-debuggers` (Nsight), `desert-engine-look`.
 
 ## Build and run
