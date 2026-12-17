@@ -9,7 +9,9 @@ starts one detached and waits limits.PANEL_START_S for it.
                                                                            e.g. "TSR Probe")
   python scripts/Dev/oasis.py capture TREE SCN FRAMES SCENE X0 Y0 X1 Y1    a Nsight capture after the scenario
   python scripts/Dev/oasis.py passdiff CAPTURE FA FB X0 Y0 X1 Y1 --out FILE [--grep TEXT]
-  python scripts/Dev/oasis.py triage RUN REF                               frames_triage of two runs
+  python scripts/Dev/oasis.py burst TREE OUT MODES [--route FILE]          the tree's Runtime along a saved camera
+                                                                           route, OUT/<MODE>/view_<n>.png (route_burst.py)
+  python scripts/Dev/oasis.py triage RUN REF                              frames_triage of two runs
   python scripts/Dev/oasis.py build TREE LOG --why WHY                     the lead's
   python scripts/Dev/oasis.py ratchet TREE                                 the lead's
   python scripts/Dev/oasis.py open CAPTURE                                 the lead's: Nsight Graphics on a capture
@@ -232,6 +234,14 @@ def main():
     p.add_argument("log")
     p.add_argument("--why", required=True)
     p.add_argument("--after", default="")
+    p = sub.add_parser("burst")
+    p.add_argument("tree")
+    p.add_argument("out")
+    p.add_argument("modes")
+    p.add_argument("--route", default="")
+    p.add_argument("--scene", default="")
+    p.add_argument("--count", default="")
+    p.add_argument("--after", default="")
     p = sub.add_parser("ratchet")
     p.add_argument("tree")
     p = sub.add_parser("open")
@@ -265,6 +275,12 @@ def main():
             return submit(args, "triage", {"run": norm(args.run), "ref": norm(args.ref)})
         if args.cmd == "build":
             return submit(args, "build", {"tree": norm(args.tree), "log": norm(args.log), "why": args.why})
+        if args.cmd == "burst":
+            params = {"tree": norm(args.tree), "out": norm(args.out), "modes": args.modes}
+            for key in ("route", "scene", "count"):
+                if getattr(args, key):
+                    params[key] = norm(args.route) if key == "route" else getattr(args, key)
+            return submit(args, "burst", params)
         if args.cmd == "ratchet":
             return submit(args, "ratchet", {"tree": norm(args.tree)})
         if args.cmd == "open":

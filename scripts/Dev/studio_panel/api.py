@@ -67,6 +67,8 @@ KINDS = {
                      "runs": "ngfx.py passdiff CAPTURE FA FB --region X0 Y0 X1 Y1 --out FILE"},
     "open_capture": {"cls": "GPU",   "need": ("capture",), "may": (),
                      "runs": "ngfx-ui.exe CAPTURE (Nsight Graphics replays it on the GPU while open)"},
+    "burst":        {"cls": "GPU",   "need": ("tree", "out", "modes"), "may": ("route", "scene", "count"),
+                     "runs": "scripts/Dev/route_burst.py TREE OUT MODES (the tree's Runtime along a saved camera route)"},
     "ratchet":      {"cls": "GPU",   "need": ("tree",), "may": (),
                      "runs": "studio.py ratchet TREE"},
     "build":        {"cls": "BUILD", "need": ("tree", "log", "why"), "may": (),
@@ -74,7 +76,7 @@ KINDS = {
     "triage":       {"cls": "CPU",   "need": ("run", "ref"), "may": (),
                      "runs": "scripts/Dev/frames_triage.py RUN REF"},
 }
-AGENT_KINDS = ("scenario", "capture", "passdiff", "triage")  # what an agent may submit; build, ratchet, the Nsight
+AGENT_KINDS = ("scenario", "capture", "passdiff", "triage", "burst")  # what an agent may submit; build, ratchet, the Nsight
 #                                                              window and the board are the lead's (A refuses the rest)
 PANEL_JOB_KEY = "panel_job"  # the hook payload key the server adds; a Claude Code payload never carries it
 
@@ -164,6 +166,11 @@ def command_of(kind, params, job_dir):
         cwd = REPO
     elif kind == "open_capture":
         argv, cwd = [f"{limits.NSIGHT_HOST}/ngfx-ui.exe", p["capture"]], os.path.dirname(p["capture"])
+    elif kind == "burst":
+        argv, cwd = py + [f"{REPO}/scripts/Dev/route_burst.py", p["tree"], p["out"], str(p["modes"])], p["tree"]
+        for key in ("route", "scene", "count"):
+            if p.get(key):
+                argv += [f"--{key}", str(p[key])]
     elif kind == "ratchet":
         argv, cwd = py + [f"{TOOLS}/studio.py", "ratchet", p["tree"]], p["tree"]
     elif kind == "build":

@@ -55,6 +55,7 @@ DIRECT_ENTRIES = (  # (program pattern, first-argument pattern or None, the oasi
     (re.compile(r"ngfx\.py$"), re.compile(r"^(passdiff|passes|call)$"), "passdiff ..."),
     (re.compile(r"ngfx-ui(\.exe)?$"), None, "open CAPTURE"),
     (re.compile(r"studio\.py$"), re.compile(r"^ratchet$"), "ratchet TREE"),
+    (re.compile(r"route_burst\.py$"), None, "burst TREE OUT MODES"),
 )
 
 
@@ -89,7 +90,7 @@ def direct_entry_refusal(cmd, payload):
     return None
 
 
-OASIS_AGENT_SUBS = ("run", "capture", "passdiff", "triage", "jobs", "log", "wait")  # design STUDIO-PANEL D6
+OASIS_AGENT_SUBS = ("run", "capture", "passdiff", "triage", "burst", "jobs", "log", "wait")  # design STUDIO-PANEL D6
 
 
 def oasis_agent_refusal(cmd):
