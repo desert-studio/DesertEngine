@@ -97,7 +97,7 @@ def oasis_agent_refusal(cmd):
     resume and the server stay the lead's (agents never build, owner 11-25)."""
     for words in command_words(cmd):
         if words[0].endswith("oasis.py"):
-            args = [w for w in words[1:]]
+            args = [w for w in words[1:] if not re.match(r"\d*[<>]", w)]  # `--help 2>&1`: a redirection is no command
             sub = next((w for i, w in enumerate(args) if not w.startswith("-") and (i == 0 or args[i - 1] != "--agent")), "")
             if sub and sub not in OASIS_AGENT_SUBS:
                 return (f"oasis.py {sub} — дело лида; агенту доступны: {', '.join(OASIS_AGENT_SUBS)} "
