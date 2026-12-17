@@ -154,6 +154,12 @@ the printed number itself. METRIC is one of:
   profile:water-spike-ratio   the water surface's worst height outlier over 2 x its amplitude in that dump (GOALS 1,
                               Water/Public/WaterFlowSurfaceMeasure.hpp); <= 1 is whole. A dump that says
                               `Water surface: none (...)` has nothing to measure: refused with its reason, never 0
+  profile:wind-gust-bend      the probe blade's largest tip bend since the dump before over its largest bend in the
+                              window before that (a gust window over a calm one; WIND-NEXT, the engine's
+                              `Wind bend:` line of a profile-dump)
+  profile:wind-gust-overshoot the same blade's bend past its steady value under the gust, over that value (0.05-0.5 = a
+                              damped spring; 0 = it never swings past; over 1 = it rings)
+  profile:wind-direction-drift-deg  the largest angle, degrees, between the wind at the probe and the window's mean
   profile:<column>:<scope>    a cell of that dump's per-pass table: <column> is the header name with dashes for spaces
                               (cpu-ms, gpu-ms, gpu-self, cpu-self, cpu-wait, cpu-max, cpu-p99, x = calls), <scope> the
                               row name as editor.log prints it; the first row of that name; a scope that did not run
@@ -205,6 +211,9 @@ FRAME_LEVEL = {
     "gpu-frame-ms": re.compile(r"GPU frame ([0-9.]+) ms"),
     "device-local-mb": re.compile(r"device-local ([0-9.]+) MB"),
     "water-spike-ratio": re.compile(r"Water surface: spike ratio ([0-9.]+)"),
+    "wind-gust-bend": re.compile(r"Wind bend: gust over calm ([0-9.]+)"),
+    "wind-gust-overshoot": re.compile(r"Wind bend: .*overshoot ([0-9.]+)"),
+    "wind-direction-drift-deg": re.compile(r"Wind bend: .*direction drift ([0-9.]+) deg"),
     "vma-mb": re.compile(r"memory: vma ([0-9.]+) MB"),
     "process-peak-mb": re.compile(r"process peak ([0-9.]+) MB"),
     "host-mb": re.compile(r"host tagged ([0-9.]+) MB"),

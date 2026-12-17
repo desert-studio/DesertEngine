@@ -1,0 +1,25 @@
+# GRASS-POP-KO: GRASS-POP is green (posepop 1 < 5: a walking pose equals its held pose, no stale tile), yet every frame carries a smeared band of blades about a third down the frame that walks with the camera - the owner's «подгружается когда подхожу». One held pose, four lenses: which grass distance setting moves or removes the band.
+Проект Projects/Desert/Desert.deproj --scene Content/Scenes/FIELD_Barn.desce
+Дано run View "View mode: Lit"
+Дано --subject viewport set Camera.FOV 70
+Дано run Anti-Aliasing "Anti-Aliasing: TAA"
+Когда set 8180000000000004 WindSourceData.Speed 0
+Когда --subject viewport set Camera.Glide 0
+Когда --subject viewport set Camera.Spin 0
+Когда --subject viewport set Camera.Tilt 0
+Когда --subject viewport set Camera.Position 0,170,3000
+Когда --subject viewport set Camera.Direction 0.1,-0.12,-1
+Когда frames 4 --series base --warmup 60
+Тогда-вид base_3 default grass distances: the band of smeared blades a third down the frame, frame 3
+Когда run Quality "Quality: Foliage.GrassLodScreenPixels 0"
+Когда frames 4 --series nolod --warmup 60
+Тогда-вид nolod_3 far LOD screen size 0: does the band leave, frame 3
+Когда run Quality "Quality: Foliage.GrassLodScreenPixels Level"
+Когда run Quality "Quality: Foliage.GrassMeshLodDistanceScalePercent 400"
+Когда frames 4 --series meshlod --warmup 60
+Тогда-вид meshlod_3 mesh LOD distance x4: does the band move away, frame 3
+Когда run Quality "Quality: Foliage.GrassMeshLodDistanceScalePercent Level"
+Когда run Quality "Quality: Foliage.GrassCullDistanceScalePercent 400"
+Когда frames 4 --series cull --warmup 60
+Тогда-вид cull_3 cull distances x4: does the band move away, frame 3
+Когда run Quality "Quality: Foliage.GrassCullDistanceScalePercent Level"
